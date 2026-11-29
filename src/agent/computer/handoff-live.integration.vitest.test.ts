@@ -32,7 +32,7 @@ it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('takes keys, shortcuts, t
     const { socket, inbox, say } = fakeSocket();
     const view = new LiveView(page, socket, () => undefined, () => undefined, { watch: true });
     await view.start();
-    expect(inbox).toContainEqual({ t: 'caps', input: 2 });
+    expect(inbox).toContainEqual({ t: 'caps', input: 3 });
     say({ t: 'hello', w: 800, h: 600, dpr: 1 });
     const press = (code: string, down = true) => say({ t: 'press', code, down });
     const tap = (code: string) => { press(code); press(code, false); };
@@ -43,9 +43,16 @@ it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('takes keys, shortcuts, t
     press('ShiftLeft'); tap('KeyH'); press('ShiftLeft', false); tap('KeyI'); tap('Digit1');
     await settle();
     expect(await page.inputValue('#a')).toBe('Hi1');
+    // A typed run goes in at once.
+    say({ t: 'text', s: ' there' });
+    await settle();
+    expect(await page.inputValue('#a')).toBe('Hi1 there');
+    say({ t: 'text', s: '' }); say({ t: 'text', s: 'x'.repeat(4001) });
+    await settle();
+    expect(await page.inputValue('#a')).toBe('Hi1 there');
     press('ControlLeft'); tap('KeyA'); tap('KeyC'); press('ControlLeft', false);
     await settle();
-    expect(inbox).toContainEqual({ t: 'copied', s: 'Hi1' });
+    expect(inbox).toContainEqual({ t: 'copied', s: 'Hi1 there' });
 
     // Paste puts in the viewer's clipboard, replacing the selection.
     say({ t: 'clip', s: 'from phone' });

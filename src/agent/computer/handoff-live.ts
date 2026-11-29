@@ -236,8 +236,9 @@ export class LiveView {
       this.scriptIds.push(added.identifier);
       await cdp.send('Runtime.evaluate', { expression: source }).catch(quiet('agent/computer/handoff-live'));
     }
-    // A viewer that knows this sends physical keys (press) and its clipboard (clip); one that does not keeps sending key and text as before.
-    if (this.watch) this.send({ t: 'caps', input: 2 });
+    // A viewer that knows this sends physical keys (press), its clipboard (clip) and (3) a typed run as one text; one that does not keeps sending
+    // key and one character of text at a time, as before.
+    if (this.watch) this.send({ t: 'caps', input: 3 });
     await this.page.bringToFront().catch(quiet('agent/computer/handoff-live'));
     this.sendPage(this.page.url());
     this.up = true;
@@ -387,8 +388,10 @@ export class LiveView {
       }
       case 'text': {
         // One character typed at the picture itself, with no field under the pointer (a page's own shortcut, a canvas app): a real key press.
+        // More than one (a watching viewer's typed or pasted run, caps input 3) goes in at once, as a keyboard's input method commits it.
         const text = message.s;
-        if (typeof text !== 'string' || [...text].length !== 1) return;
+        if (typeof text !== 'string' || text.length === 0 || text.length > MAX_TEXT) return;
+        if ([...text].length > 1) { if (this.watch) await cdp.send('Input.insertText', { text }); return; }
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: text, text, unmodifiedText: text });
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: text });
         return;
