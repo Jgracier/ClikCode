@@ -15,13 +15,13 @@ import { findLabelledSecret, keyFieldValues, maskSensitive, sensitiveValues } fr
 import { storeSecretTool } from './store-secret.js';
 import { sharedState } from '../computer/shared-state.js';
 import { CARD_APPROVAL_MS, cardFieldFor, cardValueFor, describeCard, describeSavedCard, listCards, readCardSecret, saveCard, cardExpired, type SavedCard } from '../computer/payment-cards.js';
-import { forgetSavedLogins, savedLoginFields, savedLoginsForSite, saveLoginFields } from '../computer/credential-vault.js';
+import { forgetSavedLogins, sameSite, savedLoginFields, savedLoginsForSite, saveLoginFields } from '../computer/credential-vault.js';
 import { loginValueFor } from '../computer/login-fill.js';
 import { FILL_DEADLINE_MS, FillTimeout, withFillDeadline, type FillClock } from '../computer/fill-deadline.js';
 import { describeRecipe, destructiveStep, fillPlaceholders, getRecipe, listRecipes, replayRecipe, saveRecipe } from '../computer/signup-recipes.js';
 import { addSiteNote, readSiteNotes } from '../computer/site-notes.js';
 import { assertCustomKey, bestProfileFor, isUnfillable, customFieldFor, defaultProfile, describeProfile, listProfiles, profileEmail, PASSWORD_SECRET, PROFILE_KEYS, phoneFor, birthdayFor, profileKeyFor, profileValue, readProfileSecret, saveProfile, saveProfileSecret, secretFieldFor, type FieldHint, type FillKey, type ProfileKey } from '../computer/profiles.js';
-import { holdSignup, pendingSignupPassword, pendingSignupUsername, savedPasswordFor, settleSignup, sitePasswordFor } from '../computer/signup-login.js';
+import { holdSignup, nameSignupSecret, pendingSignupPassword, pendingSignupUsername, savedPasswordFor, settleSignup, sitePasswordFor } from '../computer/signup-login.js';
 import { generatePassword } from '../computer/password-policy.js';
 import { generatedFor, readPasswordPolicy, rememberGenerated, retryRejectedPassword } from '../computer/password-retry.js';
 import { loginComputerPage, loginOutcomeMessage } from '../computer/login-page.js';
@@ -68,7 +68,7 @@ type Step = { do: 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'u
 type WebArgs = {
   /** help: an action name, or "guide". */
   topic?: string;
-  action: 'open' | 'close' | 'observe' | 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'upload' | 'steps' | 'login' | 'handoff' | 'show' | 'capture_secret' | 'send_secret' | 'secrets' | 'accounts' | 'profile' | 'card' | 'open_email_link' | 'read_email_code' | 'read_sms_code' | 'email_connect' | 'oauth_connect' | 'notes' | 'recipe' | 'queue' | 'network' | 'network_record' | 'read_value' | 'forget_login' | 'add_login' | 'cloud' | 'isolate' | 'human_check' | 'auth_code' | 'help' | 'hover' | 'drag' | PageAction | FilesEnvAction;
+  action: 'open' | 'close' | 'observe' | 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'upload' | 'steps' | 'login' | 'handoff' | 'show' | 'capture_secret' | 'send_secret' | 'send_login' | 'secrets' | 'accounts' | 'profile' | 'card' | 'open_email_link' | 'read_email_code' | 'read_sms_code' | 'email_connect' | 'oauth_connect' | 'notes' | 'recipe' | 'queue' | 'network' | 'network_record' | 'read_value' | 'forget_login' | 'add_login' | 'cloud' | 'isolate' | 'human_check' | 'auth_code' | 'help' | 'hover' | 'drag' | PageAction | FilesEnvAction;
   tab?: string; at?: 'start' | 'end'; url?: string; host?: string; note?: string; recipe_op?: 'save' | 'get' | 'run' | 'list'; login_route?: string; key_page?: string; capture_hint?: string; target?: string; mfa_account?: string; text?: string; key?: string; direction?: ScrollDirection; steps?: Step[] | string; full?: boolean; find?: string; gone?: boolean; seconds?: number; accept_dialog?: boolean;
   new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; secret_name?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; op?: 'start' | 'stop' | 'status'; out?: string; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
 } & PageArgs & FilesEnvArgs;
@@ -399,7 +399,7 @@ const WEB_PARAMETERS = { type: 'object', additionalProperties: true, required: [
     tasks: { type: 'boolean', description: 'queue: list the tasks (filter with task_status, task_reason) with a summary.' },
     task_status: { type: 'string' }, task_reason: { type: 'string' },
     method: { type: 'string', description: 'accounts: the provider an OAuth sign-in went through (google, github, microsoft) when recording one.' },
-    secret_name: { type: 'string', description: 'capture_secret: name to save the key under (default: the site\'s name plus "/key").' },
+    secret_name: { type: 'string', description: 'capture_secret, send_login: name to save it under (default: site + "/key").' },
     send_to: { ...SEND_TO_SCHEMA, description: 'capture_secret: ' + SEND_TO_HELP },
     ...FILES_ENV_PARAMETERS,
   } };
@@ -481,6 +481,14 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
     try {
       if (!(await computerEnabled(ctx.stateDir))) throw new Error(COMPUTER_OFF);
       if (!ALL_ACTION_NAMES.includes(String(args.action))) throw new Error(`Unknown action "${String(args.action)}". Actions: ${ACTION_LIST}.`);
+      if (args.action === 'send_login') {
+        const { sendLogin } = await import('./send-login.js');
+        const site = args.host ?? args.url ?? await computerPage(ctx.stateDir, args.tab).then(page => page.url(), () => undefined);
+        // A sign-up still on this tab's page (its password not final until the form is gone) keeps the named copy current.
+        const current = ownedPages(ctx.stateDir, args.tab).current;
+        const following = args.secret_name && current && !current.isClosed() && site && sameSite(current.url(), /^https?:/i.test(site) ? site : `https://${site}`) ? current : undefined;
+        return sendLogin({ ...(site ? { site } : {}), ...(following ? { follow: (name: string) => nameSignupSecret(ctx.stateDir, following, name) } : {}), ...(args.label ? { label: args.label } : {}), ...(args.secret_name ? { secret_name: args.secret_name } : {}), ...(args.to ? { to: args.to } : {}), ...(args.with ? { with: args.with } : {}), ...(args.values ? { values: args.values } : {}), ...(args.send_to ? { send_to: args.send_to } : {}) }, ctx);
+      }
       if (args.action === 'send_secret') return storeSecretTool.run({ secret: args.secret ?? '', ...(args.to ? { to: args.to } : {}), ...(args.with ? { with: args.with } : {}), ...(args.values ? { values: args.values } : {}), ...(args.send_to ? { send_to: args.send_to } : {}) }, ctx);
       if (args.action === 'accounts') {
         const { allSavedLogins, saveSignInMethod } = await import('../computer/credential-vault.js');
