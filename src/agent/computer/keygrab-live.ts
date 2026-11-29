@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import type { DriveOutcome, KeygrabDelivery } from './keygrab-types.js';
-import type { KeyControl, KeyView, KeygrabPort } from './keygrab.js';
+import { siteOf, type KeyControl, type KeyView, type KeygrabPort } from './keygrab.js';
+export { siteOf };
 import type { ParkedRecord } from './keygrab-park.js';
 import { OPENS_ANOTHER_APP, PRESSABLE_SITE, withPageControls, type PageControl } from './page-controls.js';
 import { scrubSecrets } from './secret-scrubber.js';
@@ -241,12 +242,6 @@ export async function liveKeygrab(options: { stateDir: string; signal?: AbortSig
   }
 }
 
-/** The site a host belongs to (twilio.com for 1console.twilio.com, example.co.uk for app.example.co.uk). */
-export function siteOf(host: string): string {
-  const labels = host.toLowerCase().replace(/^www\./, '').split('.');
-  const keep = labels.length > 2 && /^(?:co|com|org|net|gov|ac)$/.test(labels.at(-2)!) && labels.at(-1)!.length === 2 ? 3 : 2;
-  return labels.slice(-keep).join('.');
-}
 
 /** Key pages saved recipes recorded for the same site as these addresses, newest first. */
 export async function knownKeyPagesFor(stateDir: string, urls: readonly string[]): Promise<string[]> {

@@ -27,6 +27,8 @@ interface ExploreDeps {
   needsSignIn(view: KeyView): boolean;
   sleep(ms: number): Promise<void>;
   say?(line: string): void;
+  /** The address is on the vendor's site: a link elsewhere is not followed, and a click that lands elsewhere is undone. */
+  onSite?(url: string): boolean;
 }
 interface ExploreResult { found?: KeyView; visited: string[]; menus: string[]; tried: string[]; last: KeyView; needsSignIn?: boolean }
 
@@ -70,7 +72,7 @@ export async function exploreForKeys(deps: ExploreDeps, start: KeyView, options:
   const enqueue = (c: KeyControl, from: string, rank: number, via?: string): void => {
     const href = httpsHref(c);
     const key = href ? pathOf(href) : `${via ?? ''}>${c.name}`;
-    if (queued.has(key) || (href && visited.includes(pathOf(href)))) return;
+    if (queued.has(key) || (href && visited.includes(pathOf(href))) || (href && deps.onSite && !deps.onSite(href))) return;
     queued.add(key);
     frontier.push({ name: c.name, ...(href ? { href } : {}), from, ...(via ? { via } : {}), rank });
     frontier.sort((a, b) => a.rank - b.rank);
@@ -98,6 +100,7 @@ export async function exploreForKeys(deps: ExploreDeps, start: KeyView, options:
       v = await deps.look();
     }
     if (!v) return undefined;
+    if (deps.onSite && !deps.onSite(v.url)) { deps.say?.(`"${c.name}" left the vendor's site: not followed`); const back = await deps.open(c.from); if (back) current = back; return undefined; }
     pages++;
     current = v;
     record(v);
