@@ -78,8 +78,10 @@ describe('a live view for watching', () => {
     await r.say({ t: 'text', s: 'k' });
     expect(r.calls.filter(call => call.method === 'Input.dispatchKeyEvent').map(call => call.params)).toEqual([{ type: 'keyDown', key: 'k', text: 'k', unmodifiedText: 'k' }, { type: 'keyUp', key: 'k' }]);
     const keys = r.calls.length;
-    for (const bad of ['', 'two', 7, undefined]) await r.say({ t: 'text', s: bad as never });
-    expect(r.calls.slice(keys).filter(call => call.method === 'Input.dispatchKeyEvent')).toEqual([]);
+    for (const bad of ['', 7, undefined, 'x'.repeat(4001)]) await r.say({ t: 'text', s: bad as never });
+    expect(r.calls.slice(keys).filter(call => call.method.startsWith('Input.'))).toEqual([]);
+    await r.say({ t: 'text', s: 'two words' });
+    expect(r.calls.slice(keys).filter(call => call.method.startsWith('Input.')).map(call => [call.method, call.params])).toEqual([['Input.insertText', { text: 'two words' }]]);
     await r.view.stop();
   });
 });

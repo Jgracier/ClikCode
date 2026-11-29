@@ -5,7 +5,7 @@
  * Out (stdout), one record after another: [u32 big-endian length of what follows][u8 type][payload].
  *   type 1: a JPEG frame of the tab. type 2: a JSON message ({t:'size',w,h} the tab's size in page pixels, {t:'page',host}).
  * In (stdin), one JSON message per line, the live view's own: {t:'hello',w,h,dpr,m:'mouse'} first (the largest frame wanted),
- *   {t:'mouse',k:'m'|'d'|'u'|'w',x,y,b,down,dx,dy} in page pixels, {t:'key',key:'Enter'|'Tab'|…}, {t:'text',s:'a'},
+ *   {t:'mouse',k:'m'|'d'|'u'|'w',x,y,b,down,dx,dy} in page pixels, {t:'key',key:'Enter'|'Tab'|…}, {t:'text',s:'a'} (a run of text at once, caps input 3),
  *   {t:'fill',…}, and {t:'ack'} once a frame has been used (the next frame waits for it).
  * The stream ends when stdin closes or the tab does. */
 import type { Readable, Writable } from 'node:stream';
