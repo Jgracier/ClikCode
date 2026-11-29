@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { defineTool } from '../tool-contract.js';
 import { passHumanCheck } from '../computer/human-check.js';
-import { adoptPage, allTabs, arrivedPages, closeComputerPage, ownedPages, computerPage, moveTabToCloud, moveTabToLocal, moveTabFromProfile, moveTabToProfile, tabIsInCloud, openComputerPage, openNewComputerPage, recoverComputerPage } from '../computer/browser.js';
+import { adoptPage, allTabs, arrivedPages, closeComputerPage, ownedPages, computerPage, moveTabToCloud, moveTabToLocal, moveTabFromProfile, moveTabToProfile, tabIsInCloud, openComputerPage, openNewComputerPage, recoverComputerPage, startComputerBrowser, tabProfile, targetIdOf } from '../computer/browser.js';
 import { checkKey, clickExtras, clickWith, closeTab, dragStep, fillTarget, hoverStep, listTabs, PAGE_ACTIONS, PAGE_DESCRIPTION, PAGE_PARAMETERS, pageAction, scrollStep, waitForState, withScreenshot, type PageAction, type PageArgs, type ScrollDirection, type StepExtras } from '../computer/page-control.js';
 import { COMPUTER_OFF, captchaSolvingAllowed, computerEnabled, generatedPasswordsAllowed, unattendedEnabled } from '../computer/settings.js';
 import { MAX_TOOL_IMAGE_BYTES, sniffImage } from '../images.js';
@@ -68,9 +68,9 @@ type Step = { do: 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'u
 type WebArgs = {
   /** help: an action name, or "guide". */
   topic?: string;
-  action: 'open' | 'close' | 'observe' | 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'upload' | 'steps' | 'login' | 'handoff' | 'show' | 'capture_secret' | 'send_secret' | 'secrets' | 'accounts' | 'profile' | 'card' | 'open_email_link' | 'read_email_code' | 'read_sms_code' | 'email_connect' | 'oauth_connect' | 'notes' | 'recipe' | 'queue' | 'network' | 'read_value' | 'forget_login' | 'add_login' | 'cloud' | 'isolate' | 'human_check' | 'auth_code' | 'help' | 'hover' | 'drag' | PageAction | FilesEnvAction;
+  action: 'open' | 'close' | 'observe' | 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'upload' | 'steps' | 'login' | 'handoff' | 'show' | 'capture_secret' | 'send_secret' | 'secrets' | 'accounts' | 'profile' | 'card' | 'open_email_link' | 'read_email_code' | 'read_sms_code' | 'email_connect' | 'oauth_connect' | 'notes' | 'recipe' | 'queue' | 'network' | 'network_record' | 'read_value' | 'forget_login' | 'add_login' | 'cloud' | 'isolate' | 'human_check' | 'auth_code' | 'help' | 'hover' | 'drag' | PageAction | FilesEnvAction;
   tab?: string; at?: 'start' | 'end'; url?: string; host?: string; note?: string; recipe_op?: 'save' | 'get' | 'run' | 'list'; login_route?: string; key_page?: string; capture_hint?: string; target?: string; mfa_account?: string; text?: string; key?: string; direction?: ScrollDirection; steps?: Step[] | string; full?: boolean; find?: string; gone?: boolean; seconds?: number; accept_dialog?: boolean;
-  new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; secret_name?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
+  new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; secret_name?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; op?: 'start' | 'stop' | 'status'; out?: string; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
 } & PageArgs & FilesEnvArgs;
 
 /** What was opened (host and path only: the rest of a mailed link is its token) and the other links by text. */
@@ -394,6 +394,8 @@ const WEB_PARAMETERS = { type: 'object', additionalProperties: true, required: [
     task: { type: 'object', additionalProperties: false, properties: { vendor: { type: 'string' }, kind: { type: 'string', enum: ['oauth-app', 'api-key', 'test-account', 'webhook', 'other'] }, status: { type: 'string', enum: ['queued', 'working', 'done', 'needs-human', 'blocked', 'no-self-serve'] }, reason: { type: 'string', enum: ['captcha', 'sms', 'email', 'payment', 'identity', 'review', 'two-factor', 'no-logo', 'unsupported-protocol', 'other'] }, note: { type: 'string' }, owner: { type: 'string' } }, required: ['vendor'], description: 'queue: record or update one vendor task (one per vendor and kind). Set status needs-human with a reason when a person must act (captcha, sms, payment), done when finished, blocked when it cannot be done. Always record the outcome here instead of only saying it.' },
     why_blank: { type: 'boolean', description: 'observe: for a page stuck on Loading... or blank (a sign-in button that never renders): reload it once and report the failed, blocked and error-status requests (third-party scripts marked), and the console errors. Bounded (seconds, default 12, up to 25). Record the cause instead of retrying.' },
     bodies: { type: 'boolean', description: 'network: also show request and answer bodies (truncated, key-like values hidden). Default: shapes only.' },
+    op: { type: 'string', enum: ['start', 'stop', 'status'], description: 'network_record: start recording this tab\'s API calls, stop and write the trace, or status.' },
+    out: { type: 'string', description: 'network_record stop: the JSON file to write the trace to. Default: a new file under the computer state folder.' },
     tasks: { type: 'boolean', description: 'queue: list the tasks (filter with task_status, task_reason) with a summary.' },
     task_status: { type: 'string' }, task_reason: { type: 'string' },
     method: { type: 'string', description: 'accounts: the provider an OAuth sign-in went through (google, github, microsoft) when recording one.' },
@@ -564,6 +566,8 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
         const cards = await listCards(ctx.stateDir);
         return { output: cards.length ? cards.map(card => describeSavedCard(card)).join('\n') : 'No payment card is saved. ask: true asks the user for one privately.' };
       }
+      // A recording is held by the browser host, so it needs no page here and outlives this call (network-recordings.ts).
+      if (args.action === 'network_record') return networkRecord(args, ctx.stateDir);
       // Lists every worker's tabs, so it needs no tab of this chat's own.
       if (args.action === 'tabs') return { output: await listTabs({ stateDir: ctx.stateDir, ...(args.tab ? { tab: args.tab } : {}), displayUrl }) };
       if (args.action === 'close' && args.tab && args.index === undefined) {
@@ -2003,4 +2007,24 @@ function oauthValues(raw: Record<string, string> | string | undefined): Record<s
   if (typeof raw === 'string') { try { value = JSON.parse(raw); } catch { throw new Error('oauth_connect values must be an object such as {"shop":"bobs-bikes"}.'); } }
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.values(value).some(v => typeof v !== 'string')) throw new Error('oauth_connect values must be an object of strings such as {"shop":"bobs-bikes"}.');
   return Object.keys(value).length ? value as Record<string, string> : undefined;
+}
+
+/** network_record: start, stop or ask about this tab's session-long recording of API calls. */
+async function networkRecord(args: WebArgs, stateDir: string): Promise<{ output: string; isError?: boolean }> {
+  const { recordingKey, startRecording, stopRecording, recordingRunning, defaultTracePath, writeTrace, summarizeTrace } = await import('../computer/network-recordings.js');
+  const key = recordingKey(args.tab);
+  if (tabIsInCloud(stateDir, args.tab) || tabProfile(stateDir, args.tab)) throw new Error('network_record records tabs of the local ClikCode browser; this tab is in the cloud browser or a separate profile.');
+  const op = args.op ?? 'status';
+  if (op === 'start') {
+    await startComputerBrowser(stateDir);
+    const ids = await Promise.all(ownedPages(stateDir, args.tab).pages.filter(page => !page.isClosed()).map(page => targetIdOf(page)));
+    const started = await startRecording(stateDir, key, ids.filter((id): id is string => Boolean(id)));
+    return { output: `${started.already ? 'Already recording' : 'Recording'} the API calls of tab "${key}" since ${started.startedAt} (${started.attached} page${started.attached === 1 ? '' : 's'} now; pages this tab opens later join). It lasts across calls until network_record with op "stop".` };
+  }
+  if (op === 'stop') {
+    const trace = await stopRecording(stateDir, key);
+    const file = await writeTrace(args.out?.trim() || defaultTracePath(stateDir, key), trace);
+    return { output: `Stopped. Wrote the trace to ${file}: ${summarizeTrace(trace)} Credential values are not in it.` };
+  }
+  return { output: await recordingRunning(stateDir, key) ? `A recording of tab "${key}" is running.` : `No recording of tab "${key}" is running.` };
 }

@@ -14,7 +14,13 @@ import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { egressServer, tunnelManager, type TunnelManager } from './egress.js';
 
 /** What the host needs of Chrome: browser-level CDP commands. */
-export interface BrowserCdp { send(method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>> }
+export interface BrowserCdp {
+  /** A command to the browser, or with `sessionId` to a target attached with `Target.attachToTarget {flatten: true}`. */
+  send(method: string, params?: Record<string, unknown>, sessionId?: string): Promise<Record<string, unknown>>;
+  /** Every event Chrome sends on this connection (a target's carry its session id); answers the unsubscribe. */
+  onEvent?(listener: CdpEventListener): () => void;
+}
+export type CdpEventListener = (method: string, params: Record<string, unknown>, sessionId: string | undefined) => void;
 
 export interface HostedContext { id: string; server: string }
 
@@ -62,6 +68,8 @@ export class EgressContexts {
  * Playwright context is a persistent one, which has no Browser to open a browser session on. Reconnects when it closed. */
 export function rawBrowserCdp(profile: string): () => Promise<BrowserCdp> {
   let open: Promise<BrowserCdp> | undefined;
+  // Listeners outlive a reconnect; the sessions they were for do not (Chrome ends them with the socket).
+  const listeners = new Set<CdpEventListener>();
   return () => {
     open ??= (async () => {
       const [port, route] = (await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');
@@ -70,8 +78,12 @@ export function rawBrowserCdp(profile: string): () => Promise<BrowserCdp> {
       let next = 0;
       const waiting = new Map<number, { resolve(value: Record<string, unknown>): void; reject(error: Error): void }>();
       socket.addEventListener('message', event => {
-        let message: { id?: number; result?: Record<string, unknown>; error?: { message?: string } };
+        let message: { id?: number; result?: Record<string, unknown>; error?: { message?: string }; method?: string; params?: Record<string, unknown>; sessionId?: string };
         try { message = JSON.parse(String(event.data)) as typeof message; } catch { return; }
+        if (message.id === undefined && typeof message.method === 'string') {
+          for (const listener of listeners) { try { listener(message.method, message.params ?? {}, message.sessionId); } catch { /* fail-open-ok: one listener's fault is its own */ } }
+          return;
+        }
         const pending = message.id !== undefined ? waiting.get(message.id) : undefined;
         if (!pending) return;
         waiting.delete(message.id!);
@@ -79,12 +91,13 @@ export function rawBrowserCdp(profile: string): () => Promise<BrowserCdp> {
       });
       socket.addEventListener('close', () => { open = undefined; for (const pending of waiting.values()) pending.reject(new Error('Chrome\'s debugging socket closed.')); waiting.clear(); });
       return {
-        send: (method, params = {}) => new Promise((resolve, reject) => {
+        send: (method, params = {}, sessionId) => new Promise((resolve, reject) => {
           const id = ++next;
           waiting.set(id, { resolve, reject });
-          socket.send(JSON.stringify({ id, method, params }));
+          socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
           setTimeout(() => { if (waiting.delete(id)) reject(new Error(`Chrome did not answer ${method} in time.`)); }, 20_000).unref?.();
         }),
+        onEvent: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
       };
     })();
     open.catch(() => { open = undefined; });
@@ -103,7 +116,10 @@ export type SeparateProfileOpener = (name: string, egress?: string) => Promise<{
 
 /** Serves `{"egress":"<name>"}` lines with `{"id":"<browserContextId>","server":"..."}`, and `{"profile":"<name>"}` lines (optionally
  * with `"egress"`) with `{"port":<n>}`; either may be `{"error":"..."}`. */
-export async function serveEgress(socketPath: string, contexts: Pick<EgressContexts, 'ensure'>, openProfile?: SeparateProfileOpener): Promise<{ stop(): Promise<void> }> {
+/** Other requests the host's socket answers: `{netrec: ...}` lines go to the network recordings (network-recordings.ts). */
+export type HostRequestHandler = (asked: Record<string, unknown>) => Promise<unknown>;
+
+export async function serveEgress(socketPath: string, contexts: Pick<EgressContexts, 'ensure'>, openProfile?: SeparateProfileOpener, netrec?: HostRequestHandler): Promise<{ stop(): Promise<void> }> {
   if (process.platform !== 'win32') await fs.unlink(socketPath).catch(quiet('agent/computer/egress-host'));
   const server: Server = createServer(client => {
     let buffer = '';
@@ -114,19 +130,25 @@ export async function serveEgress(socketPath: string, contexts: Pick<EgressConte
       const end = buffer.indexOf('\n');
       if (end < 0) { if (buffer.length > 4_096) client.destroy(); return; }
       client.off('data', onData);
-      let asked: { egress?: unknown; profile?: unknown } = {};
+      let asked: { egress?: unknown; profile?: unknown; netrec?: unknown } = {};
       try { asked = JSON.parse(buffer.slice(0, end)) as typeof asked; } catch { asked = {}; }
       buffer = '';
+      const answer = (work: Promise<unknown>): void => void work.then(
+        held => client.end(`${JSON.stringify(held)}\n`),
+        (error: unknown) => client.end(`${JSON.stringify({ error: (error instanceof Error ? error.message : String(error)).slice(0, 300) })}\n`),
+      );
+      if (asked !== null && typeof asked === 'object' && asked.netrec !== undefined) {
+        if (!netrec) { client.end(`${JSON.stringify({ error: 'This browser host does not record network calls.' })}\n`); return; }
+        answer(netrec(asked as Record<string, unknown>));
+        return;
+      }
       const forProfile = asked !== null && typeof asked === 'object' && asked.profile !== undefined;
       const name = String((forProfile ? asked.profile : asked?.egress) ?? '');
       if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) { client.end(`${JSON.stringify({ error: `${forProfile ? 'A profile' : 'An egress'} name is lower-case letters, digits and dashes.` })}\n`); return; }
       if (forProfile && !openProfile) { client.end(`${JSON.stringify({ error: 'This browser host does not open separate profiles.' })}\n`); return; }
       const through = forProfile && asked.egress !== undefined ? String(asked.egress) : undefined;
       if (through !== undefined && !/^[a-z0-9][a-z0-9-]{0,31}$/.test(through)) { client.end(`${JSON.stringify({ error: 'An egress name is lower-case letters, digits and dashes.' })}\n`); return; }
-      void (forProfile ? openProfile!(name, through) : contexts.ensure(name)).then(
-        held => client.end(`${JSON.stringify(held)}\n`),
-        (error: unknown) => client.end(`${JSON.stringify({ error: (error instanceof Error ? error.message : String(error)).slice(0, 300) })}\n`),
-      );
+      answer(forProfile ? openProfile!(name, through) : contexts.ensure(name));
     };
     client.on('data', onData);
     client.on('error', quiet('agent/computer/egress-host'));
@@ -143,9 +165,13 @@ export async function serveEgress(socketPath: string, contexts: Pick<EgressConte
 
 /** The host's egress service: tunnels, contexts and the socket. */
 export async function startEgressService(stateDir: string, profile: string, tunnels: TunnelManager = tunnelManager(stateDir), openProfile?: SeparateProfileOpener): Promise<{ socket: string; contexts: EgressContexts; stop(): Promise<void> }> {
-  const contexts = new EgressContexts(rawBrowserCdp(profile), name => egressServer(stateDir, name, tunnels));
+  const cdp = rawBrowserCdp(profile);
+  const contexts = new EgressContexts(cdp, name => egressServer(stateDir, name, tunnels));
   const socket = egressSocketPath(stateDir);
-  const served = await serveEgress(socket, contexts, openProfile);
+  const { HostRecordings } = await import('./network-recordings.js');
+  const recordings = new HostRecordings(stateDir, cdp);
+  await recordings.clearStale();
+  const served = await serveEgress(socket, contexts, openProfile, asked => recordings.handle(asked));
   return { socket, contexts, stop: async () => { await served.stop(); tunnels.closeAll(); } };
 }
 
@@ -153,15 +179,16 @@ export async function startEgressService(stateDir: string, profile: string, tunn
 export class EgressNotServed extends Error {}
 
 type HostFileReader = () => Promise<string>;
-const readHostJson = (stateDir: string): HostFileReader => () => fs.readFile(path.join(stateDir, 'computer', 'host.json'), 'utf8');
+export const readHostJson = (stateDir: string): HostFileReader => () => fs.readFile(path.join(stateDir, 'computer', 'host.json'), 'utf8');
 
 /** One request line to the host's socket and its one JSON answer. */
-async function askHost(readHostFile: HostFileReader, request: Record<string, string>, ms: number, late: string): Promise<Record<string, unknown>> {
+export async function askHost(readHostFile: HostFileReader, request: Record<string, unknown>, ms: number, late: string): Promise<Record<string, unknown>> {
   let socketPath: string | undefined;
   try { socketPath = (JSON.parse(await readHostFile()) as { egressSocket?: unknown }).egressSocket as string | undefined; } catch { socketPath = undefined; }
   if (typeof socketPath !== 'string' || !socketPath) throw new EgressNotServed('The browser host does not serve egress contexts.');
   return new Promise<Record<string, unknown>>((resolve, reject) => {
     const client = netConnect(socketPath!);
+    client.setEncoding('utf8');
     let reply = '';
     let connected = false;
     const timer = setTimeout(() => { client.destroy(); reject(new Error(late)); }, ms);
