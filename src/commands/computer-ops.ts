@@ -205,6 +205,31 @@ export async function computerTabClose(tabs: string[]): Promise<void> {
   print({ closed });
 }
 
+// ── clikcode computer network record start|stop|status ──
+
+/** A session-long recording of one tab's API calls, held by the browser host so that start and stop may be separate processes. */
+export async function computerNetworkRecord(op: 'start' | 'stop' | 'status', flags: { tab: string; out?: string }): Promise<void> {
+  const recordings = await import('../agent/computer/network-recordings.js');
+  const dir = stateDirectory();
+  const tab = tabOf(flags.tab, '');
+  if (op === 'start') {
+    const browser = await import('../agent/computer/browser.js');
+    try {
+      await browser.startComputerBrowser(dir);
+      const started = await recordings.startRecording(dir, tab);
+      print({ ok: true, tab, startedAt: started.startedAt, attached: started.attached, ...(started.already ? { already: true } : {}) });
+    } finally { await browser.releaseComputerBrowser(dir).catch(quiet('commands/computer-ops')); }
+    return;
+  }
+  if (op === 'stop') {
+    const trace = await recordings.stopRecording(dir, tab);
+    if (!flags.out) { print(trace); return; }
+    print({ ok: true, out: await recordings.writeTrace(flags.out, trace), calls: trace.calls.length });
+    return;
+  }
+  print(await recordings.recordingStatus(dir, tab));
+}
+
 // ── clikcode computer desk finished ──
 
 /** Items the user finished on the handoff desk that name something to resume. --take marks them taken so the next call skips them. */

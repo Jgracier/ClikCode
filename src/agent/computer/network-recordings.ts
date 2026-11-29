@@ -99,7 +99,7 @@ export class HostRecordings {
     this.live.delete(key);
     await recording.recorder.settle(10_000);
     const trace = recording.recorder.trace();
-    const cdp = await this.cdp().catch(() => undefined);
+    const cdp = await this.cdp().catch(quiet('agent/computer/network-recordings'));
     for (const sessionId of recording.targets.values()) {
       if (!sessionId) continue;
       this.sessions.delete(sessionId);
@@ -136,7 +136,7 @@ async function readMarkerFile(file: string): Promise<Marker | undefined> {
 
 // ── the worker's (and CLI's) side ──
 
-const OLD_HOST = 'The running ClikCode browser is older than network recording. It picks it up when it restarts: `clikcode computer close`, or its next recycle.';
+const OLD_HOST = 'The running ClikCode browser is older than network recording. It picks it up when the browser next starts (it is recycled on its own).';
 
 async function ask(stateDir: string, request: Record<string, unknown>, ms: number): Promise<Record<string, unknown>> {
   try {
@@ -165,6 +165,13 @@ export async function recordingRunning(stateDir: string, key: string): Promise<b
   const marker = await readMarkerFile(markerPath(stateDir, key));
   if (!marker) return false;
   try { return (JSON.parse(await readHostJson(stateDir)()) as { pid?: unknown }).pid === marker.hostPid; } catch { return false; }
+}
+
+/** What the host says of the recording for `key` (nothing runs when no current host started one). */
+export async function recordingStatus(stateDir: string, key: string): Promise<{ running: boolean; startedAt?: string; calls?: number; pages?: number }> {
+  if (!await recordingRunning(stateDir, key)) return { running: false };
+  const answer = await ask(stateDir, { netrec: 'status', key }, 10_000);
+  return answer.running === true ? { running: true, startedAt: String(answer.startedAt), calls: Number(answer.calls), pages: Number(answer.pages) } : { running: false };
 }
 
 /** A page this worker opened or adopted for `tab`: recorded too when a recording for that label runs. Cheap when none does. */

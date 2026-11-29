@@ -2011,7 +2011,7 @@ function oauthValues(raw: Record<string, string> | string | undefined): Record<s
 
 /** network_record: start, stop or ask about this tab's session-long recording of API calls. */
 async function networkRecord(args: WebArgs, stateDir: string): Promise<{ output: string; isError?: boolean }> {
-  const { recordingKey, startRecording, stopRecording, recordingRunning, defaultTracePath, writeTrace, summarizeTrace } = await import('../computer/network-recordings.js');
+  const { recordingKey, startRecording, stopRecording, recordingStatus, defaultTracePath, writeTrace, summarizeTrace } = await import('../computer/network-recordings.js');
   const key = recordingKey(args.tab);
   if (tabIsInCloud(stateDir, args.tab) || tabProfile(stateDir, args.tab)) throw new Error('network_record records tabs of the local ClikCode browser; this tab is in the cloud browser or a separate profile.');
   const op = args.op ?? 'status';
@@ -2026,5 +2026,6 @@ async function networkRecord(args: WebArgs, stateDir: string): Promise<{ output:
     const file = await writeTrace(args.out?.trim() || defaultTracePath(stateDir, key), trace);
     return { output: `Stopped. Wrote the trace to ${file}: ${summarizeTrace(trace)} Credential values are not in it.` };
   }
-  return { output: await recordingRunning(stateDir, key) ? `A recording of tab "${key}" is running.` : `No recording of tab "${key}" is running.` };
+  const status = await recordingStatus(stateDir, key);
+  return { output: status.running ? `A recording of tab "${key}" runs since ${status.startedAt}: ${status.calls} call${status.calls === 1 ? '' : 's'} on ${status.pages} page${status.pages === 1 ? '' : 's'} so far.` : `No recording of tab "${key}" is running.` };
 }
