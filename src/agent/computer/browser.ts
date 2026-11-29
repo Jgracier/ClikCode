@@ -19,6 +19,7 @@ import { browserDisplay, browserProvider, type BrowserDisplay } from './settings
 import { browserUseConnection, stopBrowserUse } from './browser-use-cloud.js';
 import { contextEgress, egressOfPage, egressServer, ownChromePages, pageEgress } from './egress.js';
 import { EgressNotServed, requestHostedContext, requestSeparateProfile } from './egress-host.js';
+import { joinRecording } from './network-recordings.js';
 import { addDeskItem, deskHeldTargets, deskItemAddress, readDeskInfo, type DeskItem, type DeskKind } from './handoff-desk-store.js';
 
 type Connected = { browser: Browser; context: BrowserContext };
@@ -616,8 +617,14 @@ export function adoptPage(stateDir: string, page: Page, tab?: string): void {
   watchConsole(page);
   // The tab registry lists the local Chrome's tabs; a cloud tab is tracked by its session instead.
   // A separate profile's tabs are in another Chrome, which that registry does not list.
-  if (cloudPages.has(page)) cloudUsedAt.set(stateDir, Date.now()); else if (!profilePages.has(page)) holdTab(stateDir, page, tab);
+  if (cloudPages.has(page)) cloudUsedAt.set(stateDir, Date.now()); else if (!profilePages.has(page)) {
+    holdTab(stateDir, page, tab);
+    // A network recording running for this label records this page too (network-recordings.ts).
+    joining.set(page, joinRecording(stateDir, held.get(page)?.id, tab).catch(quiet('agent/computer/browser')));
+  }
 }
+
+const joining = sharedState('browser-netrec-joining', () => new WeakMap<Page, Promise<void>>());
 
 // ── who holds each tab: written down so any chat can list it and the sweep can close what no one holds (tab-registry.ts) ──
 
@@ -745,6 +752,7 @@ export async function openNewComputerPage(stateDir: string, tab?: string): Promi
   if (profile) markProfilePage(page, profile);
   adoptPage(stateDir, page, tab);
   await recordedNow(stateDir, page);
+  await joining.get(page);
   touchTab(stateDir, page);
   return page;
 }
@@ -778,8 +786,15 @@ export async function openComputerPage(stateDir: string, tab?: string): Promise<
   if (profile) markProfilePage(page, profile);
   adoptPage(stateDir, page, tab);
   await recordedNow(stateDir, page);
+  await joining.get(page);
   touchTab(stateDir, page);
   return page;
+}
+
+/** Starts the shared Chrome and its host when they are not running (a command outside any chat that needs the host, such as
+ * `clikcode computer network record start`). Opens no tab. */
+export async function startComputerBrowser(stateDir: string): Promise<void> {
+  await browserFor(stateDir, true);
 }
 
 export async function computerPage(stateDir: string, tab?: string): Promise<Page> {

@@ -1,0 +1,195 @@
+/** Session-long network recordings (`network_record`, `clikcode computer network record`), held by the browser host.
+ *
+ * A recording must outlive the tool call or CLI process that started it, so it lives in the host: the one long-lived process that owns
+ * Chrome. The host attaches to the tab's pages over its own browser-level CDP socket (which also reaches pages in egress contexts) and
+ * records with the same engine as the one-call `network` action (network-capture.ts). A recording is named by its tab label (or, with
+ * no label, by the worker process). While one runs the host leaves a marker file under computer/netrec/, and a worker that opens or
+ * adopts a page for that label asks the host to attach it too (`joinRecording`), so pages opened after the start are recorded. */
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { askHost, readHostJson, EgressNotServed, type BrowserCdp } from './egress-host.js';
+import { NetworkRecorder, type CdpLike } from './network-capture.js';
+import { readTabRecords } from './tab-registry.js';
+import type { Trace } from './network-trace.js';
+
+/** A recording's name: the tab label, or this worker when it has none. */
+export const recordingKey = (tab?: string): string => tab || `worker-${process.pid}`;
+const KEY = /^[a-z0-9][a-z0-9._-]{0,119}$/i;
+const markerDir = (stateDir: string): string => path.join(stateDir, 'computer', 'netrec');
+const markerPath = (stateDir: string, key: string): string => path.join(markerDir(stateDir), `${encodeURIComponent(key)}.json`);
+interface Marker { hostPid: number; startedAt: string }
+
+interface Recording { recorder: NetworkRecorder; targets: Map<string, string | undefined> }
+type Listener = (params: never) => void;
+
+/** The host's recordings. One per key; the host's own CDP socket carries every page session they attach. */
+export class HostRecordings {
+  private readonly live = new Map<string, Recording>();
+  /** Event listeners per attached session id. */
+  private readonly sessions = new Map<string, Map<string, Listener[]>>();
+  private readonly listening = new WeakSet<BrowserCdp>();
+
+  constructor(private readonly stateDir: string, private readonly cdp: () => Promise<BrowserCdp>, private readonly pid = process.pid) {}
+
+  /** Markers a previous host left: its recordings went with it. */
+  async clearStale(): Promise<void> {
+    const names = await fs.readdir(markerDir(this.stateDir)).catch(() => [] as string[]);
+    for (const name of names) {
+      const file = path.join(markerDir(this.stateDir), name);
+      const marker = await readMarkerFile(file);
+      if (marker?.hostPid !== this.pid) await fs.unlink(file).catch(quiet('agent/computer/network-recordings'));
+    }
+  }
+
+  /** One request line from the host's socket. */
+  async handle(asked: Record<string, unknown>): Promise<unknown> {
+    const key = String(asked.key ?? '');
+    if (!KEY.test(key)) throw new Error('A recording is named by a tab label: letters, digits, dots, dashes and underscores.');
+    const targets = (Array.isArray(asked.targets) ? asked.targets : asked.target !== undefined ? [asked.target] : []).map(String).filter(id => /^[\w-]{1,64}$/.test(id));
+    switch (asked.netrec) {
+      case 'start': return this.start(key, targets);
+      case 'attach': { for (const target of targets) await this.attach(key, target); return { attached: this.live.get(key)?.targets.size ?? 0 }; }
+      case 'stop': return { trace: await this.stop(key) };
+      case 'status': { const recording = this.live.get(key); return recording ? { running: true, startedAt: recording.recorder.startedAt.toISOString(), calls: recording.recorder.size, pages: recording.targets.size } : { running: false }; }
+      default: throw new Error('Unknown recording request.');
+    }
+  }
+
+  async start(key: string, targets: readonly string[]): Promise<{ startedAt: string; attached: number; already?: true }> {
+    const running = this.live.get(key);
+    const recording = running ?? { recorder: new NetworkRecorder(), targets: new Map<string, string | undefined>() };
+    if (!running) {
+      this.live.set(key, recording);
+      await fs.mkdir(markerDir(this.stateDir), { recursive: true });
+      await fs.writeFile(markerPath(this.stateDir, key), JSON.stringify({ hostPid: this.pid, startedAt: recording.recorder.startedAt.toISOString() } satisfies Marker), { mode: 0o600 });
+    }
+    // The label's pages open now, whichever process holds them (a CLI start holds none), and those the caller named.
+    const labelled = (await readTabRecords(this.stateDir).catch(() => [])).filter(record => record.tab === key).map(record => record.id);
+    for (const target of new Set([...targets, ...labelled])) await this.attach(key, target).catch(quiet('agent/computer/network-recordings'));
+    lifecycle('browser.netrec.start', { key, pages: recording.targets.size });
+    return { startedAt: recording.recorder.startedAt.toISOString(), attached: recording.targets.size, ...(running ? { already: true as const } : {}) };
+  }
+
+  async attach(key: string, target: string): Promise<void> {
+    const recording = this.live.get(key);
+    if (!recording || recording.targets.has(target)) return;
+    recording.targets.set(target, undefined);
+    try {
+      const cdp = await this.cdp();
+      this.listen(cdp);
+      const info = (await cdp.send('Target.getTargetInfo', { targetId: target })).targetInfo as { type?: string; url?: string } | undefined;
+      if (info?.type !== 'page') throw new Error('not a page');
+      if (!recording.recorder.origin && info.url && /^https?:/.test(info.url)) recording.recorder.origin = new URL(info.url).origin;
+      const sessionId = String((await cdp.send('Target.attachToTarget', { targetId: target, flatten: true })).sessionId ?? '');
+      if (!sessionId) throw new Error('no session');
+      recording.targets.set(target, sessionId);
+      this.sessions.set(sessionId, new Map());
+      await recording.recorder.attach(this.session(cdp, sessionId), target);
+    } catch (error) {
+      recording.targets.delete(target);
+      throw error;
+    }
+  }
+
+  async stop(key: string): Promise<Trace> {
+    const recording = this.live.get(key);
+    await fs.unlink(markerPath(this.stateDir, key)).catch(quiet('agent/computer/network-recordings'));
+    if (!recording) throw new Error(`No network recording is running for "${key}". It may never have started, or the browser restarted since (a recording lives in the running browser).`);
+    this.live.delete(key);
+    await recording.recorder.settle(10_000);
+    const trace = recording.recorder.trace();
+    const cdp = await this.cdp().catch(() => undefined);
+    for (const sessionId of recording.targets.values()) {
+      if (!sessionId) continue;
+      this.sessions.delete(sessionId);
+      await cdp?.send('Target.detachFromTarget', { sessionId }).catch(quiet('agent/computer/network-recordings'));
+    }
+    lifecycle('browser.netrec.stop', { key, calls: trace.calls.length });
+    return trace;
+  }
+
+  private listen(cdp: BrowserCdp): void {
+    if (this.listening.has(cdp) || !cdp.onEvent) return;
+    this.listening.add(cdp);
+    cdp.onEvent((method, params, sessionId) => {
+      if (method === 'Target.detachedFromTarget' && typeof params.sessionId === 'string') { this.sessions.delete(params.sessionId); return; }
+      if (!sessionId) return;
+      for (const listener of this.sessions.get(sessionId)?.get(method) ?? []) listener(params as never);
+    });
+  }
+
+  private session(cdp: BrowserCdp, sessionId: string): CdpLike {
+    return {
+      send: (method, params) => cdp.send(method, params, sessionId),
+      on: (event, listener) => { const own = this.sessions.get(sessionId); if (own) own.set(event, [...own.get(event) ?? [], listener]); },
+    };
+  }
+}
+
+async function readMarkerFile(file: string): Promise<Marker | undefined> {
+  try {
+    const marker = JSON.parse(await fs.readFile(file, 'utf8')) as Partial<Marker>;
+    return typeof marker.hostPid === 'number' && typeof marker.startedAt === 'string' ? { hostPid: marker.hostPid, startedAt: marker.startedAt } : undefined;
+  } catch { return undefined; }
+}
+
+// ── the worker's (and CLI's) side ──
+
+const OLD_HOST = 'The running ClikCode browser is older than network recording. It picks it up when it restarts: `clikcode computer close`, or its next recycle.';
+
+async function ask(stateDir: string, request: Record<string, unknown>, ms: number): Promise<Record<string, unknown>> {
+  try {
+    return await askHost(readHostJson(stateDir), request, ms, 'The browser host did not answer the recording request in time.');
+  } catch (error) {
+    if (error instanceof EgressNotServed) throw new Error('The ClikCode browser is not running. Open a URL with browser_use (or start the recording again) first.');
+    if (error instanceof Error && /egress name is lower-case|does not record network/.test(error.message)) throw new Error(OLD_HOST);
+    throw error;
+  }
+}
+
+export async function startRecording(stateDir: string, key: string, targets: readonly string[] = []): Promise<{ startedAt: string; attached: number; already?: boolean }> {
+  const answer = await ask(stateDir, { netrec: 'start', key, targets }, 30_000);
+  return { startedAt: String(answer.startedAt ?? ''), attached: Number(answer.attached ?? 0), ...(answer.already ? { already: true } : {}) };
+}
+
+export async function stopRecording(stateDir: string, key: string): Promise<Trace> {
+  const answer = await ask(stateDir, { netrec: 'stop', key }, 60_000);
+  const trace = answer.trace as Trace | undefined;
+  if (!trace || trace.version !== 1 || !Array.isArray(trace.calls)) throw new Error('The browser host gave no trace.');
+  return trace;
+}
+
+/** Whether a recording for `key` was started by the browser host that runs now. */
+export async function recordingRunning(stateDir: string, key: string): Promise<boolean> {
+  const marker = await readMarkerFile(markerPath(stateDir, key));
+  if (!marker) return false;
+  try { return (JSON.parse(await readHostJson(stateDir)()) as { pid?: unknown }).pid === marker.hostPid; } catch { return false; }
+}
+
+/** A page this worker opened or adopted for `tab`: recorded too when a recording for that label runs. Cheap when none does. */
+export async function joinRecording(stateDir: string, targetId: string | undefined | Promise<string | undefined>, tab?: string): Promise<void> {
+  const key = recordingKey(tab);
+  if (!await recordingRunning(stateDir, key)) return;
+  const id = await targetId;
+  if (id) await ask(stateDir, { netrec: 'attach', key, target: id }, 15_000).catch(quiet('agent/computer/network-recordings'));
+}
+
+/** Where a trace goes when no file is named: the computer state's own folder. */
+export function defaultTracePath(stateDir: string, key: string, at = new Date()): string {
+  return path.join(stateDir, 'computer', 'network-traces', `${key.replace(/[^\w.-]+/g, '_')}-${at.toISOString().replace(/[:.]/g, '-')}.json`);
+}
+
+export async function writeTrace(file: string, trace: Trace): Promise<string> {
+  const resolved = path.resolve(file);
+  await fs.mkdir(path.dirname(resolved), { recursive: true });
+  await fs.writeFile(resolved, `${JSON.stringify(trace, null, 2)}\n`, { mode: 0o600 });
+  return resolved;
+}
+
+/** A trace in one line: how many calls, the sign-in calls and the credentials they set up. */
+export function summarizeTrace(trace: Trace): string {
+  const logins = trace.calls.map((call, index) => call.login ? `#${index} ${call.method} ${new URL(call.url).pathname}` : '').filter(Boolean);
+  const auth = [...new Set(trace.calls.flatMap(call => call.auth.map(item => `${item.in} ${item.name}${item.scheme ? ` (${item.scheme})` : ''}`)))];
+  return `${trace.calls.length} call${trace.calls.length === 1 ? '' : 's'} on ${trace.origin}${logins.length ? `; sign-in: ${logins.slice(0, 5).join(', ')}` : ''}${auth.length ? `; credentials: ${auth.slice(0, 8).join(', ')}` : ''}.`;
+}
