@@ -1665,7 +1665,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       const list = stepList(args);
       const { recordNetwork, describeCalls } = await import('../computer/network-capture.js');
       const { result, calls, dropped } = await recordNetwork(page, async () => Array.isArray(list) && list.length ? runSteps(page, list, ctx, args.tab, args.label) : (await sleep((args.seconds ?? 5) * 1000, ctx.signal, () => new StoppedError()), undefined), { ...(args.find ? { find: args.find } : {}), ...(args.bodies ? { bodies: true } : {}) });
-      return { output: `${result?.output ? `${result.output}\n\n` : ''}${describeCalls(calls, dropped)}`, ...(result?.isError ? { isError: true } : {}) };
+      return { output: `${result?.output ? `${result.output}\n\n` : ''}${describeCalls(calls, dropped, args.bodies === true)}`, ...(result?.isError ? { isError: true } : {}) };
     }
     case 'open_email_link': {
       if (await emailConnected(ctx.stateDir)) {

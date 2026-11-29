@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { buildTrace, credentialsOf, fitJson, isFirstParty, registrableDomain, scrubJson, secretLooking, traceHeaders, traceUrl, trimJson, type RawCall } from './network-trace.js';
+
+const call = (over: Partial<RawCall>): RawCall => ({ method: 'GET', url: 'https://app.acme.test/api', kind: 'fetch', headers: {}, status: 200, responseHeaders: {}, setCookies: [], ...over });
+const at = new Date('2026-11-29T00:00:00Z');
+
+describe('first party', () => {
+  it('compares registrable domains', () => {
+    expect(registrableDomain('api.app.acme.com')).toBe('acme.com');
+    expect(registrableDomain('shop.acme.co.uk')).toBe('acme.co.uk');
+    expect(registrableDomain('one.vercel.app')).toBe('one.vercel.app');
+    expect(registrableDomain('127.0.0.1')).toBe('127.0.0.1');
+    expect(registrableDomain('localhost')).toBe('localhost');
+    expect(isFirstParty('https://app.acme.com', 'https://api.acme.com/v1')).toBe(true);
+    expect(isFirstParty('https://one.vercel.app', 'https://two.vercel.app/x')).toBe(false);
+    expect(isFirstParty('https://app.acme.com', 'https://acme.com.evil.test/')).toBe(false);
+  });
+});
+
+describe('credentials and their sources', () => {
+  it('reads bearer, basic, named headers, session cookies and token-like query values; skips tracking cookies and plain headers', () => {
+    const found = credentialsOf(call({ url: 'https://a.test/x?api_key=k123456&page=2', headers: { authorization: 'Basic dXNlcjpwYXNz', 'x-csrf-token': 'abc', accept: 'application/json', 'x-request-id': 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig', cookie: '_ga=GA1.1.1; session_id=s1; theme=dark' } }));
+    expect(found.map(item => `${item.in}:${item.name}:${item.scheme}`)).toEqual(['header:Authorization:basic', 'header:x-csrf-token:null', 'cookie:session_id:null', 'query:api_key:null']);
+  });
+
+  it('traces a token to an earlier answer, to storage, to a cookie, or to nothing', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl';
+    const stored = 'st_1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d';
+    const trace = buildTrace({
+      origin: 'https://app.acme.test', startedAt: at, stoppedAt: at,
+      storage: new Map([[stored, { storage: 'localStorage' as const, key: 'apiToken' }]]),
+      calls: [
+        call({ method: 'POST', url: 'https://app.acme.test/oauth/token', body: { data: { jwt } }, leaves: new Map([[jwt, 'data.jwt']]) }),
+        call({ url: 'https://app.acme.test/api/a', headers: { authorization: `Bearer ${jwt}` } }),
+        call({ url: 'https://app.acme.test/api/b', headers: { 'x-api-key': stored } }),
+        call({ url: 'https://app.acme.test/api/c', headers: { 'x-xsrf-token': 'xsrf-value-123', cookie: 'XSRF-TOKEN=xsrf-value-123' } }),
+        call({ url: 'https://app.acme.test/api/d', headers: { authorization: 'Token unknown-token-value-1234' } }),
+      ],
+    });
+    expect(trace.calls.map(item => item.auth[0]?.from)).toEqual([undefined, { call: 0, path: 'data.jwt' }, { storage: 'localStorage', key: 'apiToken' }, { cookie: 'XSRF-TOKEN' }, null]);
+    expect(trace.calls[4]!.auth[0]!.scheme).toBe('token');
+    expect(trace.calls[0]!.login).toBe(true);
+    expect(trace.calls[0]!.responseBody).toEqual({ data: { jwt: '[secret]' } });
+    expect(JSON.stringify(trace)).not.toMatch(/eyJhbGci|st_1a2b|xsrf-value|unknown-token/);
+  });
+
+  it('marks the call that set a session cookie later sent as the login', () => {
+    const trace = buildTrace({
+      origin: 'https://acme.test', startedAt: at, stoppedAt: at, storage: new Map(),
+      calls: [call({ url: 'https://acme.test/session', method: 'POST', setCookies: [{ name: 'connect.sid', value: 's%3Aabcdef123456' }] }), call({ headers: { cookie: 'connect.sid=s%3Aabcdef123456' } })],
+    });
+    expect(trace.calls[0]).toMatchObject({ login: true, setsCookies: ['connect.sid'] });
+    expect(trace.calls[1]!.auth).toEqual([{ in: 'cookie', name: 'connect.sid', scheme: null, from: { cookie: 'connect.sid' } }]);
+    expect(trace.calls[1]!.requestHeaders.cookie).toBe('[secret]');
+  });
+});
+
+describe('scrubbing', () => {
+  it('keeps plain query values and hides secret ones', () => {
+    expect(traceUrl('https://u:p@a.test/x?limit=5&token=abc&q=ab', new Set(['ab']))).toBe('https://a.test/x?limit=5&token=[secret]&q=[secret]');
+    expect(traceUrl('https://a.test/hooks/k_8ZpQ2mX9vT4rL7wN3bY6cH1dJ5fG0sA/run', new Set())).toBe('https://a.test/hooks/[secret]/run');
+  });
+
+  it('keeps every header name, hiding secret values', () => {
+    expect(traceHeaders({ accept: 'application/json', authorization: 'Bearer x', 'x-team': 'blue', 'x-session': 'one', cookie: 'a=b' }, new Set())).toEqual({ accept: 'application/json', authorization: '[secret]', cookie: '[secret]', 'x-session': '[secret]', 'x-team': 'blue' });
+  });
+
+  it('hides secret-named fields and known or secret-looking values, keeping ids and descriptions', () => {
+    const scrubbed = scrubJson({ id: '3f2b6c1e-8a4d-4b7e-9c2a-1d5e6f7a8b9c', password: 'x', tokens: { access: 'a', expires_in: 3600 }, note: 'has known-secret-1 inside', key2: 'ghp_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5' }, new Set(['known-secret-1']));
+    expect(scrubbed).toEqual({ id: '3f2b6c1e-8a4d-4b7e-9c2a-1d5e6f7a8b9c', password: '[secret]', tokens: { access: '[secret]', expires_in: 3600 }, note: 'has [secret] inside', key2: '[secret]' });
+    expect(secretLooking('hello world this is long')).toBe(false);
+  });
+});
+
+describe('caps', () => {
+  it('cuts arrays to 3 and depth to 6', () => {
+    expect(trimJson([1, 2, 3, 4])).toEqual([1, 2, 3]);
+    expect(trimJson({ a: { b: { c: { d: { e: { f: { g: 1 } } } } } } })).toEqual({ a: { b: { c: { d: { e: { f: {} } } } } } });
+  });
+
+  it('fits a body under its byte cap', () => {
+    const big = { rows: Array.from({ length: 3 }, () => ({ text: 'x'.repeat(5_000) })) };
+    expect(Buffer.byteLength(JSON.stringify(fitJson(big, 8_192)))).toBeLessThanOrEqual(8_192);
+  });
+
+  it('keeps 400 calls at most and 3 of each method + path + query names, and drops third parties', () => {
+    const calls = [
+      ...Array.from({ length: 5 }, (_, i) => call({ url: `https://acme.test/api/item?id=${i}` })),
+      call({ url: 'https://acme.test/api/item?id=1&x=2' }),
+      call({ url: 'https://tracker.test/collect' }),
+      ...Array.from({ length: 500 }, (_, i) => call({ url: `https://acme.test/api/n${i}` })),
+    ];
+    const trace = buildTrace({ origin: 'https://acme.test', startedAt: at, stoppedAt: at, storage: new Map(), calls });
+    expect(trace.calls).toHaveLength(400);
+    expect(trace.calls.filter(item => item.url.startsWith('https://acme.test/api/item?id=') && !item.url.includes('&'))).toHaveLength(3);
+    expect(trace.calls.some(item => item.url.includes('tracker'))).toBe(false);
+    expect(trace).toMatchObject({ version: 1, origin: 'https://acme.test', startedAt: at.toISOString() });
+  });
+});
