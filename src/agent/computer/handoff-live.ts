@@ -7,7 +7,7 @@
  * size and layout, the viewer scales the picture to its window, and its pointer and keys reach the page as a mouse and a keyboard. */
 import { quiet } from '../../runtime/lifecycle-log.js';
 import type { CDPSession, Frame, Page } from 'playwright-core';
-import { cleanPoints, cleanSize, keyEvent, MAX_REPEAT, MAX_TEXT, OUTSIDE, type KeyEvent, type Size } from './handoff-input.js';
+import { cleanPoints, cleanSize, keyEvent, MAX_CLIP, MAX_REPEAT, MAX_TEXT, modifierBit, nextClickCount, OUTSIDE, physicalKey, type KeyEvent, type Size } from './handoff-input.js';
 import type { LiteSocket } from './ws-lite.js';
 
 /** Runs in every page of the tab: says what a control is, as what the phone needs to show a matching one. A password's value is never read. */
@@ -95,6 +95,70 @@ const setValueExpression = (value: string | string[], index: number): string => 
   return true;
 })(${JSON.stringify(value)}, ${index})`;
 
+/** Watching: a select's own list is a window of Chrome's, outside the page, so it never shows in the page's frames and a viewer clicking a select
+ * sees nothing open. Here a press on a select opens its options as a list drawn in the page itself instead, under the select; choosing one sets it
+ * as a person choosing it would (the page hears input and change). Escape or a press outside closes it. */
+const SELECT_SCRIPT = `(() => {
+  if (window.__clikSelect) { window.__clikSelect.on = true; return; }
+  const state = window.__clikSelect = { on: true };
+  let host = null;
+  const close = () => { if (host) { host.remove(); host = null; } };
+  const choose = (select, option) => {
+    close();
+    select.focus();
+    if (option.selected) return;
+    option.selected = true;
+    select.dispatchEvent(new Event('input', { bubbles: true }));
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const open = (select) => {
+    close();
+    const r = select.getBoundingClientRect();
+    host = document.createElement('div');
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;';
+    const root = host.attachShadow({ mode: 'closed' });
+    const backdrop = document.createElement('div');
+    backdrop.style.cssText = 'position:fixed;inset:0;';
+    backdrop.addEventListener('mousedown', (e) => { e.preventDefault(); close(); });
+    const below = innerHeight - r.bottom - 4, above = r.top - 4;
+    const down = below >= 160 || below >= above;
+    const list = document.createElement('div');
+    list.style.cssText = 'position:fixed;left:' + Math.max(0, r.left) + 'px;min-width:' + r.width + 'px;max-height:' + Math.max(80, Math.min(400, down ? below : above)) + 'px;overflow:auto;background:#fff;color:#111;border:1px solid #999;border-radius:4px;box-shadow:0 4px 16px rgba(0,0,0,.25);font:14px system-ui,sans-serif;' + (down ? 'top:' + r.bottom + 'px;' : 'bottom:' + (innerHeight - r.top) + 'px;');
+    for (const option of select.options) {
+      const item = document.createElement('div');
+      item.textContent = option.text || '\\u00a0';
+      item.style.cssText = 'padding:6px 12px;white-space:pre;' + (option.parentElement && option.parentElement.tagName === 'OPTGROUP' ? 'padding-left:24px;' : '') + (option.disabled ? 'color:#999;' : '') + (option.selected ? 'background:#1a73e8;color:#fff;' : '');
+      item.addEventListener('mousedown', (e) => { e.preventDefault(); if (!option.disabled) choose(select, option); });
+      list.append(item);
+    }
+    root.append(backdrop, list);
+    document.documentElement.append(host);
+    const chosen = select.options[select.selectedIndex];
+    if (chosen) list.children[select.selectedIndex].scrollIntoView({ block: 'nearest' });
+  };
+  addEventListener('mousedown', (e) => {
+    if (!state.on || e.button !== 0 || !e.isTrusted) return;
+    const select = e.composedPath().find((n) => n && n.tagName === 'SELECT');
+    if (!select || select.multiple || select.size > 1 || select.disabled) return;
+    e.preventDefault();
+    select.focus();
+    open(select);
+  }, true);
+  addEventListener('keydown', (e) => { if (host && e.key === 'Escape') { e.preventDefault(); close(); } }, true);
+  addEventListener('resize', close);
+})();`;
+
+/** Watching: what is selected in the page, for a copy the viewer takes to its own clipboard. A password's value is never read. */
+const READ_SELECTION = `(() => {
+  const e = document.activeElement;
+  if (e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA') && typeof e.selectionStart === 'number') return e.type === 'password' ? '' : e.value.slice(e.selectionStart, e.selectionEnd);
+  return String(getSelection() || '');
+})()`;
+
+/** Chrome on a Mac runs editing shortcuts from its menu, which keys sent over DevTools never reach: they are named to it as commands instead.
+ * Elsewhere the page's own key handling runs them. */
+const MAC_COMMANDS: Record<string, string> = { KeyA: 'selectAll', KeyC: 'copy', KeyX: 'cut', KeyV: 'paste', KeyZ: 'undo' };
+
 type Message = { t?: string; [key: string]: unknown };
 type ScreenFrame = { data: string; sessionId: number; metadata?: { deviceWidth?: number; deviceHeight?: number } };
 
@@ -121,7 +185,7 @@ export class LiveView {
   private cdp: CDPSession | undefined;
   private size: Size | undefined;
   private stopped = false;
-  private scriptId: string | undefined;
+  private scriptIds: string[] = [];
   /** The phone has drawn the last frame it was sent and wants another. */
   private ready = true;
   private held: { data: string; sessionId: number } | undefined;
@@ -143,6 +207,12 @@ export class LiveView {
   /** What happened, for tests and for the phone's status line. */
   readonly stats = { frames: 0, restarts: 0 };
   private readonly watch: boolean;
+  /** Watching: the modifier keys the viewer holds (DevTools bits: Alt 1, Control 2, Meta 4, Shift 8). */
+  private mods = 0;
+  /** Watching: the viewer's own clipboard, what its paste puts in. */
+  private clip: string | undefined;
+  /** Watching: the last button press, which the next one close to it in time and place makes a double or triple click. */
+  private lastPress: { at: number; x: number; y: number; button: string; count: number } | undefined;
   /** Watching: the size of the frames Chrome sends, which changes when the tab's own size does. */
   private frameSize = '';
 
@@ -161,9 +231,13 @@ export class LiveView {
     await cdp.send('Page.enable');
     // No Runtime.enable: Runtime.evaluate works without it, and a page can tell when it is on (fingerprinting and CAPTCHA
     // scripts score it as "developer tools open"), which matters most on exactly the pages handed to a phone.
-    const added = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: DESCRIBE_SCRIPT }) as { identifier: string };
-    this.scriptId = added.identifier;
-    await cdp.send('Runtime.evaluate', { expression: DESCRIBE_SCRIPT }).catch(quiet('agent/computer/handoff-live'));
+    for (const source of this.watch ? [DESCRIBE_SCRIPT, SELECT_SCRIPT] : [DESCRIBE_SCRIPT]) {
+      const added = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source }) as { identifier: string };
+      this.scriptIds.push(added.identifier);
+      await cdp.send('Runtime.evaluate', { expression: source }).catch(quiet('agent/computer/handoff-live'));
+    }
+    // A viewer that knows this sends physical keys (press) and its clipboard (clip); one that does not keeps sending key and text as before.
+    if (this.watch) this.send({ t: 'caps', input: 2 });
     await this.page.bringToFront().catch(quiet('agent/computer/handoff-live'));
     this.sendPage(this.page.url());
     this.up = true;
@@ -184,7 +258,8 @@ export class LiveView {
       await cdp.send('Emulation.clearDeviceMetricsOverride').catch(quietly);
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(quietly);
     }
-    if (this.scriptId) await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: this.scriptId }).catch(quietly);
+    for (const identifier of this.scriptIds) await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(quietly);
+    if (this.watch) await cdp.send('Runtime.evaluate', { expression: 'window.__clikSelect && (window.__clikSelect.on = false)' }).catch(quietly);
     await cdp.detach().catch(quietly);
   }
 
@@ -287,12 +362,27 @@ export class LiveView {
         if (message.k === 'w') { await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: Math.max(-2000, Math.min(2000, Number(message.dx) || 0)), deltaY: Math.max(-2000, Math.min(2000, Number(message.dy) || 0)) }); return; }
         const type = ({ d: 'mousePressed', u: 'mouseReleased', m: 'mouseMoved' } as Record<string, 'mousePressed' | 'mouseReleased' | 'mouseMoved'>)[String(message.k)];
         if (!type) return;
-        await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' && !message.down ? 'none' : button, buttons: type === 'mouseReleased' ? 0 : (type === 'mousePressed' || message.down ? mask : 0), clickCount: type === 'mouseMoved' ? 0 : 1 });
+        let clickCount = 0;
+        if (type === 'mousePressed') { clickCount = nextClickCount(this.lastPress, Date.now(), at.x, at.y, button); this.lastPress = { at: Date.now(), x: at.x, y: at.y, button, count: clickCount }; }
+        else if (type === 'mouseReleased') clickCount = this.lastPress?.button === button ? this.lastPress.count : 1;
+        await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' && !message.down ? 'none' : button, buttons: type === 'mouseReleased' ? 0 : (type === 'mousePressed' || message.down ? mask : 0), clickCount });
         return;
       }
       case 'key': {
         const key = keyEvent(message.key);
         if (key) await this.pressKey(key, Math.max(1, Math.min(MAX_REPEAT, Math.floor(Number(message.n) || 1))));
+        return;
+      }
+      case 'press': {
+        // Watching: one physical key of the viewer's keyboard going down or up, shortcuts and all.
+        if (!this.watch || typeof message.code !== 'string') return;
+        const key = physicalKey(message.code);
+        if (!key) return;
+        await this.pressPhysical(message.code, key, message.down === true);
+        return;
+      }
+      case 'clip': {
+        if (this.watch && typeof message.s === 'string' && message.s.length <= MAX_CLIP) this.clip = message.s;
         return;
       }
       case 'text': {
@@ -350,6 +440,29 @@ export class LiveView {
       await cdp.send('Input.dispatchKeyEvent', { type: key.text ? 'keyDown' : 'rawKeyDown', key: key.key, code: key.code, windowsVirtualKeyCode: key.vk, nativeVirtualKeyCode: key.vk, ...(key.text ? { text: key.text, unmodifiedText: key.text } : {}) });
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: key.key, code: key.code, windowsVirtualKeyCode: key.vk, nativeVirtualKeyCode: key.vk });
     }
+  }
+
+  private async pressPhysical(code: string, key: { key: string; shifted: string; vk: number; location: number }, down: boolean): Promise<void> {
+    const cdp = this.cdp!;
+    const bit = modifierBit(code);
+    if (bit) this.mods = down ? this.mods | bit : this.mods & ~bit;
+    const name = this.mods & 8 ? key.shifted : key.key;
+    const event = { modifiers: this.mods, key: name, code, windowsVirtualKeyCode: key.vk, nativeVirtualKeyCode: key.vk, location: key.location };
+    if (!down) { await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event }); return; }
+    const command = (this.mods & 6) !== 0 && (this.mods & 1) === 0;
+    if (command && code === 'KeyV' && this.clip !== undefined) {
+      // The viewer's clipboard, not this computer's browser's own: what it pastes is put in as typed.
+      if (this.clip) await cdp.send('Input.insertText', { text: this.clip });
+      return;
+    }
+    if (command && (code === 'KeyC' || code === 'KeyX')) {
+      const copied = await this.evaluate<string>(READ_SELECTION);
+      if (typeof copied === 'string' && copied && copied.length <= MAX_CLIP) this.send({ t: 'copied', s: copied });
+    }
+    const mac = process.platform === 'darwin' && (this.mods & 4) !== 0 ? MAC_COMMANDS[code] : undefined;
+    const commands = mac ? [code === 'KeyZ' && this.mods & 8 ? 'redo' : mac] : undefined;
+    const text = name === 'Enter' ? '\r' : [...name].length === 1 && (this.mods & 7) === 0 ? name : undefined;
+    await cdp.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...event, ...(text ? { text, unmodifiedText: text } : {}), ...(commands ? { commands } : {}) });
   }
 
   /** Whether a point of the page is over a frame from another site (its document cannot be read from here). */
