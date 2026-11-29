@@ -90,6 +90,10 @@ export const deskAddress = (info: DeskInfo): string => `http://${info.host}:${in
 export const deskItemAddress = (info: DeskInfo, id: string): string => `${deskAddress(info)}t/${id}/`;
 /** The desk as this computer's own browser reaches it: loopback when the desk listens there, else the shared address. */
 export const deskLocalAddress = (info: DeskInfo): string => (info.hosts?.includes('127.0.0.1') ? `http://127.0.0.1:${info.port}/${info.token}/` : deskAddress(info));
+/** The desk as the person in this session reaches it. In ClikDeploy's remote terminal that is this computer's loopback: ClikDeploy Mobile
+ * forwards a loopback link through this computer's agent, so no tailnet is needed. Anywhere else, the shared (tailnet) address. */
+export const deskSharedAddress = (info: DeskInfo, env: NodeJS.ProcessEnv = process.env): string =>
+  (env.CLIKDEPLOY_REMOTE_TERMINAL === '1' ? deskLocalAddress(info) : deskAddress(info));
 /** One agent tab's live view on the desk (watching: the tab keeps its size, there is no Done). */
 export const deskTabAddress = (base: string, targetId: string): string => `${base}b/${encodeURIComponent(targetId)}/`;
 

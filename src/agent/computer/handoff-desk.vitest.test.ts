@@ -121,3 +121,11 @@ it('serves every agent tab at one address on this computer: waiting ones first, 
     expect((await fetch(base.replace(info.token, 'x'.repeat(info.token.length)) + 'tabs')).status).toBe(404);
   } finally { await desk?.stop(); }
 });
+
+it('shares the loopback address in ClikDeploy\'s remote terminal (the app forwards it through the agent) and the tailnet one elsewhere', async () => {
+  const { deskSharedAddress } = await import('./handoff-desk-store.js');
+  const info = { pid: 1, host: '100.70.212.126', port: 47811, token: 'tok', hosts: ['100.70.212.126', '127.0.0.1'] };
+  expect(deskSharedAddress(info, { CLIKDEPLOY_REMOTE_TERMINAL: '1' })).toBe('http://127.0.0.1:47811/tok/');
+  expect(deskSharedAddress(info, {})).toBe('http://100.70.212.126:47811/tok/');
+  expect(deskSharedAddress(info, { SSH_CONNECTION: '1 2 3 4' })).toBe('http://100.70.212.126:47811/tok/');
+});
