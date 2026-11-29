@@ -92,7 +92,7 @@ export function callShape(method: string, url: string): string {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const JWT = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/;
 /** A name that says the value is a credential: a header, a query parameter, a JSON key or a form field. */
-const SECRET_NAME = /pass(?:word|wd|phrase)?$|^pwd$|secret|token|api[-_]?key|apikey|access[-_]?key|private[-_]?key|^key$|[-_]key$|auth|session|^sid$|sessid|signature|^sig$|csrf|xsrf|cookie|credential|^otp$|^code$|^pin$|jwt|bearer/i;
+const SECRET_NAME = /pass(?:word|wd|phrase)?$|^pwd$|secret|token|api[-_]?key|apikey|access[-_]?key|private[-_]?key|^key$|[-_]key$|auth(?!ors?(?:$|[-_]))|session|^sid$|sessid|signature|^sig$|csrf|xsrf|cookie|credential|^otp$|^code$|^pin$|jwt|bearer/i;
 /** A password-like form or JSON field: a request carrying one is a sign-in. */
 const PASSWORD_NAME = /pass(?:word|wd|phrase)?$|^pwd$/i;
 /** Header names that carry nothing secret even when the value looks random. */
