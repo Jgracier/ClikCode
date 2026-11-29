@@ -52,3 +52,57 @@ export function cleanSize(raw: unknown): Size | undefined {
   if (!Number.isFinite(w) || !Number.isFinite(h) || !Number.isFinite(dpr)) return undefined;
   return { w: Math.min(2400, Math.max(200, Math.round(w))), h: Math.min(3000, Math.max(120, Math.round(h))), dpr: Math.min(3, Math.max(1, dpr)) };
 }
+
+/** A physical key a watching viewer presses (the ClikDeploy remote desktop's keyboard), by its DOM code: what it types plain and with Shift, its
+ * Windows key code, and where on the keyboard it is (1 left, 2 right, 3 keypad). Only a viewer of a watched tab, the person at their own
+ * computer, sends these: every key and shortcut reaches the page, as it would from a keyboard plugged into that computer. */
+export type PhysicalKey = { key: string; shifted: string; vk: number; location: number };
+
+const PHYSICAL: Record<string, PhysicalKey> = (() => {
+  const out: Record<string, PhysicalKey> = {};
+  const put = (code: string, key: string, vk: number, shifted = key, location = 0) => { out[code] = { key, shifted, vk, location }; };
+  for (let i = 0; i < 26; i++) { const upper = String.fromCharCode(65 + i); put(`Key${upper}`, upper.toLowerCase(), 65 + i, upper); }
+  const shiftedDigits = ')!@#$%^&*(';
+  for (let d = 0; d <= 9; d++) { put(`Digit${d}`, String(d), 0x30 + d, shiftedDigits[d]); put(`Numpad${d}`, String(d), 0x60 + d, String(d), 3); }
+  for (let f = 1; f <= 12; f++) put(`F${f}`, `F${f}`, 0x6f + f);
+  const punctuation: Array<[string, string, string, number]> = [
+    ['Space', ' ', ' ', 0x20], ['Minus', '-', '_', 0xbd], ['Equal', '=', '+', 0xbb], ['BracketLeft', '[', '{', 0xdb], ['BracketRight', ']', '}', 0xdd],
+    ['Backslash', '\\', '|', 0xdc], ['Semicolon', ';', ':', 0xba], ['Quote', "'", '"', 0xde], ['Backquote', '`', '~', 0xc0], ['Comma', ',', '<', 0xbc],
+    ['Period', '.', '>', 0xbe], ['Slash', '/', '?', 0xbf],
+  ];
+  for (const [code, key, shifted, vk] of punctuation) put(code, key, vk, shifted);
+  const named: Array<[string, string, number, number?]> = [
+    ['Enter', 'Enter', 13], ['Escape', 'Escape', 27], ['Backspace', 'Backspace', 8], ['Tab', 'Tab', 9], ['CapsLock', 'CapsLock', 20],
+    ['ArrowLeft', 'ArrowLeft', 37], ['ArrowUp', 'ArrowUp', 38], ['ArrowRight', 'ArrowRight', 39], ['ArrowDown', 'ArrowDown', 40],
+    ['Home', 'Home', 36], ['End', 'End', 35], ['PageUp', 'PageUp', 33], ['PageDown', 'PageDown', 34], ['Insert', 'Insert', 45], ['Delete', 'Delete', 46],
+    ['ShiftLeft', 'Shift', 16, 1], ['ShiftRight', 'Shift', 16, 2], ['ControlLeft', 'Control', 17, 1], ['ControlRight', 'Control', 17, 2],
+    ['AltLeft', 'Alt', 18, 1], ['AltRight', 'Alt', 18, 2], ['MetaLeft', 'Meta', 91, 1], ['MetaRight', 'Meta', 92, 2], ['ContextMenu', 'ContextMenu', 93],
+    ['NumLock', 'NumLock', 144], ['NumpadEnter', 'Enter', 13, 3],
+  ];
+  for (const [code, key, vk, location] of named) put(code, key, vk, key, location ?? 0);
+  const keypad: Array<[string, string, number]> = [['NumpadAdd', '+', 0x6b], ['NumpadSubtract', '-', 0x6d], ['NumpadMultiply', '*', 0x6a], ['NumpadDivide', '/', 0x6f], ['NumpadDecimal', '.', 0x6e]];
+  for (const [code, key, vk] of keypad) put(code, key, vk, key, 3);
+  return out;
+})();
+
+export const physicalKey = (code: unknown): PhysicalKey | undefined => (typeof code === 'string' && Object.hasOwn(PHYSICAL, code) ? PHYSICAL[code] : undefined);
+
+/** The DevTools modifier bit a modifier key sets (Alt 1, Control 2, Meta 4, Shift 8), or 0 for any other key. */
+export function modifierBit(code: string): number {
+  if (code.startsWith('Alt')) return 1;
+  if (code.startsWith('Control')) return 2;
+  if (code.startsWith('Meta')) return 4;
+  if (code.startsWith('Shift')) return 8;
+  return 0;
+}
+
+/** Text a viewer's clipboard may hold for a watched tab (what its paste inserts). */
+export const MAX_CLIP = 200_000;
+
+/** Presses of one button this close in time and place are one double or triple click. */
+export const MULTI_CLICK_MS = 500;
+export const MULTI_CLICK_PX = 5;
+export function nextClickCount(last: { at: number; x: number; y: number; button: string; count: number } | undefined, now: number, x: number, y: number, button: string): number {
+  if (!last || last.button !== button || now - last.at > MULTI_CLICK_MS || Math.hypot(x - last.x, y - last.y) > MULTI_CLICK_PX) return 1;
+  return Math.min(3, last.count + 1);
+}
