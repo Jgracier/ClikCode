@@ -25,7 +25,7 @@ describe('the public command surface', () => {
 
   it('hands the computer abilities to scripts: a headless agent, the bounded tools server, keygrab, page reads, tabs and tokens', () => {
     const root = program();
-    for (const path of [['agent', 'run'], ['computer', 'mcp'], ['computer', 'keygrab'], ['computer', 'keygrab-resume'], ['computer', 'keygrab-backoff'], ['computer', 'oauth-connect'], ['computer', 'page', 'read'], ['computer', 'page', 'fetch'], ['computer', 'tab', 'list'], ['computer', 'tab', 'close'], ['computer', 'network', 'record', 'start'], ['computer', 'network', 'record', 'stop'], ['computer', 'desk-finished'], ['computer', 'settings'], ['computer', 'token', 'generate'], ['computer', 'token', 'call'], ['computer', 'secret-rename']]) {
+    for (const path of [['agent', 'run'], ['computer', 'mcp'], ['computer', 'keygrab'], ['computer', 'keygrab-resume'], ['computer', 'keygrab-backoff'], ['computer', 'oauth-connect'], ['computer', 'page', 'read'], ['computer', 'page', 'fetch'], ['computer', 'tab', 'list'], ['computer', 'tab', 'close'], ['computer', 'network', 'record', 'start'], ['computer', 'network', 'record', 'stop'], ['computer', 'desk-finished'], ['computer', 'settings'], ['computer', 'token', 'generate'], ['computer', 'token', 'call'], ['computer', 'secret-rename'], ['computer', 'send-login']]) {
       expect(find(root, ...path), path.join(' ')).toBeDefined();
       expect(hidden(find(root, ...path)), path.join(' ')).toBe(false);
     }

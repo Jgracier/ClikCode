@@ -113,7 +113,7 @@ const EXAMPLE = 'Example: {"to":"clikdeploy-secret","with":{"key":"SALAD_API_KEY
 
 const NAME = /^[a-z][a-z0-9-]{1,40}$/;
 /** A slot value goes into a command line: no quotes, no leading dash that a program could read as a flag. */
-const SAFE_VALUE = /^[A-Za-z0-9_][\w.@:/ -]{0,119}$/;
+export const SAFE_VALUE = /^[A-Za-z0-9_][\w.@:/ -]{0,119}$/;
 const VAULT_REF = /^secret:([A-Za-z0-9][\w./-]{0,80})$/;
 const VALUE_NAME = /^[A-Za-z_][\w-]{0,40}$/;
 /** A connection value as ClikDeploy's connect route takes it (short plain text: an id, a region, an account email for a header), and never
@@ -437,7 +437,9 @@ function noStdinMessage(program: string, support: Exclude<CliStdinSupport, 'yes'
   return `${why}; the key is never put on the command line, where other processes can read it. Update ${program} (or retry once it answers), then send it again with send_secret. The key is still saved.`;
 }
 
-export async function sendToDestinations(stateDir: string, list: readonly Destination[], value: string, signal?: AbortSignal, options: { retryDelayMs?: number } = {}): Promise<Delivery[]> {
+/** `hidden`: slot values the worker itself supplies (a saved login's username, for send_login). They fill a slot the agent left out,
+ * and are not part of the delivery's label, so they are in nothing the agent reads back. */
+export async function sendToDestinations(stateDir: string, list: readonly Destination[], value: string, signal?: AbortSignal, options: { retryDelayMs?: number; hidden?: Record<string, string> } = {}): Promise<Delivery[]> {
   const all = await loadDestinations(stateDir);
   const out: Delivery[] = [];
   for (const d of list) {
@@ -455,6 +457,7 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
       params[slot] = stored;
     }
     if (unreadable) { out.push({ label, ok: false, message: unreadable }); continue; }
+    for (const [slot, hidden] of Object.entries(options.hidden ?? {})) if (!(slot in given)) params[slot] = hidden;
     const [program, ...args] = template.run.map(part => fill(part, params, value));
     // Base-URL values (Algolia's app_id) ride in the same JSON as the key, under the name ClikDeploy's connect route reads.
     let stdin = template.stdin !== undefined ? fill(template.stdin, params, value) : undefined;

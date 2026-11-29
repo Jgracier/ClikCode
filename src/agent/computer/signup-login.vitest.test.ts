@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { Page } from 'playwright-core';
 import { generatePassword } from './signup-login.js';
-import { lockCredentialVault, saveLoginFields, savedLoginFields, savedLoginsForSite } from './credential-vault.js';
-import { expectSignup, holdSignup, savedPasswordFor, settleSignup, sitePasswordFor, UNKNOWN_ACCOUNT } from './signup-login.js';
+import { lockCredentialVault, readNamedSecret, saveLoginFields, savedLoginFields, savedLoginsForSite } from './credential-vault.js';
+import { expectSignup, holdSignup, nameSignupSecret, savedPasswordFor, settleSignup, sitePasswordFor, UNKNOWN_ACCOUNT } from './signup-login.js';
 
 let stateDir = '';
 afterEach(async () => { if (stateDir) { lockCredentialVault(stateDir); await rm(stateDir, { recursive: true, force: true }); stateDir = ''; } });
@@ -127,4 +127,27 @@ it('a signup whose email nothing recognised still leaves the password in the vau
   expect(await settleSignup(stateDir, page)).toBeUndefined();
   const [kept] = await savedLoginsForSite(stateDir, 'https://signup.example.com/');
   expect((await savedLoginFields(stateDir, 'https://signup.example.com/', kept!.id)).password).toBe('Never-Lost-1-Zq9');
+});
+
+it('keeps a sign-up password under the caller\'s secret name too, current through a retry, and refuses a bad name', async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-signup-'));
+  const state = { passwords: 2 };
+  const page = formPage(state);
+  await nameSignupSecret(stateDir, page, 'acme-1234/password');
+  await holdSignup(stateDir, page, 'First-pass-Zq9x', undefined);
+  expect(await readNamedSecret(stateDir, 'acme-1234/password')).toBe('First-pass-Zq9x');
+  // The site refused the first password's rules: a new one is held, and the named secret follows it.
+  await holdSignup(stateDir, page, 'Second-pass-Zq9y', undefined);
+  expect(await readNamedSecret(stateDir, 'acme-1234/password')).toBe('Second-pass-Zq9y');
+  state.passwords = 0;
+  expect(await settleSignup(stateDir, page)).toContain('also saved as the secret "acme-1234/password"');
+  await expect(nameSignupSecret(stateDir, page, 'no spaces allowed')).rejects.toThrow('secret_name');
+});
+
+it('names a password already held when secret_name comes after it', async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-signup-'));
+  const page = formPage({ passwords: 2 });
+  await holdSignup(stateDir, page, 'Held-first-Zq9z', 'ada@example.com');
+  await nameSignupSecret(stateDir, page, 'late/password');
+  expect(await readNamedSecret(stateDir, 'late/password')).toBe('Held-first-Zq9z');
 });

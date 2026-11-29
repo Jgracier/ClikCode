@@ -2,7 +2,7 @@
  * account that form creates. Without this it would be typed once, never seen again, and lost.
  * It is saved to the vault only after the form has gone, with the email the form held. */
 import type { Page } from 'playwright-core';
-import { savedLoginFields, savedLoginsForSite, saveLoginFields, UNKNOWN_ACCOUNT } from './credential-vault.js';
+import { CredentialError, savedLoginFields, savedLoginsForSite, saveLoginFields, saveNamedSecret, UNKNOWN_ACCOUNT } from './credential-vault.js';
 import { sharedState } from './shared-state.js';
 
 type Pending = { password: string; username?: string; itemId?: string };
@@ -16,6 +16,22 @@ export function pendingSignupPassword(page: Page): string | undefined { return p
 export function pendingSignupUsername(page: Page): string | undefined { return pending.get(page)?.username; }
 
 export function expectSignup(page: Page, password: string): void { pending.set(page, { password }); }
+
+/** A caller-given secret name (`fill` with secret_name, e.g. "acme/password") the sign-up's password is also kept under, so it can be
+ * sent on by name (send_secret, send_login) like a captured key. Kept current: every password held for this page rewrites it. */
+const named = sharedState('signup-secret-name', () => new WeakMap<Page, string>());
+const SECRET_NAME = /^[a-z0-9][a-z0-9._/-]{0,63}$/i;
+export async function nameSignupSecret(stateDir: string, page: Page, name: string): Promise<void> {
+  const clean = name.trim();
+  if (!SECRET_NAME.test(clean)) throw new CredentialError('secret_name uses letters, digits, dot, dash, underscore or slash, up to 64 characters (e.g. "acme/password").');
+  named.set(page, clean);
+  const held = pending.get(page)?.password;
+  if (held) await keepNamed(stateDir, page, held);
+}
+async function keepNamed(stateDir: string, page: Page, password: string): Promise<void> {
+  const name = named.get(page);
+  if (name) await saveNamedSecret(stateDir, name, password, { url: new URL(page.url()).origin });
+}
 
 /** What a login is called until the form shows its email: the password is kept at once and this label says the email is not known yet.
  * Each such entry is its own (the vault never matches one placeholder to another), and takes the email once it is seen. */
@@ -35,6 +51,7 @@ export async function holdSignup(stateDir: string, page: Page, password: string,
   const old = label === UNKNOWN_ACCOUNT ? undefined : await savedPasswordFor(stateDir, page.url(), label, { rejected: true });
   held.itemId = await saveLoginFields(stateDir, page.url(), { username: label, password, ...(old && old !== password ? { previous_password: old } : {}) }, already?.password === password ? already.itemId : undefined);
   pending.set(page, held);
+  await keepNamed(stateDir, page, password);
 }
 
 /** The password saved for this site and account (`email`), if any. A login the site refused is only returned when asked for. */
@@ -73,7 +90,10 @@ export async function settleSignup(stateDir: string, page: Page): Promise<string
     // A password this replaces is kept as `previous_password`: the account may already have been made with it.
     const old = await savedPasswordFor(stateDir, page.url(), waiting.username, { rejected: true });
     await saveLoginFields(stateDir, page.url(), { username: waiting.username, password: waiting.password, ...(old && old !== waiting.password ? { previous_password: old } : {}) }, waiting.itemId);
-    return `Saved the new login for ${new URL(page.url()).hostname} (${waiting.username}) in ClikCode Secrets Manager.`;
+    await keepNamed(stateDir, page, waiting.password);
+    const name = named.get(page);
+    named.delete(page);
+    return `Saved the new login for ${new URL(page.url()).hostname} (${waiting.username}) in ClikCode Secrets Manager${name ? `; the password is also saved as the secret "${name}"` : ''}.`;
   } catch { return undefined; } // The page is navigating; the next step looks again.
 }
 

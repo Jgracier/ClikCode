@@ -149,6 +149,19 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
       const params = Object.fromEntries((options.with ?? []).map(pair => { const at = pair.indexOf('='); if (at < 1) throw new Error('--with is slot=value'); return [pair.slice(0, at), pair.slice(at + 1)]; }));
       await (await import('../commands/computer.js')).computerTool('account_use', { action: 'send_secret', secret, send_to: [{ to: options.to, ...(Object.keys(params).length ? { with: params } : {}), ...(Object.keys(values).length ? { values } : {}) }] }, options.chat);
     });
+  computer.command('send-login <site>').description('Send a saved site login (username and password) on to a destination without showing it, for example acme.com --to clikdeploy-connection-basic --with integration=acme')
+    .option('--to <destination>', 'A destination name (see `computer destination list`); the password is its secret, the username fills its username slot')
+    .option('--with <slot=value...>', 'A value for a slot of the destination, repeatable', (value: string, all: string[] = []) => [...all, value])
+    .option('--value <name=value...>', 'A plain connection value for a clikdeploy-connection destination (name=value or name=secret:<saved name>), repeatable', (value: string, all: string[] = []) => [...all, value])
+    .option('--label <account>', 'Which account, when the site has several saved logins (its email or username)')
+    .option('--secret <name>', 'Also keep the login\'s password under this secret name (e.g. acme/password); with no --to it only does that')
+    .option('--chat <chat>', 'Chat to use when run from outside a ClikCode chat')
+    .action(async (site: string, options: { to?: string; with?: string[]; value?: string[]; label?: string; secret?: string; chat?: string }) => {
+      const values = pairs(options.value, '--value');
+      const params = Object.fromEntries((options.with ?? []).map(pair => { const at = pair.indexOf('='); if (at < 1) throw new Error('--with is slot=value'); return [pair.slice(0, at), pair.slice(at + 1)]; }));
+      await (await import('../commands/computer.js')).computerTool('account_use', { action: 'send_login', host: site, ...(options.label ? { label: options.label } : {}), ...(options.secret ? { secret_name: options.secret } : {}),
+        ...(options.to ? { send_to: [{ to: options.to, ...(Object.keys(params).length ? { with: params } : {}), ...(Object.keys(values).length ? { values } : {}) }] } : {}) }, options.chat);
+    });
   computer.command('profile').description('Autofill profiles an agent fills forms from (name, email, phone, address, and custom details): list, --set key=value, --custom key=value, --delete')
     .option('--create', 'Ask for the details and save them as a profile').option('--label <name>', 'Which profile (default Personal)').option('--set <pair...>', 'key=value, for example phone=719-555-0123').option('--custom <pair...>', 'key=value of a detail beyond the standard ones, for example app_name="My App" (details only, never a key)').option('--secret <name>', 'Keep a secret with the profile, typed hidden (password = the password used for sign-ups); never shown to an agent').option('--delete <label>', 'Remove a profile')
     .action(async (options: { label?: string; set?: string[]; custom?: string[]; delete?: string; create?: boolean; secret?: string }) => (await import('../commands/computer.js')).computerProfile(options));
