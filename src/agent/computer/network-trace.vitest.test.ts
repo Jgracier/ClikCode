@@ -66,8 +66,8 @@ describe('scrubbing', () => {
   });
 
   it('hides secret-named fields and known or secret-looking values, keeping ids and descriptions', () => {
-    const scrubbed = scrubJson({ id: '3f2b6c1e-8a4d-4b7e-9c2a-1d5e6f7a8b9c', password: 'x', tokens: { access: 'a', expires_in: 3600 }, note: 'has known-secret-1 inside', key2: 'ghp_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5' }, new Set(['known-secret-1']));
-    expect(scrubbed).toEqual({ id: '3f2b6c1e-8a4d-4b7e-9c2a-1d5e6f7a8b9c', password: '[secret]', tokens: { access: '[secret]', expires_in: 3600 }, note: 'has [secret] inside', key2: '[secret]' });
+    const scrubbed = scrubJson({ id: '3f2b6c1e-8a4d-4b7e-9c2a-1d5e6f7a8b9c', password: 'x', tokens: { access: 'a', expires_in: 3600 }, author: 'Jane Doe', note: 'has known-secret-1 inside', key2: 'ghp_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5' }, new Set(['known-secret-1']));
+    expect(scrubbed).toEqual({ id: '3f2b6c1e-8a4d-4b7e-9c2a-1d5e6f7a8b9c', password: '[secret]', tokens: { access: '[secret]', expires_in: 3600 }, author: 'Jane Doe', note: 'has [secret] inside', key2: '[secret]' });
     expect(secretLooking('hello world this is long')).toBe(false);
   });
 });
