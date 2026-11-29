@@ -142,7 +142,7 @@ async function ask(stateDir: string, request: Record<string, unknown>, ms: numbe
   try {
     return await askHost(readHostJson(stateDir), request, ms, 'The browser host did not answer the recording request in time.');
   } catch (error) {
-    if (error instanceof EgressNotServed) throw new Error('The ClikCode browser is not running. Open a URL with browser_use (or start the recording again) first.');
+    if (error instanceof EgressNotServed) throw new Error(`The ClikCode browser host is not reachable (${error.message}). Open a URL with browser_use, or start the recording again, first.`);
     if (error instanceof Error && /egress name is lower-case|does not record network/.test(error.message)) throw new Error(OLD_HOST);
     throw error;
   }
