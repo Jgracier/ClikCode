@@ -64,6 +64,18 @@ export function registerComputerAbilities(program: Command, computer: Command): 
   tab.command('list').description('Every tab with when it was last used (JSON)').action(async () => (await import('../commands/computer-ops.js')).computerTabList());
   tab.command('close <names...>').description('Close the named tabs, whichever process opened them').action(async (names: string[]) => (await import('../commands/computer-ops.js')).computerTabClose(names));
 
+  const record = computer.command('network').description('Record a signed-in web app\'s API calls').command('record')
+    .description('A recording of one tab\'s API calls that lasts across processes and tool calls (the browser holds it): start, work in the tab, then stop writes a JSON trace of the calls and where each credential came from, with no credential values');
+  record.command('start').description('Start recording the tab\'s API calls; pages it opens later join. Prints JSON {ok, tab, startedAt, attached}')
+    .requiredOption('--tab <tab>', 'The tab label (the one an agent run or computer mcp was given with --tab)')
+    .action(async (flags: { tab: string }) => (await import('../commands/computer-ops.js')).computerNetworkRecord('start', flags));
+  record.command('stop').description('Stop and write the trace to --out (JSON {ok, out, calls}); with no --out the trace itself is printed')
+    .requiredOption('--tab <tab>', 'The tab label the recording was started for').option('--out <file>', 'The JSON file to write')
+    .action(async (flags: { tab: string; out?: string }) => (await import('../commands/computer-ops.js')).computerNetworkRecord('stop', flags));
+  record.command('status').description('Whether a recording of the tab runs (JSON {running, startedAt?, calls?, pages?})')
+    .requiredOption('--tab <tab>', 'The tab label')
+    .action(async (flags: { tab: string }) => (await import('../commands/computer-ops.js')).computerNetworkRecord('status', flags));
+
   computer.command('desk-finished').description('Handoff desk items the user finished that name something to resume (JSON)')
     .option('--take', 'Mark them taken, so the next call does not list them again').option('--remove <resume>', 'Drop the waiting items that name this')
     .action(async (flags: { take?: boolean; remove?: string }) => (await import('../commands/computer-ops.js')).computerDeskFinished(flags));
