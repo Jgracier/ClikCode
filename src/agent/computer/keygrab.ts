@@ -195,6 +195,14 @@ export function startCandidates(url: string, alternates: string[] = []): string[
 }
 
 const HOSTS_OF_SIGN_IN = /(^|\.)(accounts\.google\.com|google\.com|github\.com)$/i;
+/** The site a host belongs to (twilio.com for 1console.twilio.com, example.co.uk for app.example.co.uk). */
+export function siteOf(host: string): string {
+  const labels = host.toLowerCase().replace(/^www\./, '').split('.');
+  const keep = labels.length > 2 && /^(?:co|com|org|net|gov|ac)$/.test(labels.at(-2)!) && labels.at(-1)!.length === 2 ? 3 : 2;
+  return labels.slice(-keep).join('.');
+}
+/** The pages a sign-in passes through on another site: the vendor's key page is never on one of these. */
+const SIGN_IN_PAGE = /^(?:accounts\.google\.com|github\.com|login\.microsoftonline\.com|appleid\.apple\.com)$/i;
 const hostOf = (url: string): string => { try { return new URL(url).hostname; } catch { return ''; } };
 const originOf = (url: string): string => { try { return new URL(url).origin; } catch { return ''; } };
 const pathOf = (url: string): string => { try { const u = new URL(url); return `${u.origin}${u.pathname}`; } catch { return ''; } };
@@ -597,6 +605,15 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
   let shown: KeyView = { url: '', text: '', controls: [], fields: [], hasPassword: false }; // the last page that was a real page, for the report if nothing is found
   /** Signed in: read the account and avatar menus, workspace switchers, settings pages, the site's search and the side navigation for a key page. */
   let exploredRuns = 0;
+  /** On the vendor's own site (its start, home and alternate addresses, any subdomain), or on a sign-in page it sends you through.
+   * A walk that follows a social or partner link (repliq's YouTube link, then developers.google.com) reports that other site's wall
+   * as the vendor's. */
+  const onSite = (url: string): boolean => {
+    const host = hostOf(url);
+    if (!host || SIGN_IN_PAGE.test(host)) return true;
+    const sites = new Set([options.url, homeUrl, ...(options.alternates ?? [])].flatMap(u => hostOf(u) ? [siteOf(hostOf(u))] : []));
+    return !sites.size || sites.has(siteOf(host));
+  };
   const exploreSignedIn = async (v: KeyView): Promise<{ found?: KeyView; last: KeyView } | undefined> => {
     if (exploredRuns >= 2 || isKeyPage(v)) return undefined;
     const email = await port.profileEmail().catch(quiet('agent/computer/keygrab'));
@@ -608,7 +625,7 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
       look, click, open: openAt, sleep, say,
       fill: (name, text) => act(`fill ${name}`, () => port.fill(name, text)),
       ...(port.press ? { press: (key: string) => act(`press ${key}`, () => port.press!(key)) } : {}),
-      isKeyPage, needsSignIn: authWall,
+      isKeyPage, needsSignIn: authWall, onSite,
     }, v, { maxPages: options.exploreMax ?? 8, ...(email ? { email } : {}), seen: visited, seenMenus: menus });
     visited.splice(0, visited.length, ...explored.visited);
     menus.splice(0, menus.length, ...explored.menus);
@@ -636,11 +653,11 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
     const explored = await exploreSignedIn(v);
     if (explored?.found) return explored.found;
     if (explored) { v = explored.last; shown = v; }
-    const linksOf = (page: KeyView): KeyControl[] => [
+    const linksOf = (page: KeyView): KeyControl[] => ([
       ...page.controls.filter(c => pressable(c) && !NEVER_KEY.test(c.name) && API_LINK.test(c.name)),
       ...page.controls.filter(c => pressable(c) && !NEVER_KEY.test(c.name) && !API_LINK.test(c.name) && API_LINK_AREA.test(c.name) && c.name.length <= 60),
       ...page.controls.filter(c => pressable(c) && !NEVER_KEY.test(c.name) && !API_LINK.test(c.name) && API_LINK_WEAK.test(c.name)),
-    ].filter(c => !triedNames.has(c.name) && !NOT_A_WAY_IN.test(c.name)).filter((c, i, all) => all.findIndex(o => o.name === c.name) === i).slice(0, 3);
+    ] as KeyControl[]).filter(c => !triedNames.has(c.name) && !NOT_A_WAY_IN.test(c.name) && !(c.href && !onSite(c.href))).filter((c, i, all) => all.findIndex(o => o.name === c.name) === i).slice(0, 3);
     // The page we are on after signing in (an account area, a sign-in host) may have no API menu: the vendor's own front page does.
     const sources: Array<{ at?: string; page: KeyView }> = [{ page: v }];
     if (homeUrl && pathOf(homeUrl) !== pathOf(v.url)) sources.push({ at: homeUrl, page: v });
@@ -656,6 +673,7 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
         if (!(await click(link.name))) continue;
         await sleep(700);
         v = await look();
+        if (!onSite(v.url)) { say(`"${link.name}" left the vendor's site for ${hostOf(v.url)}: not followed`); const back = await openAt(source.at ?? pathOf(source.page.url)); if (!back) break; v = back; continue; }
         if ((authWall(v) || (!isKeyPage(v) && signEntry(v))) && authTries < 2) { await authenticate(); v = await look(); const got = await exploreSignedIn(v); if (got?.found) return got.found; }
         if (isKeyPage(v)) return v;
         shown = v;
@@ -665,6 +683,7 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
           if (!(await click(next.name))) continue;
           await sleep(700);
           let w = await look();
+          if (!onSite(w.url)) { say(`"${next.name}" left the vendor's site for ${hostOf(w.url)}: not followed`); break; }
           if ((authWall(w) || (!isKeyPage(w) && signEntry(w))) && authTries < 2) { await authenticate(); w = await look(); const got = await exploreSignedIn(w); if (got?.found) return got.found; }
           if (isKeyPage(w)) return w;
           shown = w;
@@ -675,7 +694,7 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
         if (source.at && pathOf(v.url) !== pathOf(source.at)) { const back = await openAt(source.at); if (!back) break; }
       }
     }
-    const origins = [...new Set([originOf(options.url), originOf(v.url)].filter(o => o && !HOSTS_OF_SIGN_IN.test(hostOf(o)) && !/^(?:auth|login|accounts|sso|idp|ui\.idp)\b/i.test(hostOf(o))))];
+    const origins = [...new Set([originOf(options.url), originOf(v.url)].filter(o => o && onSite(o) && !HOSTS_OF_SIGN_IN.test(hostOf(o)) && !/^(?:auth|login|accounts|sso|idp|ui\.idp)\b/i.test(hostOf(o))))];
     for (const origin of origins) {
       for (const path of KEY_PATHS) {
         let page = await openAt(`${origin}${path}`);

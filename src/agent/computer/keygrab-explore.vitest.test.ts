@@ -183,3 +183,19 @@ describe('post-login exploration', () => {
     expect(menuOpeners(view, 'user@example.com').map(c => c.name)).toEqual(['More', 'JG', 'Switch workspace', 'user@example.com']);
   });
 });
+
+describe('the key search stays on the vendor site', () => {
+  // repliq, 2026-11-29: a link to the vendor's YouTube channel, then a "Developers" link there, took keygrab to developers.google.com,
+  // and Google's approval wall was reported as repliq's.
+  it('does not follow or capture on another site a link leads to', async () => {
+    const site = fakeSite({
+      [`${APP}/`]: { text: 'Vendor home', controls: [{ name: 'Developers', href: 'https://developers.google.com/youtube' }, { name: 'API access', href: 'https://www.youtube.com/@vendor' }], on: { Developers: 'https://developers.google.com/youtube', 'API access': 'https://www.youtube.com/@vendor' } },
+      'https://developers.google.com/youtube': keyPage,
+      'https://www.youtube.com/@vendor': keyPage,
+    }, `${APP}/`);
+    const got = await run(site);
+    expect(got.ok).toBe(false);
+    expect(site.captures).toEqual([]);
+    expect(site.log.join('\n')).not.toMatch(/Generate new token/);
+  });
+});
