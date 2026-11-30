@@ -9,13 +9,13 @@ import { saveTask } from './work-queue.js';
 
 const LETTER_CODE = /\b(?:one[- ]time (?:password|passcode|code|pin)|otp|passcode|verification code|security code|login code|sign[- ]?in code)\b[^A-Za-z0-9]{1,20}([A-Za-z0-9]{4,8})\b/gi;
 const NOT_A_CODE = /^(?:CODE|OTP|PIN|HERE|BELOW|ABOVE|THIS|THAT|YOUR|WILL|EXPIRES?|VALID|ENTER|PLEASE|USE|SENT|FROM|WITH|ONLY|ONCE|NEVER|DEAR|HELLO|HI|SHARE|TEAM|IS)$/;
-/** The one-time code in an email: a 4-8 character code that the text calls a code, else a lone 6-digit number, else a lone
- * 6-character code of capitals and digits. */
+/** The one-time code in an email: a 4-8 character code (or a 4-10 digit number) that the text calls a code, else a lone 6-digit
+ * number (or one printed as "123 456"), else a lone 6-character code of capitals and digits. */
 export function verificationCode(text: string): string | undefined {
   const flat = text.replace(/\s+/g, ' ');
   const patterns = [
     /\b(?:verification|security|confirmation|activation|login|sign[- ]?in|one[- ]time|access)?\s*code\b[^A-Za-z0-9]{0,20}([A-Z0-9]{3,4}-[A-Z0-9]{3,4}|[A-Z0-9]{4,8})\b/gi,
-    /\b(?:verification|security|confirmation|activation|login|sign[- ]?in|one[- ]time|access|otp)?\s*(?:code|otp|passcode|pin)\b[^.\d]{0,40}?[:\s](\d{4,8})\b/gi,
+    /\b(?:verification|security|confirmation|activation|login|sign[- ]?in|one[- ]time|access|otp)?\s*(?:code|otp|passcode|pin)\b[^.\d]{0,60}?[:\s](\d{4,10})\b/gi,
     /\b([A-Z0-9]{4,8})\b[^.]{0,30}\bis your (?:\w+ ){0,3}code\b/gi,
   ];
   // A match such as "code below" is not a code. Keep looking rather than letting that word hide a later numeric match.
@@ -23,8 +23,16 @@ export function verificationCode(text: string): string | undefined {
   // A code of capitals, or capitals and digits ("Your One Time Password QLHVSL OTP is valid", "... FH0T7J OTP is valid", Virifi):
   // written right after a one-time-code phrase, and not a capitalised word such as CODE or BELOW.
   for (const match of flat.matchAll(LETTER_CODE)) if (match[1] === match[1]!.toUpperCase() && !NOT_A_CODE.test(match[1]!)) return match[1];
+  // A mixed-case code right after "code:" / "code is:" ("Your verification code is: UJHc", FacilityBot); a capitalised word is not one.
+  for (const match of flat.matchAll(/\bcode\s*(?:is)?\s*:\s*([A-Za-z]{4,8})\b/gi)) {
+    const value = match[1]!;
+    if (/[A-Z]/.test(value) && !/^[A-Z][a-z]+$/.test(value) && !NOT_A_CODE.test(value)) return value;
+  }
   const sixes = [...new Set(flat.match(/(?<![\w.-])\d{6}(?![\w-])/g) ?? [])];
   if (sixes.length) return sixes.length === 1 ? sixes[0] : undefined;
+  // A six-digit code printed as two groups of three ("616 546", TimeHero), typed without the space. Never part of a longer run of groups.
+  const grouped = [...new Set([...flat.matchAll(/(?<![\w.-]|\d )(\d{3}) (\d{3})(?![\w-]| \d)/g)].map(m => m[1]! + m[2]!))];
+  if (grouped.length) return grouped.length === 1 ? grouped[0] : undefined;
   // No number: a lone six-character code of capitals and digits that no code word sits next to ("... PIN en \"Verificaremails\".
   // 1488FE Éste código caducará", Verificaremails). Case-sensitive, so words and hex colours (#1F2937) are not codes.
   const mixed = [...new Set(flat.match(/(?<![\w.#-])(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{6}(?![\w-])/g) ?? [])];

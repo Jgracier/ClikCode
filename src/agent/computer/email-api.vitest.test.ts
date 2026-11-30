@@ -174,6 +174,14 @@ describe('waiting for mail', () => {
     expect(mail.anchors?.[0]).toMatchObject({ href: 'https://links.example/ls/click?upn=reset', text: 'Reset your password' });
   });
 
+  it('keeps a plain http:// confirm link (Insiteful\'s click-tracking link), so the mail counts as a link email', async () => {
+    await connect();
+    messages = [{ id: 'confirm', internalDate: String(Date.now()), from: 'no-reply@insiteful.co', subject: 'Confirm your account on for Insiteful', html: 'Please verify this is your e-mail by visiting this link: <a href="http://email.insiteful.co/c/abc123">http://email.insiteful.co/c/abc123</a>' }];
+    const mail = await waitForEmail(dir, { from: 'no-reply@insiteful.co', endpoints, timeoutMs: 5_000, pollMs: 50 });
+    expect(mail.links).toEqual(['http://email.insiteful.co/c/abc123']);
+    expect(mail.anchors?.[0]).toMatchObject({ href: 'http://email.insiteful.co/c/abc123' });
+  });
+
   it('waits for an email that has not arrived yet, then returns it', async () => {
     await connect();
     setTimeout(() => { messages = [{ id: 'late', internalDate: String(Date.now()), from: 'hello@vendor.com', subject: 'Code', html: 'Your code: 654321' }]; }, 200);
