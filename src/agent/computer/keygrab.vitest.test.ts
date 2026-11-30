@@ -738,6 +738,48 @@ describe('a saved password the site refuses', () => {
     expect(site.log).toContain('click Save password');
     expect(done).toMatchObject({ ok: true });
   });
+  const refused = { ok: false, message: 'The site did not accept the saved password. Run login again.' };
+  it('ends with the typed mail-missing stop when the reset mail never comes, and never signs up', async () => {
+    const site = fakeSite(pages);
+    const port = { ...site.port, login: async () => refused, resetLink: async () => false };
+    const done = await runKeygrab(port, { id: 'acme', url: 'https://vendor.example/', sleep: async () => undefined });
+    expect(done).toMatchObject({ ok: false, stop: { kind: 'unknown', human: { kind: 'worker-setup', reasonCode: 'mail-missing' } } });
+    if (!done.ok) expect(done.stop.message).toMatch(/^mail-missing: /);
+    expect(site.filled.some(([f]) => f === 'Password')).toBe(false);
+  });
+  it('ends with the typed login-refused stop when the new password is refused too', async () => {
+    const site = fakeSite(pages);
+    let logins = 0;
+    const port = { ...site.port, login: async () => { logins++; return refused; }, resetLink: async () => { await site.port.open('https://vendor.example/reset'); return true; } };
+    const done = await runKeygrab(port, { id: 'acme', url: 'https://vendor.example/', sleep: async () => undefined });
+    expect(logins).toBe(2);
+    expect(done).toMatchObject({ ok: false, stop: { human: { kind: 'worker-setup', reasonCode: 'login-refused' } } });
+    if (!done.ok) expect(done.stop.message).toMatch(/^login-refused: .*still refused after a reset/);
+  });
+});
+
+describe('a sign-up that says the account already exists', () => {
+  const pages = {
+    'https://vendor.example/': { text: 'Create your account', fields: ['Email', 'Password'], password: true, controls: ['Create account'], on: { 'Create account': 'https://vendor.example/taken' } },
+    'https://vendor.example/taken': { text: 'An account with this email already exists.', fields: ['Email', 'Password'], password: true, controls: ['Create account', 'Log in'], on: { 'Log in': 'https://vendor.example/login' } },
+    'https://vendor.example/login': { text: 'Log in to your account', fields: ['Email', 'Password'], password: true, controls: ['Log in'] },
+    'https://vendor.example/keys': keysPage, 'https://vendor.example/keys/new': newKey, 'https://vendor.example/keys/made': madeKey,
+  };
+  it('goes to sign-in with the saved login instead of signing up again', async () => {
+    const site = fakeSite(pages);
+    let logins = 0;
+    const port = { ...site.port, login: async () => { logins++; if (logins === 1) return { ok: false, message: 'no saved login' }; await site.port.open('https://vendor.example/keys'); return { ok: true, message: 'Signed in.' }; } };
+    const done = await runKeygrab(port, { id: 'acme', url: 'https://vendor.example/', sleep: async () => undefined });
+    expect(site.log).toContain('click Log in');
+    expect(logins).toBe(2);
+    expect(done).toMatchObject({ ok: true });
+  });
+  it('ends with the typed login-refused stop when no login is saved for it', async () => {
+    const site = fakeSite(pages);
+    const done = await runKeygrab(site.port, { id: 'acme', url: 'https://vendor.example/', sleep: async () => undefined });
+    expect(done).toMatchObject({ ok: false, stop: { human: { kind: 'worker-setup', reasonCode: 'login-refused' } } });
+    if (!done.ok) expect(done.stop.message).toMatch(/already exists and no password for it is saved/);
+  });
 });
 
 describe('a payment page', () => {
