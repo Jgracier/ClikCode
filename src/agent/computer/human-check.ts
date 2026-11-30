@@ -11,6 +11,7 @@
 import type { Frame, Page } from 'playwright-core';
 import { awsWafState } from './human-check-awswaf.js';
 import { sleep as realSleep } from '../../runtime/sleep.js';
+import { glideMouse, holdMs } from './human-input.js';
 import { askingStopped, newMeter, type AskOptions } from './captcha-model.js';
 import { arkoseAudio, playArkose } from './human-check-arkose.js';
 import { GEETEST_STATE, geetestStep } from './human-check-geetest.js';
@@ -291,7 +292,7 @@ export async function detectHumanCheck(page: Page): Promise<{ widget: HumanCheck
 }
 
 /** The one press, and whether the page is past the check afterwards. */
-export async function pressHumanCheck(page: Page, deps: { sleep?: (ms: number) => Promise<void>; waitMs?: number } = {}): Promise<HumanCheckResult> {
+export async function pressHumanCheck(page: Page, deps: { sleep?: (ms: number) => Promise<void>; waitMs?: number; random?: () => number } = {}): Promise<HumanCheckResult> {
   const pressed = await pressOnce(page, deps);
   if (pressed.outcome !== 'cleared') return pressed;
   const { past, seen } = await settledPast(page, deps.sleep ?? realSleep);
@@ -302,17 +303,23 @@ export async function pressHumanCheck(page: Page, deps: { sleep?: (ms: number) =
 
 /** The press itself. Its `cleared` is a candidate only -- the widget took the press, or the box went away -- and every caller confirms
  * it with `settledPast` before saying so. */
-async function pressOnce(page: Page, deps: { sleep?: (ms: number) => Promise<void>; waitMs?: number } = {}): Promise<HumanCheckResult> {
+async function pressOnce(page: Page, deps: { sleep?: (ms: number) => Promise<void>; waitMs?: number; random?: () => number } = {}): Promise<HumanCheckResult> {
   const sleep = deps.sleep ?? realSleep;
   const up = await findPuzzle(page);
   if (up) return { outcome: 'puzzle', widget: up.widget };
   const found = await findCheckbox(page);
   if (!found) return { outcome: 'none' };
   if (await humanCheckAnswered(page)) return { outcome: 'cleared', widget: found.widget };
-  const x = found.box.x + Math.min(30, found.box.width * 0.15), y = found.box.y + found.box.height / 2;
-  await page.mouse.move(x - 40, y - 12);
-  await page.mouse.move(x, y, { steps: 8 });
-  await page.mouse.click(x, y);
+  // The press as a hand makes it: a moment on the page first, a curved glide with time between its points to a spot on the box that
+  // differs each run, and a button held down for a moment. It was a fixed spot reached by a straight line of eight moves sent back to
+  // back and a zero-length click -- every run the same trail, which a widget that scores the cursor reads as a script.
+  const random = deps.random ?? Math.random;
+  const x = found.box.x + Math.min(30, found.box.width * 0.15) + (random() - 0.5) * 8, y = found.box.y + found.box.height / 2 + (random() - 0.5) * 8;
+  await sleep(300 + random() * 700);
+  await glideMouse(page.mouse, { x, y }, { random, sleep }, page.viewportSize?.() ?? undefined);
+  await sleep(90 + random() * 260);
+  await page.mouse.down();
+  try { await sleep(holdMs({ random })); } finally { await page.mouse.up(); }
   for (let waited = 0; waited < (deps.waitMs ?? 12_000); waited += 500) {
     await sleep(500);
     if (await findPuzzle(page)) return { outcome: 'puzzle', widget: found.widget };
@@ -412,8 +419,13 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
   // The tally is read from disk once while it is unchanged (captcha-log keeps the parsed lines): hold-off, weak kinds and the
   // reCAPTCHA refusal below share that one read.
   if (await log.shouldHoldOff(deps.stateDir, host)) {
-    deps.trace?.(`holding off: ${host} refused the last three answers`);
-    return { outcome: 'still-there' };
+    // Counted like any run, with its reason: the hold-off used to return with no record and no reason, so a site left alone looked like
+    // nothing happened. Its records do not extend the hold-off (captcha-log shouldHoldOff skips them).
+    const seen = `held off: ${host} refused the last three answers within half an hour`;
+    deps.trace?.(seen);
+    const widget = (await detectHumanCheck(page).catch(() => undefined))?.widget;
+    await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family: widget ?? 'unknown', outcome: 'still-there', seconds: 0, steps: ['held-off'], seen, ...(egressOfPage(page) ? { egress: egressOfPage(page) } : {}) });
+    return { outcome: 'still-there', ...(widget ? { widget } : {}), seen };
   }
   const steps: string[] = [];
   const memo: HcaptchaMemo = { refreshed: 0, kinds: [], avoid: await log.weakKinds(deps.stateDir) };

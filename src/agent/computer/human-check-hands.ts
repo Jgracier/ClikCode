@@ -4,6 +4,7 @@ import type { Frame, Page } from 'playwright-core';
 import type { ImageInput } from '../model-client.js';
 import type { AskOptions, NumberedDrag, TileQuestion } from './captcha-model.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
+import { glideMouse } from './human-input.js';
 
 export type Box = { x: number; y: number; width: number; height: number };
 export type Point = { x: number; y: number };
@@ -55,9 +56,9 @@ export const within = (box: Box, p: Point): Point => ({ x: box.x + p.x * box.wid
  * automation-blind widgets from noticing anything. */
 export async function visitorClick(mouse: Page['mouse'], at: { x: number; x2: number; y: number; y2: number }, random: () => number, sleep: (ms: number) => Promise<void>): Promise<void> {
   const tx = at.x + (at.x2 - at.x) * (0.35 + random() * 0.3), ty = at.y + (at.y2 - at.y) * (0.35 + random() * 0.3);
-  await mouse.move(tx - (30 + random() * 60), ty - (10 + random() * 30));
-  await mouse.move(tx + (random() - 0.5) * 24, ty + (random() - 0.5) * 16, { steps: 4 + Math.floor(random() * 5) });
-  await mouse.move(tx, ty, { steps: 3 + Math.floor(random() * 4) });
+  // From where the cursor was left, on a curve whose points are spaced in time. The old trail jumped to a spot near the tile and sent
+  // its few moves back to back, with no time between them: a cursor no hand moves.
+  await glideMouse(mouse, { x: tx, y: ty }, { random, sleep });
   await sleep(80 + random() * 220);
   await mouse.down();
   // A run stopped mid-click (its budget spent, or the caller's signal) never leaves the button held down.
