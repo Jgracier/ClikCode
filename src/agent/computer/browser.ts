@@ -13,6 +13,7 @@ import { pidIsAlive, tryLease } from '../../session/store/locks.js';
 import { serveDownloads, watchDownloads } from './downloads.js';
 import { watchDialogs } from './page-dialogs.js';
 import { watchConsole } from './console-log.js';
+import { stopIfStillLoading, watchNavigations } from './navigation-watch.js';
 import { allTabs, closeTabsByLabel, closeTabsOfOwner, readTabRecords, sweepTabs, writeTabRecord, type TabRecord } from './tab-registry.js';
 import { sleep } from '../../runtime/sleep.js';
 import { browserDisplay, browserProvider, type BrowserDisplay } from './settings.js';
@@ -240,6 +241,9 @@ async function browserFor(stateDir: string, start: boolean, cloud = false, profi
         if (remote) return remote;
         throw new Error('The managed cloud browser is closed. Open a URL with browser_use first.');
       }
+      // A tab left by a process that ended is closed first: a navigation it left pending (a host that never answered) holds up this
+      // attach until Chrome gives up on it, and the host's janitor only gets to it within 30 s (navigation-watch.ts).
+      await sweepTabs(stateDir, { only: ['owner ended'] }).catch(quiet('agent/computer/browser'));
       const current = await connect(stateDir);
       if (current) return current;
       if (!start) throw new Error('ClikCode browser is closed. Open a URL with browser_use first.');
@@ -369,7 +373,7 @@ export async function moveTabToCloud(stateDir: string, tab?: string): Promise<{ 
   cloudOwners.add(key);
   adoptPage(stateDir, page, tab);
   for (const old of local) await old.close().catch(quiet('agent/computer/browser'));
-  if (address) await page.goto(address, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(quiet('agent/computer/browser'));
+  if (address) await gotoOrStop(page, address, 30_000);
   lifecycle('browser.cloud.tab', { moved: 'to-cloud' });
   return { page, moved: true };
 }
@@ -389,7 +393,7 @@ export async function moveTabToLocal(stateDir: string, tab?: string): Promise<{ 
   for (const page of cloud) await page.close().catch(quiet('agent/computer/browser'));
   const stopped = await settleCloud(stateDir).catch(() => false);
   const page = await openComputerPage(stateDir, tab);
-  if (address) await page.goto(address, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(quiet('agent/computer/browser'));
+  if (address) await gotoOrStop(page, address, 30_000);
   lifecycle('browser.cloud.tab', { moved: 'to-local', stopped });
   return { page, moved: true, stopped };
 }
@@ -422,7 +426,7 @@ export async function moveTabToProfile(stateDir: string, name: string, tab?: str
   profileOwners.set(key, name);
   adoptPage(stateDir, page, tab);
   for (const old of before) await old.close().catch(quiet('agent/computer/browser'));
-  if (address) await page.goto(address, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(quiet('agent/computer/browser'));
+  if (address) await gotoOrStop(page, address, 30_000);
   lifecycle('browser.profile.tab', { moved: 'to-profile' });
   return { page, moved: true };
 }
@@ -441,7 +445,7 @@ export async function moveTabFromProfile(stateDir: string, tab?: string): Promis
   profileOwners.delete(key);
   for (const page of inProfile) await page.close().catch(quiet('agent/computer/browser'));
   const page = await openComputerPage(stateDir, tab);
-  if (address) await page.goto(address, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(quiet('agent/computer/browser'));
+  if (address) await gotoOrStop(page, address, 30_000);
   lifecycle('browser.profile.tab', { moved: 'to-shared' });
   return { page, moved: true, ...(from ? { from } : {}) };
 }
@@ -615,6 +619,8 @@ export function adoptPage(stateDir: string, page: Page, tab?: string): void {
   owned.set(key, [...(owned.get(key) ?? []).filter(old => old !== page), page]);
   chosen.delete(key);
   watchConsole(page);
+  // A navigation to a host that never accepts a connection is stopped before it holds up other processes' attaches (navigation-watch.ts).
+  if (!cloudPages.has(page)) void watchNavigations(page);
   // The tab registry lists the local Chrome's tabs; a cloud tab is tracked by its session instead.
   // A separate profile's tabs are in another Chrome, which that registry does not list.
   if (cloudPages.has(page)) cloudUsedAt.set(stateDir, Date.now()); else if (!profilePages.has(page)) {
@@ -753,6 +759,8 @@ export async function openNewComputerPage(stateDir: string, tab?: string): Promi
   adoptPage(stateDir, page, tab);
   await recordedNow(stateDir, page);
   await joining.get(page);
+  // Its watch is in place before its first navigation: a session made during one is held until it ends.
+  if (!cloud) await watchNavigations(page);
   touchTab(stateDir, page);
   return page;
 }
@@ -767,10 +775,16 @@ export async function recoverComputerPage(stateDir: string, page: Page, tab?: st
     return page;
   } catch {
     const fresh = await openNewComputerPage(stateDir, tab);
-    if (/^https?:/i.test(address)) await within(fresh.goto(address, { timeout: 8_000, waitUntil: 'domcontentloaded' }), 10_000).catch(quiet('agent/computer/browser'));
+    if (/^https?:/i.test(address)) await within(gotoOrStop(fresh, address, 8_000), 10_000).catch(quiet('agent/computer/browser'));
     void page.close({ runBeforeUnload: false }).catch(quiet('agent/computer/browser'));
     return fresh;
   }
+}
+
+/** Load `address` in a moved or replaced tab, best effort; a load that gives up is stopped, so it does not hold up other attaches. */
+async function gotoOrStop(page: Page, address: string, ms: number): Promise<void> {
+  try { await page.goto(address, { waitUntil: 'domcontentloaded', timeout: ms }); }
+  catch (error) { quiet('agent/computer/browser')(error); await stopIfStillLoading(page); }
 }
 
 /** This chat's tab, opened in the shared Chrome the first time it is needed. */
@@ -787,6 +801,8 @@ export async function openComputerPage(stateDir: string, tab?: string): Promise<
   adoptPage(stateDir, page, tab);
   await recordedNow(stateDir, page);
   await joining.get(page);
+  // Its watch is in place before its first navigation: a session made during one is held until it ends.
+  if (!cloud) await watchNavigations(page);
   touchTab(stateDir, page);
   return page;
 }

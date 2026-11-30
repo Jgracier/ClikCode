@@ -17,6 +17,7 @@ import { sharedState } from '../computer/shared-state.js';
 import { CARD_APPROVAL_MS, cardFieldFor, cardValueFor, describeCard, describeSavedCard, listCards, readCardSecret, saveCard, cardExpired, type SavedCard } from '../computer/payment-cards.js';
 import { forgetSavedLogins, sameSite, savedLoginFields, savedLoginsForSite, saveLoginFields } from '../computer/credential-vault.js';
 import { loginValueFor } from '../computer/login-fill.js';
+import { navigationError } from '../computer/navigation-watch.js';
 import { FILL_DEADLINE_MS, FillTimeout, withFillDeadline, type FillClock } from '../computer/fill-deadline.js';
 import { describeRecipe, destructiveStep, fillPlaceholders, getRecipe, listRecipes, replayRecipe, saveRecipe } from '../computer/signup-recipes.js';
 import { addSiteNote, readSiteNotes } from '../computer/site-notes.js';
@@ -1619,7 +1620,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       const authNote = args.http_auth ? await applyHttpAuth(page, webAddress(args.url), args, ctx) : undefined;
       // An address that is a file download does not navigate: the file is saved and reported instead.
       // Leaving the page was asked for, so a "leave this page?" box is accepted.
-      const { result: isDownload } = await withDialogs(page, true, () => withNetworkRetry(() => page.goto(webAddress(args.url), { waitUntil: 'domcontentloaded', timeout: 30_000 })).then(() => false, error => { if (error instanceof Error && /Download is starting/i.test(error.message)) return true; throw error; }), 0);
+      const { result: isDownload } = await withDialogs(page, true, () => withNetworkRetry(() => page.goto(webAddress(args.url), { waitUntil: 'domcontentloaded', timeout: 30_000 })).then(() => false, async error => { if (error instanceof Error && /Download is starting/i.test(error.message)) return true; throw await navigationError(page, error); }), 0);
       if (isDownload) { const got = await downloadNotes(page, 30_000, true); return { output: got.length ? got.join('\n') : 'The address is a file download, but nothing was saved.' }; }
       await settle(page);
       await settleSignup(ctx.stateDir, page);

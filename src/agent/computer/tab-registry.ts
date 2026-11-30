@@ -196,6 +196,8 @@ interface SweepDeps {
   alive?: (pid: number) => boolean;
   list?: () => Promise<BrowserTarget[] | undefined>;
   close?: (id: string) => Promise<boolean>;
+  /** Close only for these reasons (the rest wait for a full sweep). */
+  only?: readonly CloseReason[];
 }
 
 /** A page's address without its query or fragment: a sign-in's carries state, codes and tokens, and this list is printed. */
@@ -252,7 +254,7 @@ export async function sweepTabs(stateDir: string, deps: SweepDeps = {}): Promise
   // A page no one recorded gets its stand-in on disk, so the next sweep, in whatever process, sees how long it has been there.
   for (const view of views) if (!view.recorded) await writeStandIn(stateDir, standIn({ id: view.id, url: view.url ?? '' }, now));
   // Chrome quits with its last window: leave the most recently used page.
-  let closes = plan.close;
+  let closes = deps.only ? plan.close.filter(entry => deps.only!.includes(entry.reason)) : plan.close;
   if (closes.length >= views.length && views.length) {
     const spare = [...views].sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0]!.id;
     closes = closes.filter(entry => entry.id !== spare);
