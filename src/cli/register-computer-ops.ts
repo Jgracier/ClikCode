@@ -54,6 +54,7 @@ export function registerComputerAbilities(program: Command, computer: Command): 
   const pageOptions = (command: Command): Command => command.option('--tab <name>', 'The tab (default page)').option('--egress <name>', 'The way out the tab leaves through').option('--max-bytes <n>', 'Largest body kept');
   pageOptions(page.command('read <url>').description('Open the address and report {url, ok, status, result, loaded, humanCheck}')
     .option('--eval-file <file>', 'A JavaScript expression (file, or - for standard input) evaluated in the page; its value is result')
+    .option('--eval-timeout <seconds>', 'How long the expression may run (default 8)')
     .option('--collect <regex>', 'Keep the bodies of loaded responses whose "<url> <content-type>" matches').option('--timeout <seconds>', 'Page load limit (default 20)')
     .option('--human-check', 'Say whether a human check is in the way'))
     .action(async (url: string, flags: import('../commands/computer-ops.js').PageFlags) => (await import('../commands/computer-ops.js')).computerPageRead(url, flags));

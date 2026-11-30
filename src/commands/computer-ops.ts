@@ -160,7 +160,7 @@ export async function oauthConnectOutcome(connector: string, options: { tab?: st
 
 // ── clikcode computer page read|fetch ──
 
-export interface PageFlags { tab?: string; egress?: string; evalFile?: string; collect?: string; timeout?: string; humanCheck?: boolean; maxBytes?: string }
+export interface PageFlags { tab?: string; egress?: string; evalFile?: string; evalTimeout?: string; collect?: string; timeout?: string; humanCheck?: boolean; maxBytes?: string }
 /** A one-shot command is done with the browser: close the tabs this process opened (each run would otherwise leave one behind, as
  * no later process can reach this one's pages) and let go of the connection. The shared Chrome and other processes' tabs stay. */
 async function closeOwnAndRelease(dir: string): Promise<void> {
@@ -175,7 +175,8 @@ export async function computerPageRead(url: string, flags: PageFlags): Promise<v
   try {
     print(await readPage(dir, url, {
       tab: tabOf(flags.tab, 'page'), ...(flags.egress ? { egress: flags.egress } : {}),
-      ...(flags.evalFile ? { evaluate: await readText(flags.evalFile) } : {}), ...(flags.collect ? { collect: new RegExp(flags.collect, 'i') } : {}),
+      ...(flags.evalFile ? { evaluate: await readText(flags.evalFile) } : {}),
+      ...(whole(flags.evalTimeout, 'eval-timeout', 1, 120) ? { evaluateMs: whole(flags.evalTimeout, 'eval-timeout', 1, 120)! * 1000 } : {}), ...(flags.collect ? { collect: new RegExp(flags.collect, 'i') } : {}),
       ...(whole(flags.timeout, 'timeout', 1, 120) ? { timeoutMs: whole(flags.timeout, 'timeout', 1, 120)! * 1000 } : {}),
       ...(whole(flags.maxBytes, 'max-bytes', 1000, 50_000_000) ? { maxFileBytes: whole(flags.maxBytes, 'max-bytes', 1000, 50_000_000)! } : {}),
       ...(flags.humanCheck ? { humanCheck: true } : {}),
