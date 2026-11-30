@@ -73,6 +73,13 @@ export function isFirstParty(origin: string, url: string): boolean {
   try { return registrableDomain(new URL(origin).hostname) === registrableDomain(new URL(url).hostname); } catch { return false; }
 }
 
+/** A call the app makes to its own backend: on the page's site, or on another site with a credential that is not a cookie (an
+ * Authorization or key header, a key in the query). A Supabase or Firebase app reads its data from the provider's host that way;
+ * trackers and CDNs send none, so they stay out. */
+export function isAppCall(origin: string, call: Pick<RawCall, 'headers' | 'url'>): boolean {
+  return isFirstParty(origin, call.url) || credentialsOf(call).some(credential => credential.in !== 'cookie');
+}
+
 /** Addresses of files, not API calls: a fetch() of a script, a stylesheet, a picture or a font. */
 export function isStaticAsset(url: string, mimeType?: string): boolean {
   if (mimeType && /^(?:image|font|video|audio)\/|^text\/css|javascript|wasm/.test(mimeType)) return true;
@@ -293,7 +300,7 @@ export function buildTrace(input: TraceInput): Trace {
   const counts = new Map<string, number>();
   const kept: RawCall[] = [];
   for (const call of input.calls) {
-    if (!input.allParties && !isFirstParty(input.origin, call.url)) continue;
+    if (!input.allParties && !isAppCall(input.origin, call)) continue;
     if (isStaticAsset(call.url, call.mimeType)) continue;
     const shape = callShape(call.method, call.url);
     const seen = counts.get(shape) ?? 0;

@@ -9,7 +9,7 @@
 import type { Page } from 'playwright-core';
 import { quiet } from '../../runtime/lifecycle-log.js';
 import {
-  buildTrace, callShape, credentialsOf, isFirstParty, isStaticAsset, MAX_SAME_CALL, MAX_TRACE_CALLS, parseSetCookies, stringLeaves, trimJson,
+  buildTrace, callShape, credentialsOf, isAppCall, isStaticAsset, MAX_SAME_CALL, MAX_TRACE_CALLS, parseSetCookies, stringLeaves, trimJson,
   type RawCall, type StorageHit, type Trace, type TraceCall, type TraceKind,
 } from './network-trace.js';
 
@@ -137,15 +137,16 @@ export class NetworkRecorder {
     if (!kind || !/^https?:/.test(request.url)) return;
     if (this.options.find && !request.url.toLowerCase().includes(this.options.find.toLowerCase())) return;
     if (isStaticAsset(request.url)) return;
-    if (!this.options.allParties && this.origin && !isFirstParty(this.origin, request.url)) return;
+    const wire = this.early.get(key);
+    const headers = { ...lowerHeaders(request.headers), ...wire };
+    if (!this.options.allParties && this.origin && !isAppCall(this.origin, { headers, url: request.url })) return;
     const shape = callShape(request.method, request.url);
     const seen = this.shapes.get(shape) ?? 0;
     if (seen >= MAX_SAME_CALL || this.calls.length >= MAX_TRACE_CALLS) { this.dropped++; return; }
     this.shapes.set(shape, seen + 1);
-    const wire = this.early.get(key);
     this.early.delete(key);
     const call: RawCall = {
-      method: request.method, url: request.url, kind, headers: { ...lowerHeaders(request.headers), ...wire },
+      method: request.method, url: request.url, kind, headers,
       ...(request.postData !== undefined ? { postData: request.postData.slice(0, MAX_POST) } : {}),
       status: 0, responseHeaders: {}, setCookies: [],
     };
