@@ -35,6 +35,10 @@ const NEGATION = String.raw`(?:\bno\b|\bnot\b|\bwithout\b|\bavoid\b|\bcannot\b|c
 /** Symbols are forbidden or limited to letters and digits. */
 const FORBIDS_SYMBOLS = /(?:no|without|not (?:allow|support|accept)|don'?t (?:use|include)|avoid|exclud\w*)\s+(?:any\s+)?(?:special|symbols?|punctuation)|(?:letters?|alphanumeric|alpha-numeric)\s*(?:and|&|or|\+)\s*(?:numbers?|digits?)\s*only|only\s+(?:(?:contain|include|use|have|consist of|be)\s+)?(?:letters?|alphanumeric)|alphanumeric\s+(?:characters\s+)?only|special (?:characters?|symbols?) (?:are )?not allowed/i;
 
+/** A required character named by what it is not: SurveyCTO's "at least 1 other character (not a letter and not a number)",
+ * "a non-alphanumeric character". */
+const OTHER_CHARACTER = /\bnon-?alpha-?numeric\b|\bother characters?\s*\(?\s*(?:that is\s+)?(?:not a letter (?:and|or|nor) not a (?:number|digit)|neither a letter nor a (?:number|digit))/i;
+
 /** Reads repeat, sequence and required-symbol rules out of free text. */
 function parseRules(text: string): PasswordRules | undefined {
   const t = text.replace(/\s+/g, ' ');
@@ -45,7 +49,8 @@ function parseRules(text: string): PasswordRules | undefined {
   const orMore = /(\d)\s+or more\s+(?:\w+\s+){0,2}?(?:identical|same|repeated|repeating|consecutive)/i.exec(t);
   const limit = most ? Number(most[1]) : orMore ? Number(orMore[1]) - 1 : 0;
   if (limit >= 1) { rules.maxIdentical = limit; if (/in a row|consecutive|adjacent|back to back|side by side|repeating/i.test(t)) rules.inRow = true; }
-  if (!FORBIDS_SYMBOLS.test(t) && /(?:at least one|one|1|\ba\b|\ban\b|contain\w*|include\w*|with|must have|requires?|needs?)\s+(?:\w+\s+){0,3}?(?:special|symbol|punctuation)\b/i.test(t) && !new RegExp(`${NEGATION}\\s+(?:\\w+\\s+){0,2}(?:special|symbols?)`, 'i').test(t)) rules.requireSymbol = true;
+  if (OTHER_CHARACTER.test(t)) rules.requireSymbol = true;
+  else if (!FORBIDS_SYMBOLS.test(t) && /(?:at least one|one|1|\ba\b|\ban\b|contain\w*|include\w*|with|must have|requires?|needs?)\s+(?:\w+\s+){0,3}?(?:special|symbol|punctuation)\b/i.test(t) && !new RegExp(`${NEGATION}\\s+(?:\\w+\\s+){0,2}(?:special|symbols?)`, 'i').test(t)) rules.requireSymbol = true;
   return Object.keys(rules).length ? rules : undefined;
 }
 
@@ -214,13 +219,16 @@ export function fitsPolicy(password: string, policy: PasswordPolicy): boolean {
   if (password.length < policy.minLength || password.length > policy.maxLength) return false;
   if (!matchesPatterns(password, policy.patterns)) return false;
   if (policy.symbols !== DEFAULT_SYMBOLS && [...password].some(char => !/[A-Za-z0-9]/.test(char) && !policy.symbols.includes(char))) return false;
+  // A password saved after a try that dropped symbols is no answer to a page that requires one (SurveyCTO refused it every run).
+  if (policy.rules?.requireSymbol && /^[A-Za-z0-9]*$/.test(password)) return false;
   return true;
 }
 
 /** What an error next to the password box complains about. */
 export function classifyRejection(text: string): { tooShort?: number | true; tooLong?: number | true; characters?: boolean } {
   const out: { tooShort?: number | true; tooLong?: number | true; characters?: boolean } = {};
-  const lower = text.toLowerCase();
+  // "At least 1 punctuation character" or "at least one uppercase letter" asks for a class, not for length.
+  const lower = text.toLowerCase().replace(/\b(?:at least|minimum(?: of)?)\s+(?:one|an?|\d+)\s+(?:\w+\s+){0,2}?(?:upper\w*|lower\w*|capital\w*|digits?|numbers?|numeric\w*|special|symbols?|punctuation|letters?|other)\b/g, ' ');
   const learned = parsePolicy({ text });
   const rules = learned.rules;
   if (/too short|at least|minimum|not long enough|longer|more characters|min(?:imum)? length|\d+\s*\+\s*char/.test(lower)) out.tooShort = learned.minLength > DEFAULT_POLICY.minLength ? learned.minLength : true;
