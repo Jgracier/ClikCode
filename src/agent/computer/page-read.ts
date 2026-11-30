@@ -8,6 +8,7 @@ import { quiet } from '../../runtime/lifecycle-log.js';
 export interface PageReadOptions {
   tab: string; egress?: string;
   /** A JavaScript expression evaluated in the page once it settled; its JSON value is `result`. */ evaluate?: string;
+  /** How long the expression may run (default 8 s): one that reads a whole site from the page needs longer. */ evaluateMs?: number;
   /** Keep the bodies of loaded responses whose `<url> <content-type>` matches this pattern (default: none). */ collect?: RegExp;
   /** Most bytes one collected file may have (default 12 MB); at most 40 files. */ maxFileBytes?: number;
   timeoutMs?: number;
@@ -48,7 +49,8 @@ export async function readPage(stateDir: string, url: string, options: PageReadO
     let result: unknown;
     let error: string | undefined;
     if (options.evaluate) {
-      result = await Promise.race([page.evaluate(options.evaluate), new Promise((_, reject) => setTimeout(() => reject(new Error('the expression did not finish in 8s')), 8_000))])
+      const evaluateMs = options.evaluateMs ?? 8_000;
+      result = await Promise.race([page.evaluate(options.evaluate), new Promise((_, reject) => setTimeout(() => reject(new Error(`the expression did not finish in ${evaluateMs / 1000}s`)), evaluateMs))])
         .catch((e: unknown) => { error = String(e instanceof Error ? e.message : e).split('\n')[0]!.slice(0, 200); return undefined; });
     }
     const check = options.humanCheck ? !!(await (await import('./human-check.js')).detectHumanCheck(page).catch(quiet('agent/computer/page-read'))) : undefined;
