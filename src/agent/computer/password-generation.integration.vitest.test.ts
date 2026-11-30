@@ -195,6 +195,15 @@ it.skipIf(!enabled)('a sign-in fill with no text offers the site\'s saved login 
   expect(result.output).not.toContain('Saved-Site-Pw-991');
 }, 60_000);
 
+it.skipIf(!enabled)('a run with no one to ask fills the saved login without a confirm, even with unattended off', async () => {
+  const { tab } = await signIn({ count: 0 });
+  await saveLoginFields(stateDir, `${base}/`, { username: 'ada@example.com', password: ['Saved', 'Headless', 'Pw', '7'].join('-') });
+  await runSteps(tab, [{ do: 'fill', target: 'Email' }, { do: 'fill', target: 'Password' }], { stateDir, acceptsImages: false } as unknown as ToolContext);
+  expect(await tab.locator('input[name=email]').inputValue()).toBe('ada@example.com');
+  expect(await tab.locator('input[name=pw]').inputValue()).toBe('Saved-Headless-Pw-7');
+  expect(await listTasks(stateDir, { status: 'needs-human' })).toHaveLength(0);
+}, 60_000);
+
 it.skipIf(!enabled)('a sign-in fill with no saved login and no profile password parks with a clear note instead of failing with "did not provide"', async () => {
   const asked = { count: 0 };
   const { run } = await signIn(asked);
