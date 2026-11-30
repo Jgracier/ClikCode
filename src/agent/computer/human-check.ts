@@ -176,8 +176,9 @@ export async function recaptchaSiteFault(page: Page): Promise<string | undefined
   try { frames = page.frames().filter(frame => /recaptcha\/(?:api2|enterprise)\/anchor/i.test(frame.url())); } catch { return undefined; }
   for (const frame of frames) {
     const said = await Promise.resolve().then(() => frame.evaluate(`(() => {
-      const msg = document.querySelector('.rc-anchor-error-msg');
-      const text = (msg && msg.textContent || '').trim();
+      // Google's own markup for it (read live 2026-11-30): the words sit in the centre item .rc-anchor-error-message; the
+      // .rc-anchor-error-msg box beside it stays empty and hidden here (it is the one an expired check fills, box kept).
+      const text = Array.from(document.querySelectorAll('.rc-anchor-error-message, .rc-anchor-error-msg')).map(el => (el.textContent || '').trim()).find(Boolean) || '';
       return text && !document.querySelector('#recaptcha-anchor') ? text : '';
     })()`)).catch(() => '') as string; // fail-open-ok: a frame that went away or cannot be read shows no fault
     if (said) return said.slice(0, 100);
@@ -480,6 +481,8 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
  * and the solve share one budget and the caller's signal. */
 export async function passHumanCheck(page: Page, deps: SolveDeps & { solve?: boolean } = {}): Promise<HumanCheckResult> {
   const budget = budgetFor(deps);
+  // A widget the site set up wrong has no box worth pressing (a press on it spent 45 s live): straight to the solver, which names it.
+  if (deps.solve !== false && await recaptchaSiteFault(page)) return solveHumanCheck(page, { ...deps, budget });
   let pressed: HumanCheckResult;
   try { pressed = await pressHumanCheck(page, { sleep: budget.sleep }); }
   catch (error) {

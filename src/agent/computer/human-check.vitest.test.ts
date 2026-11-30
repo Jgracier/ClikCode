@@ -200,7 +200,7 @@ describe('the puzzle solver', () => {
     const fs = await import('node:fs/promises'); const os = await import('node:os'); const path = await import('node:path');
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-hc-fault-'));
     // The widget frame shows Google's message to the site owner, with no box to tick (markup as Google draws it).
-    const anchor = { url: () => 'https://www.google.com/recaptcha/api2/anchor?k=bad', evaluate: async (script: string) => (/rc-anchor-error-msg/.test(String(script)) ? 'ERROR for site owner: Invalid site key' : null), frameElement: async () => ({ boundingBox: async () => ({ x: 10, y: 10, width: 304, height: 78 }) }) };
+    const anchor = { url: () => 'https://www.google.com/recaptcha/api2/anchor?k=bad', evaluate: async (script: string) => (/rc-anchor-error-message\b/.test(String(script)) ? 'ERROR for site owner: Invalid site key' : null), frameElement: async () => ({ boundingBox: async () => ({ x: 10, y: 10, width: 304, height: 78 }) }) };
     let clicked = 0, asked = 0;
     const page = { url: () => 'https://vendor.example/register', frames: () => [anchor], evaluate: async () => null, mouse: clickingMouse(() => { clicked++; }) } as unknown as Page;
     const result = await solveHumanCheck(page, { ...noWait, stateDir: dir, asks: { tile: async () => { asked++; return false; }, points: async () => { asked++; return undefined; } } });
