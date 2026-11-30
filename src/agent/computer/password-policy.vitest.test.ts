@@ -193,3 +193,15 @@ it('a saved password fits a page only with the symbols the page names and its pa
   expect(fitsPolicy('Abcdefgh2345^', parsePolicy({}))).toBe(true);
   expect(fitsPolicy('Abcdefgh2345', parsePolicy({ pattern: '[A-Za-z0-9]{8,10}' }))).toBe(false);
 });
+
+describe('a pattern that sets the length (easyhire: pattern=".{6,20}")', () => {
+  it('the generated password fits the pattern instead of keeping the default 24', () => {
+    for (const pattern of ['.{6,20}', '(?=.*\\d)(?=.*[a-z])[A-Za-z\\d]{8,16}', '^[\\w]{10,12}$']) {
+      const policy = parsePolicy({ pattern });
+      for (let i = 0; i < 20; i++) expect(new RegExp(`^(?:${pattern})$`).test(gen(policy))).toBe(true);
+    }
+  });
+  it('an open count only raises the floor', () => {
+    expect(parsePolicy({ pattern: '.{12,}' })).toMatchObject({ minLength: 12, maxLength: DEFAULT_POLICY.maxLength });
+  });
+});

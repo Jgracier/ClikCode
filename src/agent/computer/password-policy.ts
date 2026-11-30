@@ -76,6 +76,17 @@ function listedSymbols(text: string): string {
   return [...new Set([...match[1]].filter(char => /[!-/:-@[-`{-~]/.test(char)))].join('');
 }
 
+/** The length a `pattern` fixes when it is one character class with a count, after any lookaheads: `.{6,20}`,
+ * `(?=.*\d)(?=.*[a-z])[A-Za-z\d]{8,}`. Without this the generator kept its default length and no try could ever match. */
+export function patternLength(pattern: string): { min: number; max?: number } | undefined {
+  const body = pattern.trim().replace(/^\^/, '').replace(/\$$/, '').replace(/^(?:\(\?=[^()]*\))+/, '');
+  const found = /^(?:\.|\\[wdSs]|\[(?:\\.|[^\]\\])+\])\{(\d{1,3})(?:(,)(\d{1,3})?)?\}$/.exec(body);
+  if (!found) return undefined;
+  const min = Number(found[1]);
+  const max = found[2] ? (found[3] ? Number(found[3]) : undefined) : min;
+  return max !== undefined && max < min ? undefined : { min, ...(max !== undefined ? { max } : {}) };
+}
+
 /** Reads length and character rules out of free text. Never throws; unknown text gives the default policy. */
 export function parsePolicy(hints: PolicyHints | readonly PolicyHints[] = {}): PasswordPolicy {
   const list = Array.isArray(hints) ? hints as readonly PolicyHints[] : [hints as PolicyHints];
@@ -87,7 +98,11 @@ export function parsePolicy(hints: PolicyHints | readonly PolicyHints[] = {}): P
   for (const hint of list) {
     if (hint.minlength && hint.minlength > 0) min = Math.max(min, hint.minlength);
     if (hint.maxlength && hint.maxlength > 0 && hint.maxlength < 10_000) max = Math.min(max, hint.maxlength);
-    if (hint.pattern) patterns.push(hint.pattern);
+    if (hint.pattern) {
+      patterns.push(hint.pattern);
+      const bounds = patternLength(hint.pattern);
+      if (bounds) { min = Math.max(min, bounds.min); if (bounds.max !== undefined) max = Math.min(max, bounds.max); }
+    }
     const text = (hint.text ?? '').replace(/\s+/g, ' ');
     const range = /(\d{1,3})\s*(?:-|–|to|and)\s*(\d{1,3})\s*(?:characters?|chars?|letters?|digits?)/i.exec(text);
     if (range) { min = Math.max(min, Number(range[1])); max = Math.min(max, Number(range[2])); }
