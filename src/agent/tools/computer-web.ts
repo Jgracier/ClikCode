@@ -21,7 +21,7 @@ import { FILL_DEADLINE_MS, FillTimeout, withFillDeadline, type FillClock } from 
 import { describeRecipe, destructiveStep, fillPlaceholders, getRecipe, listRecipes, replayRecipe, saveRecipe } from '../computer/signup-recipes.js';
 import { addSiteNote, readSiteNotes } from '../computer/site-notes.js';
 import { assertCustomKey, bestProfileFor, isUnfillable, customFieldFor, defaultProfile, describeProfile, listProfiles, profileEmail, PASSWORD_SECRET, PROFILE_KEYS, phoneFor, birthdayFor, profileKeyFor, profileValue, readProfileSecret, saveProfile, saveProfileSecret, secretFieldFor, type FieldHint, type FillKey, type ProfileKey } from '../computer/profiles.js';
-import { holdSignup, nameSignupSecret, pendingSignupPassword, pendingSignupUsername, savedPasswordFor, settleSignup, sitePasswordFor } from '../computer/signup-login.js';
+import { holdSignup, nameSignupSecret, pendingSignupPassword, pendingSignupUsername, savedPasswordFor, settleSignup, signupFoundExistingAccount, sitePasswordFor } from '../computer/signup-login.js';
 import { generatePassword } from '../computer/password-policy.js';
 import { generatedFor, readPasswordPolicy, rememberGenerated, retryRejectedPassword } from '../computer/password-retry.js';
 import { loginComputerPage, loginOutcomeMessage } from '../computer/login-page.js';
@@ -1417,7 +1417,11 @@ export async function runSteps(page: Page, steps: readonly Step[], ctx: ToolCont
       else {
         await settle(current);
         notes.push(...await downloadNotes(current));
-        const saved = await settleSignup(ctx.stateDir, current);
+        // "This account already exists": nothing was made, so the account's saved login is put back and the agent is sent to sign in.
+        // Read only after a step that can send the form: a fill never gets the site's answer.
+        const exists = step.do === 'click' || (step.do === 'press' && step.key === 'Enter') ? await signupFoundExistingAccount(ctx.stateDir, current) : undefined;
+        if (exists) notes.push(exists);
+        const saved = exists ? undefined : await settleSignup(ctx.stateDir, current);
         if (saved) notes.push(saved);
         // The site refused the password just made (an error about length, characters or symbols next to the box): another,
         // under looser rules, is typed in and the form sent again, up to three tries in all. Nothing of it reaches the model.

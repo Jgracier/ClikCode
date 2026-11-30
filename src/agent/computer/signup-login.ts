@@ -2,10 +2,13 @@
  * account that form creates. Without this it would be typed once, never seen again, and lost.
  * It is saved to the vault only after the form has gone, with the email the form held. */
 import type { Page } from 'playwright-core';
-import { CredentialError, savedLoginFields, savedLoginsForSite, saveLoginFields, saveNamedSecret, UNKNOWN_ACCOUNT } from './credential-vault.js';
+import { CredentialError, removeSavedLogin, savedLoginFields, savedLoginsForSite, saveLoginFields, saveNamedSecret, setLoginRejected, UNKNOWN_ACCOUNT } from './credential-vault.js';
 import { sharedState } from './shared-state.js';
 
-type Pending = { password: string; username?: string; itemId?: string };
+/** `prior`: the account's saved login as it was before this sign-up wrote over it, so a site that says the account already exists
+ * gets it back (see signupFoundExistingAccount). */
+type Prior = { username: string; fields?: Record<string, string>; rejected: boolean };
+type Pending = { password: string; username?: string; itemId?: string; prior?: Prior };
 const pending = sharedState('signup-pending', () => new WeakMap<Page, Pending>());
 const PASSWORD_FIELD = 'input[type="password"]';
 const NAME_FIELD = 'input[type="email"], input[autocomplete="username"], input[autocomplete="email"]';
@@ -49,9 +52,50 @@ export async function holdSignup(stateDir: string, page: Page, password: string,
   // A password this replaces is kept as `previous_password`: the account may already have been made with it. Another sign-up's
   // placeholder is not this account, so its password is never taken for one.
   const old = label === UNKNOWN_ACCOUNT ? undefined : await savedPasswordFor(stateDir, page.url(), label, { rejected: true });
+  if (label !== UNKNOWN_ACCOUNT) held.prior = already?.prior?.username === label ? already.prior : await priorLogin(stateDir, page.url(), label);
   held.itemId = await saveLoginFields(stateDir, page.url(), { username: label, password, ...(old && old !== password ? { previous_password: old } : {}) }, already?.password === password ? already.itemId : undefined);
   pending.set(page, held);
   await keepNamed(stateDir, page, password);
+}
+
+/** The account's saved login before a sign-up touches it: its fields and whether the site had refused it. */
+async function priorLogin(stateDir: string, url: string, username: string): Promise<Prior> {
+  try {
+    const found = (await savedLoginsForSite(stateDir, url)).filter(login => login.label.split(' · ').some(value => value.toLowerCase() === username.toLowerCase()))
+      .sort((a, b) => Number(a.rejected) - Number(b.rejected))[0];
+    return found ? { username, fields: await savedLoginFields(stateDir, url, found.id), rejected: found.rejected } : { username, rejected: false };
+  } catch { return { username, rejected: false }; }
+}
+
+/** A sign-up the site answered with "this account already exists" (or "the company name is already in use"). "Already registered?
+ * Log in" and "Already have an account?" are every sign-up page's own links, not an answer. */
+const ACCOUNT_EXISTS = /\balready (?:exists?|registered(?!\s*\?)|taken|in use|been (?:registered|taken|used)|(?:associated|linked) with (?:an|another) account)|\b(?:is|was|are) already (?:taken|in use|registered|used|associated|linked)(?!\s*\?)|\b(?:e-?mail(?: address)?|address|account|company(?: name)?)\s+(?:is\s+)?(?:already\s+)?(?:taken|in use)\b|\baccount (?:with|for) (?:this|that|the) (?:e-?mail|address)[^.]{0,30}\bexists\b/i;
+export function saysAccountExists(text: string): boolean { return ACCOUNT_EXISTS.test(text.replace(/\s+/g, ' ')); }
+
+/** Call after a step of a sign-up form: when the site says the account already exists, nothing was created, so the password made
+ * for it is dropped and the account's saved login is put back as it was (its password, and its refused mark). With none saved
+ * before, the entry this sign-up made is removed: the site's account has a password the vault does not know. Returns a line for
+ * the agent, or undefined when the page says no such thing. */
+export async function signupFoundExistingAccount(stateDir: string, page: Page): Promise<string | undefined> {
+  const waiting = pending.get(page);
+  if (!waiting || page.isClosed()) return undefined;
+  const text = await page.locator('body').innerText({ timeout: 3_000 }).catch(() => '');
+  if (!saysAccountExists(text)) return undefined;
+  pending.delete(page);
+  named.delete(page);
+  const url = page.url();
+  const prior = waiting.prior;
+  const kept = prior?.fields?.password;
+  if (waiting.itemId) {
+    if (kept && prior) {
+      await saveLoginFields(stateDir, url, { ...prior.fields, previous_password: prior.fields?.previous_password ?? kept }, waiting.itemId);
+      if (prior.rejected) await setLoginRejected(stateDir, url, waiting.itemId, true);
+    } else await removeSavedLogin(stateDir, waiting.itemId);
+  }
+  const who = prior?.username ?? waiting.username;
+  return `The site says this account already exists${who ? ` (${who})` : ''}, so no new account was made and the password made for it was dropped. ${kept
+    ? `The saved login for it is kept as it was${prior?.rejected ? ' (the site refused it before)' : ''}. Go to the sign-in page and use the login action: it signs in with the saved login and resets a refused password through the mailbox.`
+    : 'No password is saved for that account. Go to the sign-in page and use the login action; with no saved login it stops as login-refused.'}`;
 }
 
 /** The password saved for this site and account (`email`), if any. A login the site refused is only returned when asked for. */

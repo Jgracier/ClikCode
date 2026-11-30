@@ -151,3 +151,56 @@ it('names a password already held when secret_name comes after it', async () => 
   await nameSignupSecret(stateDir, page, 'late/password');
   expect(await readNamedSecret(stateDir, 'late/password')).toBe('Held-first-Zq9z');
 });
+
+function answeredPage(state: { text: string }): Page {
+  return {
+    isClosed: () => false,
+    url: () => 'https://signup.example.com/register',
+    locator: (selector: string) => selector === 'body'
+      ? { innerText: async () => state.text }
+      : selector.includes(':visible') ? { count: async () => 2 } : { evaluateAll: async () => undefined },
+  } as unknown as Page;
+}
+
+it('reads "already exists" answers, and not the sign-up page\'s own "already registered?" link', async () => {
+  const { saysAccountExists } = await import('./signup-login.js');
+  for (const text of ['An account with this email already exists.', 'This email is already registered', 'The company name is already in use.', 'Email address already taken', 'That email is already associated with an account'])
+    expect(saysAccountExists(text), text).toBe(true);
+  for (const text of ['Already registered? Log in', 'Already have an account? Sign in', 'Create your account', 'Password must be 8 characters'])
+    expect(saysAccountExists(text), text).toBe(false);
+});
+
+it('a sign-up the site answers with "already exists" puts the account\'s saved login back as it was, refused mark included', async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-signup-exists-'));
+  const { setLoginRejected } = await import('./credential-vault.js');
+  const { signupFoundExistingAccount } = await import('./signup-login.js');
+  const id = await saveLoginFields(stateDir, 'https://signup.example.com/login', { username: 'ada@example.com', password: 'the-real-one' });
+  await setLoginRejected(stateDir, 'https://signup.example.com/login', id, true);
+  const state = { text: 'Create your account' };
+  const page = answeredPage(state);
+  await holdSignup(stateDir, page, 'made-up-password-1', 'ada@example.com');
+  expect(await savedPasswordFor(stateDir, page.url(), 'ada@example.com', { rejected: true })).toBe('made-up-password-1');
+  expect(await signupFoundExistingAccount(stateDir, page)).toBeUndefined();
+  state.text = 'An account with this email already exists.';
+  const note = await signupFoundExistingAccount(stateDir, page);
+  expect(note).toContain('already exists');
+  expect(note).not.toContain('the-real-one');
+  const logins = await savedLoginsForSite(stateDir, page.url());
+  expect(logins).toEqual([{ id, label: 'ada@example.com', rejected: true, usable: true }]);
+  expect((await savedLoginFields(stateDir, page.url(), id)).password).toBe('the-real-one');
+  // The form's password is no longer this page's: nothing is held, so nothing is saved or retried after.
+  const { pendingSignupPassword } = await import('./signup-login.js');
+  expect(pendingSignupPassword(page)).toBeUndefined();
+});
+
+it('with no login saved before, the entry the sign-up made is removed when the account already exists', async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-signup-exists-none-'));
+  const { signupFoundExistingAccount } = await import('./signup-login.js');
+  const state = { text: 'Sign up' };
+  const page = answeredPage(state);
+  await holdSignup(stateDir, page, 'made-up-password-2', 'ada@example.com');
+  expect(await savedLoginsForSite(stateDir, page.url())).toHaveLength(1);
+  state.text = 'This email is already registered.';
+  expect(await signupFoundExistingAccount(stateDir, page)).toContain('No password is saved');
+  expect(await savedLoginsForSite(stateDir, page.url())).toEqual([]);
+});
