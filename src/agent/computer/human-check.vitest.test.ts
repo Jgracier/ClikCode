@@ -147,16 +147,16 @@ describe('the puzzle solver', () => {
     (made.page as unknown as { frames: () => unknown[] }).frames = () => [frame];
     let pointed = 0;
     const lines: string[] = [];
-    expect(await solveHumanCheck(made.page, { ...noWait, asks: { points: async () => { pointed++; return [{ x: 0.5, y: 0.5 }]; } }, trace: line => lines.push(line) })).toEqual({ outcome: 'still-there', widget: 'recaptcha' });
+    expect(await solveHumanCheck(made.page, { ...noWait, asks: { points: async () => { pointed++; return [{ x: 0.5, y: 0.5 }]; } }, trace: line => lines.push(line) })).toEqual({ outcome: 'still-there', widget: 'recaptcha', seen: 'Google refused: try again later (automated queries)' });
     expect(pointed).toBe(0);
     expect(made.state.clicks).toEqual([]);
-    expect(lines).toEqual(['Google refused: try again later (automated queries)']);
+    expect(lines).toEqual(['stopping: Google refused: try again later (automated queries)']);
   });
 
   it('gives up on a challenge nobody can read after three looks, without clicking anything', async () => {
     const { page, state } = solverPage([puzzle()]);
     let looks = 0;
-    expect(await solveHumanCheck(page, { ...noWait, waitMs: 60_000, asks: { points: async () => { looks++; return undefined; } } })).toEqual({ outcome: 'still-there', widget: 'recaptcha' });
+    expect(await solveHumanCheck(page, { ...noWait, waitMs: 60_000, asks: { points: async () => { looks++; return undefined; } } })).toEqual({ outcome: 'still-there', widget: 'recaptcha', seen: 'a challenge whose layout could not be read' });
     expect(looks).toBe(3);
     expect(state.clicks).toEqual([]);
   });

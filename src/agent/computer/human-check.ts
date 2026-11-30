@@ -524,7 +524,11 @@ async function answerShownCheck(page: Page, deps: SolveDeps & { budget: Budget }
   const random = deps.random ?? Math.random;
   const hands: Hands = { page, random, sleep, asks: { ...gatewayAsks(budget.signal, asking), ...deps.asks }, ...(deps.trace ? { trace: deps.trace } : {}) };
   let widget: HumanCheckWidget | undefined;
-  const ended = (outcome: HumanCheckResult['outcome']): HumanCheckResult => ({ outcome, ...(widget ? { widget } : {}) });
+  /** How the run ends; a run that did not clear says why (traced, and kept in the tally's `seen`), so no failure is silent. */
+  const ended = (outcome: HumanCheckResult['outcome'], why?: string): HumanCheckResult => {
+    if (why && outcome !== 'cleared') deps.trace?.(`stopping: ${why}`);
+    return { outcome, ...(widget ? { widget } : {}), ...(why && outcome !== 'cleared' ? { seen: why } : {}) };
+  };
   const inPage: InPageMemo = { tries: 0, held: false, holds: 0, textTyped: false, acted: false };
   const viewport: ViewportMemo = {};
   try {
@@ -532,14 +536,14 @@ async function answerShownCheck(page: Page, deps: SolveDeps & { budget: Budget }
   } catch (error) {
     if (!isOutOfTime(error)) throw error;
     deps.trace?.('out of time');
-    return ended(await humanCheckAnswered(page) ? 'cleared' : 'still-there');
+    return await humanCheckAnswered(page) ? ended('cleared') : ended('still-there', 'the time for the check ran out');
   } finally {
     await restoreViewport(page, viewport);
   }
 }
 
 async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hands: Hands, hcaptcha: HcaptchaMemo, inPage: InPageMemo, viewport: ViewportMemo,
-  current: () => HumanCheckWidget | undefined, saw: (widget: HumanCheckWidget | undefined) => void, ended: (outcome: HumanCheckResult['outcome']) => HumanCheckResult,
+  current: () => HumanCheckWidget | undefined, saw: (widget: HumanCheckWidget | undefined) => void, ended: (outcome: HumanCheckResult['outcome'], why?: string) => HumanCheckResult,
   /** Why no more pictures should be put to the voters (captcha-model askingStopped). */ stopped: () => string | undefined = () => undefined): Promise<HumanCheckResult> {
   const { budget } = deps;
   const { sleep, random } = hands;
@@ -547,7 +551,7 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
   /** What the widget last said of itself after a press that did not clear (Turnstile's own words), for the result. */
   let widgetSaid = '';
   let pictureRounds = 0, audio: 'untried' | 'on' | 'refused' = deps.audio ?? 'untried';
-  const giveUp = (why: string): HumanCheckResult => { deps.trace?.(`stopping: ${why}`); return { ...ended('still-there'), seen: why }; };
+  const giveUp = (why: string): HumanCheckResult => ended('still-there', why);
   while (!budget.over()) {
     const found = await findPuzzle(page);
     if (!found) {
@@ -587,15 +591,16 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
       if (stuck) deps.trace?.(`still on a verifying page "${await page.title().catch(() => '')}": ${String(await page.evaluate(`(document.body && document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 160)`).catch(() => '')).slice(0, 160)}`);
       // Something was done in the page (a hold, a slide, proof of work) whose verdict never showed: tried, not passed.
       const outcome = inPage.held || inPage.acted || stuck || await detectHumanCheck(page) ? 'still-there' : 'none';
-      return outcome === 'still-there' && widgetSaid ? { ...ended(outcome), seen: widgetSaid } : ended(outcome);
+      if (outcome === 'none') return ended('none');
+      const check = await detectHumanCheck(page);
+      return ended('still-there', widgetSaid || (stuck ? 'the page is still the site\'s verification page' : check ? `the ${check.widget} ${check.stage === 'checkbox' ? 'box is back and its presses did not take' : 'check is still on the page'}` : 'something was done in the page and its verdict never showed'));
     }
     saw(found.widget);
     if (await humanCheckAnswered(page)) return ended('cleared');
     // Google's "Try again later": the widget is finished here. Its page used to be read as an unknown challenge and shown to the voters to
     // click on (14 of 60 failed runs on 2026-11-19/20 ended "pictures > audio > click"), which only spent asks.
     if (found.widget === 'recaptcha' && await Promise.resolve().then(() => found.frame.evaluate(RECAPTCHA_REFUSED)).catch(() => false) === true) {
-      deps.trace?.('Google refused: try again later (automated queries)');
-      return ended('still-there');
+      return ended('still-there', 'Google refused: try again later (automated queries)');
     }
     // Every square must be on screen to be clicked: a challenge taller than a small window is given room first (and the
     // window is put back when the run ends).
@@ -606,7 +611,7 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
       if (why) return giveUp(why);
       // After two rounds the pictures could not be answered, the spoken challenge is tried instead.
       const played = arkoseStuck >= 2 && await arkoseAudio(hands, found.frame, found.box) ? 'played' : await playArkose(hands, found.frame, found.box);
-      if (played === 'stuck') { if (++arkoseStuck >= 4) return ended('still-there'); await sleep(2_000); }
+      if (played === 'stuck') { if (++arkoseStuck >= 4) return ended('still-there', 'the Arkose game was stuck four times'); await sleep(2_000); }
       else await sleep(2_500);
       // The game shows its next round or goes away by itself: there is no separate confirm to press here. Gone is not won: only
       // Arkose's completion token, or a page with no check left on it, is a candidate for the settle.
@@ -633,13 +638,13 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
     if (grid) confirm = grid.confirm;
     else if (found.widget === 'hcaptcha') {
       const round = await hcaptchaRound(hands, found.frame, found.box, hcaptcha);
-      if (round === 'gave-up') return ended('still-there');
+      if (round === 'gave-up') return ended('still-there', 'the hCaptcha rounds gave up');
       if (round === 'again') continue;
       confirm = round.confirm;
     } else {
       // A challenge with no layout this solver reads (a new kind, or one still loading): the voting models are
       // shown the whole challenge and asked where a visitor would click -- clicks only, never a drag. Three such looks, then it is left.
-      if (++unread > 3) return ended('still-there');
+      if (++unread > 3) return ended('still-there', 'a challenge whose layout could not be read');
       await sleep(2_000);
       if (await readLayout(found.frame, found.box)) continue;
       const picture = await frameShot(found.frame);
@@ -669,5 +674,5 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
       }
     }
   }
-  return ended(await humanCheckAnswered(page) ? 'cleared' : 'still-there');
+  return await humanCheckAnswered(page) ? ended('cleared') : ended('still-there', 'the time for the check ran out');
 }
