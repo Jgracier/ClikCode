@@ -9,8 +9,8 @@ type Point = { x: number; y: number };
 export type Chance = { random: () => number; sleep: (ms: number) => Promise<void> };
 const LIVE: Chance = { random: Math.random, sleep: realSleep };
 
-/** Where each tab's cursor was left, so the next move starts there instead of at the corner. */
-const cursorAt = new WeakMap<Page, Point>();
+/** Where each tab's cursor was left (by its mouse), so the next move starts there instead of at the corner. */
+const cursorAt = new WeakMap<object, Point>();
 
 /** The points of a curved path from `from` to `to`: a quadratic curve bent to one side by a random amount, eased so it starts
  * and ends slowly, with a hand's small wobble. The last point is exactly `to`. */
@@ -43,13 +43,19 @@ export function pointInBox(box: { width: number; height: number }, chance: Pick<
 
 /** Moves this tab's cursor along a curved path to a viewport point. */
 export async function glideTo(page: Page, to: Point, chance: Chance = LIVE): Promise<void> {
-  const size = page.viewportSize();
-  const from = cursorAt.get(page) ?? { x: (size?.width ?? 1200) * (0.3 + chance.random() * 0.4), y: (size?.height ?? 800) * (0.2 + chance.random() * 0.3) };
+  await glideMouse(page.mouse, to, chance, page.viewportSize() ?? undefined);
+}
+
+/** The same glide for a caller holding only the tab's mouse (the captcha hands): from where this mouse was left, a curved path whose
+ * points are spaced in time as a hand's are. A straight line of moves sent back to back with no time between them is what a script
+ * looks like to a widget that times the cursor. */
+export async function glideMouse(mouse: Pick<Page['mouse'], 'move'>, to: Point, chance: Chance = LIVE, size?: { width: number; height: number }): Promise<void> {
+  const from = cursorAt.get(mouse) ?? { x: (size?.width ?? 1200) * (0.3 + chance.random() * 0.4), y: (size?.height ?? 800) * (0.2 + chance.random() * 0.3) };
   for (const point of cursorPath(from, to, chance)) {
-    await page.mouse.move(point.x, point.y);
+    await mouse.move(point.x, point.y);
     await chance.sleep(4 + chance.random() * 12);
   }
-  cursorAt.set(page, to);
+  cursorAt.set(mouse, to);
 }
 
 /** Brings the cursor over the element and returns the spot (relative to the element) a click should land on, or undefined when the

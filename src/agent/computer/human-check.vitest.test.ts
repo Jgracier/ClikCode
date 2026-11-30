@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { Page } from 'playwright-core';
 import { detectHumanCheck, passHumanCheck, pressHumanCheck, settledPast, solveHumanCheck } from './human-check.js';
 
+/** A fake mouse that reports a press (button down, then up) where the cursor was, as a click. */
+function clickingMouse(onClick: (x: number, y: number) => void) {
+  let at = { x: 0, y: 0 };
+  return { move: async (x: number, y: number) => { at = { x, y }; }, down: async () => undefined, up: async () => onClick(at.x, at.y), click: async (x: number, y: number) => onClick(x, y) };
+}
 type FakeFrame = { src: string; box: { x: number; y: number; width: number; height: number } | null };
 function fakePage(frames: FakeFrame[], onClick: (state: { frames: FakeFrame[]; answered: boolean; url: string }) => void) {
   const state = { frames, answered: false, url: 'https://vendor.example/signup', clicks: [] as Array<[number, number]> };
@@ -10,7 +15,7 @@ function fakePage(frames: FakeFrame[], onClick: (state: { frames: FakeFrame[]; a
     url: () => state.url,
     frames: () => state.frames.map(frame => ({ url: () => frame.src, evaluate: async () => null, frameElement: async () => ({ boundingBox: async () => frame.box }) })),
     evaluate: async () => state.answered,
-    mouse: { move: async () => undefined, click: async (x: number, y: number) => { state.clicks.push([x, y]); onClick(state); } },
+    mouse: clickingMouse((x: number, y: number) => { state.clicks.push([x, y]); onClick(state); }),
   };
   return { page: page as unknown as Page, state };
 }
@@ -22,7 +27,37 @@ describe('the human-check checkbox', () => {
   it('presses the box once, inside its left edge, and reports it cleared when the page holds an answer', async () => {
     const { page, state } = fakePage([anchor(), hiddenPuzzle()], s => { s.answered = true; });
     expect(await pressHumanCheck(page, noSleep)).toEqual({ outcome: 'cleared', widget: 'recaptcha' });
-    expect(state.clicks).toEqual([[130, 339]]);
+    expect(state.clicks).toHaveLength(1);
+    expect(Math.abs(state.clicks[0]![0] - 130)).toBeLessThanOrEqual(4);
+    expect(Math.abs(state.clicks[0]![1] - 339)).toBeLessThanOrEqual(4);
+  });
+
+  it('presses like a hand: a curved trail with time between its moves, a button held down, and a different spot each run', async () => {
+    const press = async (random: () => number) => {
+      const moves: Array<{ x: number; y: number; at: number }> = [];
+      let clock = 0, held = -1, downAt = 0;
+      let answered = false;
+      const page = {
+        url: () => 'https://vendor.example/signup',
+        frames: () => [anchor()].map(frame => ({ url: () => frame.src, evaluate: async () => null, frameElement: async () => ({ boundingBox: async () => frame.box }) })),
+        evaluate: async () => answered,
+        mouse: { move: async (x: number, y: number) => { moves.push({ x, y, at: clock }); }, down: async () => { downAt = clock; }, up: async () => { held = clock - downAt; answered = true; }, click: async () => { throw new Error('a zero-length click'); } },
+      } as unknown as Page;
+      expect((await pressHumanCheck(page, { sleep: async (ms: number) => { clock += ms; }, waitMs: 2_000, random })).outcome).toBe('cleared');
+      return { moves, held };
+    };
+    let seed = 7;
+    const seeded = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const one = await press(seeded), two = await press(seeded);
+    // Moves spaced in time (the old trail sent eight moves with none between them), and the button held for a moment.
+    expect(one.moves.length).toBeGreaterThan(5);
+    expect(one.moves.slice(1).every((move, i) => move.at > one.moves[i]!.at)).toBe(true);
+    expect(one.held).toBeGreaterThanOrEqual(45);
+    // Not a straight line: some point of the trail is off the line from its start to its end.
+    const [a, b] = [one.moves[0]!, one.moves.at(-1)!];
+    const off = (p: { x: number; y: number }) => Math.abs((b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y)) / Math.hypot(b.x - a.x, b.y - a.y);
+    expect(Math.max(...one.moves.map(off))).toBeGreaterThan(1);
+    expect(one.moves.at(-1)).not.toEqual(two.moves.at(-1));
   });
 
   it('stops when the check asks for a puzzle, and never clicks inside one', async () => {
@@ -252,7 +287,7 @@ describe('AWS WAF CAPTCHA', () => {
       evaluate: async (script: unknown) => typeof script === 'string' && script.includes('amzn-captcha-root')
         ? (pressed ? { stage: 'grid', region: { x: 480, y: 20, width: 320, height: 470 } } : { stage: 'begin', begin: { x: 583, y: 318, width: 116, height: 32 } })
         : false,
-      mouse: { move: async () => undefined, click: async (x: number, y: number) => { clicks.push([x, y]); pressed = true; } },
+      mouse: clickingMouse((x: number, y: number) => { clicks.push([x, y]); pressed = true; }),
     } as unknown as Page;
     expect(await pressHumanCheck(page, noSleep)).toEqual({ outcome: 'puzzle', widget: 'awswaf' });
     // Inside the button, near its left edge like a box press, never outside it.
@@ -276,7 +311,7 @@ describe('AWS WAF CAPTCHA', () => {
         looks++;
         return looks > 3 && !pressed ? { stage: 'begin', begin: { x: 583, y: 318, width: 116, height: 32 } } : null;
       },
-      mouse: { move: async () => undefined, down: async () => undefined, up: async () => undefined, click: async () => { pressed = true; } },
+      mouse: clickingMouse(() => { pressed = true; }),
     } as unknown as Page;
     const { solveHumanCheck } = await import('./human-check.js');
     const out = await solveHumanCheck(page, { sleep: async () => undefined, waitMs: 60_000 });
@@ -384,7 +419,7 @@ function scriptedPage(at: (look: number, pressed: number) => Moment) {
       if (whole === 'unreadable') throw new Error('Execution context was destroyed');
       return whole === 'cloudflare' ? 'whole-page:cloudflare' : whole === 'loading' ? 'page:loading' : 'page:ready';
     },
-    mouse: { move: async () => undefined, click: async () => { state.pressed++; } },
+    mouse: clickingMouse(() => { state.pressed++; }),
   };
   return { page: page as unknown as Page, state };
 }
@@ -567,10 +602,12 @@ describe('a checkbox scrolled out of view', () => {
       url: () => 'https://vendor.example/signup',
       frames: () => [{ url: () => frame.src, evaluate: async () => null, frameElement: async () => ({ boundingBox: async () => frame.box, evaluate: async () => { frame.box = { ...frame.box!, y: 300 }; return 'scrolled'; } }) }],
       evaluate: async () => answered,
-      mouse: { move: async () => undefined, click: async (x: number, y: number) => { clicks.push([x, y]); answered = true; } },
+      mouse: clickingMouse((x: number, y: number) => { clicks.push([x, y]); answered = true; }),
     } as unknown as Page;
     expect(await pressHumanCheck(page, noSleep)).toEqual({ outcome: 'cleared', widget: 'recaptcha' });
-    expect(clicks).toEqual([[130, 339]]);
+    expect(clicks).toHaveLength(1);
+    expect(Math.abs(clicks[0]![0] - 130)).toBeLessThanOrEqual(4);
+    expect(Math.abs(clicks[0]![1] - 339)).toBeLessThanOrEqual(4);
   });
 });
 
@@ -732,5 +769,23 @@ describe("reCAPTCHA's spoken clip", () => {
     expect(recaptchaAudioTurn('untried', 0, 10_000)).toBe(false);
     expect(recaptchaAudioTurn('on', 0, 240_000)).toBe(true);
     expect(recaptchaAudioTurn('refused', 9, 10_000)).toBe(false);
+  });
+});
+
+describe('a click on a challenge square', () => {
+  it('glides from where the cursor was left, with time between its moves, instead of jumping next to the square', async () => {
+    const { visitorClick } = await import('./human-check-hands.js');
+    const events: string[] = [];
+    const moves: Array<{ x: number; y: number }> = [];
+    const mouse = { move: async (x: number, y: number) => { moves.push({ x, y }); events.push('move'); }, down: async () => { events.push('down'); }, up: async () => { events.push('up'); } } as never;
+    const sleep = async () => { events.push('sleep'); };
+    await visitorClick(mouse, { x: 100, x2: 140, y: 100, y2: 140 }, () => 0.5, sleep);
+    const first = moves.length;
+    await visitorClick(mouse, { x: 500, x2: 540, y: 400, y2: 440 }, () => 0.5, sleep);
+    // The second trail starts near where the first one ended (the cursor is not teleported), and covers the distance in many moves.
+    expect(Math.hypot(moves[first]!.x - 120, moves[first]!.y - 120)).toBeLessThan(60);
+    expect(moves.length - first).toBeGreaterThan(8);
+    // No two moves are sent back to back.
+    expect(events.join(' ')).not.toMatch(/move move/);
   });
 });
