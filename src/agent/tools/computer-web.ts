@@ -49,7 +49,7 @@ import { REF, rememberRefs, resolveRef } from '../computer/page-refs.js';
 import { chooseOption } from '../computer/page-choose.js';
 import { followPopup, SIGN_IN_CLICK } from '../computer/google-popup.js';
 import { captureSecret } from '../computer/secret-capture.js';
-import { emailConnected, emailStatus, findEmail, loginAddresses } from '../computer/email-api.js';
+import { emailConnected, emailStatus, findEmail, loginAddresses, siteBrands } from '../computer/email-api.js';
 import { codeFromMailbox, emailVerificationCode, passwordFromMailbox, looksLikeCodeEmail, looksLikeLinkEmail, verificationCode } from '../computer/email-code.js';
 import { connectEmail } from '../computer/email-consent.js';
 import { beginJournal, noteStep, recordVerified } from '../computer/recipe-recorder.js';
@@ -878,9 +878,21 @@ export function inOrder<T>(key: string, job: (hold: (work: Promise<unknown>, ms?
 /** Whose email a read_email_code / open_email_link may take: unless the sender is named, it must belong to the page's site, with a
  * subject too -- a subject alone ("verification") fits every vendor's mail, and the message is consumed, so parallel sign-ups
  * took each other's codes. A page that is no site (about:blank) adds nothing. */
-export function emailSiteScope(args: { from?: string }, pageUrl: string): { site?: string } {
+export function emailSiteScope(args: { from?: string }, pageUrl: string, pageNames: readonly string[] = []): { site?: string; brands?: string[] } {
   if (args.from) return {};
-  try { return /^https?:$/.test(new URL(pageUrl).protocol) && new URL(pageUrl).hostname.includes('.') ? { site: pageUrl } : {}; } catch { return {}; }
+  try {
+    if (!/^https?:$/.test(new URL(pageUrl).protocol) || !new URL(pageUrl).hostname.includes('.')) return {};
+    const brands = siteBrands(pageNames, pageUrl);
+    return { site: pageUrl, ...(brands.length ? { brands } : {}) };
+  } catch { return {}; }
+}
+
+/** The names a page gives itself: its title and its site-name metas. */
+async function pageNames(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const doc = (globalThis as unknown as { document: { title: string; querySelectorAll(selector: string): ArrayLike<{ getAttribute(name: string): string | null }> } }).document;
+    return [doc.title, ...Array.from(doc.querySelectorAll('meta[property="og:site_name"], meta[name="application-name"]'), meta => meta.getAttribute('content') ?? '')].filter(Boolean);
+  }).catch(() => []);
 }
 
 /** Actions that can make a page send a code (a click, a key, a form), and when each page last had one. */
@@ -1710,7 +1722,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
     }
     case 'open_email_link': {
       if (await emailConnected(ctx.stateDir)) {
-        const mail = await findEmail(ctx.stateDir, { address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url()), spam: true, consume: true, accept: args.from || args.subject ? (m => m.links.length > 0) : looksLikeLinkEmail, timeoutMs: (args.seconds ?? 90) * 1000, signal: ctx.signal });
+        const mail = await findEmail(ctx.stateDir, { address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, consume: true, accept: args.from || args.subject ? (m => m.links.length > 0) : looksLikeLinkEmail, timeoutMs: (args.seconds ?? 90) * 1000, signal: ctx.signal });
         const anchors = mail.anchors?.length ? mail.anchors : mail.links.map(href => ({ href, text: '' }));
         const pick = pickLink(anchors, args.link);
         if (!pick) throw new Error(`The email has no ${args.link ? `link mentioning "${args.link}"` : 'usable link'}. Links found: ${anchors.slice(0, 6).map(link => link.text.trim() || displayUrl(link.href)).join(', ') || 'none'}.`);
@@ -1769,7 +1781,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       if (await emailConnected(ctx.stateDir)) {
         // The mail arrives when the vendor sends it: wait for it instead of looking once.
         const hints = await mailboxHints(ctx.stateDir, page);
-        const mail = await findEmail(ctx.stateDir, { address: args.address, hints, from: args.from, subject: args.subject, ...emailSiteScope(args, page.url()), spam: true, consume: true, accept: args.from || args.subject ? (m => emailVerificationCode(m) !== undefined) : looksLikeCodeEmail, timeoutMs: (args.seconds ?? 90) * 1000, signal: ctx.signal })
+        const mail = await findEmail(ctx.stateDir, { address: args.address, hints, from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, consume: true, accept: args.from || args.subject ? (m => emailVerificationCode(m) !== undefined) : looksLikeCodeEmail, timeoutMs: (args.seconds ?? 90) * 1000, signal: ctx.signal })
           .catch(async (error: unknown) => {
             if (!(error instanceof Error) || !/^No email matched/.test(error.message)) throw error;
             // Say where it looked: the usual cause is that the mail went to another address, not that the filter was wrong.

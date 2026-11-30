@@ -58,6 +58,10 @@ describe('which email belongs to a site', () => {
     expect(senderMatch({ from: 'noreply@sendgrid.net', subject: 'Code', text: 'Welcome to Acme. Your code is 123456' }, 'https://acme.io').tier).toBe(3);
     expect(senderMatch({ from: 'noreply@other.com', subject: 'Code', text: 'Your code is 123456' }, 'https://acme.io').tier).toBe(0);
     expect(senderMatch({ from: 'Pipe <a@pipedrive.com>', subject: '', text: '' }, 'https://oauth.pipedrive.com/x').tier).toBe(1);
+    // A brand the page names: dawnacademy.com's mail comes from agilixdawn.com.
+    const dawn = { from: 'Dawn <no-reply@agilixdawn.com>', subject: 'Create Dawn Website', text: 'x' };
+    expect(senderMatch(dawn, 'https://dawnacademy.com/').tier).toBe(0);
+    expect(senderMatch(dawn, 'https://dawnacademy.com/', { brands: ['agilix dawn'] }).tier).toBe(1);
   });
 });
 

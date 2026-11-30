@@ -271,9 +271,8 @@ const BODY_START = 400;
 const BODY_START_WIDE = 1500;
 
 /** Does this email belong to `site`? Sender domain or display name, else the subject, else the start of the body. Returns the strongest tier (0 = no). */
-export function senderMatch(mail: Pick<FoundEmail, 'from' | 'subject' | 'text'>, site: string, options: { widen?: boolean } = {}): { tier: 0 | 1 | 2 | 3; domain: string } {
-  const name = vendorOf(site);
-  const forms = [...new Set([name, name.replace(/-/g, ''), name.replace(/-/g, ' ')])].filter(form => form.length >= 3 && form !== 'unknown');
+export function senderMatch(mail: Pick<FoundEmail, 'from' | 'subject' | 'text'>, site: string, options: { widen?: boolean; brands?: readonly string[] } = {}): { tier: 0 | 1 | 2 | 3; domain: string } {
+  const forms = [...new Set([vendorOf(site), ...(options.brands ?? [])].flatMap(name => [name, name.replace(/[-\s]+/g, ''), name.replace(/-/g, ' ')]))].filter(form => form.length >= 3 && form !== 'unknown');
   const from = mail.from.toLowerCase();
   const domain = /@([^>\s]+)/.exec(from)?.[1] ?? '';
   const display = from.replace(/<.*$/, '');
@@ -285,13 +284,22 @@ export function senderMatch(mail: Pick<FoundEmail, 'from' | 'subject' | 'text'>,
   return { tier: 0, domain };
 }
 
+/** The site's brand as its page names it (title, og:site_name), for a vendor whose mail comes from another host than its site:
+ * dawnacademy.com is titled "Agilix Dawn" and mails from agilixdawn.com. A name counts only when it shares a word with the
+ * host, so a page title like "Sign in" or "Dashboard" is never taken for the brand. */
+export function siteBrands(names: readonly string[], site: string): string[] {
+  const host = vendorOf(site).replace(/-/g, '');
+  return [...new Set(names.flatMap(name => name.split(/\s+[|\u2013\u2014:\u00b7-]\s+/)).map(part => part.trim().toLowerCase())
+    .filter(part => part.length <= 40 && part.split(/\s+/).length <= 4 && part.split(/[^a-z0-9]+/).some(word => word.length >= 4 && host.includes(word))))];
+}
+
 /**
  * Waits for the newest email that matches, arrived after `since` (default: the last 15 minutes), and returns its text and
  * links. A match is `from` / `subject`, and for `site` the sender must belong to it (domain or name, then subject, then body).
  * `accept` says whether a message is the wanted one (it has a code); with `consume` the message is then taken for this waiter
  * alone, so a second agent never receives it. Two different senders that both fit are not guessed between: EmailAmbiguous.
  */
-export async function waitForEmail(stateDir: string, query: { address?: string; from?: string; subject?: string; site?: string; since?: number; timeoutMs?: number; pollMs?: number; spam?: boolean; consume?: boolean; accept?: (mail: FoundEmail) => boolean; endpoints?: GoogleEndpoints; signal?: AbortSignal }): Promise<FoundEmail> {
+export async function waitForEmail(stateDir: string, query: { address?: string; from?: string; subject?: string; site?: string; brands?: readonly string[]; since?: number; timeoutMs?: number; pollMs?: number; spam?: boolean; consume?: boolean; accept?: (mail: FoundEmail) => boolean; endpoints?: GoogleEndpoints; signal?: AbortSignal }): Promise<FoundEmail> {
   if (!query.from && !query.subject && !query.site) throw new Error('Name the sender (from), words from the subject, or the site the email is for.');
   const address = await pickMailbox(stateDir, { address: query.address });
   const endpoints = query.endpoints ?? GOOGLE;
@@ -340,7 +348,7 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
         // A vendor that sends through an unrelated mail service names itself only deeper in the body: look further
         // there when this is the only real (non-marketing) email that arrived since the request.
         const widen = found.filter(mail => !isMarketing(mail)).length === 1;
-        const scored = found.map(mail => ({ mail, ...senderMatch(mail, query.site!, { widen }) })).filter(item => item.tier > 0);
+        const scored = found.map(mail => ({ mail, ...senderMatch(mail, query.site!, { widen, brands: query.brands }) })).filter(item => item.tier > 0);
         const best = Math.min(...scored.map(item => item.tier), 9);
         found = scored.filter(item => item.tier === best).map(item => item.mail);
         // Two different senders both fit this site: that is another agent's mail or a lookalike, and a guess here types a wrong code.
