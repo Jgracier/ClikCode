@@ -186,3 +186,29 @@ describe('a password the site emailed', () => {
     expect(await passwordFromMailbox(dir, 'https://acme.io/login', { endpoints, timeoutMs: 300 })).toBeUndefined();
   });
 });
+
+describe('vendor mail the detectors used to miss', () => {
+  it('reads a letters-only one-time password (Virifi)', () => {
+    const text = '## Your One Time Password QLHVSL OTP is valid for 10 minutes.';
+    expect(looksLikeCodeEmail({ subject: 'Your One Time Password', text })).toBe(true);
+    expect(verificationCode(text)).toBe('QLHVSL');
+    expect(verificationCode('Your code is below. Enter it to continue.')).toBeUndefined();
+    expect(verificationCode('Use this one time password HERE to sign in')).toBeUndefined();
+  });
+
+  it('sees a Dutch sign-in mail as a link email (Writify)', () => {
+    const text = 'Klik op de onderstaande link en selecteer de juiste code. https://app.example.eu/authenticate?token=abc Uw persoonlijke code is 42';
+    expect(looksLikeLinkEmail({ subject: 'Inloggen', text, links: ['https://app.example.eu/authenticate?token=abc'] })).toBe(true);
+  });
+
+  it('looks past a stylesheet dumped into the plain part (Simple Fatoora)', async () => {
+    const { mailText } = await import('./email-api.js');
+    const css = Array.from({ length: 40 }, (_, i) => `.dark-chip-${i} { background-color: #111827 !important; color: #f9fafb !important; }`).join('\n');
+    const plain = `${css}\n@media (max-width: 600px) { .wrap { padding: 0 !important; } }\nComplete your Simple Fatoora registration using the secure link or code 482913`;
+    const text = mailText(plain, '');
+    expect(text).toBe('Complete your Simple Fatoora registration using the secure link or code 482913');
+    expect(looksLikeCodeEmail({ subject: 'Complete Your Simple Fatoora Registration', text })).toBe(true);
+    expect(emailVerificationCode({ subject: 'Complete Your Simple Fatoora Registration', text })).toBe('482913');
+    expect(mailText('Your code is 1234. Reply: yes {or} no', '')).toBe('Your code is 1234. Reply: yes {or} no');
+  });
+});
