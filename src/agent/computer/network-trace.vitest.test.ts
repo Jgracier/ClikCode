@@ -19,7 +19,7 @@ describe('first party', () => {
 
 describe('credentials and their sources', () => {
   it('reads bearer, basic, named headers, session cookies and token-like query values; skips tracking cookies and plain headers', () => {
-    const found = credentialsOf(call({ url: 'https://a.test/x?api_key=k123456&page=2', headers: { authorization: 'Basic dXNlcjpwYXNz', 'x-csrf-token': 'abc', accept: 'application/json', 'x-request-id': 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig', cookie: '_ga=GA1.1.1; session_id=s1; theme=dark' } }));
+    const found = credentialsOf(call({ url: 'https://a.test/x?api_key=k123456&page=2', headers: { authorization: 'Basic dXNlcjpwYXNz', 'x-csrf-token': 'abc', accept: 'application/json', 'x-request-id': 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig', cookie: '_ga=GA1.1.1; partnero_session_uuid=9f2c1d7e-4b3a-4c2d-9e8f-1a2b3c4d5e6f; __hstc=12345678.abcdef0123456789abcdef0123456789.1700000000000.1700000000000.1700000000000.1; session_id=s1; theme=dark' } }));
     expect(found.map(item => `${item.in}:${item.name}:${item.scheme}`)).toEqual(['header:Authorization:basic', 'header:x-csrf-token:null', 'cookie:session_id:null', 'query:api_key:null']);
   });
 
