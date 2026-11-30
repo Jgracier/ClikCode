@@ -137,20 +137,33 @@ export async function saveLoginFields(stateDir: string, url: string, fields: Rec
   if (!Object.keys(fields).length || Object.values(fields).some(value => !value)) throw new CredentialError('Complete the visible login fields.');
   return withVaultLock(stateDir, () => saveLoginFieldsHeld(stateDir, url, origin, fields, id, extra));
 }
+/** The account an entry is for: its username, else its email (lower case). A sign-up placeholder names no account. */
+const accountOf = (fields: Readonly<Record<string, string>> | undefined): string | undefined => {
+  const who = (fields?.username ?? fields?.email)?.trim().toLowerCase();
+  return who && who !== UNKNOWN_ACCOUNT ? who : undefined;
+};
 async function saveLoginFieldsHeld(stateDir: string, url: string, origin: string, fields: Record<string, string>, id: string | undefined, extra: { name?: string; method?: string }): Promise<string> {
   const key = await vaultKey(stateDir, true);
-  // The same account saved again (a new password after a reset) replaces the old entry: two entries for one
-  // account would leave a sign-in asking which of them, which no unattended agent can answer. A sign-up whose email
-  // is not known yet is not "the same account" as another one: each keeps its own entry.
-  const username = fields.username?.trim().toLowerCase();
-  id ??= username && username !== UNKNOWN_ACCOUNT ? (await readItems(stateDir)).find(({ item }) => sameSite(item.origin, url) && item.fields?.username?.trim().toLowerCase() === username)?.id : undefined;
+  // One entry per account per site. The same account saved again (a new password after a reset) replaces the old entry, and
+  // a sign-up placeholder that learns its email takes over any other entry for that email: two entries for one account left
+  // the sign-in to pick one by label order, which sent a stale password. A sign-up whose email is not known yet is not "the
+  // same account" as another one: each keeps its own entry until its email is seen.
+  const items = await readItems(stateDir);
+  const ofAccount = (who: string | undefined) => (entry: { id: string; item: Item }): boolean => !!who && entry.id !== id && sameSite(entry.item.origin, url) && accountOf(entry.item.fields) === who;
+  if (!id) id = items.filter(ofAccount(accountOf(fields))).sort((a, b) => Number(a.item.rejected === true) - Number(b.item.rejected === true))[0]?.id;
   const item: Item = id ? await readCredential(stateDir, url, id) : { origin };
-  const method = extra.method ?? item.method ?? (fields.password || item.fields?.password ? 'password' : undefined);
+  const twins = items.filter(ofAccount(accountOf({ ...item.fields, ...fields })));
+  const merged: Record<string, string> = Object.assign({}, ...twins.map(twin => twin.item.fields ?? {}), item.fields, fields);
+  // A twin's other password is the one the account may still have: kept as `previous_password` unless the caller named one.
+  const older = [item.fields?.password, ...twins.map(twin => twin.item.fields?.password)].find(value => value && value !== merged.password);
+  if (!fields.previous_password && older) merged.previous_password = older;
+  const method = extra.method ?? item.method ?? (merged.password ? 'password' : undefined);
   const itemId = id ?? randomUUID();
   const dir = path.join(vaultDir(stateDir), 'items');
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const { rejected: _worked, ...kept } = item;
-  await writeSealed(path.join(dir, `${itemId}.json`), seal(key, `item:${itemId}`, JSON.stringify({ ...kept, name: extra.name ?? kept.name ?? siteName(origin), ...(method ? { method } : {}), fields: { ...item.fields, ...fields } })), { exclusive: !id });
+  await writeSealed(path.join(dir, `${itemId}.json`), seal(key, `item:${itemId}`, JSON.stringify({ ...kept, name: extra.name ?? kept.name ?? siteName(origin), ...(method ? { method } : {}), fields: merged })), { exclusive: !id });
+  for (const twin of twins) await fs.unlink(path.join(dir, `${twin.id}.json`)).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
   return itemId;
 }
 

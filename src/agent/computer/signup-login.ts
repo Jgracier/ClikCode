@@ -58,7 +58,9 @@ export async function holdSignup(stateDir: string, page: Page, password: string,
 export async function savedPasswordFor(stateDir: string, url: string, username: string | undefined, options: { rejected?: boolean } = {}): Promise<string | undefined> {
   if (!username) return undefined;
   try {
-    const found = (await savedLoginsForSite(stateDir, url)).find(login => login.label.split(' · ').some(value => value.toLowerCase() === username.toLowerCase()));
+    // A login the site took comes before one it refused (an older vault can still hold two entries for one account).
+    const found = (await savedLoginsForSite(stateDir, url)).filter(login => login.label.split(' · ').some(value => value.toLowerCase() === username.toLowerCase()))
+      .sort((a, b) => Number(a.rejected) - Number(b.rejected))[0];
     return found && (options.rejected || !found.rejected) ? (await savedLoginFields(stateDir, url, found.id)).password : undefined;
   } catch { return undefined; }
 }
