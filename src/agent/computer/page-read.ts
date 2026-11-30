@@ -42,7 +42,12 @@ export async function readPage(stateDir: string, url: string, options: PageReadO
     try {
       const response = await page.goto(url, { timeout: timeoutMs, waitUntil: 'domcontentloaded' });
       status = response?.status();
-    } catch (error) { return { url, ok: false, loaded: [], error: String(error instanceof Error ? error.message : error).split('\n')[0]!.slice(0, 200) }; }
+    } catch (error) {
+      // A load given up on is stopped (it would hold up every other process's attach until Chrome's own timeout), and one stopped for a
+      // host that never answered says so.
+      const said = await (await import('./navigation-watch.js')).navigationError(page, error);
+      return { url, ok: false, loaded: [], error: said.message.split('\n')[0]!.slice(0, 200) };
+    }
     await page.waitForLoadState('networkidle', { timeout: Math.min(6_000, timeoutMs) }).catch(quiet('agent/computer/page-read'));
     await page.waitForTimeout(700).catch(quiet('agent/computer/page-read'));
     let settle: NodeJS.Timeout | undefined;
