@@ -196,6 +196,26 @@ describe('vendor mail the detectors used to miss', () => {
     expect(verificationCode('Use this one time password HERE to sign in')).toBeUndefined();
   });
 
+  it('reads a one-time password of capitals and digits (Virifi)', () => {
+    expect(verificationCode('## Your One Time Password FH0T7J OTP is valid for 10 minutes.')).toBe('FH0T7J');
+  });
+
+  it('reads a hyphenated code from the subject (Teamioo)', () => {
+    const mail = { subject: 'Teamioo confirmation code: 2GN-YVE', text: 'This is your confirmation code - enter it in your open browser window 2GN-YVE' };
+    expect(looksLikeCodeEmail(mail)).toBe(true);
+    expect(emailVerificationCode(mail)).toBe('2GN-YVE');
+  });
+
+  it('reads a lone code of capitals and digits that no code word sits next to (Verificaremails)', () => {
+    const text = 'Hola, para verificar tu cuenta introduce el siguiente PIN en "Verificaremails". 1488FE Éste código caducará en 10 minutos.';
+    expect(looksLikeCodeEmail({ subject: 'Verifica tu cuenta', text })).toBe(true);
+    expect(verificationCode(text)).toBe('1488FE');
+    // A six-digit code still wins over a reference such as A1B2C3; two mixed tokens are not guessed between; words and colours are not codes.
+    expect(verificationCode('Your code is 482913. Ref A1B2C3')).toBe('482913');
+    expect(verificationCode('Order A1B2C3 and B2C3D4 shipped')).toBeUndefined();
+    expect(verificationCode('Thanks HELLOS, color #1F2937 applied')).toBeUndefined();
+  });
+
   it('sees a Dutch sign-in mail as a link email (Writify)', () => {
     const text = 'Klik op de onderstaande link en selecteer de juiste code. https://app.example.eu/authenticate?token=abc Uw persoonlijke code is 42';
     expect(looksLikeLinkEmail({ subject: 'Inloggen', text, links: ['https://app.example.eu/authenticate?token=abc'] })).toBe(true);
