@@ -58,6 +58,9 @@ it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('records sign-in, token a
     expect(byPath('/api/keyed').auth).toContainEqual({ in: 'header', name: 'x-api-key', scheme: null, from: { storage: 'localStorage', key: 'apiKey' } });
     for (const secret of [TOKEN, 'pass-word-99', 'srv-session-abcdef123456', 'ak_P3qR5sT7']) expect(text).not.toContain(secret);
     expect((await run({ action: 'network_record', op: 'status' })).output).toContain('No recording');
+    // sign_out forgets the site's session before the next sign-in, and says so: a host that did not do it is an error, never silence.
+    expect((await run({ action: 'network_record', op: 'start', sign_out: true })).output).toMatch(/Signed \S+ out first \(1 cookie/);
+    await run({ action: 'network_record', op: 'stop', out: join(stateDir, 'trace2.json') });
   } finally {
     await closeComputerBrowser(stateDir);
     server.close();
