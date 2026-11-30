@@ -107,7 +107,7 @@ const PASSWORD_NAME = /pass(?:word|wd|phrase)?$|^pwd$/i;
 /** Header names that carry nothing secret even when the value looks random. */
 const PLAIN_HEADER = /^(?:accept|accept-encoding|accept-language|content-type|content-length|user-agent|referer|origin|host|connection|cache-control|pragma|priority|dnt|te|if-none-match|if-modified-since|upgrade-insecure-requests|traceparent|tracestate|baggage|sentry-trace|x-request-id|x-correlation-id|x-amzn-trace-id|x-b3-[\w-]+|x-client-trace-id|x-requested-with|sec-[\w-]+)$/i;
 /** Cookies that track or gate bots, not sign-ins. */
-const TRACKING_COOKIE = /^(?:_ga|_gid|_gat|_fbp|_fbc|_gcl|__utm|ajs_|amplitude|mp_|_hj|intercom-|optimizely|_clck|_clsk|_uet|ln_or|__cf_bm|cf_clearance|_cfuvid|__stripe_m|__stripe_s|OptanonConsent|OptanonAlertBoxClosed|_dd_s|_pk_|_tt_)/i;
+const TRACKING_COOKIE = /^(?:_ga|_gid|_gat|_fbp|_fbc|_gcl|__utm|ajs_|amplitude|mp_|_hj|intercom-|optimizely|_clck|_clsk|_uet|ln_or|__cf_bm|cf_clearance|_cfuvid|__stripe_m|__stripe_s|OptanonConsent|OptanonAlertBoxClosed|_dd_s|_pk_|_tt_|__hs|hubspotutk|partnero_|_rdt_|_scid|_ttp|__kla_id|_lr_|ph_|crisp-|_vwo|_vis_opt|__q_state|__zlcmid|_tccl_|__adroll|_mkto_trk|_li_|li_|bcookie|bscookie|lidc|__ssid|_reb2b|_sp_|_parsely)/i;
 const SESSION_COOKIE = /sess|sid$|^sid|auth|token|jwt|login|remember|csrf|xsrf|identity|access|refresh|account|user[-_]?id|^id$|^_?session/i;
 
 /** A value that looks like a credential wherever it sits: a JWT, a PEM block, or a long random token (not a UUID, which is an id). */
