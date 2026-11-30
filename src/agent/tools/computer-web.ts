@@ -1151,9 +1151,11 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
       let account = accounts.length === 1 ? accounts[0] : accounts.find(candidate => candidate.id === profileChoice.get(`${ctx.stateDir}|login|${origin}`));
       // Several logins and the profile's email names one of them: that is the account, with no question. The email a password
       // account was made with is the one email boxes are filled with (`email`); `sso_email` is the Google/SSO account and only
-      // stands in when the profile has no `email`. Picking by sso_email first chose the Google address's entry on every site.
-      const own = profile?.fields.email ?? profile?.fields.sso_email;
-      if (!account && own) account = accounts.find(candidate => candidate.label.split(' · ').some(value => value.toLowerCase() === own.toLowerCase()));
+      // stands in when no entry is the `email` one (accounts made under it before). Picking by sso_email first chose the Google
+      // address's entry on every site.
+      for (const own of [profile?.fields.email, profile?.fields.sso_email]) {
+        if (!account && own) account = accounts.find(candidate => candidate.label.split(' · ').some(value => value.toLowerCase() === own.toLowerCase()));
+      }
       if (!account && ctx.requestPrivateLogin) {
         const labels = accounts.map(candidate => candidate.label);
         const answer = await prompt(() => ctx.requestPrivateLogin!(origin, [{ index: -1, key: 'account', label: 'Sign in with which account?', kind: 'choice', required: true, options: [...labels, 'Enter a different one'] }], ctx.signal));
@@ -1304,7 +1306,7 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
     // A sign-in password with no saved login for this site and none in the profile cannot be made up: say so and park
     // it (in the queue, with the reason) rather than failing, so the run goes on to the next site.
     const needPassword = ask.filter(item => item.field.kind === 'password').map(item => item.field);
-    const noPassword = (): Promise<never> => park(ctx.stateDir, page.url(), needPassword, `${!siteHasLogin ? 'no saved login for this site' : siteRefusedEvery ? 'the saved password for this site was refused earlier' : `${siteAccounts} saved accounts for this site and none is the profile email`}; treated as a ${signingUp ? 'new-password page' : 'sign-in page'} (${pageKind?.reason ?? 'no password box'}); ${siteHasLogin ? 'enter the current password with the add_login action' : 'sign in once with the login action or add one with `clikcode computer secrets --import`'}`);
+    const noPassword = (): Promise<never> => park(ctx.stateDir, page.url(), needPassword, `${!siteHasLogin ? 'no saved login for this site' : siteRefusedEvery ? 'the saved password for this site was refused earlier' : `${siteAccounts} saved accounts for this site and none is a profile email`}; treated as a ${signingUp ? 'new-password page' : 'sign-in page'} (${pageKind?.reason ?? 'no password box'}); ${siteHasLogin ? 'enter the current password with the add_login action' : 'sign in once with the login action or add one with `clikcode computer secrets --import`'}`);
     if (!ctx.requestPrivateLogin) { if (needPassword.length) return noPassword(); throw new Error('Fill needs text: this chat cannot ask the user privately.'); }
     const answers = await prompt(() => ctx.requestPrivateLogin!(origin, ask.map(item => item.field), ctx.signal));
     if (!answers) { if (needPassword.length) return noPassword(); throw new Error('The user did not answer the private prompt, so these fields were left empty.'); }
