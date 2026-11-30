@@ -107,5 +107,8 @@ describe('caps', () => {
     const trace = buildTrace({ origin: 'https://app.acme.test', startedAt: at, stoppedAt: at, storage: new Map(), calls });
     expect(trace.calls.map(item => [item.url.split('?')[0], item.firstParty])).toEqual([['https://abc123.supabase.co/auth/v1/token', false], ['https://abc123.supabase.co/rest/v1/opportunities', false]]);
     expect(isAppCall('https://app.acme.test', calls[2]!)).toBe(false);
+    // The anon key is given to every visitor: kept as is; the user's own token is never.
+    expect(trace.calls[1]!.auth.find(item => item.name.toLowerCase() === 'apikey')).toMatchObject({ publishable: anon });
+    expect(trace.calls[1]!.auth.find(item => item.name.toLowerCase() === 'authorization')?.publishable).toBeUndefined();
   });
 });

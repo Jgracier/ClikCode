@@ -18,7 +18,9 @@ export const SECRET = '[secret]';
 
 export type TraceKind = 'fetch' | 'xhr' | 'document-form';
 export type AuthSource = { call: number; path: string } | { storage: 'localStorage' | 'sessionStorage'; key: string } | { cookie: string } | null;
-export interface TraceAuth { in: 'header' | 'cookie' | 'query'; name: string; scheme: 'bearer' | 'basic' | 'token' | null; from: AuthSource }
+export interface TraceAuth { in: 'header' | 'cookie' | 'query'; name: string; scheme: 'bearer' | 'basic' | 'token' | null; from: AuthSource;
+  /** The value itself, only for a key every visitor's browser is given in the app's own code (publishableKey): a builder sends it as is. */
+  publishable?: string }
 export interface TraceCall {
   method: string; url: string; status: number; resourceType: TraceKind; firstParty: boolean;
   requestHeaders: Record<string, string>; requestContentType: string | null; requestBody: unknown;
@@ -119,6 +121,15 @@ export function secretLooking(value: string): boolean {
 export const secretName = (name: string): boolean => SECRET_NAME.test(name);
 
 // ── credentials a request carries ──
+
+/** A key the app ships to every visitor in its own JavaScript, so not a secret: a Supabase project's anon key (a JWT whose role is
+ * anon) or publishable key, and a Google/Firebase web API key. A user's session token (role authenticated) is never one. */
+export function publishableKey(value: string): boolean {
+  const v = value.trim();
+  if (/^sb_publishable_[\w-]{8,}$/.test(v) || /^AIza[\w-]{35}$/.test(v)) return true;
+  if (!JWT.test(v)) return false;
+  try { return (JSON.parse(Buffer.from(v.split('.')[1]!, 'base64url').toString('utf8')) as { role?: unknown }).role === 'anon'; } catch { return false; }
+}
 
 export interface Credential { in: TraceAuth['in']; name: string; scheme: TraceAuth['scheme']; value: string }
 
@@ -313,7 +324,8 @@ export function buildTrace(input: TraceInput): Trace {
   const known = new Set<string>();
   const login = kept.map(() => false);
   const auths = kept.map((call, index) => credentialsOf(call).map(credential => {
-    known.add(credential.value);
+    const publishable = credential.in !== 'cookie' && publishableKey(credential.value);
+    if (!publishable) known.add(credential.value);
     if (credential.in === 'header' && credential.scheme === 'basic') { try { for (const part of Buffer.from(credential.value, 'base64').toString('utf8').split(':')) if (part.length >= 4) known.add(part); } catch { /* fail-open-ok: not base64 */ } }
     const from = sourceOf(credential, kept, index, input.storage);
     if (from && 'call' in from) login[from.call] = true;
@@ -321,7 +333,7 @@ export function buildTrace(input: TraceInput): Trace {
       // The call whose answer set this very cookie value signed the session in.
       for (let j = index - 1; j >= 0; j--) if (kept[j]!.setCookies.some(set => set.name === credential.name && set.value === credential.value)) { login[j] = true; break; }
     }
-    return { in: credential.in, name: credential.name, scheme: credential.scheme, from } satisfies TraceAuth;
+    return { in: credential.in, name: credential.name, scheme: credential.scheme, from, ...(publishable ? { publishable: credential.value } : {}) } satisfies TraceAuth;
   }));
   for (const call of kept) for (const set of call.setCookies) if (set.value.length >= 6) known.add(set.value);
 
