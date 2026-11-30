@@ -1164,8 +1164,11 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
       }
       if (account) login = await savedLoginFields(ctx.stateDir, page.url(), account.id).catch(quiet('agent/tools/computer-web'));
     }
-    // Interactive sign-in retains its edit prompt; unattended sign-in uses the saved credential.
-    if (signIn) confirmSignIn = !await unattendedEnabled(ctx.stateDir);
+    // Interactive sign-in retains its edit prompt; unattended sign-in uses the saved credential. A run with no one to ask (the
+    // connector worker's headless agent runs) is unattended whatever the setting says: the setting is one file every chat
+    // shares, and turning it off for a person's prompt sent every worker sign-in with a saved login to a prompt that could
+    // not open, which parked it.
+    if (signIn) confirmSignIn = Boolean(ctx.requestPrivateLogin) && !await unattendedEnabled(ctx.stateDir);
   }
   // A signup form (two password boxes, a new-password box, or a sign-up page): one strong password for the whole form
   // (see below), kept in Secrets Manager with the login, never shown.
