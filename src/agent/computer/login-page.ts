@@ -138,6 +138,16 @@ async function asksForAuthenticator(page: Page): Promise<boolean> {
   return !!text.trim() && wantsAuthenticatorCode(text.slice(0, 20_000));
 }
 
+/** The saved login of the first preferred address that one names, a login the site has not refused first. */
+function preferredAccount<T extends { id: string; label: string; rejected: boolean }>(accounts: readonly T[], prefer: readonly string[] = []): T | undefined {
+  const ordered = [...accounts].sort((a, b) => Number(a.rejected) - Number(b.rejected));
+  for (const address of prefer) {
+    const found = ordered.find(account => account.label.split(' · ').some(value => value.toLowerCase() === address.toLowerCase()));
+    if (found) return found;
+  }
+  return undefined;
+}
+
 export async function loginComputerPage(input: {
   stateDir: string;
   page: Page;
@@ -150,6 +160,10 @@ export async function loginComputerPage(input: {
   mailCode?(since: number): Promise<string | undefined>;
   /** The current authenticator-app code for this site, when its seed is kept in ClikDeploy (undefined when none is): never asked of anyone. */
   authenticatorCode?(): Promise<string | undefined>;
+  /** No one is there to answer: when only logins the site refused remain, say so at once instead of asking for a new password. */
+  unattended?: boolean;
+  /** The addresses whose saved login is the one to use when several are saved (the profile email, then its SSO one), before asking. */
+  preferAccounts?: readonly string[];
 }): Promise<LoginOutcome> {
   const startUrl = input.page.url();
   const origin = checkedOrigin(startUrl);
@@ -220,7 +234,11 @@ export async function loginComputerPage(input: {
     if (codeAttempts >= CODE_ATTEMPTS && fields.some(field => field.transient)) return 'unverified';
     if (!accountChosen) {
       accountChosen = true;
+      const preferred = accounts.length > 1 ? preferredAccount(accounts, input.preferAccounts) : undefined;
       if (input.newAccount) id = undefined;
+      // Only refused logins are saved and no one can type a new password: the caller resets it (password-reset.ts). Nothing is sent.
+      else if (input.unattended && accounts.length && accounts.every(account => account.rejected)) return 'saved_login_rejected';
+      else if (preferred) id = preferred.id;
       else if (accounts.length > 1 || accounts[0]?.rejected) {
         const labels = uniqueLabels(accounts.map(account => account.label));
         const refusedOnly = accounts.length === 1 && accounts[0]?.rejected;

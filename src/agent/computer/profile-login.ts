@@ -35,3 +35,12 @@ export async function profileLoginAnswers(stateDir: string, fields: readonly Log
   }
   return answers;
 }
+
+/** The addresses the profile signs in with, the account's own `email` first and then the Google/SSO one: which saved login is the
+ * profile's when a site has several. */
+export async function profileAddresses(stateDir: string, label?: string): Promise<string[]> {
+  const listed = await listProfiles(stateDir);
+  const named = label ? listed.find(profile => profile.label.toLowerCase() === label.trim().toLowerCase()) : undefined;
+  const profile = named ?? defaultProfile(listed);
+  return [profile?.fields.email, profile?.fields.sso_email].filter((address): address is string => !!address);
+}
