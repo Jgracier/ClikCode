@@ -71,6 +71,17 @@ describe('the captcha log', () => {
     expect(await shouldHoldOff(dir, 'a.example', now)).toBe(false);
   });
 
+  it('counts a held-off run in the tally, but not as one more refusal that would keep the site held off', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-captcha-log-'));
+    const now = Date.parse('2026-11-14T12:00:00Z');
+    const run = (outcome: string, minutesAgo: number, steps = ['click']) => recordCaptcha(dir, { at: new Date(now - minutesAgo * 60_000).toISOString(), host: 'a.example', family: 'recaptcha', outcome, seconds: 40, steps });
+    await run('still-there', 20); await run('still-there', 10); await run('still-there', 5);
+    await run('still-there', 1, ['held-off']);
+    // Sixteen minutes on, the first refusal is out of the half hour: two refusals and a held-off run are not three refusals.
+    expect(await shouldHoldOff(dir, 'a.example', now + 16 * 60_000)).toBe(false);
+    expect((await captchaTally(dir)).find(t => t.family === 'recaptcha')?.runs).toBe(4);
+  });
+
   it('names the challenge kinds that never clear, once they have been met three times', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-captcha-log-'));
     const now = Date.parse('2026-11-14T12:00:00Z');

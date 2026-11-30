@@ -100,7 +100,8 @@ export async function weakKinds(stateDir: string, now = Date.now()): Promise<Set
  * there lowers how much the site (and its captcha vendor) trusts this browser. Says whether to hold off. */
 export async function shouldHoldOff(stateDir: string, host: string, now = Date.now()): Promise<boolean> {
   if (!host) return false;
-  const recent = (await recordsSince(stateDir, now - 30 * 60_000)).filter(record => record.host === host && record.outcome !== 'none');
+  // A run that was itself held off is not a refusal: counting it would keep a site held off for good.
+  const recent = (await recordsSince(stateDir, now - 30 * 60_000)).filter(record => record.host === host && record.outcome !== 'none' && !record.steps.includes('held-off'));
   return recent.length >= 3 && recent.slice(-3).every(record => record.outcome === 'still-there');
 }
 
