@@ -2152,6 +2152,9 @@ async function networkRecord(args: WebArgs, stateDir: string): Promise<{ output:
     const current = args.sign_out ? (owned.current && !owned.current.isClosed() ? await targetIdOf(owned.current) : undefined) : undefined;
     if (args.sign_out && !current) throw new Error('sign_out signs out the site open in this tab: open the app first.');
     const started = await startRecording(stateDir, key, ids.filter((id): id is string => Boolean(id)), current);
+    // A browser host older than sign_out ignores it and records the session it already holds: the trace then has no login (v1ce,
+    // 2026-11-30). A sign-out that did not happen is said, never passed over.
+    if (current && !started.signedOut) throw new Error('The running ClikCode browser is older than sign_out and did not sign the site out, so no sign-in would be recorded. It picks it up when the browser next starts.');
     const out = started.signedOut ? ` Signed ${started.signedOut.site} out first (${started.signedOut.cookies} cookie${started.signedOut.cookies === 1 ? '' : 's'}, its stored data) and reloaded the page: sign in through the site's own form now, and that sign-in is recorded.` : '';
     return { output: `${started.already ? 'Already recording' : 'Recording'} the API calls of tab "${key}" since ${started.startedAt} (${started.attached} page${started.attached === 1 ? '' : 's'} now; pages this tab opens later join). It lasts across calls until network_record with op "stop".${out}` };
   }
