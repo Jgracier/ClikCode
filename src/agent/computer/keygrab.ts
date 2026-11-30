@@ -55,7 +55,7 @@ export interface KeygrabPort {
   /** Gets past a human check as a visitor would: the one press on an "I'm not a robot" box, then (when captcha
    * solving is on) the answer to the puzzle, slider, hold button or code picture, worked out by the account's own
    * models and played at a visitor's pace in this tab. */
-  humanCheck?(): Promise<'cleared' | 'puzzle' | 'still-there' | 'none'>;
+  humanCheck?(): Promise<{ outcome: 'cleared' | 'puzzle' | 'still-there' | 'none'; /** Why a check that did not clear stopped (the solver's own words). */ seen?: string }>;
   screenshot(): Promise<string | undefined>;
   profileEmail(): Promise<string | undefined>;
 }
@@ -247,7 +247,13 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
   const wallStop = async (view: KeyView, wall: NonNullable<ReturnType<typeof keygrabWall>>): Promise<Halt> => {
     const host = hostOf(view.url) || 'the vendor';
     const url = pathOf(view.url);
-    const human: HumanStep = { kind: wall.kind, ...(url.startsWith('https://') ? { url } : {}), reasonCode: wall.reasonCode, instructions: `${host} shows ${wall.what} before a key can be had for ${options.id}; keygrab does not bypass it and nothing was paid.` };
+    // A captcha says what the solver did with it: tried here and not cleared (with its reason), or never tried (no solver in this run).
+    // "keygrab does not bypass it" was written on walls the solver had already been at, which read as though it was never called.
+    const tried = wall.kind === 'captcha' ? solverTries.get(pathOf(view.url) || view.url) : undefined;
+    const why = wall.kind !== 'captcha' ? 'keygrab does not bypass it'
+      : tried ? `the human check was tried ${tried.tries === 1 ? 'once' : `${tried.tries} times`} here and did not clear${tried.seen ? ` (${tried.seen})` : ''}`
+      : port.humanCheck ? (checks >= 6 ? 'the run had used its six human-check tries' : 'the human check was not tried on this page') : 'no human-check solver ran in this run';
+    const human: HumanStep = { kind: wall.kind, ...(url.startsWith('https://') ? { url } : {}), reasonCode: wall.reasonCode, instructions: `${host} shows ${wall.what} before a key can be had for ${options.id}; ${why}, and nothing was paid.` };
     return stop(wall.kind === 'captcha' ? 'captcha' : wall.kind === 'payment' ? 'payment' : wall.kind === 'mfa' || wall.kind === 'sms' ? 'mfa' : 'unknown', `${wall.what} at ${host}`, human, view);
   };
   // A page that shows only its footer (legal links) is a shell still loading, not a page with nothing to offer.
@@ -368,6 +374,8 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
   /** Pages whose check the solver answered twice in a row: the widget's frame stays (showing "Success!") but holds an accepted answer. */
   const answered = new Set<string>();
   let checks = 0;
+  /** Pages where the solver ran and did not clear: how often, and what it last said. */
+  const solverTries = new Map<string, { tries: number; seen?: string }>();
   /** A captcha in the way is answered in this tab, which keeps its cookies and sign-in: up to twice per page (a
    * site that says "wrong code" shows a new one) and six times per run (one on the sign-up form, another after it
    * is sent, another at sign-in). A page still blocked after that ends as a human step. */
@@ -378,12 +386,20 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
       const tries = checkedAt.get(here) ?? 0;
       if (tries >= 2 || checks >= 6) break;
       checkedAt.set(here, tries + 1); checks++;
-      const outcome = await act('get past the human check', () => port.humanCheck!());
-      say(`human check: ${outcome}`);
+      const { outcome, seen } = await act('get past the human check', () => port.humanCheck!());
+      say(`human check: ${outcome}${seen ? ` (${seen})` : ''}`);
       // The solver, which knows every widget it can answer, found none on the page: what looked like a check was only its words
       // (a "security question" box, a page that mentions captchas). Those words no longer stop this page.
       if (outcome === 'none' && !v.captchaFrame) { wordsOnly.add(here); return v; }
-      if (outcome !== 'cleared') break;
+      if (outcome !== 'cleared') {
+        solverTries.set(here, { tries: tries + 1, ...(seen ? { seen } : {}) });
+        // Google's "try again later" holds for the session: a second go only spends the run. Anything else gets the page's second
+        // try on a new look (a fresh challenge); a single miss used to end the page at once.
+        if (outcome === 'none' || /refused|try again later/i.test(seen ?? '')) break;
+        await sleep(1_500);
+        v = await dismissBanner(await port.look());
+        continue;
+      }
       // A second "cleared" on the same page is the accepted answer still there, not a new challenge: the page is past its check.
       if (tries >= 1) { answered.add(here); return v; }
       await sleep(800);
