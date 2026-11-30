@@ -11,7 +11,7 @@ import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { askHost, readHostJson, EgressNotServed, type BrowserCdp } from './egress-host.js';
 import { NetworkRecorder, type CdpLike } from './network-capture.js';
 import { readTabRecords } from './tab-registry.js';
-import type { Trace } from './network-trace.js';
+import { registrableDomain, type Trace } from './network-trace.js';
 
 /** A recording's name: the tab label, or this worker when it has none. */
 export const recordingKey = (tab?: string): string => tab || `worker-${process.pid}`;
@@ -48,7 +48,7 @@ export class HostRecordings {
     if (!KEY.test(key)) throw new Error('A recording is named by a tab label: letters, digits, dots, dashes and underscores.');
     const targets = (Array.isArray(asked.targets) ? asked.targets : asked.target !== undefined ? [asked.target] : []).map(String).filter(id => /^[\w-]{1,64}$/.test(id));
     switch (asked.netrec) {
-      case 'start': return this.start(key, targets);
+      case 'start': return this.start(key, targets, typeof asked.signOut === 'string' && /^[\w-]{1,64}$/.test(asked.signOut) ? asked.signOut : undefined);
       case 'attach': { for (const target of targets) await this.attach(key, target); return { attached: this.live.get(key)?.targets.size ?? 0 }; }
       case 'stop': return { trace: await this.stop(key) };
       case 'status': { const recording = this.live.get(key); return recording ? { running: true, startedAt: recording.recorder.startedAt.toISOString(), calls: recording.recorder.size, pages: recording.targets.size } : { running: false }; }
@@ -56,7 +56,9 @@ export class HostRecordings {
     }
   }
 
-  async start(key: string, targets: readonly string[]): Promise<{ startedAt: string; attached: number; already?: true }> {
+  /** With `signOut` (a page's target id), that page's site is signed out once attached (signOutSite), so the sign-in made next is in
+   * the recording: a session the browser already held would leave the trace with no login call at all. */
+  async start(key: string, targets: readonly string[], signOut?: string): Promise<{ startedAt: string; attached: number; already?: true; signedOut?: SignedOut }> {
     const running = this.live.get(key);
     const recording = running ?? { recorder: new NetworkRecorder(), targets: new Map<string, string | undefined>() };
     if (!running) {
@@ -66,9 +68,12 @@ export class HostRecordings {
     }
     // The label's pages open now, whichever process holds them (a CLI start holds none), and those the caller named.
     const labelled = (await readTabRecords(this.stateDir).catch(() => [])).filter(record => record.tab === key).map(record => record.id);
-    for (const target of new Set([...targets, ...labelled])) await this.attach(key, target).catch(quiet('agent/computer/network-recordings'));
-    lifecycle('browser.netrec.start', { key, pages: recording.targets.size });
-    return { startedAt: recording.recorder.startedAt.toISOString(), attached: recording.targets.size, ...(running ? { already: true as const } : {}) };
+    for (const target of new Set([...targets, ...labelled, ...(signOut ? [signOut] : [])])) await this.attach(key, target).catch(quiet('agent/computer/network-recordings'));
+    const sessionId = signOut ? recording.targets.get(signOut) : undefined;
+    if (signOut && !sessionId) throw new Error('The page to sign out is not open: open the app in this tab first.');
+    const signedOut = sessionId ? await signOutSite(await this.cdp(), signOut!, sessionId) : undefined;
+    lifecycle('browser.netrec.start', { key, pages: recording.targets.size, ...(signedOut ? { signedOut: signedOut.site } : {}) });
+    return { startedAt: recording.recorder.startedAt.toISOString(), attached: recording.targets.size, ...(running ? { already: true as const } : {}), ...(signedOut ? { signedOut } : {}) };
   }
 
   async attach(key: string, target: string): Promise<void> {
@@ -127,6 +132,29 @@ export class HostRecordings {
   }
 }
 
+export interface SignedOut { site: string; cookies: number; databases: number }
+/** Forgets the page's sign-in: its origin's local and session storage and IndexedDB (where Supabase and Firebase keep the session), and
+ * every cookie of its site (the registrable domain, subdomains too, so an api. host's session goes with it), in the page's own browser
+ * context; then the page reloads signed out. Google is refused: the shared browser's Google session is what the mailbox and every
+ * "Sign in with Google" use. */
+async function signOutSite(cdp: BrowserCdp, target: string, sessionId: string): Promise<SignedOut> {
+  const url = String(((await cdp.send('Target.getTargetInfo', { targetId: target })).targetInfo as { url?: string } | undefined)?.url ?? '');
+  if (!/^https?:/.test(url)) throw new Error('The page to sign out is not a website: open the app in this tab first.');
+  const site = registrableDomain(new URL(url).hostname);
+  if (site === 'google.com') throw new Error('sign_out never signs the browser out of Google: the mailbox and every Google sign-in use that session.');
+  const cleared = await cdp.send('Runtime.evaluate', { expression: CLEAR_STORAGE, awaitPromise: true, returnByValue: true }, sessionId);
+  const databases = Number((cleared.result as { value?: unknown } | undefined)?.value ?? 0) || 0;
+  const { cookies = [] } = await cdp.send('Network.getAllCookies', {}, sessionId) as { cookies?: Array<{ name: string; domain: string; path: string }> };
+  const mine = cookies.filter(cookie => { const domain = cookie.domain.replace(/^\./, ''); return domain === site || domain.endsWith(`.${site}`); });
+  for (const cookie of mine) await cdp.send('Network.deleteCookies', { name: cookie.name, domain: cookie.domain, path: cookie.path }, sessionId);
+  await cdp.send('Page.reload', { ignoreCache: true }, sessionId);
+  return { site, cookies: mine.length, databases };
+}
+/** Run in the page: empties its storage and deletes its IndexedDB databases (a deletion an open connection holds finishes as the reload
+ * closes it); answers how many databases. */
+const CLEAR_STORAGE = `(async () => { try { localStorage.clear(); } catch {} try { sessionStorage.clear(); } catch {} let n = 0;
+  try { for (const db of await indexedDB.databases()) if (db.name) { indexedDB.deleteDatabase(db.name); n++; } } catch {} return n; })()`;
+
 async function readMarkerFile(file: string): Promise<Marker | undefined> {
   try {
     const marker = JSON.parse(await fs.readFile(file, 'utf8')) as Partial<Marker>;
@@ -148,9 +176,9 @@ async function ask(stateDir: string, request: Record<string, unknown>, ms: numbe
   }
 }
 
-export async function startRecording(stateDir: string, key: string, targets: readonly string[] = []): Promise<{ startedAt: string; attached: number; already?: boolean }> {
-  const answer = await ask(stateDir, { netrec: 'start', key, targets }, 30_000);
-  return { startedAt: String(answer.startedAt ?? ''), attached: Number(answer.attached ?? 0), ...(answer.already ? { already: true } : {}) };
+export async function startRecording(stateDir: string, key: string, targets: readonly string[] = [], signOut?: string): Promise<{ startedAt: string; attached: number; already?: boolean; signedOut?: SignedOut }> {
+  const answer = await ask(stateDir, { netrec: 'start', key, targets, ...(signOut ? { signOut } : {}) }, 30_000);
+  return { startedAt: String(answer.startedAt ?? ''), attached: Number(answer.attached ?? 0), ...(answer.already ? { already: true } : {}), ...(answer.signedOut ? { signedOut: answer.signedOut as SignedOut } : {}) };
 }
 
 export async function stopRecording(stateDir: string, key: string): Promise<Trace> {

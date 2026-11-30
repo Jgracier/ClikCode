@@ -12,12 +12,15 @@ function fakeBrowser() {
   const listeners = new Set<CdpEventListener>();
   const sessions = new Map<string, string>();
   const bodies = new Map<string, string>();
+  const sent: Array<{ method: string; params?: Record<string, unknown>; sessionId?: string }> = [];
   const cdp: BrowserCdp = {
     send: async (method, params, sessionId) => {
       if (method === 'Target.getTargetInfo') return { targetInfo: { targetId: params?.targetId, type: 'page', url: 'https://app.acme.test/home' } };
       if (method === 'Target.attachToTarget') { const id = `S-${String(params?.targetId)}`; sessions.set(String(params?.targetId), id); return { sessionId: id }; }
       if (method === 'Network.getResponseBody') return { body: bodies.get(`${sessionId}/${String(params?.requestId)}`) ?? '', base64Encoded: false };
-      if (method === 'Runtime.evaluate') return { result: { value: { localStorage: {}, sessionStorage: {} } } };
+      if (method === 'Runtime.evaluate') return { result: { value: String(params?.expression).includes('indexedDB.deleteDatabase') ? 2 : { localStorage: {}, sessionStorage: {} } } };
+      if (method === 'Network.getAllCookies') return { cookies: [{ name: 'sid', domain: '.acme.test', path: '/' }, { name: 'api_sid', domain: 'api.acme.test', path: '/' }, { name: 'SID', domain: '.google.com', path: '/' }] };
+      sent.push({ method, ...(params ? { params } : {}), ...(sessionId ? { sessionId } : {}) });
       return {};
     },
     onEvent: listener => { listeners.add(listener); return () => listeners.delete(listener); },
@@ -30,7 +33,7 @@ function fakeBrowser() {
     emit(target, 'Network.responseReceived', { requestId: id, response: { status: 200, headers: { 'content-type': 'application/json' }, mimeType: 'application/json' } });
     emit(target, 'Network.loadingFinished', { requestId: id });
   };
-  return { cdp, call, sessions };
+  return { cdp, call, sessions, sent };
 }
 
 let dir: string;
@@ -48,6 +51,16 @@ async function host(browser: ReturnType<typeof fakeBrowser>, pid = 4242): Promis
 }
 
 describe('a recording held by the browser host', () => {
+  it('signs the open site out first when asked, so the sign-in made next is recorded; never another site', async () => {
+    const browser = fakeBrowser();
+    await host(browser);
+    const started = await startRecording(dir, 'vendor', ['T1'], 'T1');
+    expect(started.signedOut).toEqual({ site: 'acme.test', cookies: 2, databases: 2 });
+    expect(browser.sent.filter(item => item.method === 'Network.deleteCookies').map(item => item.params)).toEqual([{ name: 'sid', domain: '.acme.test', path: '/' }, { name: 'api_sid', domain: 'api.acme.test', path: '/' }]);
+    expect(browser.sent.at(-1)).toMatchObject({ method: 'Page.reload', sessionId: 'S-T1' });
+    await stopRecording(dir, 'vendor');
+  });
+
   it('lasts across separate requests, takes in a page opened later, and stops with a trace that hides the token', async () => {
     const browser = fakeBrowser();
     await host(browser);
