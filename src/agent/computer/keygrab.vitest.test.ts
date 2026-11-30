@@ -873,7 +873,7 @@ describe('keygrab and a checkbox-style human check', () => {
     const pages: Record<string, Page> = { 'https://vendor.example/': { text: 'Verify to continue to your account', captchaFrame: true } };
     const site = fakeSite(pages);
     let tries = 0;
-    site.port.humanCheck = async () => { tries++; Object.assign(pages, open); return 'cleared'; };
+    site.port.humanCheck = async () => { tries++; Object.assign(pages, open); return { outcome: 'cleared' }; };
     expect((await run(site)).ok).toBe(true);
     expect(tries).toBe(1);
   });
@@ -883,7 +883,7 @@ describe('keygrab and a checkbox-style human check', () => {
     const site = fakeSite(pages);
     let tries = 0;
     // The first answer is taken but the page shows a new check; the second opens the site.
-    site.port.humanCheck = async () => { if (++tries === 2) Object.assign(pages, open); return 'cleared'; };
+    site.port.humanCheck = async () => { if (++tries === 2) Object.assign(pages, open); return { outcome: 'cleared' }; };
     expect((await run(site)).ok).toBe(true);
     expect(tries).toBe(2);
   });
@@ -895,7 +895,7 @@ describe('keygrab and a checkbox-style human check', () => {
       'https://vendor.example/keys': keysPage, 'https://vendor.example/keys/new': newKey, 'https://vendor.example/keys/made': madeKey };
     const site = fakeSite(pages);
     let tries = 0;
-    site.port.humanCheck = async () => { tries++; pages['https://vendor.example/'] = { ...pages['https://vendor.example/']!, captchaFrame: false }; return 'cleared'; };
+    site.port.humanCheck = async () => { tries++; pages['https://vendor.example/'] = { ...pages['https://vendor.example/']!, captchaFrame: false }; return { outcome: 'cleared' }; };
     expect(await run(site)).toMatchObject({ ok: true });
     expect(tries).toBe(1);
   });
@@ -905,7 +905,7 @@ describe('keygrab and a checkbox-style human check', () => {
       'https://vendor.example/keys': keysPage, 'https://vendor.example/keys/new': newKey, 'https://vendor.example/keys/made': madeKey };
     const site = fakeSite(pages);
     let tries = 0;
-    site.port.humanCheck = async () => { tries++; return 'cleared'; };
+    site.port.humanCheck = async () => { tries++; return { outcome: 'cleared' }; };
     expect(await run(site)).toMatchObject({ ok: true });
     expect(tries).toBe(2);
   });
@@ -913,26 +913,42 @@ describe('keygrab and a checkbox-style human check', () => {
   it('carries on when the solver finds no check behind the captcha words', async () => {
     const site = fakeSite({ 'https://vendor.example/': { text: 'Complete the security check before continuing. Dashboard for your account', controls: ['API Keys'], on: { 'API Keys': 'https://vendor.example/keys' } }, 'https://vendor.example/keys': keysPage, 'https://vendor.example/keys/new': newKey, 'https://vendor.example/keys/made': madeKey });
     let tries = 0;
-    site.port.humanCheck = async () => { tries++; return 'none'; };
+    site.port.humanCheck = async () => { tries++; return { outcome: 'none' }; };
     expect((await run(site)).ok).toBe(true);
     expect(tries).toBe(1);
     // A real challenge frame is never waved through that way.
     const framed = fakeSite({ 'https://vendor.example/': { text: 'Verify to continue to your account', captchaFrame: true } });
-    framed.port.humanCheck = async () => 'none';
+    framed.port.humanCheck = async () => ({ outcome: 'none' });
     expect(await run(framed)).toMatchObject({ ok: false, stop: { kind: 'captcha' } });
   });
 
   it('ends as a captcha for a person when the check does not clear, without hammering it', async () => {
     const site = fakeSite({ 'https://vendor.example/': { text: 'Verify to continue to your account', captchaFrame: true } });
     let tries = 0;
-    site.port.humanCheck = async () => { tries++; return 'still-there'; };
-    expect(await run(site)).toMatchObject({ ok: false, stop: { kind: 'captcha' } });
-    expect(tries).toBeLessThanOrEqual(2);
+    site.port.humanCheck = async () => { tries++; return { outcome: 'still-there', seen: 'the recaptcha check is still on the page' }; };
+    const result = await run(site);
+    expect(result).toMatchObject({ ok: false, stop: { kind: 'captcha' } });
+    // A page whose first try missed gets its second try (a fresh challenge); one miss used to end the page.
+    expect(tries).toBe(2);
+    // The person's step says the solver was tried and why it stopped, not that keygrab "does not bypass it".
+    const step = (result as { stop: { human?: { instructions: string } } }).stop.human!.instructions;
+    expect(step).toContain('the human check was tried 2 times here and did not clear (the recaptcha check is still on the page)');
+    expect(step).not.toContain('does not bypass');
+  });
+
+  it('does not try again on a page where Google refused the session ("try again later")', async () => {
+    const site = fakeSite({ 'https://vendor.example/': { text: 'Verify to continue to your account', captchaFrame: true } });
+    let tries = 0;
+    site.port.humanCheck = async () => { tries++; return { outcome: 'still-there', seen: 'Google refused: try again later (automated queries)' }; };
+    const result = await run(site);
+    expect(result).toMatchObject({ ok: false, stop: { kind: 'captcha' } });
+    expect(tries).toBe(1);
+    expect((result as { stop: { human?: { instructions: string } } }).stop.human!.instructions).toContain('tried once here and did not clear (Google refused');
   });
 
   it('stops for a person at once when there is no way to answer a check', async () => {
     const site = fakeSite({ 'https://vendor.example/': { text: 'Checking your browser', captchaFrame: true } });
-    expect(await run(site)).toMatchObject({ ok: false, stop: { kind: 'captcha' } });
+    expect(await run(site)).toMatchObject({ ok: false, stop: { kind: 'captcha', human: { instructions: expect.stringContaining('no human-check solver ran in this run') } } });
   });
 });
 
