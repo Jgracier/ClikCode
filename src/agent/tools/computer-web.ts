@@ -29,7 +29,8 @@ import { LoginError } from '../computer/login-error.js';
 import { type LoginField } from '../computer/login-fields.js';
 import { isSecretRef, registerSecret, resolveSecretRef, scrubSecrets, showsSecret } from '../computer/secret-scrubber.js';
 import { hideRecoveryCodes, otpauthIn, QR_TARGET, recoveryCodesIn, RECOVERY_TARGET } from '../computer/recovery-codes.js';
-import { profileLoginAnswers } from '../computer/profile-login.js';
+import { profileAddresses, profileLoginAnswers } from '../computer/profile-login.js';
+import { resetThroughSite, type ResetOutcome } from '../computer/password-reset.js';
 import { classifyPasswordPage, newPasswordPath, readPasswordPageContext, resetPasswordPage, signInPath } from '../computer/password-page.js';
 import { Parked, park } from '../computer/parking.js';
 import { hideKeyLikeText } from '../computer/secret-finder.js';
@@ -1783,7 +1784,13 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       } finally { await mail.close().catch(quiet('agent/tools/computer-web')); }
     }
     case 'login': {
-      const outcome = await loginComputerPage({ stateDir: ctx.stateDir, page, signal: ctx.signal, newAccount: args.new_account === true,
+      // No one to answer (a worker's headless run, or unattended on): a refused saved password is reset through the site's own
+      // emailed link and tried once more, and a refusal after that is a typed line the worker reads, never a prompt that parks.
+      const unattended = !ctx.requestPrivateLogin || await unattendedEnabled(ctx.stateDir);
+      const preferAccounts = unattended ? await profileAddresses(ctx.stateDir, args.label).catch(quiet('agent/tools/computer-web')) : undefined;
+      const loginPageUrl = page.url();
+      const signIn = () => loginComputerPage({ stateDir: ctx.stateDir, page, signal: ctx.signal, newAccount: args.new_account === true,
+        ...(unattended ? { unattended: true } : {}), ...(preferAccounts?.length ? { preferAccounts } : {}),
         mailCode: since => codeFromMailbox(ctx.stateDir, page.url(), since, ctx.signal),
         authenticatorCode: async () => {
           const { vendorMfaAccounts, vendorMfaAccountFor, vendorMfaCode } = await import('../computer/secret-destinations.js');
@@ -1799,6 +1806,20 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
           if (!ctx.requestPrivateLogin) throw new LoginError('This chat cannot show private login fields.');
           return ctx.requestPrivateLogin(site, fields, signal);
         }, onVerification: () => ctx.emitOutput?.('Approve the sign-in or finish verification in the open browser.\n') });
+      let outcome = await signIn();
+      if (outcome === 'saved_login_rejected' && unattended) {
+        const reset = await resetOnPage(page, args, ctx);
+        if (reset === 'done') {
+          // Back to the sign-in page the login began on: the reset form leaves the tab wherever the site sends it.
+          if (page.url() !== loginPageUrl) { await page.goto(loginPageUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await settle(page); }
+          outcome = await signIn();
+        }
+        if (outcome === 'saved_login_rejected') {
+          const code = reset === 'mail-missing' ? 'mail-missing' : 'login-refused';
+          const why = reset === 'done' ? 'still refused after a reset through its emailed link' : `the reset could not be done (${reset})`;
+          return { output: `${code}: the site did not accept the saved password; ${why}.`, isError: true };
+        }
+      }
       const failed = outcome === 'unverified' || outcome === 'saved_login_rejected';
       if (outcome === 'signed_in' || outcome === 'session_reused') await recordVerified(ctx.stateDir, journalKey(ctx.stateDir, args.tab), { kind: 'login' }).catch(quiet('agent/tools/computer-web'));
       // Signed in: the page you landed on comes with it, so there is nothing more to ask for.
@@ -1896,6 +1917,24 @@ export async function showAction(args: Pick<WebArgs, 'tab' | 'clear'>, ctx: Pick
  * the chat would otherwise line up behind the wait and time out. The first call returns the link at once; a repeat call waits up to
  * 90 s for the user and, if they are not done, shows the same link again so it is never lost; `clear: true` takes the tab back.
  */
+/** One reset through the site's own "Forgot password" link and emailed link (password-reset.ts), on this tab, with this tool's own
+ * steps: the new password is generated and saved by the fill like a sign-up's. */
+async function resetOnPage(page: Page, args: WebArgs, ctx: ToolContext): Promise<ResetOutcome> {
+  const { lookAt } = await import('../computer/keygrab-live.js');
+  const step = (more: Partial<WebArgs>) => act(page, { ...(args.tab ? { tab: args.tab } : {}), ...(args.label ? { label: args.label } : {}), ...more } as WebArgs, ctx);
+  return resetThroughSite({
+    look: () => lookAt(page),
+    click: name => step({ action: 'click', target: name }).then(r => !r.isError, () => false),
+    // A box the fill could not type leaves the form short, and the site's answer (no mail, no new-password box) is the outcome.
+    fill: field => step({ action: 'fill', target: field }).catch(quiet('agent/tools/computer-web')),
+    resetLink: async () => {
+      for (const subject of ['password', 'reset']) if (await step({ action: 'open_email_link', subject, seconds: 60 }).then(r => !r.isError, () => false)) return true;
+      return false;
+    },
+    sleep: ms => page.waitForTimeout(ms),
+  });
+}
+
 async function handoffAction(args: WebArgs, ctx: ToolContext): Promise<ToolRunResult> {
   const handoffKey = args.tab ? `${ctx.stateDir}#${args.tab}` : ctx.stateDir;
   const viaDesk = await deskHandoff(args, ctx, handoffKey);

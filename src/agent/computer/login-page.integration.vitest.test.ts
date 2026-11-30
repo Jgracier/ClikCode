@@ -98,14 +98,14 @@ afterEach(async () => {
   mfa = false;
 });
 
-async function signIn(answers: Record<string, string>, options: { newAccount?: boolean; start?: string; authenticatorCode?: () => Promise<string | undefined> } = {}): Promise<{ outcome: string; asked: string[][]; options: (readonly string[] | undefined)[]; at: string; page: Page }> {
+async function signIn(answers: Record<string, string>, options: { newAccount?: boolean; start?: string; authenticatorCode?: () => Promise<string | undefined>; unattended?: boolean; preferAccounts?: string[] } = {}): Promise<{ outcome: string; asked: string[][]; options: (readonly string[] | undefined)[]; at: string; page: Page }> {
   const context = await browser!.newContext({ ignoreHTTPSErrors: true });
   const tab = await context.newPage();
   await tab.goto(`${base}${options.start ?? '/signin/identifier'}`);
   const asked: string[][] = [];
   const offered: (readonly string[] | undefined)[] = [];
   const outcome = await loginComputerPage({
-    stateDir, page: tab, newAccount: options.newAccount, ...(options.authenticatorCode ? { authenticatorCode: options.authenticatorCode } : {}),
+    stateDir, page: tab, newAccount: options.newAccount, unattended: options.unattended, preferAccounts: options.preferAccounts, ...(options.authenticatorCode ? { authenticatorCode: options.authenticatorCode } : {}),
     ask: async (_site: string, fields: readonly LoginField[]) => {
       asked.push(fields.map(field => field.key));
       offered.push(fields[0]!.options);
@@ -187,6 +187,25 @@ it.skipIf(!enabled)('uses the one saved account without asking, and replaces its
   expect(fixed).toMatchObject({ outcome: 'signed_in', asked: [['account'], ['username', 'password']] });
   expect(await savedLoginsForSite(stateDir, `${base}/`)).toEqual([{ id, label: 'one@example.com', rejected: false, usable: true }]);
   expect((await savedLoginFields(stateDir, `${base}/`, id)).password).toBe('correct-new');
+}, 60_000);
+
+it.skipIf(!enabled)('unattended, picks the profile address among several saved accounts without asking', async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-login-real-'));
+  await saveLoginFields(stateDir, `${base}/`, { username: 'one@example.com', password: 'correct-one' });
+  await saveLoginFields(stateDir, `${base}/`, { username: 'two@example.com', password: 'correct-two' });
+  const result = await signIn({}, { unattended: true, preferAccounts: ['two@example.com'] });
+  expect(result).toMatchObject({ outcome: 'signed_in', asked: [], at: '/home' });
+  expect(received).toEqual(['/signin/identifier=two@example.com', '/signin/pwd=correct-two']);
+}, 60_000);
+
+it.skipIf(!enabled)('unattended, says a refused saved login is refused at once instead of asking for a new password', async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-login-real-'));
+  await saveLoginFields(stateDir, `${base}/`, { username: 'one@example.com', password: 'stale' });
+  await signIn({});
+  received = [];
+  const again = await signIn({}, { unattended: true, preferAccounts: ['one@example.com'] });
+  expect(again).toMatchObject({ outcome: 'saved_login_rejected', asked: [] });
+  expect(received).toEqual([]);
 }, 60_000);
 
 it.skipIf(!enabled)('signs in through a form embedded in an iframe', async () => {
