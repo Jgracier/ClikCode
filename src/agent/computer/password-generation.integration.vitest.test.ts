@@ -226,6 +226,19 @@ it.skipIf(!enabled)('the parked note names the kind of page it decided it was', 
   expect(failure?.message).toContain('treated as a sign-in page');
 }, 60_000);
 
+it.skipIf(!enabled)('with several saved logins and none under the profile email, the SSO address login is the account', async () => {
+  const asked = { count: 0 } as { count: number; fields?: { label: string; current?: string }[] };
+  const { tab, run } = await signIn(asked, true);
+  const { saveProfile } = await import('./profiles.js');
+  await saveProfile(stateDir, { label: 'Personal', fields: { email: 'ada@work.example', sso_email: 'ada@gmail.example' } });
+  await saveLoginFields(stateDir, `${base}/`, { username: 'someone@else.example', password: ['Other', 'Pw', '1'].join('-') });
+  await saveLoginFields(stateDir, `${base}/`, { username: 'ada@gmail.example', password: ['Gmail', 'Pw', '2'].join('-') });
+  await run();
+  // No "which account?" question: the only prompt is the sign-in confirm, holding the SSO address's login.
+  expect(asked.count).toBe(1);
+  expect(await tab.locator('input[name=email]').inputValue()).toBe('ada@gmail.example');
+}, 60_000);
+
 it.skipIf(!enabled)('a reset page saves the new password under the profile email (the account), not the SSO address', async () => {
   stateDir = await mkdtemp(join(tmpdir(), 'clikcode-pw-state-')); made.push(stateDir);
   const { saveProfile } = await import('./profiles.js');
