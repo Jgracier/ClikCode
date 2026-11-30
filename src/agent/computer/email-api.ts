@@ -219,12 +219,23 @@ function htmlToText(html: string): string {
 const HREF = /href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))/gi;
 const hrefValue = (m: RegExpMatchArray): string => (m[1] ?? m[2] ?? m[3] ?? '').replace(/&amp;/g, '&');
 
+/** Text with a stylesheet dumped into it removed. Simple Fatoora's plain part opens with 2 KB of its HTML's CSS rules
+ * (`.dark-card { background-color: #111827 !important; }`): the words "code" and "verify" fell past the first 300 characters
+ * every reader looks at, and its hex colours are six-digit numbers. Only text holding several CSS declarations is touched. */
+export function withoutCss(text: string): string {
+  if ((text.match(/[a-z-]+\s*:\s*[^;{}]{1,80};|!important/gi) ?? []).length < 3) return text;
+  let out = text, before: string;
+  // Innermost rule blocks first, so an @media block's rules go and then the emptied block itself.
+  do { before = out; out = out.replace(/[^{}\n]{0,200}\{[^{}]*\}/g, ' '); } while (out !== before);
+  return out.replace(/\s+/g, ' ').trim();
+}
+
 /** The message's words: its plain-text part, unless that is a stub ("none", a line telling you to view the HTML) and the HTML
  * says more. Paystack's OTP mail has a plain part reading only "none", so the code in its HTML was never seen. */
 export function mailText(plain: string, html: string): string {
-  const own = plain.trim();
+  const own = withoutCss(plain.trim());
   if (!html) return own;
-  const fromHtml = htmlToText(html);
+  const fromHtml = withoutCss(htmlToText(html));
   return own.length >= 40 || own.length >= fromHtml.length ? own || fromHtml : fromHtml;
 }
 

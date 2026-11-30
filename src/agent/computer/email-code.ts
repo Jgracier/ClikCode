@@ -7,6 +7,8 @@ import { emailConnected, EmailAmbiguous, MARKETING, findEmail, loginAddresses, t
 import { Parked, vendorOf } from './parking.js';
 import { saveTask } from './work-queue.js';
 
+const LETTER_CODE = /\b(?:one[- ]time (?:password|passcode|code|pin)|otp|passcode|verification code|security code|login code|sign[- ]?in code)\b[^A-Za-z0-9]{1,20}([A-Za-z]{4,8})\b/gi;
+const NOT_A_CODE = /^(?:CODE|OTP|PIN|HERE|BELOW|ABOVE|THIS|THAT|YOUR|WILL|EXPIRES?|VALID|ENTER|PLEASE|USE|SENT|FROM|WITH|ONLY|ONCE|NEVER|DEAR|HELLO|HI|SHARE|TEAM|IS)$/;
 /** The one-time code in an email: a 4-8 character code that the text calls a code, else a lone 6-digit number. */
 export function verificationCode(text: string): string | undefined {
   const flat = text.replace(/\s+/g, ' ');
@@ -17,6 +19,9 @@ export function verificationCode(text: string): string | undefined {
   ];
   // A match such as "code below" is not a code. Keep looking rather than letting that word hide a later numeric match.
   for (const pattern of patterns) for (const match of flat.matchAll(pattern)) if (/\d/.test(match[1]!)) return match[1];
+  // A letters-only code ("Your One Time Password QLHVSL OTP is valid for 10 minutes", Virifi): written in capitals right after a
+  // one-time-code phrase, and not a capitalised word such as CODE or BELOW.
+  for (const match of flat.matchAll(LETTER_CODE)) if (match[1] === match[1]!.toUpperCase() && !NOT_A_CODE.test(match[1]!)) return match[1];
   const sixes = [...new Set(flat.match(/(?<![\w.-])\d{6}(?![\w-])/g) ?? [])];
   return sixes.length === 1 ? sixes[0] : undefined;
 }
@@ -27,8 +32,10 @@ export function emailVerificationCode(mail: { subject: string; text: string }): 
   return body && subject && body !== subject ? undefined : body ?? subject;
 }
 
-const CODE_WORDS = /\b(?:code|otp|passcode|pin|verify|verification|confirm(?:ation)?|one[- ]time|sign[- ]?in|log[- ]?in|security alert)\b/i;
-const LINK_WORDS = /\b(?:verify|verification|confirm(?:ation)?|activate|activation|sign[- ]?in|log[- ]?in|magic|reset|set (?:your )?password|welcome|complete (?:your )?(?:sign|regist))/i;
+// English first; then the same words in the languages vendor mail most often comes in (Writify's sign-in mail is "Inloggen ... Klik
+// op de onderstaande link", which no English word matched, so its link was never opened).
+const CODE_WORDS = /\b(?:code|otp|passcode|pin|verify|verification|confirm(?:ation)?|one[- ]time|sign[- ]?in|log[- ]?in|security alert|c[oó]digo|codice|kod|inloggen|anmeld\w*|connexion|verifi\w+|best[aä]tig\w*|bevestig\w*|confirm\w*)\b/i;
+const LINK_WORDS = /\b(?:verify|verification|confirm(?:ation)?|activate|activation|sign[- ]?in|log[- ]?in|magic|reset|set (?:your )?password|welcome|complete (?:your )?(?:sign|regist)|inloggen|aanmelden|bevestig\w*|anmeld\w*|best[aä]tig\w*|passwort|connexion|confirmer|r[ée]initialis\w*|iniciar sesi[oó]n|confirmar|restablecer|accedi|conferma|reimposta)/i;
 /** An email that is a verification message with a code in it, not a newsletter that happens to hold a six-digit number. */
 export function looksLikeCodeEmail(mail: { subject: string; text: string }): boolean {
   if (MARKETING.test(mail.subject) || MARKETING.test(mail.text.slice(0, 200))) return false;
