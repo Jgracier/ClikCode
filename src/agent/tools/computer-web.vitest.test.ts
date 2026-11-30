@@ -502,3 +502,31 @@ describe('a handoff on a computer the user may be at', () => {
     expect(opened).toEqual(['http://100.1.2.3:4000/t/x/']);
   });
 });
+
+describe('a handoff with a human check on the page', () => {
+  it('gives the in-house solver its turn first, and opens no handoff when it clears', async () => {
+    const { humanCheckBeforeHandoff } = await import('./computer-web.js');
+    const tried = new Set<string>();
+    let passes = 0;
+    const cleared = await humanCheckBeforeHandoff('https://vendor.example/signup?x=1', 'tab', tried, { detect: async () => ({ widget: 'recaptcha' }), pass: async () => { passes++; return { outcome: 'cleared', widget: 'recaptcha' }; } });
+    expect(cleared).toMatchObject({ cleared: true });
+    expect(passes).toBe(1);
+  });
+
+  it('says why the solver stopped, and does not run it twice on one page', async () => {
+    const { humanCheckBeforeHandoff } = await import('./computer-web.js');
+    const tried = new Set<string>();
+    let passes = 0;
+    const run = { detect: async () => ({ widget: 'hcaptcha' }), pass: async () => { passes++; return { outcome: 'still-there' as const, widget: 'hcaptcha' as const, seen: 'the hCaptcha rounds gave up' }; } };
+    expect(await humanCheckBeforeHandoff('https://vendor.example/signup', 'tab', tried, run)).toEqual({ cleared: false, note: 'The human check (hcaptcha) was tried in-house first and did not clear (the hCaptcha rounds gave up).' });
+    expect(await humanCheckBeforeHandoff('https://vendor.example/signup#again', 'tab', tried, run)).toBeUndefined();
+    expect(passes).toBe(1);
+  });
+
+  it('does nothing on a page with no check (an MFA code, a payment)', async () => {
+    const { humanCheckBeforeHandoff } = await import('./computer-web.js');
+    let passes = 0;
+    expect(await humanCheckBeforeHandoff('https://vendor.example/mfa', 'tab', new Set(), { detect: async () => undefined, pass: async () => { passes++; return { outcome: 'none' }; } })).toBeUndefined();
+    expect(passes).toBe(0);
+  });
+});

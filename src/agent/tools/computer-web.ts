@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { defineTool } from '../tool-contract.js';
-import { passHumanCheck } from '../computer/human-check.js';
+import { detectHumanCheck, passHumanCheck, type HumanCheckResult } from '../computer/human-check.js';
 import { adoptPage, allTabs, arrivedPages, closeComputerPage, ownedPages, computerPage, moveTabToCloud, moveTabToLocal, moveTabFromProfile, moveTabToProfile, tabIsInCloud, openComputerPage, openNewComputerPage, recoverComputerPage, startComputerBrowser, tabProfile, targetIdOf } from '../computer/browser.js';
 import { checkKey, clickExtras, clickWith, closeTab, dragStep, fillTarget, hoverStep, listTabs, PAGE_ACTIONS, PAGE_DESCRIPTION, PAGE_PARAMETERS, pageAction, scrollStep, waitForState, withScreenshot, type PageAction, type PageArgs, type ScrollDirection, type StepExtras } from '../computer/page-control.js';
 import { COMPUTER_OFF, captchaSolvingAllowed, computerEnabled, generatedPasswordsAllowed, unattendedEnabled } from '../computer/settings.js';
@@ -605,6 +605,7 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
       }
       if (args.action === 'human_check') {
         const page = await computerPage(ctx.stateDir, args.tab);
+        humanChecked.add(humanCheckKey(args.tab ? `${ctx.stateDir}#${args.tab}` : ctx.stateDir, page.url()));
         // One press, then (when solving is on) the answer itself, in this signed-in tab: pictures of the challenge go
         // to the account's own Gateway models and their answer is played back at a visitor's pace -- built-in captcha
         // solving, no external service. A tab in the managed cloud browser is only pressed.
@@ -1940,8 +1941,42 @@ async function resetOnPage(page: Page, args: WebArgs, ctx: ToolContext): Promise
   });
 }
 
+/** Pages (tab and address) where the in-house solver already ran in this process, by human_check or before a handoff. */
+const humanChecked = new Set<string>();
+const humanCheckKey = (tabKey: string, url: string): string => `${tabKey}|${url.split(/[?#]/)[0]}`;
+
+/** Before a person is handed a tab, a human check on it gets the in-house solver once (unless it already ran on that page): an agent that
+ * went straight to handoff for a captcha never gave the solver a turn. Returns what happened, or undefined when no check is showing or the
+ * solver already ran there. Not vendor-specific. */
+export async function humanCheckBeforeHandoff(url: string, key: string, tried: Set<string>, run: {
+  detect: () => Promise<{ widget: string } | undefined>; pass: () => Promise<HumanCheckResult>;
+}): Promise<{ cleared: boolean; note: string } | undefined> {
+  const here = humanCheckKey(key, url);
+  if (tried.has(here) || !await run.detect().catch(() => undefined)) return undefined;
+  tried.add(here);
+  const result = await run.pass();
+  if (result.outcome === 'cleared') return { cleared: true, note: `A human check (${result.widget ?? 'unknown kind'}) was on the page; it was answered in-house and cleared, so no handoff was opened. Observe the page and carry on.` };
+  return { cleared: false, note: `The human check (${result.widget ?? 'unknown kind'}) was tried in-house first and did not clear${result.seen ? ` (${result.seen})` : result.outcome === 'puzzle' ? ' (captcha solving is off)' : ''}.` };
+}
+
 async function handoffAction(args: WebArgs, ctx: ToolContext): Promise<ToolRunResult> {
   const handoffKey = args.tab ? `${ctx.stateDir}#${args.tab}` : ctx.stateDir;
+  let solverNote = '';
+  if (args.clear !== true && !handoffs.has(handoffKey) && !deskWaits.has(handoffKey)) {
+    const page = await computerPage(ctx.stateDir, args.tab);
+    const inCloud = tabIsInCloud(ctx.stateDir, args.tab);
+    const tried = inCloud ? undefined : await humanCheckBeforeHandoff(page.url(), handoffKey, humanChecked, {
+      detect: () => detectHumanCheck(page),
+      pass: async () => passHumanCheck(page, { stateDir: ctx.stateDir, solve: await captchaSolvingAllowed(ctx.stateDir), ...(ctx.signal ? { signal: ctx.signal } : {}) }),
+    });
+    if (tried?.cleared) return { output: tried.note };
+    if (tried) solverNote = `${tried.note}\n`;
+  }
+  const result = await handoffLink(args, ctx, handoffKey);
+  return solverNote && !result.isError ? { ...result, output: `${solverNote}${result.output}` } : result;
+}
+
+async function handoffLink(args: WebArgs, ctx: ToolContext, handoffKey: string): Promise<ToolRunResult> {
   const viaDesk = await deskHandoff(args, ctx, handoffKey);
   if (viaDesk) return viaDesk;
   let running = handoffs.get(handoffKey);
