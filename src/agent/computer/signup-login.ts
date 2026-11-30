@@ -3,7 +3,10 @@
  * It is saved to the vault only after the form has gone, with the email the form held. */
 import type { Page } from 'playwright-core';
 import { CredentialError, removeSavedLogin, savedLoginFields, savedLoginsForSite, saveLoginFields, saveNamedSecret, setLoginRejected, UNKNOWN_ACCOUNT } from './credential-vault.js';
+import { saysAccountExists } from './password-reset.js';
 import { sharedState } from './shared-state.js';
+
+export { saysAccountExists };
 
 /** `prior`: the account's saved login as it was before this sign-up wrote over it, so a site that says the account already exists
  * gets it back (see signupFoundExistingAccount). */
@@ -66,11 +69,6 @@ async function priorLogin(stateDir: string, url: string, username: string): Prom
     return found ? { username, fields: await savedLoginFields(stateDir, url, found.id), rejected: found.rejected } : { username, rejected: false };
   } catch { return { username, rejected: false }; }
 }
-
-/** A sign-up the site answered with "this account already exists" (or "the company name is already in use"). "Already registered?
- * Log in" and "Already have an account?" are every sign-up page's own links, not an answer. */
-const ACCOUNT_EXISTS = /\balready (?:exists?|registered(?!\s*\?)|taken|in use|been (?:registered|taken|used)|(?:associated|linked) with (?:an|another) account)|\b(?:is|was|are) already (?:taken|in use|registered|used|associated|linked)(?!\s*\?)|\b(?:e-?mail(?: address)?|address|account|company(?: name)?)\s+(?:is\s+)?(?:already\s+)?(?:taken|in use)\b|\baccount (?:with|for) (?:this|that|the) (?:e-?mail|address)[^.]{0,30}\bexists\b/i;
-export function saysAccountExists(text: string): boolean { return ACCOUNT_EXISTS.test(text.replace(/\s+/g, ' ')); }
 
 /** Call after a step of a sign-up form: when the site says the account already exists, nothing was created, so the password made
  * for it is dropped and the account's saved login is put back as it was (its password, and its refused mark). With none saved

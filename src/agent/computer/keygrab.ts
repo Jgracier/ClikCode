@@ -12,6 +12,7 @@ import type { HumanKind, HumanStep, StopInfo } from './keygrab-types.js';
 import { nextPress, pageExcerpt, type Control } from './oauth-consent.js';
 import { hideKeyLikeText, keyShaped } from './secret-finder.js';
 import { scrubSecrets } from './secret-scrubber.js';
+import { loginRefused, resetThroughSite, saysAccountExists, type ResetOutcome } from './password-reset.js';
 import { detectBlocker } from './signup-recipes.js';
 import { allAtOnce, broadestOption, revealedOptions, selectorsOf } from './keygrab-scope.js';
 import { exploreForKeys, menuOpeners } from './keygrab-explore.js';
@@ -475,52 +476,67 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
   };
 
   let resetTried = false;
-  /** The site refused the saved password: its own "Forgot password" link, the emailed reset link, and a new password (generated and saved
-   * before it is submitted, like a sign-up's). Once per run; then sign in again. */
-  const resetPassword = async (): Promise<boolean> => {
-    if (resetTried || !port.resetLink) return false;
+  /** The site refused the saved password: one reset through its own emailed link per run (password-reset.ts). No mailbox port is the
+   * same as a reset mail that never came. */
+  const resetPassword = async (): Promise<ResetOutcome | 'already-tried'> => {
+    if (resetTried) return 'already-tried';
     resetTried = true;
-    let v = await look();
-    const forgot = v.controls.find(c => pressable(c) && /forgot|reset (?:your )?password|can.?t (?:sign|log) in|trouble (?:signing|logging) in/i.test(c.name));
-    if (!forgot || !await click(forgot.name)) return false;
-    await sleep(800);
-    v = await look();
-    for (const field of v.fields.filter(f => /e-?mail|user/i.test(f))) await act(`fill ${field}`, () => port.fill(field));
-    const send = [...v.controls].reverse().find(c => pressable(c) && /^(?:send|reset|continue|submit|next|email me|request|get (?:a )?(?:reset )?link)\b/i.test(c.name));
-    if (!send) return false;
-    await click(send.name);
-    await sleep(1_500);
-    if (!await act('open the emailed password-reset link', () => port.resetLink!())) return false;
-    await sleep(1_500);
-    v = await look();
-    const boxes = v.fields.filter(f => /password/i.test(f));
-    if (!boxes.length) return false;
-    for (const field of boxes) await act(`fill ${field} with a new saved password`, () => port.fill(field));
-    const save = [...v.controls].reverse().find(c => pressable(c) && /^(?:reset|save|change|update|set|submit|continue|confirm)\b/i.test(c.name));
-    if (save) await click(save.name);
-    await sleep(1_500);
-    return true;
+    if (!port.resetLink) return 'mail-missing';
+    return resetThroughSite({
+      look, click, sleep,
+      fill: field => act(`fill ${field}`, () => port.fill(field)),
+      resetLink: () => act('open the emailed password-reset link', () => port.resetLink!()),
+    });
+  };
+
+  /** The typed stop for a saved login the site will not take: 'mail-missing' when the reset mail never came, else 'login-refused'. */
+  const refusedStop = async (why: string, outcome?: ResetOutcome | 'already-tried'): Promise<Halt> => {
+    const v = await look();
+    const code = outcome === 'mail-missing' ? 'mail-missing' : 'login-refused';
+    const host = hostOf(v.url) || 'the vendor';
+    const url = pathOf(v.url);
+    const step = outcome === undefined ? '' : outcome === 'done' ? '; still refused after a reset through its emailed link'
+      : outcome === 'already-tried' ? '; the one reset this run was already used' : `; the reset could not be done (${outcome})`;
+    const message = `${code}: ${host} ${why}${step}`.slice(0, 300);
+    return stop('unknown', message, { kind: 'worker-setup', ...(url.startsWith('https://') ? { url } : {}), reasonCode: code, instructions: message }, v);
+  };
+
+  /** Sign in with the saved login. A refused password gets one reset and one more try, else the typed stop: never a new sign-up for an
+   * account that exists. Returns the login's answer when it is not a refusal (no saved login). */
+  const signInSaved = async (what: string): Promise<{ ok: boolean; message: string }> => {
+    const done = await act(what, () => port.login());
+    if (done.ok || !loginRefused(done.message)) return done;
+    const outcome = await resetPassword();
+    if (outcome === 'done') {
+      const again = await act('sign in with the new password', () => port.login());
+      if (again.ok) return again;
+    }
+    throw await refusedStop('did not accept the saved password', outcome);
   };
 
   const emailRoute = async (v: KeyView): Promise<void> => {
     route = 'email';
-    const done = await act('sign in with the profile email', () => port.login());
+    const done = await signInSaved('sign in with the profile email');
     if (done.ok) return;
-    // An account that exists but refuses the saved password is not a new sign-up: reset it through its own emailed link.
-    if (/did not accept the saved password|password (?:was )?(?:refused|rejected|incorrect)|incorrect password|wrong password|invalid (?:email or )?password/i.test(done.message) && await resetPassword()) {
-      const again = await act('sign in with the new password', () => port.login());
-      if (again.ok) return;
-    }
-    // No account yet (or no saved login). On a log-in page the way forward is its sign-up link; then the form is filled from the profile, with a made-up password.
+    // No saved login: no account yet. On a log-in page the way forward is its sign-up link; then the form is filled from the profile, with a made-up password.
     let here = await look();
-    const onLogin = here.controls.some(c => pressable(c) && /^(log ?in|sign ?in)$/i.test(c.name));
-    const toSignUp = onLogin ? here.controls.find(c => pressable(c) && /sign ?up|create (an )?account|register|get started/i.test(c.name) && !/^(log ?in|sign ?in)$/i.test(c.name)) : undefined;
+    const onLogin = here.controls.some(c => pressable(c) && SIGN_IN_ENTRY.test(c.name));
+    const toSignUp = onLogin ? here.controls.find(c => pressable(c) && /sign ?up|create (an )?account|register|get started/i.test(c.name) && !SIGN_IN_ENTRY.test(c.name)) : undefined;
     if (toSignUp && await click(toSignUp.name)) { await sleep(800); here = await look(); }
     for (const field of here.fields.length ? here.fields : v.fields) await act(`fill ${field}`, () => port.fill(field));
     const submit = [...here.controls].reverse().find(c => pressable(c) && /^(sign ?up|create( account)?|register|continue|next|get started|submit)$/i.test(c.name)) ?? [...here.controls].reverse().find(c => pressable(c) && SUBMIT.test(c.name) && c.name.length <= 30);
     if (!submit) throw await stop('unknown', `the sign-in form has no button the runner knows (${done.message})`, undefined, here);
     await click(submit.name);
     await sleep(800);
+    // "This account already exists": nothing was made. Sign in to it with its saved login (the sign-up put that back), resetting it if refused.
+    const answered = await look();
+    if (saysAccountExists(answered.text)) {
+      const toSignIn = answered.controls.find(c => pressable(c) && !c.footer && SIGN_IN_ENTRY.test(c.name.trim()));
+      if (toSignIn && await click(toSignIn.name)) await sleep(800);
+      const existing = await signInSaved('sign in to the existing account with the saved login');
+      if (existing.ok) return;
+      throw await refusedStop(`says the account already exists and no password for it is saved (${existing.message.slice(0, 80)})`);
+    }
     await verifyEmail();
     // Still on a form with a password box: the site did not accept it (a required choice, a rejected address). The page says why.
     const after = await look();
