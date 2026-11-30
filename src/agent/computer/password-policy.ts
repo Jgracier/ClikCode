@@ -33,7 +33,7 @@ type PasswordRules = {
 
 const NEGATION = String.raw`(?:\bno\b|\bnot\b|\bwithout\b|\bavoid\b|\bcannot\b|can'?t|\bmust not\b|don'?t|\bnever\b|\bnone\b)`;
 /** Symbols are forbidden or limited to letters and digits. */
-const FORBIDS_SYMBOLS = /(?:no|without|not (?:allow|support|accept)|don'?t (?:use|include)|avoid|exclud\w*)\s+(?:any\s+)?(?:special|symbols?|punctuation)|(?:letters?|alphanumeric|alpha-numeric)\s*(?:and|&|or|\+)\s*(?:numbers?|digits?)\s*only|only\s+(?:letters?|alphanumeric)|alphanumeric\s+(?:characters\s+)?only|special (?:characters?|symbols?) (?:are )?not allowed/i;
+const FORBIDS_SYMBOLS = /(?:no|without|not (?:allow|support|accept)|don'?t (?:use|include)|avoid|exclud\w*)\s+(?:any\s+)?(?:special|symbols?|punctuation)|(?:letters?|alphanumeric|alpha-numeric)\s*(?:and|&|or|\+)\s*(?:numbers?|digits?)\s*only|only\s+(?:(?:contain|include|use|have|consist of|be)\s+)?(?:letters?|alphanumeric)|alphanumeric\s+(?:characters\s+)?only|special (?:characters?|symbols?) (?:are )?not allowed/i;
 
 /** Reads repeat, sequence and required-symbol rules out of free text. */
 function parseRules(text: string): PasswordRules | undefined {
@@ -179,8 +179,11 @@ export function generatePassword(policy: PasswordPolicy = DEFAULT_POLICY): strin
   };
   const limit = policy.rules?.maxIdentical;
   const fine = (value: string): boolean => matchesPatterns(value, policy.patterns) && !hasRepeatOrSequence(value) && !(limit && hasTooManyIdentical(value, limit, policy.rules?.inRow));
-  let candidate = build(classes, all);
-  for (let tries = 0; tries < 2000 && !fine(candidate); tries++) candidate = build(classes, all);
+  // Two of every class whenever the length allows: "at least 2 special characters" (ClickBank) and "two uppercase letters" are
+  // common, and one drawn symbol in 20 characters left those passwords refused one try in five.
+  const seeds = length >= classes.length * 2 ? [...classes, ...classes] : classes;
+  let candidate = build(seeds, all);
+  for (let tries = 0; tries < 2000 && !fine(candidate); tries++) candidate = build(seeds, all);
   if (!matchesPatterns(candidate, policy.patterns)) {
     // A pattern this generator cannot satisfy with symbols (letters and digits only, say): drop symbols and try again.
     const plain = [LOWER, UPPER, DIGITS];
