@@ -9,7 +9,7 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import type { ToolContext } from '../tool-contract.js';
 import { runSteps } from '../tools/computer-web.js';
-import { lockCredentialVault, saveLoginFields, savedLoginFields, savedLoginsForSite } from './credential-vault.js';
+import { lockCredentialVault, saveLoginFields, savedLoginFields, savedLoginsForSite, setLoginRejected } from './credential-vault.js';
 import { listTasks } from './work-queue.js';
 import { readPasswordPolicy } from './password-retry.js';
 import { setGeneratedPasswords } from './settings.js';
@@ -69,6 +69,7 @@ beforeAll(async () => {
       });
       return;
     }
+    if (area === 'reset-password') return send('<!doctype html><title>Reset password</title><h1>Reset your password</h1><form><label>New password <input name="pw" type="password"></label><label>Confirm new password <input name="pw2" type="password"></label><button type="submit">Save</button></form>');
     if (area === 'quaderno') return send('<!doctype html><title>Quaderno</title><h1>Create your new password</h1><form><label>Password <input name="pw" type="password"></label><button type="submit">Continue</button></form>');
     if (area === 'signin') return send('<!doctype html><title>Sign in</title><h1>Sign in</h1><form><label>Email <input name="email" type="email" autocomplete="username"></label><label>Password <input name="pw" type="password" autocomplete="current-password"></label></form>');
     send('<!doctype html><title>Welcome</title><h1>Welcome</h1>');
@@ -223,4 +224,21 @@ it.skipIf(!enabled)('the parked note names the kind of page it decided it was', 
   const { run } = await signIn(asked);
   const failure = await run().then(() => undefined, (error: unknown) => error as Error);
   expect(failure?.message).toContain('treated as a sign-in page');
+}, 60_000);
+
+it.skipIf(!enabled)('a reset page saves the new password under the profile email (the account), not the SSO address', async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-pw-state-')); made.push(stateDir);
+  const { saveProfile } = await import('./profiles.js');
+  await saveProfile(stateDir, { label: 'Personal', fields: { email: 'ada@work.example', sso_email: 'ada@gmail.example' } });
+  const old = await saveLoginFields(stateDir, `${base}/`, { username: 'ada@work.example', password: ['Old', 'Refused', 'Pw', '1'].join('-') });
+  await setLoginRejected(stateDir, `${base}/`, old, true);
+  const tab = await (await browser!.newContext({ ignoreHTTPSErrors: true })).newPage();
+  await tab.goto(`${base}/reset-password/change`);
+  const ctx = { stateDir, acceptsImages: false, requestPrivateLogin: async () => undefined } as unknown as ToolContext;
+  await runSteps(tab, [{ do: 'fill', target: 'New password' }, { do: 'fill', target: 'Confirm new password' }], ctx);
+  const typed = await tab.locator('input[name=pw]').inputValue();
+  const logins = await savedLoginsForSite(stateDir, `${base}/`);
+  // One account, the work address, holding the new password and no longer marked refused: the next sign-in uses it.
+  expect(logins.map(login => [login.label, login.rejected])).toEqual([['ada@work.example', false]]);
+  expect((await savedLoginFields(stateDir, `${base}/`, logins[0]!.id)).password).toBe(typed);
 }, 60_000);
