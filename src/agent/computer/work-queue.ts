@@ -50,7 +50,10 @@ export async function saveTask(stateDir: string, input: { vendor: string; kind?:
   const status = input.status ?? before?.status ?? 'queued';
   // A reason belongs to the status it was given for: a task that moves on to done or working has no one waiting.
   const reason = input.reason ?? (input.status && input.status !== before?.status && !['needs-human', 'blocked'].includes(status) ? undefined : before?.reason);
-  const note = input.note !== undefined ? input.note.trim().slice(0, MAX_NOTE) : before?.note;
+  // A note says why the task stood where it stood: a new status with no note of its own drops the old one, or a stale
+  // "refused earlier" would ride on to the next status under a fresh updatedAt.
+  const moved = input.status !== undefined && input.status !== before?.status;
+  const note = input.note !== undefined ? input.note.trim().slice(0, MAX_NOTE) : moved ? undefined : before?.note;
   const owner = input.owner?.trim() || before?.owner;
   const saved: Task = { vendor, kind, status, ...(reason ? { reason } : {}), ...(note ? { note } : {}), ...(owner ? { owner } : {}), updatedAt: new Date().toISOString() };
   await writeVaultRecord(stateDir, FOLDER, id, saved);

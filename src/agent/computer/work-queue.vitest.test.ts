@@ -9,7 +9,7 @@ let stateDir = '';
 afterEach(async () => { if (stateDir) { lockCredentialVault(stateDir); await rm(stateDir, { recursive: true, force: true }); stateDir = ''; } });
 
 describe('work queue', () => {
-  it('keeps one task per vendor and kind, updates what is given, and drops the reason once the task moves on', async () => {
+  it('keeps one task per vendor and kind, updates what is given, and drops the reason and note once the task moves on', async () => {
     stateDir = await mkdtemp(join(tmpdir(), 'queue-'));
     expect(taskId('Xero', 'oauth-app')).toBe(taskId(' xero ', 'oauth-app'));
     await saveTask(stateDir, { vendor: 'Xero', status: 'needs-human', reason: 'captcha', note: 'trial needs reCAPTCHA' });
@@ -20,7 +20,12 @@ describe('work queue', () => {
     await saveTask(stateDir, { vendor: 'xero', status: 'done', owner: 'other@example.com' });
     [task] = await listTasks(stateDir);
     expect(task!.reason).toBeUndefined();
-    expect(task).toMatchObject({ status: 'done', owner: 'other@example.com', note: 'trial needs reCAPTCHA' });
+    expect(task!.note).toBeUndefined();
+    expect(task).toMatchObject({ status: 'done', owner: 'other@example.com' });
+    await saveTask(stateDir, { vendor: 'xero', status: 'needs-human', reason: 'email', note: 'no reset mail' });
+    await saveTask(stateDir, { vendor: 'xero', owner: 'me@example.com' });
+    [task] = await listTasks(stateDir);
+    expect(task).toMatchObject({ status: 'needs-human', reason: 'email', note: 'no reset mail' });
     expect(await listTasks(stateDir, { status: 'queued' })).toEqual([]);
   });
 
