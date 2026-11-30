@@ -7,23 +7,28 @@ import { emailConnected, EmailAmbiguous, MARKETING, findEmail, loginAddresses, t
 import { Parked, vendorOf } from './parking.js';
 import { saveTask } from './work-queue.js';
 
-const LETTER_CODE = /\b(?:one[- ]time (?:password|passcode|code|pin)|otp|passcode|verification code|security code|login code|sign[- ]?in code)\b[^A-Za-z0-9]{1,20}([A-Za-z]{4,8})\b/gi;
+const LETTER_CODE = /\b(?:one[- ]time (?:password|passcode|code|pin)|otp|passcode|verification code|security code|login code|sign[- ]?in code)\b[^A-Za-z0-9]{1,20}([A-Za-z0-9]{4,8})\b/gi;
 const NOT_A_CODE = /^(?:CODE|OTP|PIN|HERE|BELOW|ABOVE|THIS|THAT|YOUR|WILL|EXPIRES?|VALID|ENTER|PLEASE|USE|SENT|FROM|WITH|ONLY|ONCE|NEVER|DEAR|HELLO|HI|SHARE|TEAM|IS)$/;
-/** The one-time code in an email: a 4-8 character code that the text calls a code, else a lone 6-digit number. */
+/** The one-time code in an email: a 4-8 character code that the text calls a code, else a lone 6-digit number, else a lone
+ * 6-character code of capitals and digits. */
 export function verificationCode(text: string): string | undefined {
   const flat = text.replace(/\s+/g, ' ');
   const patterns = [
-    /\b(?:verification|security|confirmation|activation|login|sign[- ]?in|one[- ]time|access)?\s*code\b[^A-Za-z0-9]{0,20}([A-Z0-9]{4,8})\b/gi,
+    /\b(?:verification|security|confirmation|activation|login|sign[- ]?in|one[- ]time|access)?\s*code\b[^A-Za-z0-9]{0,20}([A-Z0-9]{3,4}-[A-Z0-9]{3,4}|[A-Z0-9]{4,8})\b/gi,
     /\b(?:verification|security|confirmation|activation|login|sign[- ]?in|one[- ]time|access|otp)?\s*(?:code|otp|passcode|pin)\b[^.\d]{0,40}?[:\s](\d{4,8})\b/gi,
     /\b([A-Z0-9]{4,8})\b[^.]{0,30}\bis your (?:\w+ ){0,3}code\b/gi,
   ];
   // A match such as "code below" is not a code. Keep looking rather than letting that word hide a later numeric match.
   for (const pattern of patterns) for (const match of flat.matchAll(pattern)) if (/\d/.test(match[1]!)) return match[1];
-  // A letters-only code ("Your One Time Password QLHVSL OTP is valid for 10 minutes", Virifi): written in capitals right after a
-  // one-time-code phrase, and not a capitalised word such as CODE or BELOW.
+  // A code of capitals, or capitals and digits ("Your One Time Password QLHVSL OTP is valid", "... FH0T7J OTP is valid", Virifi):
+  // written right after a one-time-code phrase, and not a capitalised word such as CODE or BELOW.
   for (const match of flat.matchAll(LETTER_CODE)) if (match[1] === match[1]!.toUpperCase() && !NOT_A_CODE.test(match[1]!)) return match[1];
   const sixes = [...new Set(flat.match(/(?<![\w.-])\d{6}(?![\w-])/g) ?? [])];
-  return sixes.length === 1 ? sixes[0] : undefined;
+  if (sixes.length) return sixes.length === 1 ? sixes[0] : undefined;
+  // No number: a lone six-character code of capitals and digits that no code word sits next to ("... PIN en \"Verificaremails\".
+  // 1488FE Éste código caducará", Verificaremails). Case-sensitive, so words and hex colours (#1F2937) are not codes.
+  const mixed = [...new Set(flat.match(/(?<![\w.#-])(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{6}(?![\w-])/g) ?? [])];
+  return mixed.length === 1 ? mixed[0] : undefined;
 }
 
 /** Both MIME body and subject can hold the code. Conflicting answers are not guessed between. */
