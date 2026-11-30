@@ -205,3 +205,21 @@ describe('a pattern that sets the length (easyhire: pattern=".{6,20}")', () => {
     expect(parsePolicy({ pattern: '.{12,}' })).toMatchObject({ minLength: 12, maxLength: DEFAULT_POLICY.maxLength });
   });
 });
+
+it('SurveyCTO: "1 other character (not a letter and not a number)" requires a symbol, and a saved password without one is not reused', () => {
+  const policy = parsePolicy({ text: 'Requirements: Passwords must be at least 8 characters long Passwords must contain at least 1 uppercase character Passwords must contain at least 1 other character (not a letter and not a number)', maxlength: 128 });
+  expect(policy.rules?.requireSymbol).toBe(true);
+  expect(fitsPolicy('Abcdefgh2345Kmnp', policy)).toBe(false);
+  expect(fitsPolicy('Abcdefgh2345Kmn!', policy)).toBe(true);
+  expect(fitsPolicy('Abcdefgh2345Kmnp', parsePolicy({}))).toBe(true);
+  expect(parsePolicy({ text: 'Use a non-alphanumeric character' }).rules?.requireSymbol).toBe(true);
+});
+
+it('"at least 1 punctuation character" asks for a symbol, not a longer password', () => {
+  expect(classifyRejection('You should include at least 1 punctuation character(s).').tooShort).toBeUndefined();
+  expect(classifyRejection('Must contain at least one uppercase letter').tooShort).toBeUndefined();
+  expect(classifyRejection('Password must be at least 12 characters').tooShort).toBe(12);
+  const next = relax(DEFAULT_POLICY, 'You should include at least 1 punctuation character(s).', 1);
+  expect(next.length).toBe(DEFAULT_POLICY.length);
+  expect(next.symbols).not.toBe('');
+});
