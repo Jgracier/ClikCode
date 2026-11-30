@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTrace, credentialsOf, fitJson, isFirstParty, registrableDomain, scrubJson, secretLooking, traceHeaders, traceUrl, trimJson, type RawCall } from './network-trace.js';
+import { buildTrace, credentialsOf, fitJson, isAppCall, isFirstParty, registrableDomain, scrubJson, secretLooking, traceHeaders, traceUrl, trimJson, type RawCall } from './network-trace.js';
 
 const call = (over: Partial<RawCall>): RawCall => ({ method: 'GET', url: 'https://app.acme.test/api', kind: 'fetch', headers: {}, status: 200, responseHeaders: {}, setCookies: [], ...over });
 const at = new Date('2026-11-29T00:00:00Z');
@@ -95,5 +95,17 @@ describe('caps', () => {
     expect(trace.calls.filter(item => item.url.startsWith('https://acme.test/api/item?id=') && !item.url.includes('&'))).toHaveLength(3);
     expect(trace.calls.some(item => item.url.includes('tracker'))).toBe(false);
     expect(trace).toMatchObject({ version: 1, origin: 'https://acme.test', startedAt: at.toISOString() });
+  });
+
+  it('keeps an app\'s calls to its backend on another site (a Supabase project) when they send a credential, and drops trackers', () => {
+    const anon = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.c2lnbmF0dXJlLXZhbHVlLTEyMzQ';
+    const calls = [
+      call({ method: 'POST', url: 'https://abc123.supabase.co/auth/v1/token?grant_type=password', headers: { apikey: anon, 'content-type': 'application/json' }, postData: '{"email":"a@b.test","password":"hunter22"}' }),
+      call({ url: 'https://abc123.supabase.co/rest/v1/opportunities?select=*', headers: { apikey: anon, authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.dXNlci1zZXNzaW9uLXRva2Vu' } }),
+      call({ url: 'https://tracker.test/collect?v=1', headers: { cookie: '_ga=GA1.2.3' } }),
+    ];
+    const trace = buildTrace({ origin: 'https://app.acme.test', startedAt: at, stoppedAt: at, storage: new Map(), calls });
+    expect(trace.calls.map(item => [item.url.split('?')[0], item.firstParty])).toEqual([['https://abc123.supabase.co/auth/v1/token', false], ['https://abc123.supabase.co/rest/v1/opportunities', false]]);
+    expect(isAppCall('https://app.acme.test', calls[2]!)).toBe(false);
   });
 });
