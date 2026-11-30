@@ -269,12 +269,13 @@ export function hasPasswordField(body: unknown): boolean {
   return false;
 }
 
-/** The address with each query value kept, unless its name or shape says secret, or it is a known credential. */
+/** The address with each query value kept, unless its name or shape says secret, or it is a known credential. A publishable key
+ * (Firebase's ?key=AIza…) is public and kept as is: the app's login and reads need it. */
 export function traceUrl(raw: string, known: ReadonlySet<string>): string {
   try {
     const u = new URL(raw);
     u.username = ''; u.password = '';
-    const pairs = [...u.searchParams].map(([name, value]) => [name, secretName(name) || secretLooking(value) || known.has(value) ? SECRET : value] as const);
+    const pairs = [...u.searchParams].map(([name, value]) => [name, !publishableKey(value) && (secretName(name) || secretLooking(value) || known.has(value)) ? SECRET : value] as const);
     const query = pairs.length ? `?${pairs.map(([name, value]) => `${encodeURIComponent(name)}=${value === SECRET ? SECRET : encodeURIComponent(value)}`).join('&')}` : '';
     // A credential in the path itself (a webhook token, /share/<token>) goes too.
     const pathname = u.pathname.split('/').map(part => { const plain = decodeSafe(part); return known.has(plain) || secretLooking(plain) ? SECRET : part; }).join('/');
