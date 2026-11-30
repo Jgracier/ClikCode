@@ -82,6 +82,14 @@ describe('the captcha log', () => {
     expect((await captchaTally(dir)).find(t => t.family === 'recaptcha')?.runs).toBe(4);
   });
 
+  it('does not hold off a site for a widget the site itself set up wrong', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-captcha-log-'));
+    const now = Date.parse('2026-11-14T12:00:00Z');
+    const run = (minutesAgo: number) => recordCaptcha(dir, { at: new Date(now - minutesAgo * 60_000).toISOString(), host: 'a.example', family: 'recaptcha', outcome: 'still-there', seconds: 0, steps: ['site-fault'] });
+    await run(3); await run(2); await run(1);
+    expect(await shouldHoldOff(dir, 'a.example', now)).toBe(false);
+  });
+
   it('names the challenge kinds that never clear, once they have been met three times', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-captcha-log-'));
     const now = Date.parse('2026-11-14T12:00:00Z');

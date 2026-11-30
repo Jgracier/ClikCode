@@ -167,6 +167,24 @@ export async function turnstileSays(page: Page): Promise<{ success: boolean; ask
   return undefined;
 }
 
+/** A reCAPTCHA the site itself set up wrong: its widget frame shows Google's message to the site owner ("ERROR for site owner: Invalid
+ * site key", "Invalid domain for site key") in place of the box. No answer passes it, for a script or a person: it is the site's
+ * fault, not a human check. Read by markup -- an error message with no box to tick -- since the words come in the visitor's
+ * language (an expired check also shows a message, but keeps its box). Undefined when no such frame is on the page. */
+export async function recaptchaSiteFault(page: Page): Promise<string | undefined> {
+  let frames: Frame[];
+  try { frames = page.frames().filter(frame => /recaptcha\/(?:api2|enterprise)\/anchor/i.test(frame.url())); } catch { return undefined; }
+  for (const frame of frames) {
+    const said = await Promise.resolve().then(() => frame.evaluate(`(() => {
+      const msg = document.querySelector('.rc-anchor-error-msg');
+      const text = (msg && msg.textContent || '').trim();
+      return text && !document.querySelector('#recaptcha-anchor') ? text : '';
+    })()`)).catch(() => '') as string; // fail-open-ok: a frame that went away or cannot be read shows no fault
+    if (said) return said.slice(0, 100);
+  }
+  return undefined;
+}
+
 /** The frames whose fields belong to the page: same origin as the page (a sign-up form in its own frame), or a blank or srcdoc
  * frame it wrote itself. A widget's own frames (google.com, hcaptcha.com) are not the page's form. */
 function pageFrames(page: Page): Frame[] {
@@ -418,6 +436,15 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
   try { host = new URL(page.url()).host; } catch { host = ''; }
   // The tally is read from disk once while it is unchanged (captcha-log keeps the parsed lines): hold-off, weak kinds and the
   // reCAPTCHA refusal below share that one read.
+  // A widget the site set up wrong is not a check: no answer passes it, so it gets no asks and no hold-off, and its record says so.
+  // These were spent on as grids and reported as captchas nobody could clear (bildhive's "Invalid site key").
+  const fault = await recaptchaSiteFault(page);
+  if (fault) {
+    const seen = `the site's own reCAPTCHA is broken on the site (${fault}): no answer can pass it`;
+    deps.trace?.(seen);
+    await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family: 'recaptcha', outcome: 'still-there', seconds: 0, steps: ['site-fault'], seen, ...(egressOfPage(page) ? { egress: egressOfPage(page) } : {}) });
+    return { outcome: 'still-there', widget: 'recaptcha', seen };
+  }
   if (await log.shouldHoldOff(deps.stateDir, host)) {
     // Counted like any run, with its reason: the hold-off used to return with no record and no reason, so a site left alone looked like
     // nothing happened. Its records do not extend the hold-off (captcha-log shouldHoldOff skips them).

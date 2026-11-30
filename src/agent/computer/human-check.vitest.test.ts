@@ -196,6 +196,20 @@ describe('the puzzle solver', () => {
     expect(state.clicks).toEqual([]);
   });
 
+  it('names a reCAPTCHA the site set up wrong, records it, and asks nothing of it', async () => {
+    const fs = await import('node:fs/promises'); const os = await import('node:os'); const path = await import('node:path');
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-hc-fault-'));
+    // The widget frame shows Google's message to the site owner, with no box to tick (markup as Google draws it).
+    const anchor = { url: () => 'https://www.google.com/recaptcha/api2/anchor?k=bad', evaluate: async (script: string) => (/rc-anchor-error-msg/.test(String(script)) ? 'ERROR for site owner: Invalid site key' : null), frameElement: async () => ({ boundingBox: async () => ({ x: 10, y: 10, width: 304, height: 78 }) }) };
+    let clicked = 0, asked = 0;
+    const page = { url: () => 'https://vendor.example/register', frames: () => [anchor], evaluate: async () => null, mouse: clickingMouse(() => { clicked++; }) } as unknown as Page;
+    const result = await solveHumanCheck(page, { ...noWait, stateDir: dir, asks: { tile: async () => { asked++; return false; }, points: async () => { asked++; return undefined; } } });
+    expect(result).toEqual({ outcome: 'still-there', widget: 'recaptcha', seen: "the site's own reCAPTCHA is broken on the site (ERROR for site owner: Invalid site key): no answer can pass it" });
+    expect([clicked, asked]).toEqual([0, 0]);
+    const record = JSON.parse((await fs.readFile(path.join(dir, 'computer', 'captcha-log.jsonl'), 'utf8')).trim());
+    expect(record).toMatchObject({ host: 'vendor.example', family: 'recaptcha', outcome: 'still-there', steps: ['site-fault'] });
+  });
+
   it('says none when there is nothing to answer and the page holds no accepted answer', async () => {
     expect(await solveHumanCheck(solverPage([]).page, noWait)).toEqual({ outcome: 'none' });
   });
