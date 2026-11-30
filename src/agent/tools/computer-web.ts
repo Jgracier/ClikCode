@@ -22,7 +22,7 @@ import { describeRecipe, destructiveStep, fillPlaceholders, getRecipe, listRecip
 import { addSiteNote, readSiteNotes } from '../computer/site-notes.js';
 import { assertCustomKey, bestProfileFor, isUnfillable, customFieldFor, defaultProfile, describeProfile, listProfiles, profileEmail, PASSWORD_SECRET, PROFILE_KEYS, phoneFor, birthdayFor, profileKeyFor, profileValue, readProfileSecret, saveProfile, saveProfileSecret, secretFieldFor, type FieldHint, type FillKey, type ProfileKey } from '../computer/profiles.js';
 import { holdSignup, nameSignupSecret, pendingSignupPassword, pendingSignupUsername, savedPasswordFor, settleSignup, signupFoundExistingAccount, sitePasswordFor } from '../computer/signup-login.js';
-import { generatePassword } from '../computer/password-policy.js';
+import { fitsPolicy, generatePassword } from '../computer/password-policy.js';
 import { generatedFor, readPasswordPolicy, rememberGenerated, retryRejectedPassword } from '../computer/password-retry.js';
 import { loginComputerPage, loginOutcomeMessage } from '../computer/login-page.js';
 import { LoginError } from '../computer/login-error.js';
@@ -1206,7 +1206,10 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
       policy = await readPasswordPolicy(scope);
       // A reset page refuses the account's current password ("previously used"): it always gets a new one, which holdSignup saves.
       const reset = resetPasswordPage(page.url(), pageContext?.headings);
-      generated = (reset ? undefined : await savedPasswordFor(ctx.stateDir, page.url(), email)) ?? generatePassword(policy);
+      // A password saved for this site is reused only when this page would take it: one made before the page's 20-character
+      // box was known was cut short as it was typed, and the site refused every try as "Invalid password format".
+      const saved = reset ? undefined : await savedPasswordFor(ctx.stateDir, page.url(), email);
+      generated = saved && fitsPolicy(saved, policy) ? saved : generatePassword(policy);
       mine = true;
     }
     generated ??= profile ? await readProfileSecret(ctx.stateDir, profile, PASSWORD_SECRET) : undefined;

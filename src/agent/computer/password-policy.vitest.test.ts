@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyRejection, DEFAULT_POLICY, generatePassword, generatePassword as gen, hasRepeatOrSequence, parsePolicy, relax } from './password-policy.js';
+import { classifyRejection, DEFAULT_POLICY, fitsPolicy, generatePassword, generatePassword as gen, hasRepeatOrSequence, parsePolicy, relax } from './password-policy.js';
 
 const many = (policy = DEFAULT_POLICY): string[] => Array.from({ length: 60 }, () => generatePassword(policy));
 
@@ -169,4 +169,27 @@ describe('rules vendors printed when they refused a generated password', () => {
     const policy = parsePolicy({ text });
     for (let i = 0; i < 300; i++) expect(ok(generatePassword(policy))).toBe(true);
   });
+});
+
+it('a 20-character box: a longer saved password does not fit, and "Invalid password format" retries stay within 20', () => {
+  const policy = parsePolicy({ maxlength: 20, text: 'Password' });
+  expect(policy.maxLength).toBe(20);
+  expect(fitsPolicy(generatePassword(DEFAULT_POLICY), policy)).toBe(false); // 24 characters, cut to 20 as typed
+  for (let i = 0; i < 50; i++) expect(fitsPolicy(generatePassword(policy), policy)).toBe(true);
+  let next = policy;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    next = relax(next, 'Invalid password format', attempt);
+    const made = generatePassword(next);
+    expect(made.length).toBeLessThanOrEqual(20);
+    expect(made.length).toBeGreaterThanOrEqual(8);
+  }
+  expect(relax(policy, 'Invalid password format', 1).symbols).toBe('!@#');
+});
+
+it('a saved password fits a page only with the symbols the page names and its pattern', () => {
+  const named = parsePolicy({ text: 'Allowed special characters: ! @ #' });
+  expect(fitsPolicy('Abcdefgh2345!', named)).toBe(true);
+  expect(fitsPolicy('Abcdefgh2345^', named)).toBe(false);
+  expect(fitsPolicy('Abcdefgh2345^', parsePolicy({}))).toBe(true);
+  expect(fitsPolicy('Abcdefgh2345', parsePolicy({ pattern: '[A-Za-z0-9]{8,10}' }))).toBe(false);
 });

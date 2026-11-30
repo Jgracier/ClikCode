@@ -192,6 +192,16 @@ export function generatePassword(policy: PasswordPolicy = DEFAULT_POLICY): strin
   return candidate;
 }
 
+/** Whether a password already made (one saved for this site) meets what this page asks: its length (a box's `maxlength` cuts a
+ * longer one short as it is typed, and the site then refuses the rest as "invalid format"), its `pattern`, and the symbols the
+ * page names. A page that names no symbols says nothing about them. */
+export function fitsPolicy(password: string, policy: PasswordPolicy): boolean {
+  if (password.length < policy.minLength || password.length > policy.maxLength) return false;
+  if (!matchesPatterns(password, policy.patterns)) return false;
+  if (policy.symbols !== DEFAULT_SYMBOLS && [...password].some(char => !/[A-Za-z0-9]/.test(char) && !policy.symbols.includes(char))) return false;
+  return true;
+}
+
 /** What an error next to the password box complains about. */
 export function classifyRejection(text: string): { tooShort?: number | true; tooLong?: number | true; characters?: boolean } {
   const out: { tooShort?: number | true; tooLong?: number | true; characters?: boolean } = {};
