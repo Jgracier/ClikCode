@@ -45,13 +45,17 @@ export async function readPage(stateDir: string, url: string, options: PageReadO
     } catch (error) { return { url, ok: false, loaded: [], error: String(error instanceof Error ? error.message : error).split('\n')[0]!.slice(0, 200) }; }
     await page.waitForLoadState('networkidle', { timeout: Math.min(6_000, timeoutMs) }).catch(quiet('agent/computer/page-read'));
     await page.waitForTimeout(700).catch(quiet('agent/computer/page-read'));
-    await Promise.race([Promise.all(pending), new Promise(resolve => setTimeout(resolve, 4_000))]);
+    let settle: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.all(pending), new Promise(resolve => { settle = setTimeout(resolve, 4_000); })]).finally(() => clearTimeout(settle));
     let result: unknown;
     let error: string | undefined;
     if (options.evaluate) {
       const evaluateMs = options.evaluateMs ?? 8_000;
-      result = await Promise.race([page.evaluate(options.evaluate), new Promise((_, reject) => setTimeout(() => reject(new Error(`the expression did not finish in ${evaluateMs / 1000}s`)), evaluateMs))])
-        .catch((e: unknown) => { error = String(e instanceof Error ? e.message : e).split('\n')[0]!.slice(0, 200); return undefined; });
+      // The timer is cleared once the expression answers: left running, it held the process open for its whole length.
+      let timer: NodeJS.Timeout | undefined;
+      result = await Promise.race([page.evaluate(options.evaluate), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`the expression did not finish in ${evaluateMs / 1000}s`)), evaluateMs); })])
+        .catch((e: unknown) => { error = String(e instanceof Error ? e.message : e).split('\n')[0]!.slice(0, 200); return undefined; })
+        .finally(() => clearTimeout(timer));
     }
     const check = options.humanCheck ? !!(await (await import('./human-check.js')).detectHumanCheck(page).catch(quiet('agent/computer/page-read'))) : undefined;
     return { url: page.url() || url, ok: status === undefined || status < 400, ...(status !== undefined ? { status } : {}), ...(options.evaluate ? { result } : {}), loaded: [...loaded], ...(check !== undefined ? { humanCheck: check } : {}), ...(error ? { error } : {}) };
