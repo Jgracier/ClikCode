@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTrace, credentialsOf, fitJson, isAppCall, isFirstParty, registrableDomain, scrubJson, secretLooking, traceHeaders, traceUrl, trimJson, type RawCall } from './network-trace.js';
+import { buildTrace, credentialsOf, fitJson, isAppCall, isFirstParty, multipartFields, registrableDomain, requestBodyValue, scrubJson, secretLooking, traceHeaders, traceUrl, trimJson, type RawCall } from './network-trace.js';
 
 const call = (over: Partial<RawCall>): RawCall => ({ method: 'GET', url: 'https://app.acme.test/api', kind: 'fetch', headers: {}, status: 200, responseHeaders: {}, setCookies: [], ...over });
 const at = new Date('2026-11-29T00:00:00Z');
@@ -117,5 +117,25 @@ describe('caps', () => {
     // The anon key is given to every visitor: kept as is; the user's own token is never.
     expect(trace.calls[1]!.auth.find(item => item.name.toLowerCase() === 'apikey')).toMatchObject({ publishable: anon });
     expect(trace.calls[1]!.auth.find(item => item.name.toLowerCase() === 'authorization')?.publishable).toBeUndefined();
+  });
+});
+
+describe('browser noise and request bodies', () => {
+  it('takes browser-added headers and analytics cookies for noise, not credentials', () => {
+    const creds = credentialsOf(call({ headers: {
+      'x-browser-validation': 'qJ8zT2kV9mN4pL7wR1sX5yB3cF6hG0dE', 'x-client-data': 'CIa2yQEIpbbJAQipncoBCOKTywEIlKHLAQ==',
+      cookie: 'AMP_1a2b3c=eyJkZXZpY2VJZCI6ImFiYzEyMyJ9AbCdEfGhIjKlMnOp; _twpid=tw.1732838400.9876543210abcdef; _lfa=LF1.1.a9b8c7d6e5f4a3b2.1732838400000',
+    } }));
+    expect(creds).toEqual([]);
+  });
+
+  it('keeps the text fields of a multipart body and leaves files out', () => {
+    const body = ['------WebKitFormBoundaryAbC123', 'Content-Disposition: form-data; name="email"', '', 'a@b.test',
+      '------WebKitFormBoundaryAbC123', 'Content-Disposition: form-data; name="password"', '', 'hunter22',
+      '------WebKitFormBoundaryAbC123', 'Content-Disposition: form-data; name="avatar"; filename="a.png"', 'Content-Type: image/png', '', '\u0089PNG',
+      '------WebKitFormBoundaryAbC123--', ''].join('\r\n');
+    expect(multipartFields(body)).toEqual({ email: 'a@b.test', password: 'hunter22' });
+    expect(requestBodyValue(body, 'multipart/form-data')).toEqual({ email: 'a@b.test', password: 'hunter22' });
+    expect(requestBodyValue('not a multipart body', 'multipart/form-data')).toBeNull();
   });
 });
