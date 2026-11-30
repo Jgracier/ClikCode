@@ -155,3 +155,18 @@ describe('strict policies (ShipEngine)', () => {
     }
   });
 });
+
+describe('rules vendors printed when they refused a generated password', () => {
+  const sym = (p: string): number => (p.match(/[^A-Za-z0-9]/g) ?? []).length;
+  const cases: [string, (p: string) => boolean][] = [
+    ['Password must be 12-64 characters with an uppercase letter and a special character, and no repeated or sequential characters.', p => p.length >= 12 && p.length <= 64 && /[A-Z]/.test(p) && sym(p) >= 1 && !hasRepeatOrSequence(p)],
+    ['Password must be 6-20 characters long and contain at least one special character.', p => p.length <= 20 && sym(p) >= 1],
+    ['Password must contain at least 2 special characters.', p => sym(p) >= 2],
+    ['Your password must be 8-20 characters and include at least two special characters (!@#$%).', p => p.length <= 20 && (p.match(/[!@#$%]/g) ?? []).length >= 2 && !/[^A-Za-z0-9!@#$%]/.test(p)],
+    ['Password can only contain letters and numbers.', p => /^[A-Za-z0-9]+$/.test(p)],
+  ];
+  it.each(cases)('the first try meets: %s', (text, ok) => {
+    const policy = parsePolicy({ text });
+    for (let i = 0; i < 300; i++) expect(ok(generatePassword(policy))).toBe(true);
+  });
+});
