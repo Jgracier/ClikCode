@@ -1127,6 +1127,8 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
   // boxes): that is a signup, and the saved login belongs to the account that already exists.
   let login: Record<string, string> | undefined;
   let siteHasLogin = false;
+  let siteRefusedEvery = false;
+  let siteAccounts = 0;
   // An autofill of a sign-in form asks, with the saved values shown. Several accounts are a choice, and the chosen one
   // fills the page. One account is shown so its email or password can be changed. A different email is stored as a new
   // account; the same email with a new password replaces that account.
@@ -1137,6 +1139,8 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
   if (fields.filter(field => field.password).length <= 1) {
     const everyLogin = await savedLoginsForSite(ctx.stateDir, page.url()).catch(() => []);
     siteHasLogin = everyLogin.length > 0;
+    siteRefusedEvery = siteHasLogin && everyLogin.every(account => account.rejected);
+    siteAccounts = everyLogin.length;
     let accounts = everyLogin.filter(account => !account.rejected);
     // An incomplete capture must not hide the saved credential that can finish this password page.
     if (fields.some(field => field.password) && accounts.some(account => account.usable)) accounts = accounts.filter(account => account.usable);
@@ -1145,8 +1149,10 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
     const signIn = accountField && (fields.filter(field => field.password).length === 1 || signInAddress);
     if (accounts.length && accountField) {
       let account = accounts.length === 1 ? accounts[0] : accounts.find(candidate => candidate.id === profileChoice.get(`${ctx.stateDir}|login|${origin}`));
-      // Several logins and the profile's email names one of them: that is the account, with no question.
-      const own = profile?.fields.sso_email ?? profile?.fields.email;
+      // Several logins and the profile's email names one of them: that is the account, with no question. The email a password
+      // account was made with is the one email boxes are filled with (`email`); `sso_email` is the Google/SSO account and only
+      // stands in when the profile has no `email`. Picking by sso_email first chose the Google address's entry on every site.
+      const own = profile?.fields.email ?? profile?.fields.sso_email;
       if (!account && own) account = accounts.find(candidate => candidate.label.split(' · ').some(value => value.toLowerCase() === own.toLowerCase()));
       if (!account && ctx.requestPrivateLogin) {
         const labels = accounts.map(candidate => candidate.label);
@@ -1179,7 +1185,10 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
   // A sign-up gets a password of its own for this site, like a phone's "Strong Password": the one already typed into this
   // form (filled box by box), else the one saved for this site and email, else a new one that fits what the page asks.
   // The profile's `password` secret is only a fallback for when generating is switched off.
-  const email = profile?.fields.sso_email ?? profile?.fields.email ?? fields.find(field => !field.password && field.current.includes('@'))?.current
+  // The account a new password belongs to: the address the form's email box was filled with (`email`), not the SSO one. A reset
+  // page has no email box, so this alone names the account: by sso_email first, every reset saved its password under the Google
+  // address while the site's account was the profile email, and the next sign-in was refused.
+  const email = profile?.fields.email ?? profile?.fields.sso_email ?? fields.find(field => !field.password && field.current.includes('@'))?.current
     ?? steps.find(step => step.do === 'fill' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(step.text ?? ''))?.text;
   let generated: string | undefined;
   let policy: Awaited<ReturnType<typeof readPasswordPolicy>> | undefined;
@@ -1295,7 +1304,7 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
     // A sign-in password with no saved login for this site and none in the profile cannot be made up: say so and park
     // it (in the queue, with the reason) rather than failing, so the run goes on to the next site.
     const needPassword = ask.filter(item => item.field.kind === 'password').map(item => item.field);
-    const noPassword = (): Promise<never> => park(ctx.stateDir, page.url(), needPassword, `${siteHasLogin ? 'the saved password for this site was refused earlier' : 'no saved login for this site'}; treated as a ${signingUp ? 'new-password page' : 'sign-in page'} (${pageKind?.reason ?? 'no password box'}); ${siteHasLogin ? 'enter the current password with the add_login action' : 'sign in once with the login action or add one with `clikcode computer secrets --import`'}`);
+    const noPassword = (): Promise<never> => park(ctx.stateDir, page.url(), needPassword, `${!siteHasLogin ? 'no saved login for this site' : siteRefusedEvery ? 'the saved password for this site was refused earlier' : `${siteAccounts} saved accounts for this site and none is the profile email`}; treated as a ${signingUp ? 'new-password page' : 'sign-in page'} (${pageKind?.reason ?? 'no password box'}); ${siteHasLogin ? 'enter the current password with the add_login action' : 'sign in once with the login action or add one with `clikcode computer secrets --import`'}`);
     if (!ctx.requestPrivateLogin) { if (needPassword.length) return noPassword(); throw new Error('Fill needs text: this chat cannot ask the user privately.'); }
     const answers = await prompt(() => ctx.requestPrivateLogin!(origin, ask.map(item => item.field), ctx.signal));
     if (!answers) { if (needPassword.length) return noPassword(); throw new Error('The user did not answer the private prompt, so these fields were left empty.'); }
