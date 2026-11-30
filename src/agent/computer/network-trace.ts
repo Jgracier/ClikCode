@@ -107,9 +107,9 @@ const SECRET_NAME = /pass(?:word|wd|phrase)?$|^pwd$|secret|token|api[-_]?key|api
 /** A password-like form or JSON field: a request carrying one is a sign-in. */
 const PASSWORD_NAME = /pass(?:word|wd|phrase)?$|^pwd$/i;
 /** Header names that carry nothing secret even when the value looks random. */
-const PLAIN_HEADER = /^(?:accept|accept-encoding|accept-language|content-type|content-length|user-agent|referer|origin|host|connection|cache-control|pragma|priority|dnt|te|if-none-match|if-modified-since|upgrade-insecure-requests|traceparent|tracestate|baggage|sentry-trace|x-request-id|x-correlation-id|x-amzn-trace-id|x-b3-[\w-]+|x-client-trace-id|x-requested-with|sec-[\w-]+)$/i;
+const PLAIN_HEADER = /^(?:accept|accept-encoding|accept-language|content-type|content-length|user-agent|referer|origin|host|connection|cache-control|pragma|priority|dnt|te|if-none-match|if-modified-since|upgrade-insecure-requests|traceparent|tracestate|baggage|sentry-trace|x-request-id|x-correlation-id|x-amzn-trace-id|x-b3-[\w-]+|x-client-trace-id|x-requested-with|sec-[\w-]+|x-browser-[\w-]+|x-client-data)$/i;
 /** Cookies that track or gate bots, not sign-ins. */
-const TRACKING_COOKIE = /^(?:_ga|_gid|_gat|_fbp|_fbc|_gcl|__utm|ajs_|amplitude|mp_|_hj|intercom-|optimizely|_clck|_clsk|_uet|ln_or|__cf_bm|cf_clearance|_cfuvid|__stripe_m|__stripe_s|OptanonConsent|OptanonAlertBoxClosed|_dd_s|_pk_|_tt_|__hs|hubspotutk|partnero_|_rdt_|_scid|_ttp|__kla_id|_lr_|ph_|crisp-|_vwo|_vis_opt|__q_state|__zlcmid|_tccl_|__adroll|_mkto_trk|_li_|li_|bcookie|bscookie|lidc|__ssid|_reb2b|_sp_|_parsely)/i;
+const TRACKING_COOKIE = /^(?:_ga|_gid|_gat|_fbp|_fbc|_gcl|__utm|ajs_|amplitude|mp_|_hj|intercom-|optimizely|_clck|_clsk|_uet|ln_or|__cf_bm|cf_clearance|_cfuvid|__stripe_m|__stripe_s|OptanonConsent|OptanonAlertBoxClosed|_dd_s|_pk_|_tt_|__hs|hubspotutk|partnero_|_rdt_|_scid|_ttp|__kla_id|_lr_|ph_|crisp-|_vwo|_vis_opt|__q_state|__zlcmid|_tccl_|__adroll|_mkto_trk|_li_|li_|bcookie|bscookie|lidc|__ssid|_reb2b|_sp_|_parsely|AMP_|_twpid|_lfa)/i;
 const SESSION_COOKIE = /sess|sid$|^sid|auth|token|jwt|login|remember|csrf|xsrf|identity|access|refresh|account|user[-_]?id|^id$|^_?session/i;
 
 /** A value that looks like a credential wherever it sits: a JWT, a PEM block, or a long random token (not a UUID, which is an id). */
@@ -251,7 +251,29 @@ const contentTypeOf = (headers: Record<string, string>): string | null => {
   return raw ? raw.split(';')[0]!.trim().toLowerCase() || null : null;
 };
 
-/** The request body as a JSON value: parsed JSON, a form as an object, other text as a string; binary and multipart as null. */
+/** The text fields of a multipart/form-data body, by the boundary its first line names; a file part is left out. Undefined when the body
+ * is not one (no boundary line, or a part without a name). */
+export function multipartFields(postData: string): Record<string, string | string[]> | undefined {
+  const boundary = /^--([^\r\n]{1,200})\r?\n/.exec(postData)?.[1];
+  if (!boundary) return undefined;
+  const out: Record<string, string | string[]> = {};
+  for (const part of postData.split(`--${boundary}`).slice(1)) {
+    if (/^--\s*$/.test(part) || !part.trim()) continue;
+    const split = /\r?\n\r?\n/.exec(part);
+    if (!split) return undefined;
+    const head = part.slice(0, split.index);
+    const name = /\bname="([^"]*)"/i.exec(head)?.[1];
+    if (name === undefined) return undefined;
+    if (/\bfilename=/i.test(head)) continue;
+    const value = part.slice(split.index + split[0].length).replace(/\r?\n$/, '');
+    const had = out[name];
+    out[name] = had === undefined ? value : Array.isArray(had) ? [...had, value] : [had, value];
+  }
+  return out;
+}
+
+/** The request body as a JSON value: parsed JSON, a form (a multipart one's text fields too) as an object, other text as a string;
+ * binary as null. */
 export function requestBodyValue(postData: string | undefined, contentType: string | null): unknown {
   if (!postData) return null;
   if (contentType?.includes('json') || (!contentType && /^\s*[{[]/.test(postData))) { try { return JSON.parse(postData) as unknown; } catch { /* fail-open-ok: shown as text */ } }
@@ -260,7 +282,8 @@ export function requestBodyValue(postData: string | undefined, contentType: stri
     for (const [key, value] of new URLSearchParams(postData)) { const had = out[key]; out[key] = had === undefined ? value : Array.isArray(had) ? [...had, value] : [had, value]; }
     return out;
   }
-  if (contentType?.startsWith('multipart/') || /[\u0000-\u0008\u000e-\u001f]/.test(postData.slice(0, 512))) return null;
+  if (contentType?.startsWith('multipart/')) return multipartFields(postData) ?? null;
+  if (/[\u0000-\u0008\u000e-\u001f]/.test(postData.slice(0, 512))) return null;
   return postData;
 }
 
