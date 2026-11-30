@@ -70,7 +70,7 @@ type WebArgs = {
   topic?: string;
   action: 'open' | 'close' | 'observe' | 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'upload' | 'steps' | 'login' | 'handoff' | 'show' | 'capture_secret' | 'send_secret' | 'send_login' | 'secrets' | 'accounts' | 'profile' | 'card' | 'open_email_link' | 'read_email_code' | 'read_sms_code' | 'email_connect' | 'oauth_connect' | 'notes' | 'recipe' | 'queue' | 'network' | 'network_record' | 'read_value' | 'forget_login' | 'add_login' | 'cloud' | 'isolate' | 'human_check' | 'auth_code' | 'help' | 'hover' | 'drag' | PageAction | FilesEnvAction;
   tab?: string; at?: 'start' | 'end'; url?: string; host?: string; note?: string; recipe_op?: 'save' | 'get' | 'run' | 'list'; login_route?: string; key_page?: string; capture_hint?: string; target?: string; mfa_account?: string; text?: string; key?: string; direction?: ScrollDirection; steps?: Step[] | string; full?: boolean; find?: string; gone?: boolean; seconds?: number; accept_dialog?: boolean;
-  new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; secret_name?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; op?: 'start' | 'stop' | 'status'; out?: string; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
+  new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; secret_name?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; op?: 'start' | 'stop' | 'status'; out?: string; sign_out?: boolean; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
 } & PageArgs & FilesEnvArgs;
 
 /** What was opened (host and path only: the rest of a mailed link is its token) and the other links by text. */
@@ -396,6 +396,7 @@ const WEB_PARAMETERS = { type: 'object', additionalProperties: true, required: [
     bodies: { type: 'boolean', description: 'network: also show request and answer bodies (truncated, key-like values hidden). Default: shapes only.' },
     op: { type: 'string', enum: ['start', 'stop', 'status'], description: 'network_record: start recording this tab\'s API calls, stop and write the trace, or status.' },
     out: { type: 'string', description: 'network_record stop: the JSON file to write the trace to. Default: a new file under the computer state folder.' },
+    sign_out: { type: 'boolean', description: 'network_record start: sign the site open in this tab out first (its cookies, subdomains too, and its stored data), then reload, so the sign-in you do next is recorded. Never Google.' },
     tasks: { type: 'boolean', description: 'queue: list the tasks (filter with task_status, task_reason) with a summary.' },
     task_status: { type: 'string' }, task_reason: { type: 'string' },
     method: { type: 'string', description: 'accounts: the provider an OAuth sign-in went through (google, github, microsoft) when recording one.' },
@@ -2025,9 +2026,13 @@ async function networkRecord(args: WebArgs, stateDir: string): Promise<{ output:
   const op = args.op ?? 'status';
   if (op === 'start') {
     await startComputerBrowser(stateDir);
-    const ids = await Promise.all(ownedPages(stateDir, args.tab).pages.filter(page => !page.isClosed()).map(page => targetIdOf(page)));
-    const started = await startRecording(stateDir, key, ids.filter((id): id is string => Boolean(id)));
-    return { output: `${started.already ? 'Already recording' : 'Recording'} the API calls of tab "${key}" since ${started.startedAt} (${started.attached} page${started.attached === 1 ? '' : 's'} now; pages this tab opens later join). It lasts across calls until network_record with op "stop".` };
+    const owned = ownedPages(stateDir, args.tab);
+    const ids = await Promise.all(owned.pages.filter(page => !page.isClosed()).map(page => targetIdOf(page)));
+    const current = args.sign_out ? (owned.current && !owned.current.isClosed() ? await targetIdOf(owned.current) : undefined) : undefined;
+    if (args.sign_out && !current) throw new Error('sign_out signs out the site open in this tab: open the app first.');
+    const started = await startRecording(stateDir, key, ids.filter((id): id is string => Boolean(id)), current);
+    const out = started.signedOut ? ` Signed ${started.signedOut.site} out first (${started.signedOut.cookies} cookie${started.signedOut.cookies === 1 ? '' : 's'}, its stored data) and reloaded the page: sign in through the site's own form now, and that sign-in is recorded.` : '';
+    return { output: `${started.already ? 'Already recording' : 'Recording'} the API calls of tab "${key}" since ${started.startedAt} (${started.attached} page${started.attached === 1 ? '' : 's'} now; pages this tab opens later join). It lasts across calls until network_record with op "stop".${out}` };
   }
   if (op === 'stop') {
     const trace = await stopRecording(stateDir, key);
