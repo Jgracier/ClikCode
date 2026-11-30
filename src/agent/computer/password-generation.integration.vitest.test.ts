@@ -214,6 +214,21 @@ it.skipIf(!enabled)('a sign-in fill with no saved login and no profile password 
   expect(await listTasks(stateDir, { status: 'needs-human' })).toHaveLength(1);
 }, 60_000);
 
+it.skipIf(!enabled)('a park says the profile email\'s saved password was refused, not that no saved account is a profile email', async () => {
+  const asked = { count: 0 };
+  const { run } = await signIn(asked);
+  const { saveProfile } = await import('./profiles.js');
+  await saveProfile(stateDir, { label: 'Personal', fields: { email: 'ada@example.com' } });
+  const own = await saveLoginFields(stateDir, `${base}/`, { username: 'ada@example.com', password: ['Stale', 'Pw', '1'].join('-') });
+  await setLoginRejected(stateDir, `${base}/`, own, true);
+  await saveLoginFields(stateDir, `${base}/`, { username: 'bo@example.com', password: ['Other', 'Pw', '2'].join('-') });
+  await saveLoginFields(stateDir, `${base}/`, { username: 'cy@example.com', password: ['Other', 'Pw', '3'].join('-') });
+  const failure = await run().then(() => undefined, (error: unknown) => error as Error);
+  expect(failure?.message).toContain('Parked');
+  expect(failure?.message).toContain('the saved password for the profile email was refused earlier');
+  expect(failure?.message).not.toContain('none is a profile email');
+}, 60_000);
+
 it.skipIf(!enabled)('a post-signup "Create your new password" page gets a generated password, saved before it is submitted', async () => {
   stateDir = await mkdtemp(join(tmpdir(), 'clikcode-pw-state-')); made.push(stateDir);
   const tab = await (await browser!.newContext({ ignoreHTTPSErrors: true })).newPage();

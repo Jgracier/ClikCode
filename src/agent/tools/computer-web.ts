@@ -1130,6 +1130,8 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
   let siteHasLogin = false;
   let siteRefusedEvery = false;
   let siteAccounts = 0;
+  /** A saved login of the profile's own address was refused: the park text says so, not "none is a profile email". */
+  let profileRefused = false;
   // An autofill of a sign-in form asks, with the saved values shown. Several accounts are a choice, and the chosen one
   // fills the page. One account is shown so its email or password can be changed. A different email is stored as a new
   // account; the same email with a new password replaces that account.
@@ -1142,6 +1144,8 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
     siteHasLogin = everyLogin.length > 0;
     siteRefusedEvery = siteHasLogin && everyLogin.every(account => account.rejected);
     siteAccounts = everyLogin.length;
+    const ownAddresses = [profile?.fields.email, profile?.fields.sso_email].filter((address): address is string => !!address).map(address => address.toLowerCase());
+    profileRefused = ownAddresses.some(address => everyLogin.some(account => account.rejected && account.label.split(' · ').some(value => value.toLowerCase() === address)));
     let accounts = everyLogin.filter(account => !account.rejected);
     // An incomplete capture must not hide the saved credential that can finish this password page.
     if (fields.some(field => field.password) && accounts.some(account => account.usable)) accounts = accounts.filter(account => account.usable);
@@ -1313,7 +1317,7 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
     // A sign-in password with no saved login for this site and none in the profile cannot be made up: say so and park
     // it (in the queue, with the reason) rather than failing, so the run goes on to the next site.
     const needPassword = ask.filter(item => item.field.kind === 'password').map(item => item.field);
-    const noPassword = (): Promise<never> => park(ctx.stateDir, page.url(), needPassword, `${!siteHasLogin ? 'no saved login for this site' : siteRefusedEvery ? 'the saved password for this site was refused earlier' : `${siteAccounts} saved accounts for this site and none is a profile email`}; treated as a ${signingUp ? 'new-password page' : 'sign-in page'} (${pageKind?.reason ?? 'no password box'}); ${siteHasLogin ? 'enter the current password with the add_login action' : 'sign in once with the login action or add one with `clikcode computer secrets --import`'}`);
+    const noPassword = (): Promise<never> => park(ctx.stateDir, page.url(), needPassword, `${!siteHasLogin ? 'no saved login for this site' : siteRefusedEvery ? 'the saved password for this site was refused earlier' : profileRefused ? 'the saved password for the profile email was refused earlier' : `${siteAccounts} saved accounts for this site and none is a profile email`}; treated as a ${signingUp ? 'new-password page' : 'sign-in page'} (${pageKind?.reason ?? 'no password box'}); ${siteHasLogin ? 'enter the current password with the add_login action' : 'sign in once with the login action or add one with `clikcode computer secrets --import`'}`);
     if (!ctx.requestPrivateLogin) { if (needPassword.length) return noPassword(); throw new Error('Fill needs text: this chat cannot ask the user privately.'); }
     const answers = await prompt(() => ctx.requestPrivateLogin!(origin, ask.map(item => item.field), ctx.signal));
     if (!answers) { if (needPassword.length) return noPassword(); throw new Error('The user did not answer the private prompt, so these fields were left empty.'); }
