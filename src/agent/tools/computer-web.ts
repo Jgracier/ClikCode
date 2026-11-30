@@ -1737,7 +1737,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
         return { href: el.href, text: text || (el.querySelector('img') as { alt?: string } | null)?.alt || '', button: /button|btn/i.test(`${el.className ?? ''} ${el.getAttribute('role') ?? ''}`) || /padding|border-radius|background/i.test(el.getAttribute('style') ?? ''), image: !text && !!el.querySelector('img') };
       }));
       const real = links.map(link => { try { const u = new URL(link.href); return { ...link, href: u.hostname.endsWith('google.com') && u.pathname === '/url' ? u.searchParams.get('q') ?? link.href : link.href }; } catch { return link; } })
-        .filter(link => /^https:/.test(link.href));
+        .filter(link => /^https?:/.test(link.href));
       const pick = pickLink(real, args.link);
       if (!pick) throw new Error(`The email has no ${args.link ? `link mentioning "${args.link}"` : 'usable link'}. Links found: ${real.slice(0, 6).map(link => link.text || displayUrl(link.href)).join(', ') || 'none'}.`);
       await page.goto(pick.chosen.href, { waitUntil: 'domcontentloaded', timeout: 30_000 });

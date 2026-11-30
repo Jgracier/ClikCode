@@ -240,19 +240,20 @@ export function mailText(plain: string, html: string): string {
 }
 
 function hrefs(html: string): string[] {
-  return [...html.matchAll(HREF)].map(hrefValue).filter(href => /^https:/.test(href));
+  return [...html.matchAll(HREF)].map(hrefValue).filter(href => /^https?:/.test(href));
 }
 
-/** The links a plain-text part spells out ("Reset your password ( https://... )"). */
+/** The links a plain-text part spells out ("Reset your password ( https://... )"); plain http too: Insiteful's confirm link is an
+ * http:// click-tracking link, and dropping it left a verification mail with no link. */
 function textLinks(plain: string): string[] {
-  return [...plain.matchAll(/https:\/\/[^\s<>()"']+/g)].map(m => m[0].replace(/[.,;:!?]+$/, ''));
+  return [...plain.matchAll(/https?:\/\/[^\s<>()"']+/g)].map(m => m[0].replace(/[.,;:!?]+$/, ''));
 }
 
 function anchors(html: string): MailAnchor[] {
   return [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].flatMap(m => {
     const found = [...m[1]!.matchAll(HREF)][0];
     const href = found ? hrefValue(found) : undefined;
-    if (!href || !/^https:/.test(href)) return [];
+    if (!href || !/^https?:/.test(href)) return [];
     const text = htmlToText(m[2]!.replace(/<img\b[^>]*alt\s*=\s*["']([^"']*)["'][^>]*>/gi, ' $1 '));
     return [{ href, text, ...(/button|btn|padding\s*:\s*\d|border-radius|background(?:-color)?\s*:/i.test(m[1]!) ? { button: true } : {}), ...(/<img\b/i.test(m[2]!) && !htmlToText(m[2]!.replace(/<img\b[^>]*>/gi, '')) ? { image: true } : {}) }];
   });
