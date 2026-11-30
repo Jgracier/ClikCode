@@ -10,4 +10,10 @@ describe('whose email a code or link read may take', () => {
     expect(emailSiteScope({ from: 'acme.com' }, 'https://app.acme.com/verify')).toEqual({});
     expect(emailSiteScope({}, 'about:blank')).toEqual({});
   });
+  it('carries the brand the page names itself when it shares a word with the host, never a generic title', () => {
+    // dawnacademy.com is titled "Agilix Dawn" and mails from agilixdawn.com.
+    expect(emailSiteScope({}, 'https://dawnacademy.com/signup', ['Agilix Dawn'])).toEqual({ site: 'https://dawnacademy.com/signup', brands: ['agilix dawn'] });
+    expect(emailSiteScope({}, 'https://app.acme.com/login', ['Sign in | Acme Cloud', 'Dashboard'])).toEqual({ site: 'https://app.acme.com/login', brands: ['acme cloud'] });
+    expect(emailSiteScope({}, 'https://app.acme.com/login', ['Sign in', 'Get started'])).toEqual({ site: 'https://app.acme.com/login' });
+  });
 });
