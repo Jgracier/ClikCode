@@ -11,7 +11,7 @@ const ACCOUNT_EXISTS = /\balready (?:exists?|registered(?!\s*\?)|taken|in use|be
 /** A sign-up answered "this account already exists": the way on is signing in, not another sign-up. */
 export function saysAccountExists(text: string): boolean { return ACCOUNT_EXISTS.test(text.replace(/\s+/g, ' ')); }
 
-export interface ResetControl { name: string; leaf?: boolean }
+export interface ResetControl { name: string; leaf?: boolean; href?: string }
 export interface ResetView { fields: string[]; controls: ResetControl[] }
 export interface ResetPort {
   look(): Promise<ResetView>;
@@ -29,12 +29,16 @@ export type ResetOutcome = 'done' | 'no-forgot-link' | 'no-send-button' | 'mail-
 
 const pressable = (c: ResetControl): boolean => !c.leaf && c.name.length <= 80;
 const FORGOT = /forgot|reset (?:your )?password|can.?t (?:sign|log) in|trouble (?:signing|logging) in/i;
+/** Where a forgot-password link goes, for a link whose words say nothing ("Reset it here." after "Forgot your password?" on
+ * auth.userlist.com, to /passwords/new): Rails' /password(s)/new request form, and the forgot/reset/recover paths. Path only. */
+const FORGOT_PATH = /\/passwords?\/new\b|forgot|(?:reset|recover)[-_]?(?:your[-_]?)?password|password[-_]?(?:reset|recovery)|(?:^|\/)(?:reset|recover)(?:$|[/_-])/i;
+const forgotPath = (href: string | undefined): boolean => { try { return !!href && FORGOT_PATH.test(new URL(href, 'https://x.invalid').pathname); } catch { return false; } };
 const SEND = /^(?:send|reset|continue|submit|next|email me|request|get (?:a )?(?:reset )?link)\b/i;
 const SAVE = /^(?:reset|save|change|update|set|submit|continue|confirm)\b/i;
 
 export async function resetThroughSite(port: ResetPort): Promise<ResetOutcome> {
   let v = await port.look();
-  const forgot = v.controls.find(c => pressable(c) && FORGOT.test(c.name));
+  const forgot = v.controls.find(c => pressable(c) && FORGOT.test(c.name)) ?? v.controls.find(c => pressable(c) && forgotPath(c.href));
   if (!forgot || !await port.click(forgot.name)) return 'no-forgot-link';
   await port.sleep(800);
   v = await port.look();

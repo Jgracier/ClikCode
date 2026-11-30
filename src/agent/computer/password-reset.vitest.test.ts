@@ -32,6 +32,15 @@ describe('a reset through the site', () => {
     expect(await resetThroughSite(s.port)).toBe('done');
     expect(s.log).toEqual(['click Forgot password?', 'fill Email', 'click Send reset link', 'mail', 'fill New password', 'fill Confirm password', 'click Save password']);
   });
+  it('finds a forgot link by where it goes when its words say nothing', async () => {
+    // auth.userlist.com: "Forgot your password? Reset it here." with the link only "Reset it here." to /passwords/new.
+    const userlist = { fields: ['Email address', 'Password'], controls: [{ name: 'Reset it here.', href: '/passwords/new' }, { name: 'Create one here.', href: 'https://app.userlist.com/sign-up' }], on: { 'Reset it here.': 'forgot' } };
+    const s = site({ login: userlist, forgot, sent });
+    expect(await resetThroughSite(s.port)).toBe('mail-missing');
+    expect(s.log[0]).toBe('click Reset it here.');
+    // A link whose path is not a reset is not taken for one.
+    expect(await resetThroughSite(site({ login: { fields: ['Email', 'Password'], controls: [{ name: 'Here', href: '/pricing/new' }, { name: 'Sign up', href: '/register' }] } }).port)).toBe('no-forgot-link');
+  });
 });
 
 it('reads a refused login and an existing account, not a sign-up page\'s own sign-in link', () => {
