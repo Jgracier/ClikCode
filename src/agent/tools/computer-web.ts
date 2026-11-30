@@ -1813,6 +1813,15 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
           return ctx.requestPrivateLogin(site, fields, signal);
         }, onVerification: () => ctx.emitOutput?.('Approve the sign-in or finish verification in the open browser.\n') });
       let outcome = await signIn();
+      // Another saved account for this site that the site has not refused is tried before any reset: the refused one is flagged
+      // by now, so the next sign-in picks a different one. auth.userlist.com kept two accounts; the profile's address was refused,
+      // the other worked, and every run reset (or parked) the refused one instead of signing in with the one that worked.
+      for (let tries = 0; outcome === 'saved_login_rejected' && unattended && tries < 3; tries++) {
+        const left = (await savedLoginsForSite(ctx.stateDir, loginPageUrl).catch(() => [])).filter(account => account.usable && !account.rejected);
+        if (!left.length) break;
+        if (page.url() !== loginPageUrl) { await page.goto(loginPageUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await settle(page); }
+        outcome = await signIn();
+      }
       if (outcome === 'saved_login_rejected' && unattended) {
         const reset = await resetOnPage(page, args, ctx);
         if (reset === 'done') {

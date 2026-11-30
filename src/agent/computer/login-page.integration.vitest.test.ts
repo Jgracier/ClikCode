@@ -208,6 +208,27 @@ it.skipIf(!enabled)('unattended, says a refused saved login is refused at once i
   expect(received).toEqual([]);
 }, 60_000);
 
+it.skipIf(!enabled)('unattended, a refused profile account leaves the other saved account to sign in with', async () => {
+  // auth.userlist.com: two saved accounts; the profile's was refused, the other worked, and the run reset or parked instead.
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-login-real-'));
+  await saveLoginFields(stateDir, `${base}/`, { username: 'one@example.com', password: 'stale' });
+  await saveLoginFields(stateDir, `${base}/`, { username: 'two@example.com', password: 'correct-two' });
+  const first = await signIn({}, { unattended: true, preferAccounts: ['one@example.com'] });
+  expect(first).toMatchObject({ outcome: 'saved_login_rejected', asked: [] });
+  received = [];
+  const next = await signIn({}, { unattended: true, preferAccounts: ['one@example.com'] });
+  expect(next).toMatchObject({ outcome: 'signed_in', asked: [], at: '/home' });
+  expect(received).toEqual(['/signin/identifier=two@example.com', '/signin/pwd=correct-two']);
+}, 60_000);
+
+it.skipIf(!enabled)('unattended, picks the first unrefused account when none is the profile address', async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-login-real-'));
+  await saveLoginFields(stateDir, `${base}/`, { username: 'one@example.com', password: 'correct-one' });
+  await saveLoginFields(stateDir, `${base}/`, { username: 'two@example.com', password: 'correct-two' });
+  const result = await signIn({}, { unattended: true, preferAccounts: ['other@example.com'] });
+  expect(result).toMatchObject({ outcome: 'signed_in', asked: [] });
+}, 60_000);
+
 it.skipIf(!enabled)('signs in through a form embedded in an iframe', async () => {
   stateDir = await mkdtemp(join(tmpdir(), 'clikcode-login-real-'));
   const result = await signIn({ username: 'one@example.com', password: 'correct-one' }, { start: '/embedded' });

@@ -234,7 +234,8 @@ export async function loginComputerPage(input: {
     if (codeAttempts >= CODE_ATTEMPTS && fields.some(field => field.transient)) return 'unverified';
     if (!accountChosen) {
       accountChosen = true;
-      const preferred = accounts.length > 1 ? preferredAccount(accounts, input.preferAccounts) : undefined;
+      // Unattended there is no one to choose: the profile's address, else the first account the site has not refused.
+      const preferred = accounts.length > 1 ? preferredAccount(accounts, input.preferAccounts) ?? (input.unattended ? accounts.find(account => !account.rejected) : undefined) : undefined;
       if (input.newAccount) id = undefined;
       // Only refused logins are saved and no one can type a new password: the caller resets it (password-reset.ts). Nothing is sent.
       else if (input.unattended && accounts.length && accounts.every(account => account.rejected)) return 'saved_login_rejected';
