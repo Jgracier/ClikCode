@@ -106,6 +106,22 @@ it('keeps one entry for an account saved again, with its newest password', async
   } finally { lockCredentialVault(dir); await rm(dir, { recursive: true, force: true }); }
 });
 
+it('a sign-up placeholder that learns an email already saved for the site becomes that one entry, keeping the older password', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-merge-'));
+  try {
+    const existing = await saveLoginFields(dir, 'https://app.example.com/login', { username: 'me@example.com', password: 'old-pass-1' });
+    const held = await saveLoginFields(dir, 'https://app.example.com/signup', { username: UNKNOWN_ACCOUNT, password: 'new-pass-2' });
+    expect(await savedLoginsForSite(dir, 'https://app.example.com/')).toHaveLength(2);
+    expect(await saveLoginFields(dir, 'https://app.example.com/signup', { username: 'me@example.com', password: 'new-pass-2' }, held)).toBe(held);
+    const logins = await savedLoginsForSite(dir, 'https://app.example.com/');
+    expect(logins.map(login => login.id)).toEqual([held]);
+    expect(logins.map(login => login.id)).not.toContain(existing);
+    const fields = await savedLoginFields(dir, 'https://app.example.com/', held);
+    expect(fields.password).toBe('new-pass-2');
+    expect(fields.previous_password).toBe('old-pass-1');
+  } finally { lockCredentialVault(dir); await rm(dir, { recursive: true, force: true }); }
+});
+
 it('forgets the saved logins of one site, or one account of it, and reports only a count', async () => {
   dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-forget-'));
   await saveLoginFields(dir, 'https://www.wordnik.com/', { username: 'one@example.com', password: 'a' });
