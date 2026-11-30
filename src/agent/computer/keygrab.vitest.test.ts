@@ -946,6 +946,15 @@ describe('keygrab and a checkbox-style human check', () => {
     expect((result as { stop: { human?: { instructions: string } } }).stop.human!.instructions).toContain('tried once here and did not clear (Google refused');
   });
 
+  it('does not try again on a page whose reCAPTCHA the site set up wrong, and says so', async () => {
+    const site = fakeSite({ 'https://vendor.example/': { text: 'Create your account', captchaFrame: true } });
+    let tries = 0;
+    site.port.humanCheck = async () => { tries++; return { outcome: 'still-there', seen: "the site's own reCAPTCHA is broken on the site (ERROR for site owner: Invalid site key): no answer can pass it" }; };
+    const result = await run(site);
+    expect(tries).toBe(1);
+    expect((result as { stop: { human?: { instructions: string } } }).stop.human!.instructions).toContain('Invalid site key');
+  });
+
   it('stops for a person at once when there is no way to answer a check', async () => {
     const site = fakeSite({ 'https://vendor.example/': { text: 'Checking your browser', captchaFrame: true } });
     expect(await run(site)).toMatchObject({ ok: false, stop: { kind: 'captcha', human: { instructions: expect.stringContaining('no human-check solver ran in this run') } } });

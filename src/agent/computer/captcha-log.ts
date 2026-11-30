@@ -101,7 +101,7 @@ export async function weakKinds(stateDir: string, now = Date.now()): Promise<Set
 export async function shouldHoldOff(stateDir: string, host: string, now = Date.now()): Promise<boolean> {
   if (!host) return false;
   // A run that was itself held off is not a refusal: counting it would keep a site held off for good.
-  const recent = (await recordsSince(stateDir, now - 30 * 60_000)).filter(record => record.host === host && record.outcome !== 'none' && !record.steps.includes('held-off'));
+  const recent = (await recordsSince(stateDir, now - 30 * 60_000)).filter(record => record.host === host && record.outcome !== 'none' && !record.steps.includes('held-off') && !record.steps.includes('site-fault'));
   return recent.length >= 3 && recent.slice(-3).every(record => record.outcome === 'still-there');
 }
 

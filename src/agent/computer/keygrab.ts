@@ -395,7 +395,7 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
         solverTries.set(here, { tries: tries + 1, ...(seen ? { seen } : {}) });
         // Google's "try again later" holds for the session: a second go only spends the run. Anything else gets the page's second
         // try on a new look (a fresh challenge); a single miss used to end the page at once.
-        if (outcome === 'none' || /refused|try again later/i.test(seen ?? '')) break;
+        if (outcome === 'none' || /refused|try again later|broken on the site/i.test(seen ?? '')) break;
         await sleep(1_500);
         v = await dismissBanner(await port.look());
         continue;
