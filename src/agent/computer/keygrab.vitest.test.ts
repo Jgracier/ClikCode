@@ -195,6 +195,23 @@ describe('keygrab email route when the form is not accepted', () => {
     expect(done).toMatchObject({ ok: false, stop: { human: { kind: 'decision', reasonCode: 'terms-checkbox' } } });
     expect(site.log.some(l => /click I agree/.test(l))).toBe(false);
   });
+  it('a free sign-up ticks its terms box before pressing sign up', async () => {
+    const form: Page = { text: 'Create your account', fields: ['Work email*', 'Password*'], password: true, controls: ['Sign up here'], untickedTerms: 'I agree to the Terms and Conditions *', on: { 'Sign up here': 'https://vendor.example/' } };
+    const site = fakeSite({ 'https://vendor.example/': form });
+    site.port.tickTerms = async () => { delete form.untickedTerms; site.log.push('tick terms'); return true; };
+    const done = await run(site);
+    expect(done).not.toMatchObject({ stop: { reasonCode: 'terms-checkbox' } });
+    expect(site.log.filter(l => l === 'tick terms')).toHaveLength(1);
+    expect(site.log.indexOf('tick terms')).toBeLessThan(site.log.lastIndexOf('click Sign up here'));
+  });
+  it('a sign-up that asks for a card keeps its terms box for the person', async () => {
+    const form: Page = { text: 'Start your trial', fields: ['Work email*', 'Password*', 'Card number'], password: true, controls: ['Sign up here'], untickedTerms: 'I agree to the Terms *', on: { 'Sign up here': 'https://vendor.example/' } };
+    const site = fakeSite({ 'https://vendor.example/': form });
+    let ticked = false;
+    site.port.tickTerms = async () => { ticked = true; return true; };
+    await run(site);
+    expect(ticked).toBe(false);
+  });
 });
 
 describe('keygrab finding the key page', () => {

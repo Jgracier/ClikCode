@@ -83,24 +83,41 @@ export async function lookAt(page: Page): Promise<KeyView> {
   }
   // Whether a human check is in the way is the solver's own answer (every family it knows), not a second guess here.
   const check = await (await import('./human-check.js')).detectHumanCheck(page).catch(quiet('agent/computer/keygrab-live'));
-  const untickedTerms = hasPassword ? await page.evaluate<string>(UNTICKED_TERMS).catch(quiet('agent/computer/keygrab-live')) : undefined;
+  const untickedTerms = hasPassword ? (await page.evaluate<TermsBox>(UNTICKED_TERMS_FIND).catch(quiet('agent/computer/keygrab-live')))?.text : undefined;
   return { url: page.url(), text, controls, fields, hasPassword, ...(check ? { captchaFrame: true } : {}), ...(untickedTerms ? { untickedTerms } : {}) };
 }
 
-/** The label of a visible, unticked checkbox that speaks of terms or privacy (or a required one with no label), else ''. */
-const UNTICKED_TERMS = `(() => {
+/** The first visible, unticked checkbox that speaks of terms or privacy (or a required one with no label): its index among the page's
+ * checkboxes and its label, else null. */
+const TERMS_BOXES = 'input[type="checkbox"],[role="checkbox"]';
+const UNTICKED_TERMS_FIND = `(() => {
   const TERMS = /terms|privacy|condicion|politica|terminos|acepto|agree|accept|termos|aceito|conditions|accepte|datenschutz|agb|akzept|termini|accetto/i;
   const label = el => ((el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute('aria-label') || (el.closest('label') && el.closest('label').textContent) || (el.parentElement && el.parentElement.textContent) || '').replace(/\\s+/g, ' ').trim();
-  for (const el of document.querySelectorAll('input[type="checkbox"],[role="checkbox"]')) {
+  const all = Array.from(document.querySelectorAll(${JSON.stringify(TERMS_BOXES)}));
+  for (let i = 0; i < all.length; i++) {
+    const el = all[i];
     const ticked = el.tagName === 'INPUT' ? el.checked : el.getAttribute('aria-checked') === 'true';
     if (ticked) continue;
     const box = el.getBoundingClientRect(), near = el.parentElement ? el.parentElement.getBoundingClientRect() : box;
     if (!(box.width || near.width)) continue;
     const text = label(el).slice(0, 200);
-    if (TERMS.test(text + ' ' + (el.name || '')) || (el.required && !text)) return text || el.name || 'a required checkbox';
+    if (TERMS.test(text + ' ' + (el.name || '')) || (el.required && !text)) return { i, text: text || el.name || 'a required checkbox' };
   }
-  return '';
+  return null;
 })()`;
+type TermsBox = { i: number; text: string } | null;
+
+/** Ticks the page's unticked terms box (a free sign-up's "I agree to the Terms": the user's standing yes, 2026-12-01). True when it is
+ * ticked afterwards. */
+export async function tickTermsBox(page: Page): Promise<boolean> {
+  const found = await page.evaluate<TermsBox>(UNTICKED_TERMS_FIND).catch(quiet('agent/computer/keygrab-live'));
+  if (!found) return false;
+  const box = page.locator(TERMS_BOXES).nth(found.i);
+  // A styled checkbox hides its input under a label: a forced check reaches the input itself; a role=checkbox is clicked.
+  await (await box.evaluate(el => el.tagName === 'INPUT') ? box.check({ force: true, timeout: 3_000 }) : box.click({ force: true, timeout: 3_000 })).catch(quiet('agent/computer/keygrab-live'));
+  const after = await page.evaluate<TermsBox>(UNTICKED_TERMS_FIND).catch(quiet('agent/computer/keygrab-live'));
+  return !after || after.i !== found.i;
+}
 
 interface LiveKeygrabOptions { stateDir: string; id: string; /** Where the key goes and what it is named. */ delivery?: KeygrabDelivery; signal?: AbortSignal; screenshotDir?: () => Promise<string>; /** The named tab this run works in (default 'keygrab'). */ tab?: string; /** Leave the browser connection open when done: other vendors' tabs share it. */ keepBrowser?: boolean }
 
@@ -125,6 +142,7 @@ export async function liveKeygrabPort(options: LiveKeygrabOptions): Promise<Keyg
     open: async url => failed(await run({ action: 'open', url })),
     look: async () => lookAt(await page()),
     click: async name => failed(await run({ action: 'click', target: name })),
+    tickTerms: async () => tickTermsBox(await page()),
     press: async key => failed(await run({ action: 'press', key })),
     fill: async (name, text) => failed(await run({ action: 'fill', target: name, ...(text !== undefined ? { text } : {}) })),
     login: async () => { const r = await run({ action: 'login' }); return { ok: !r.isError, message: clean(r.output.split('\n')[0] ?? '') }; },
