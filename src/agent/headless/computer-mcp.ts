@@ -5,7 +5,7 @@
  * once and not shown. When the input ends the tab is closed. */
 import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { untilInputEnds } from '../../cli/stop-signal.js';
 import { stateDirectory } from '../../session/store/paths.js';
 import type { ToolContext, ToolDefinition } from '../tool-contract.js';
@@ -104,6 +104,10 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
         const tool = (await load()).find(t => t.name === name);
         if (!tool) return { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `Unknown tool "${name}".` } };
         if (!await takeCall()) return reply({ content: [{ type: 'text', text: `Call budget of ${options.maxCalls} used. Stop now and give your final answer.` }], isError: true });
+        // Which actions headless agents use, and how each ends, is counted (no arguments or output), so the tools can be cut to what is used.
+        const began = Date.now();
+        const action = String((message.params?.arguments as { action?: unknown } | undefined)?.action ?? '').slice(0, 40);
+        let ok = false;
         try {
           // The tab is ours, whatever the caller passes.
           const args = { ...(message.params?.arguments ?? {}), tab: options.tab } as Record<string, unknown>;
@@ -118,10 +122,11 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
           if (shownBlocked) await tool.run({ action: 'open', url: 'about:blank', tab: options.tab } as never, context).catch(quiet('agent/headless/computer-mcp'));
           const pagesBlocked = patterns.length ? await (options.tabPages ?? liveTabPages)(stateDir, options.tab).then(held => leaveBlockedPages(patterns, held)).catch(quiet('agent/headless/computer-mcp')) : false;
           if (shownBlocked || pagesBlocked) return reply({ content: [{ type: 'text', text: refusal }], isError: true });
+          ok = !result.isError;
           return reply({ content: [{ type: 'text', text: scrubSecrets(result.output) }], isError: !!result.isError });
         } catch (error) {
           return reply({ content: [{ type: 'text', text: scrubSecrets(error instanceof Error ? error.message : String(error)) }], isError: true });
-        } finally { await markActivity(activity, '.'); }
+        } finally { await markActivity(activity, '.'); lifecycle('headless.tool', { tool: name, action, ok, ms: Date.now() - began, tab: options.tab }); }
       }
       default: return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } };
     }
