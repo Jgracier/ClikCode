@@ -42,6 +42,8 @@ export function keyShaped(value: string): boolean {
   // Keys are rarely over ~130 characters; a longer token must be a JWT (dotted segments) or plainly random, never a word, path or URL.
   if (value.length > 130 && !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) && !(mixedCase(value) && entropy(value) >= 4.2)) return false;
   if (/^https?:|@/.test(value) || /^\d+$/.test(value)) return false;
+  // An ISO 8601 date or time (createdAt "2026-11-30T21:33:39.123Z") is data, never a key.
+  if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(value)) return false;
   // Most keys carry a digit; one without (hf_ + letters) must be prefixed or plainly random.
   if (!/\d/.test(value) && !PREFIXED.test(value) && !(value.length >= 32 && mixedCase(value))) return false;
   // A resource path such as projects/831963658327 names a thing, it is not a credential.
