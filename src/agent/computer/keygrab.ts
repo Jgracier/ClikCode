@@ -20,7 +20,7 @@ import { sleep as sleepFor } from '../../runtime/sleep.js';
 
 export interface KeyControl { name: string; leaf?: boolean; href?: string; /** Inside the page footer (social and legal links live there, not sign-in). */ footer?: boolean; /** Inside a navigation or side bar. */ nav?: boolean; /** Opens a menu (aria-haspopup or aria-expanded). */ menu?: boolean; /** Found inside an iframe (same-origin or not). */ frame?: boolean }
 /** What the page shows right now. `fields` are the visible text-like boxes (by label or placeholder), passwords included. */
-export interface KeyView { url: string; text: string; controls: KeyControl[]; fields: string[]; hasPassword: boolean; /** A real, visible captcha challenge frame (not an invisible badge). */ captchaFrame?: boolean }
+export interface KeyView { url: string; text: string; controls: KeyControl[]; fields: string[]; hasPassword: boolean; /** A real, visible captcha challenge frame (not an invisible badge). */ captchaFrame?: boolean; /** The label of a visible terms/privacy checkbox left unticked on the page (an agent never ticks it). */ untickedTerms?: string }
 
 /** The browser as keygrab sees it. Every method returns an error text (or ok: false) rather than throwing for an ordinary failure. */
 export interface KeygrabPort {
@@ -556,6 +556,11 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
     await verifyEmail();
     // Still on a form with a password box: the site did not accept it (a required choice, a rejected address). The page says why.
     const after = await look();
+    // A required terms box is the person's to tick: agents never accept terms (easyhire's termAgree, 2026-11-30).
+    if (after.hasPassword && after.fields.length && after.untickedTerms) {
+      const host = hostOf(after.url) || 'the vendor';
+      throw await stop('unknown', `the sign-up form wants its terms box ticked ("${after.untickedTerms.slice(0, 120)}"), which an agent never does`, { kind: 'decision', reasonCode: 'terms-checkbox', url: pathOf(after.url) || after.url, instructions: `Decide whether to accept ${host}'s terms: tick the box and press sign up, or retire the connector.` }, after);
+    }
     if (after.hasPassword && after.fields.length) throw await stop('unknown', 'the sign-up form was not accepted (it is still showing)', undefined, after);
   };
 

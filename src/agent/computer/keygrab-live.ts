@@ -83,8 +83,24 @@ export async function lookAt(page: Page): Promise<KeyView> {
   }
   // Whether a human check is in the way is the solver's own answer (every family it knows), not a second guess here.
   const check = await (await import('./human-check.js')).detectHumanCheck(page).catch(quiet('agent/computer/keygrab-live'));
-  return { url: page.url(), text, controls, fields, hasPassword, ...(check ? { captchaFrame: true } : {}) };
+  const untickedTerms = hasPassword ? await page.evaluate<string>(UNTICKED_TERMS).catch(quiet('agent/computer/keygrab-live')) : undefined;
+  return { url: page.url(), text, controls, fields, hasPassword, ...(check ? { captchaFrame: true } : {}), ...(untickedTerms ? { untickedTerms } : {}) };
 }
+
+/** The label of a visible, unticked checkbox that speaks of terms or privacy (or a required one with no label), else ''. */
+const UNTICKED_TERMS = `(() => {
+  const TERMS = /terms|privacy|condicion|politica|terminos|acepto|agree|accept|termos|aceito|conditions|accepte|datenschutz|agb|akzept|termini|accetto/i;
+  const label = el => ((el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute('aria-label') || (el.closest('label') && el.closest('label').textContent) || (el.parentElement && el.parentElement.textContent) || '').replace(/\\s+/g, ' ').trim();
+  for (const el of document.querySelectorAll('input[type="checkbox"],[role="checkbox"]')) {
+    const ticked = el.tagName === 'INPUT' ? el.checked : el.getAttribute('aria-checked') === 'true';
+    if (ticked) continue;
+    const box = el.getBoundingClientRect(), near = el.parentElement ? el.parentElement.getBoundingClientRect() : box;
+    if (!(box.width || near.width)) continue;
+    const text = label(el).slice(0, 200);
+    if (TERMS.test(text + ' ' + (el.name || '')) || (el.required && !text)) return text || el.name || 'a required checkbox';
+  }
+  return '';
+})()`;
 
 interface LiveKeygrabOptions { stateDir: string; id: string; /** Where the key goes and what it is named. */ delivery?: KeygrabDelivery; signal?: AbortSignal; screenshotDir?: () => Promise<string>; /** The named tab this run works in (default 'keygrab'). */ tab?: string; /** Leave the browser connection open when done: other vendors' tabs share it. */ keepBrowser?: boolean }
 
