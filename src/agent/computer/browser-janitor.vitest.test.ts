@@ -145,3 +145,16 @@ describe('egress tabs across a recycle', () => {
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 });
+
+
+it('restores a separate profile into the same identity and records it for the next worker', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cc-profile-restore-'));
+  try {
+    const saved = tabsToRestore([rec('profile', { profile: 'signup', egress: 'office' })], now);
+    expect(saved).toEqual([{ tab: 'profile', url: 'https://x.test/profile', profile: 'signup', egress: 'office' }]);
+    const opened: unknown[][] = [];
+    await restoreTabs(dir, saved, { openPage: async (...args) => { opened.push(args); return 'RESTORED'; } }, now);
+    expect(opened).toEqual([['https://x.test/profile', 'office', 'signup']]);
+    expect(await readTabRecords(dir)).toEqual([expect.objectContaining({ profile: 'signup', egress: 'office', restoreFor: 'profile' })]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

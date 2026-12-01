@@ -169,7 +169,16 @@ export async function startEgressService(stateDir: string, profile: string, tunn
   const contexts = new EgressContexts(cdp, name => egressServer(stateDir, name, tunnels));
   const socket = egressSocketPath(stateDir);
   const { HostRecordings } = await import('./network-recordings.js');
-  const recordings = new HostRecordings(stateDir, cdp);
+  const { readTabRecords } = await import('./tab-registry.js');
+  const profiles = new Map<string, ReturnType<typeof rawBrowserCdp>>();
+  const recordings = new HostRecordings(stateDir, async target => {
+    const name = target ? (await readTabRecords(stateDir)).find(record => record.id === target)?.profile : undefined;
+    if (!name) return cdp();
+    if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) throw new Error('Invalid browser profile.');
+    let connection = profiles.get(name);
+    if (!connection) { connection = rawBrowserCdp(path.join(stateDir, 'computer', 'profiles', name)); profiles.set(name, connection); }
+    return connection();
+  });
   await recordings.clearStale();
   const served = await serveEgress(socket, contexts, openProfile, asked => recordings.handle(asked));
   return { socket, contexts, stop: async () => { await served.stop(); tunnels.closeAll(); } };

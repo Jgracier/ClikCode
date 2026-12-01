@@ -16,6 +16,8 @@ import { ACTIVITY_ENV, MAX_CALLS_ENV, markActivity, readActivity } from './activ
 type Rpc = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Record<string, any> };
 export interface ComputerMcpOptions {
   tab: string;
+  /** MCP supports image content; callers with a text-only model can disable it. */ acceptsImages?: boolean;
+  signal?: AbortSignal;
   /** The call budget. With an activity file it is shared with the other servers that write to it. */ maxCalls: number;
   /** The shared activity file (activity.ts). Default: CLIKCODE_AGENT_ACTIVITY. */ activity?: string;
   tools?: readonly ToolDefinition[]; stateDir?: string;
@@ -118,7 +120,8 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
           // The tab is ours, whatever the caller passes.
           const args = { ...(message.params?.arguments ?? {}), tab: options.tab } as Record<string, unknown>;
           const stateDir = options.stateDir ?? stateDirectory();
-          const context = { cwd: process.cwd(), stateDir, homeDir: homedir(), emitOutput: () => undefined } as unknown as ToolContext;
+          options.signal?.throwIfAborted();
+          const context = { cwd: process.cwd(), stateDir, homeDir: homedir(), signal: options.signal, acceptsImages: options.acceptsImages ?? true, emitOutput: () => undefined } as unknown as ToolContext;
           if (blockedAddress(patterns, args)) return reply({ content: [{ type: 'text', text: refusal }], isError: true });
           await bindEgress(stateDir);
           const result = await tool.run(args as never, context);
@@ -130,7 +133,10 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
           if (shownBlocked || pagesBlocked) return reply({ content: [{ type: 'text', text: refusal }], isError: true });
           ok = !result.isError;
           if (!ok) why = mask(result.output);
-          return reply({ content: [{ type: 'text', text: scrubSecrets(result.output) }], isError: !!result.isError });
+          return reply({ content: [
+            { type: 'text', text: scrubSecrets(result.output) },
+            ...(options.acceptsImages === false ? [] : (result.images ?? []).map(image => ({ type: 'image', data: image.data, mimeType: image.mimeType }))),
+          ], isError: !!result.isError });
         } catch (error) {
           why = mask(error instanceof Error ? error.message : String(error));
           return reply({ content: [{ type: 'text', text: scrubSecrets(error instanceof Error ? error.message : String(error)) }], isError: true });
@@ -144,26 +150,36 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
 /** How long calls still running may finish once the server is told to stop, before its tab is closed. */
 export const STOP_DRAIN_MS = 3_000;
 
+/** Cleanup must also finish when a browser connection is stuck. */
+async function drain(work: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try { await Promise.race([work, new Promise(resolve => { timer = setTimeout(resolve, STOP_DRAIN_MS); })]); }
+  finally { clearTimeout(timer); }
+}
+
 /** Serves until stdin closes or `signal` stops it, then closes its tab; the caller exits after. */
 export async function serveComputerMcp(options: ComputerMcpOptions, signal?: AbortSignal): Promise<void> {
-  const handle = computerMcpHandler(options);
+  const stopping = new AbortController();
+  const callSignal = AbortSignal.any([stopping.signal, ...[signal, options.signal].filter((value): value is AbortSignal => !!value)]);
+  const handle = computerMcpHandler({ ...options, signal: callSignal });
   const lines = createInterface({ input: process.stdin });
   const pending = new Set<Promise<void>>();
   lines.on('line', line => {
     let message: Rpc;
     try { message = JSON.parse(line) as Rpc; } catch { return; }
-    const work = handle(message).then(response => { if (response) process.stdout.write(`${JSON.stringify(response)}\n`); });
+    const work = handle(message).then(response => { if (response) process.stdout.write(`${JSON.stringify(response)}\n`); }, error => {
+      if (message.id !== undefined) process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: scrubSecrets(error instanceof Error ? error.message : String(error)) } })}\n`);
+    });
     pending.add(work);
-    void work.finally(() => pending.delete(work));
+    void work.then(() => pending.delete(work), error => { pending.delete(work); quiet('agent/headless/computer-mcp')(error); });
   });
-  await untilInputEnds(lines, signal);
-  // Told to stop (SIGTERM from the agent runner, which SIGKILLs after a grace period): a call still running -- a captcha solve, a
-  // texted-code wait -- gets a moment, then the tab is closed anyway rather than left open by the kill that follows.
-  const drained = Promise.allSettled([...pending]);
-  await (signal?.aborted ? Promise.race([drained, new Promise(resolve => setTimeout(resolve, STOP_DRAIN_MS).unref())]) : drained);
+  await untilInputEnds(lines, callSignal);
+  stopping.abort();
+  // EOF and process cancellation both stop outstanding calls. Never wait forever on a client that has left.
+  await drain(Promise.allSettled([...pending]));
   const { closeComputerPage, releaseComputerBrowser } = await import('../computer/browser.js');
-  await closeComputerPage(options.stateDir ?? stateDirectory(), options.tab).catch(quiet('agent/headless/computer-mcp'));
-  await releaseComputerBrowser(options.stateDir ?? stateDirectory()).catch(quiet('agent/headless/computer-mcp'));
+  await drain(closeComputerPage(options.stateDir ?? stateDirectory(), options.tab).catch(quiet('agent/headless/computer-mcp')));
+  await drain(releaseComputerBrowser(options.stateDir ?? stateDirectory()).catch(quiet('agent/headless/computer-mcp')));
 }
 
 export const maxCallsFromEnv = (): number | undefined => { const n = Number(process.env[MAX_CALLS_ENV]); return Number.isInteger(n) && n > 0 ? n : undefined; };

@@ -150,11 +150,13 @@ export interface ProfileNetwork {
  * window is closed). Workers reach each over its own local debugging port; nothing in it is shared with the main profile. A profile may
  * leave through an egress: named once it sticks (`home` clears it), and a different way out (or a tunnel started again on a new port)
  * starts that profile's Chrome again, since a running Chrome's proxy and clock are fixed. */
-export function separateProfiles(stateDir: string, launch: (dir: string, net?: ProfileNet) => Promise<BrowserContext>, readPort: (dir: string) => Promise<number> = devToolsPort, network?: ProfileNetwork): { open(name: string, egress?: string): Promise<{ port: number; egress?: string }>; closeAll(): Promise<void> } {
+export function separateProfiles(stateDir: string, launch: (dir: string, net?: ProfileNet) => Promise<BrowserContext>, readPort: (dir: string) => Promise<number> = devToolsPort, network?: ProfileNetwork): { open(name: string, egress?: string): Promise<{ port: number; egress?: string }>; closeAll(): Promise<void>; contexts(): Promise<BrowserContext[]>; context(name: string): Promise<BrowserContext | undefined> } {
   interface Held { context: BrowserContext; port: number; server?: string; egress?: string; closed: boolean }
   const open = new Map<string, Promise<Held>>();
+  const active = new Map<string, Held>();
   return {
     async open(name, egress) {
+      if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) throw new Error('A profile name is lower-case letters, digits and dashes.');
       const previous = open.get(name);
       // One ask at a time per profile: a second waits for the first and reuses what it started.
       const held: Promise<Held> = (async () => {
@@ -173,17 +175,20 @@ export function separateProfiles(stateDir: string, launch: (dir: string, net?: P
         await writeWebRtcPolicy(dir, Boolean(net));
         const context = await launch(dir, net);
         const entry: Held = { context, port: 0, ...(server ? { server, egress: wanted } : {}), closed: false };
-        (context as unknown as { once(event: 'close', callback: () => void): void }).once('close', () => { entry.closed = true; });
-        try { entry.port = await readPort(dir); return entry; } catch (error) { await context.close().catch(quiet('agent/computer/browser-host')); throw error; }
+        (context as unknown as { once(event: 'close', callback: () => void): void }).once('close', () => { entry.closed = true; if (active.get(name) === entry) active.delete(name); });
+        try { entry.port = await readPort(dir); active.set(name, entry); return entry; } catch (error) { await context.close().catch(quiet('agent/computer/browser-host')); throw error; }
       })();
       open.set(name, held);
       held.catch(() => { if (open.get(name) === held) open.delete(name); });
       const { port, egress: through } = await held;
       return { port, ...(through ? { egress: through } : {}) };
     },
+    async contexts() { return [...active.values()].filter(entry => !entry.closed).map(entry => entry.context); },
+    async context(name) { const entry = active.get(name); return entry && !entry.closed ? entry.context : undefined; },
     async closeAll() {
       const all = [...open.values()];
       open.clear();
+      active.clear();
       await Promise.all(all.map(held => held.then(({ context }) => context.close(), () => undefined).catch(quiet('agent/computer/browser-host'))));
     },
   };
@@ -263,14 +268,17 @@ export async function runComputerHost(stateDir: string): Promise<void> {
     await holdAnchorPage(stateDir, context).catch(quiet('agent/computer/browser-host'));
     // Tabs a recycle saved come back, then the janitor closes tabs nobody holds and recycles an oversized browser.
     await restoreTabs(stateDir, await takeRecycle(stateDir), {
-      async openPage(url, egressName) {
+      async openPage(url, egressName, profileName) {
         // A tab that left through an egress comes back in that egress's context.
-        if (egressName) {
+        if (egressName && !profileName) {
           if (!egress) return undefined;
           return egress.contexts.openPage(egressName, url);
         }
-        const page = await context.newPage();
-        const session = await context.newCDPSession(page);
+        if (profileName) await profiles.open(profileName, egressName);
+        const destination = profileName ? await profiles.context(profileName) : context;
+        if (!destination) return undefined;
+        const page = await destination.newPage();
+        const session = await destination.newCDPSession(page);
         try {
           await page.goto(url, { timeout: 15_000, waitUntil: 'domcontentloaded' }).catch(quiet('agent/computer/browser-host'));
           return ((await session.send('Target.getTargetInfo')) as { targetInfo: { targetId: string } }).targetInfo.targetId;
@@ -300,7 +308,7 @@ export async function runComputerHost(stateDir: string): Promise<void> {
     // The handoff desk lives here because this process outlives every worker: one address for every agent tab and what waits
     // on the user, on this computer always and on the tailnet (a phone) when there is one.
     const tailnet = await findTailnetAddress().catch(quiet('agent/computer/browser-host'));
-    const desk = await startHandoffDesk({ stateDir, hosts: tailnet ? [tailnet, '127.0.0.1'] : ['127.0.0.1'], context }).catch(quiet('agent/computer/browser-host'));
+    const desk = await startHandoffDesk({ stateDir, hosts: tailnet ? [tailnet, '127.0.0.1'] : ['127.0.0.1'], context, contexts: () => profiles.contexts() }).catch(quiet('agent/computer/browser-host'));
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
     await new Promise<void>(resolve => (context as unknown as { once(event: 'close', callback: () => void): void }).once('close', resolve));

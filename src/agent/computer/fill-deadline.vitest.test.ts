@@ -27,3 +27,17 @@ describe('withFillDeadline', () => {
     await expect(withFillDeadline('x', async () => { throw new Error('boom'); }, 100)).rejects.toThrow('boom');
   });
 });
+
+it('aborts expired work and refuses a late private prompt', async () => {
+  let resume!: () => void;
+  const blocked = new Promise<void>(resolve => { resume = resolve; });
+  let prompted = false;
+  let late!: Promise<void>;
+  await expect(withFillDeadline('Email', clock => {
+    late = (async () => { await blocked; await clock.paused(async () => { prompted = true; }); })();
+    return late;
+  }, 10)).rejects.toBeInstanceOf(FillTimeout);
+  resume();
+  await expect(late).rejects.toBeInstanceOf(FillTimeout);
+  expect(prompted).toBe(false);
+});

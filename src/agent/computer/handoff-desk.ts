@@ -34,9 +34,9 @@ async function targetId(context: BrowserContext, page: Page): Promise<string | u
   catch { return undefined; }
   finally { await session.detach().catch(quiet('agent/computer/handoff-desk')); }
 }
-async function pagesById(context: BrowserContext): Promise<Map<string, Page>> {
+async function pagesById(contexts: readonly BrowserContext[]): Promise<Map<string, Page>> {
   const map = new Map<string, Page>();
-  for (const page of context.pages()) {
+  for (const context of contexts) for (const page of context.pages()) {
     if (page.isClosed()) continue;
     const id = await targetId(context, page);
     if (id) map.set(id, page);
@@ -160,6 +160,8 @@ interface DeskDeps {
   /** Every address to listen on, all on one port; the first is the one shared (the tailnet address when there is one). */
   hosts: string[];
   context: BrowserContext;
+  /** Other locally hosted browsers, such as separate persistent profiles. */
+  contexts?: () => Promise<BrowserContext[]>;
   port?: number;
   now?: () => number;
   /** The agent tabs to list; the shared Chrome's own by default. */
@@ -169,6 +171,7 @@ interface DeskDeps {
 /** Serve the desk until `stop()`. Resolves once it listens; undefined when no port could be taken. */
 export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly address: string; stop(): Promise<void> } | undefined> {
   const { stateDir, context } = deps;
+  const livePages = async () => pagesById([context, ...await deps.contexts?.() ?? []]);
   const now = deps.now ?? Date.now;
   // Read on every request: the token is replaced once it is too old (DESK_TOKEN_MAX_AGE_MS), and the old link then stops working.
   let token = await deskToken(stateDir, { now: now() });
@@ -231,7 +234,7 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
     if (ok && watched) {
       const targetId = watched[1]!;
       void (async () => {
-        const page = (await pagesById(context)).get(targetId);
+        const page = (await livePages()).get(targetId);
         if (!page) { socket.end('HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n'); return; }
         const accepted = acceptWebSocket(request, socket, head, { allowOrigin: origin => sameOrigin(origin, request.headers.host) });
         if (!accepted) return;
@@ -252,7 +255,7 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
     void (async () => {
       const item = await waiting(id);
       if (!item || item.status !== 'waiting') { socket.end('HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n'); return; }
-      const page = (await pagesById(context)).get(item.targetId);
+      const page = (await livePages()).get(item.targetId);
       if (!page) { await finishDeskItem(stateDir, id, 'closed', now()); socket.end('HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n'); return; }
       const accepted = acceptWebSocket(request, socket, head, { allowOrigin: origin => sameOrigin(origin, request.headers.host) });
       if (!accepted) return;
@@ -305,7 +308,7 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
     await writeDeskInfo(stateDir, info());
     lifecycle('handoff.desk.token-rotated', { hosts: deps.hosts, port });
   };
-  const tidy = async (): Promise<void> => { await rotate(); await tidyDesk(stateDir, new Set((await pagesById(context)).keys()), now()); };
+  const tidy = async (): Promise<void> => { await rotate(); await tidyDesk(stateDir, new Set((await livePages()).keys()), now()); };
   const timer = setInterval(() => { void tidy().catch(quiet('agent/computer/handoff-desk')); }, TIDY_EVERY_MS);
   timer.unref();
   lifecycle('handoff.desk.up', { hosts: deps.hosts, port });

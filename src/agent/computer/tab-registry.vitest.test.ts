@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { allTabs, closeTabsByLabel, closeTabsOfOwner, describeTabs, planTabClosures, readTabRecords, sweepTabs, tabLimits, writeTabRecord, type BrowserTarget, type TabRecord } from './tab-registry.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { allTabs, closeTabsByLabel, closeTabsOfOwner, describeTabs, activateBrowserTarget, closeTabById, planTabClosures, readTabRecords, sweepTabs, tabLimits, writeTabRecord, type BrowserTarget, type TabRecord } from './tab-registry.js';
 
 const MIN = 60_000;
 const now = 10_000_000_000;
@@ -151,5 +151,59 @@ describe('sweeping a browser', () => {
     expect(text).not.toContain('browser-host');
     expect(text).toContain('(1;');
     expect(fake.closed).toEqual([]);
+  });
+});
+
+
+describe('separate profile targets', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'cc-profile-tabs-')); });
+  afterEach(async () => { vi.unstubAllGlobals(); await rm(dir, { recursive: true, force: true }); });
+  const port = async (name: string, value: number, alive = true) => {
+    const at = path.join(dir, 'computer', ...name.split('/'));
+    await mkdir(at, { recursive: true });
+    await writeFile(path.join(at, 'DevToolsActivePort'), `${value}\n`);
+    if (alive) await symlink(`localhost-${process.pid}`, path.join(at, 'SingletonLock'));
+  };
+
+  it('lists, activates and closes a profile tab on its own browser endpoint; ignores dead port files', async () => {
+    await port('chrome', 9100);
+    await port('profiles/signup', 9101);
+    await port('profiles/old', 9102, false);
+    const requested: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      requested.push(url);
+      if (url.endsWith('/json/list')) return new Response(JSON.stringify([{ id: url.includes(':9101/') ? 'PROFILE' : 'MAIN', type: 'page', url: 'https://example.test/' }]));
+      return new Response('ok');
+    }));
+    expect(await allTabs(dir)).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'PROFILE', profile: 'signup' })]));
+    expect(await activateBrowserTarget(dir, 'PROFILE')).toBe(true);
+    expect(await closeTabById(dir, 'PROFILE')).toBe(true);
+    expect(requested).toContain('http://127.0.0.1:9101/json/activate/PROFILE');
+    expect(requested).toContain('http://127.0.0.1:9101/json/close/PROFILE');
+    expect(requested.some(url => url.includes(':9102/'))).toBe(false);
+  });
+
+  it('does not erase ownership when a live profile fails to answer', async () => {
+    await port('chrome', 9100);
+    await port('profiles/signup', 9101);
+    await writeTabRecord(dir, rec('PROFILE', { profile: 'signup' }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes(':9101/')) throw new Error('temporarily unresponsive');
+      return new Response('[]');
+    }));
+    expect(await sweepTabs(dir)).toEqual([]);
+    expect(await readTabRecords(dir)).toEqual([rec('PROFILE', { profile: 'signup' })]);
+  });
+
+  it('keeps a last page for each browser, rather than just for the shared browser', async () => {
+    for (const item of [rec('MAIN', { ownerPid: 0 }), rec('PROFILE', { ownerPid: 0, profile: 'signup' })]) await writeTabRecord(dir, item);
+    const close = vi.fn(async () => true);
+    const result = await sweepTabs(dir, { now: now + 30 * MIN, list: async () => [
+      { id: 'MAIN', type: 'page', url: 'https://example.test/' },
+      { id: 'PROFILE', type: 'page', url: 'https://example.test/', profile: 'signup' },
+    ], close });
+    expect(result).toEqual([]);
+    expect(close).not.toHaveBeenCalled();
   });
 });

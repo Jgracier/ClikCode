@@ -28,9 +28,10 @@ export class HostRecordings {
   private readonly live = new Map<string, Recording>();
   /** Event listeners per attached session id. */
   private readonly sessions = new Map<string, Map<string, Listener[]>>();
+  private readonly connections = new Map<string, BrowserCdp>();
   private readonly listening = new WeakSet<BrowserCdp>();
 
-  constructor(private readonly stateDir: string, private readonly cdp: () => Promise<BrowserCdp>, private readonly pid = process.pid) {}
+  constructor(private readonly stateDir: string, private readonly cdp: (target?: string) => Promise<BrowserCdp>, private readonly pid = process.pid) {}
 
   /** Markers a previous host left: its recordings went with it. */
   async clearStale(): Promise<void> {
@@ -71,7 +72,7 @@ export class HostRecordings {
     for (const target of new Set([...targets, ...labelled, ...(signOut ? [signOut] : [])])) await this.attach(key, target).catch(quiet('agent/computer/network-recordings'));
     const sessionId = signOut ? recording.targets.get(signOut) : undefined;
     if (signOut && !sessionId) throw new Error('The page to sign out is not open: open the app in this tab first.');
-    const signedOut = sessionId ? await signOutSite(await this.cdp(), signOut!, sessionId) : undefined;
+    const signedOut = sessionId ? await signOutSite(await this.cdp(signOut), signOut!, sessionId) : undefined;
     lifecycle('browser.netrec.start', { key, pages: recording.targets.size, ...(signedOut ? { signedOut: signedOut.site } : {}) });
     return { startedAt: recording.recorder.startedAt.toISOString(), attached: recording.targets.size, ...(running ? { already: true as const } : {}), ...(signedOut ? { signedOut } : {}) };
   }
@@ -81,7 +82,7 @@ export class HostRecordings {
     if (!recording || recording.targets.has(target)) return;
     recording.targets.set(target, undefined);
     try {
-      const cdp = await this.cdp();
+      const cdp = await this.cdp(target);
       this.listen(cdp);
       const info = (await cdp.send('Target.getTargetInfo', { targetId: target })).targetInfo as { type?: string; url?: string } | undefined;
       if (info?.type !== 'page') throw new Error('not a page');
@@ -90,9 +91,17 @@ export class HostRecordings {
       if (!sessionId) throw new Error('no session');
       recording.targets.set(target, sessionId);
       this.sessions.set(sessionId, new Map());
+      this.connections.set(sessionId, cdp);
       await recording.recorder.attach(this.session(cdp, sessionId), target);
     } catch (error) {
+      const sessionId = recording.targets.get(target);
       recording.targets.delete(target);
+      if (sessionId) {
+        this.sessions.delete(sessionId);
+        const cdp = this.connections.get(sessionId);
+        this.connections.delete(sessionId);
+        await cdp?.send('Target.detachFromTarget', { sessionId }).catch(quiet('agent/computer/network-recordings'));
+      }
       throw error;
     }
   }
@@ -104,10 +113,11 @@ export class HostRecordings {
     this.live.delete(key);
     await recording.recorder.settle(10_000);
     const trace = recording.recorder.trace();
-    const cdp = await this.cdp().catch(quiet('agent/computer/network-recordings'));
     for (const sessionId of recording.targets.values()) {
       if (!sessionId) continue;
       this.sessions.delete(sessionId);
+      const cdp = this.connections.get(sessionId);
+      this.connections.delete(sessionId);
       await cdp?.send('Target.detachFromTarget', { sessionId }).catch(quiet('agent/computer/network-recordings'));
     }
     lifecycle('browser.netrec.stop', { key, calls: trace.calls.length });
@@ -118,7 +128,7 @@ export class HostRecordings {
     if (this.listening.has(cdp) || !cdp.onEvent) return;
     this.listening.add(cdp);
     cdp.onEvent((method, params, sessionId) => {
-      if (method === 'Target.detachedFromTarget' && typeof params.sessionId === 'string') { this.sessions.delete(params.sessionId); return; }
+      if (method === 'Target.detachedFromTarget' && typeof params.sessionId === 'string') { this.sessions.delete(params.sessionId); this.connections.delete(params.sessionId); return; }
       if (!sessionId) return;
       for (const listener of this.sessions.get(sessionId)?.get(method) ?? []) listener(params as never);
     });

@@ -26,7 +26,8 @@ import { addDeskItem, deskHeldTargets, deskItemAddress, readDeskInfo, type DeskI
 type Connected = { browser: Browser; context: BrowserContext };
 const running = sharedState('browser-running', () => new Map<string, Promise<Connected>>());
 
-async function connect(stateDir: string): Promise<Connected | undefined> {
+async function connect(stateDir: string, signal?: AbortSignal): Promise<Connected | undefined> {
+  signal?.throwIfAborted();
   const file = path.join(computerProfile(stateDir), 'DevToolsActivePort');
   let port: number;
   try { port = Number((await fs.readFile(file, 'utf8')).split('\n')[0]); }
@@ -35,12 +36,14 @@ async function connect(stateDir: string): Promise<Connected | undefined> {
   try {
     const { chromium } = await import('playwright-core');
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 8_000 });
+    if (signal?.aborted) { await browser.close(); signal.throwIfAborted(); }
     const context = browser.contexts()[0];
     if (!context) { await browser.close(); return undefined; }
     // Downloads from this connection's tabs are found where Chrome reports them (downloads.ts); without it they are reported as failed, never lost.
     await serveDownloads(browser, stateDir).catch(quiet('agent/computer/browser'));
+    if (signal?.aborted) { await browser.close(); signal.throwIfAborted(); }
     return { browser, context };
-  } catch { return undefined; }
+  } catch (error) { if (signal?.aborted) throw error; return undefined; }
 }
 
 /** The parent of a process, from /proc; 0 when it cannot be read. */
@@ -64,12 +67,13 @@ export const HOST_START_LIMIT_MS = 180_000;
 const HOST_START_LIMIT = `ClikCode browser start did not finish in ${HOST_START_LIMIT_MS / 60_000} minutes and was given up, so another start can run. Retry.`;
 
 /** `work`, or a rejection once `ms` passes without it settling. The timer never outlives the race. */
-export async function withinStartLimit<T>(work: Promise<T>, ms = HOST_START_LIMIT_MS): Promise<T> {
+export async function withinStartLimit<T>(work: (signal: AbortSignal) => Promise<T>, ms = HOST_START_LIMIT_MS): Promise<T> {
+  const controller = new AbortController();
   let limit: NodeJS.Timeout | undefined;
   const gaveUp = new Promise<never>((_, reject) => {
-    limit = setTimeout(() => { lifecycle('browser.host.start_limit', { ms }); reject(new Error(HOST_START_LIMIT)); }, ms);
+    limit = setTimeout(() => { lifecycle('browser.host.start_limit', { ms }); const error = new Error(HOST_START_LIMIT); controller.abort(error); reject(error); }, ms);
   });
-  try { return await Promise.race([work, gaveUp]); } finally { clearTimeout(limit); }
+  try { return await Promise.race([Promise.resolve().then(() => work(controller.signal)), gaveUp]); } finally { clearTimeout(limit); }
 }
 
 const BROWSER_BUSY = 'ClikCode browser is busy and did not answer in time (the machine is stalled). Retry shortly; nothing is blocking it.';
@@ -89,14 +93,16 @@ export async function chromeIsOrphan(chromePid: number): Promise<boolean> {
 }
 
 /** Ends an orphaned Chrome on ClikCode's profile and clears its lock, so a new host can start. True when the profile is free afterwards. */
-async function reclaimOrphanChrome(stateDir: string): Promise<boolean> {
+async function reclaimOrphanChrome(stateDir: string, signal?: AbortSignal): Promise<boolean> {
   const profile = computerProfile(stateDir);
   let pid = 0;
   try { pid = Number((await fs.readlink(path.join(profile, 'SingletonLock'))).match(/-(\d+)$/)?.[1]); } catch { return true; }
   if (!pid || !(await chromeIsOrphan(pid))) return false;
+  signal?.throwIfAborted();
   lifecycle('browser.chrome.orphan_reclaimed', { pid });
   try { process.kill(pid, 'SIGTERM'); } catch { /* fail-open-ok: already gone */ }
   for (let wait = 0; wait < 20 && pidIsAlive(pid); wait++) await sleep(250);
+  signal?.throwIfAborted();
   try { process.kill(pid, 'SIGKILL'); } catch { /* fail-open-ok: exited on SIGTERM */ }
   await Promise.all(['SingletonLock', 'SingletonSocket', 'SingletonCookie'].map(name => fs.unlink(path.join(profile, name)).catch(quiet('agent/computer/browser'))));
   return true;
@@ -109,8 +115,8 @@ async function externalChromeRunning(stateDir: string): Promise<boolean> {
 }
 
 /** The start itself, run by the one worker holding the start lease. */
-async function startLeased(stateDir: string): Promise<Connected> {
-    const existing = await connect(stateDir);
+async function startLeased(stateDir: string, signal: AbortSignal): Promise<Connected> {
+    const existing = await connect(stateDir, signal);
     if (existing) return existing;
     // A host from an earlier call is still fetching Chromium: say how far it is instead of starting a second one.
     const working = await liveHostStatus(stateDir);
@@ -118,20 +124,21 @@ async function startLeased(stateDir: string): Promise<Connected> {
     // A busy machine can miss the 8 second connect: while Chrome is alive, ask a few more times before calling it foreign.
     for (let again = 0; again < 4 && await externalChromeRunning(stateDir); again++) {
       await sleep(1_500);
-      const later = await connect(stateDir);
+      const later = await connect(stateDir, signal);
       if (later) return later;
     }
     // A host that died leaves its Chrome behind on our profile, reparented to init or systemd: that is ours, not a person's window, so end it and start fresh.
-    if (await externalChromeRunning(stateDir) && !(await reclaimOrphanChrome(stateDir))) throw new Error('ClikCode Chrome is open outside ClikCode. Finish that browser step, close its window, and retry.');
+    if (await externalChromeRunning(stateDir) && !(await reclaimOrphanChrome(stateDir, signal))) throw new Error('ClikCode Chrome is open outside ClikCode. Finish that browser step, close its window, and retry.');
     // Our own host's Chrome is alive but slow to answer (a stalled disk): wait for it, never start a second host over its profile.
     if (await ownChromeAlive(stateDir)) {
       for (let again = 0; again < 8; again++) {
         await sleep(5_000);
-        const later = await connect(stateDir);
+        const later = await connect(stateDir, signal);
         if (later) return later;
       }
       throw new Error(BROWSER_BUSY);
     }
+    signal.throwIfAborted();
     const entry = process.env.CLIKCODE_BROWSER_HOST_ENTRY || process.argv[1];
     if (!entry) throw new Error('ClikCode could not start its browser host.');
     const hostArgs = [process.execPath, entry, 'computer-host', stateDir];
@@ -141,8 +148,10 @@ async function startLeased(stateDir: string): Promise<Connected> {
     });
     // In a systemd unit of its own, with limits: it belongs to no worker, so it outlives this one and the next adopts it.
     const own = browserHostLaunch(plain, { platform: process.platform, env: process.env, cgroup: await fs.readFile('/proc/self/cgroup', 'utf8').catch(() => ''), uid: process.getuid?.() ?? 0, cwd: process.cwd(), busExists: existsSync });
+    signal.throwIfAborted();
     await fs.unlink(hostStatusFile(stateDir)).catch(quiet('agent/computer/browser'));
     const launch = (argv: readonly string[], env?: NodeJS.ProcessEnv): ChildProcess => {
+      signal.throwIfAborted();
       const [command, ...rest] = argv;
       const started = spawn(command!, rest, { detached: true, stdio: 'ignore', windowsHide: true, ...(env ? { env } : {}) });
       started.once('error', error => { startupError = error; });
@@ -154,7 +163,7 @@ async function startLeased(stateDir: string): Promise<Connected> {
     let scoped = own !== undefined;
     lifecycle('browser.host.start', { scoped, unit: scoped ? BROWSER_HOST_UNIT : undefined });
     for (let attempt = 0; attempt < 100; attempt++) {
-      const result = await connect(stateDir);
+      const result = await connect(stateDir, signal);
       if (result) return result;
       // The host says why it could not start (no browser installed and none could be fetched), or that it is fetching one.
       const status = await readHostStatus(stateDir);
@@ -184,18 +193,20 @@ async function startHost(stateDir: string): Promise<Connected> {
   if (lease) {
     // The lease makes every other worker wait on this start, so the start itself is bounded: one step that never settles
     // (seen: a start that hung silently for 44 minutes while the host was being replaced) must not hold the browser for all.
-    try { return await withinStartLimit(startLeased(stateDir)); }
+    try { return await withinStartLimit(signal => startLeased(stateDir, signal)); }
     finally { await lease.release(); }
   }
-  for (let attempt = 0; attempt < 110; attempt++) {
-    const result = await connect(stateDir);
-    if (result) return result;
-    const status = await readHostStatus(stateDir);
-    if (status?.state === 'installing') throw new Error(installingMessage(status));
-    if (status?.state === 'failed' && status.text) throw new Error(status.text);
-    await sleep(200);
-  }
-  throw new Error('ClikCode Chrome could not start.');
+  return withinStartLimit(async signal => {
+    for (;;) {
+      const result = await connect(stateDir, signal);
+      if (result) return result;
+      const status = await readHostStatus(stateDir);
+      if (status?.state === 'installing') throw new Error(installingMessage(status));
+      if (status?.state === 'failed' && status.text) throw new Error(status.text);
+      signal.throwIfAborted();
+      await sleep(200);
+    }
+  });
 }
 
 /** The managed cloud browser is a second, separate browser: its own connection, its own tabs, never the local profile. */
@@ -209,17 +220,20 @@ const profileRunKey = (stateDir: string, name: string): string => `${stateDir}\u
 const profilePorts = sharedState('browser-profile-ports', () => new WeakMap<Browser, number>());
 
 async function connectSeparateProfile(stateDir: string, name: string, start: boolean, egress?: string): Promise<Connected> {
-  const host = await connect(stateDir);
-  if (!host) {
-    if (!start) throw new Error('ClikCode browser is closed. Open a URL with browser_use first.');
-    await startHost(stateDir);
-  } else await host.browser.close().catch(quiet('agent/computer/browser'));
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) throw new Error('Invalid browser profile.');
   let port: number;
-  try { port = await requestSeparateProfile(stateDir, name, undefined, undefined, egress); }
-  catch (error) {
-    // A host from before separate profiles reads the request as an egress with no name.
-    if (error instanceof EgressNotServed || /^An egress name is/.test((error as Error).message)) throw new Error('The running ClikCode browser is older than separate profiles. They work once it restarts, which it does on its own when it is recycled or next started.');
-    throw error;
+  if (!start) {
+    port = Number((await fs.readFile(path.join(stateDir, 'computer', 'profiles', name, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`The separate profile "${name}" is closed.`);
+  } else {
+    const host = await connect(stateDir);
+    if (!host) await startHost(stateDir);
+    else await host.browser.close().catch(quiet('agent/computer/browser'));
+    try { port = await requestSeparateProfile(stateDir, name, undefined, undefined, egress); }
+    catch (error) {
+      if (error instanceof EgressNotServed || /^An egress name is/.test((error as Error).message)) throw new Error('The running ClikCode browser is older than separate profiles. They work once it restarts, which it does on its own when it is recycled or next started.');
+      throw error;
+    }
   }
   const { chromium } = await import('playwright-core');
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 8_000 });
@@ -354,6 +368,18 @@ export function privateAddress(address: string): boolean {
   return host === '::1' || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe80:/.test(host);
 }
 
+/** Prepare a destination before changing ownership. A failed navigation leaves the source tab intact. */
+export async function prepareMovedPage(create: () => Promise<Page>, address?: string): Promise<Page> {
+  const page = await create();
+  try {
+    if (address) await page.goto(address, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    return page;
+  } catch (error) {
+    await page.close({ runBeforeUnload: false }).catch(quiet('agent/computer/browser'));
+    throw error;
+  }
+}
+
 /** Move this chat's tab to the managed cloud browser at the same address (a page the local browser cannot get past).
  * Local cookies and sign-ins are not copied. The local tab is closed only once the cloud one is open. */
 export async function moveTabToCloud(stateDir: string, tab?: string): Promise<{ page: Page; moved: boolean }> {
@@ -366,14 +392,13 @@ export async function moveTabToCloud(stateDir: string, tab?: string): Promise<{ 
   if (address && privateAddress(address)) throw new Error('This page is on this computer or its private network, which a cloud browser cannot reach. It stays in the local browser.');
   const { context } = await browserFor(stateDir, true, true);
   // Always a page of its own: a blank page in the session may be another chat's tab that has not navigated yet.
-  const page = await context.newPage();
+  const page = await prepareMovedPage(() => context.newPage(), address);
   cloudPages.add(page);
   const local = owned.get(key) ?? [];
   owned.set(key, []);
   cloudOwners.add(key);
   adoptPage(stateDir, page, tab);
   for (const old of local) await old.close().catch(quiet('agent/computer/browser'));
-  if (address) await gotoOrStop(page, address, 30_000);
   lifecycle('browser.cloud.tab', { moved: 'to-cloud' });
   return { page, moved: true };
 }
@@ -387,13 +412,14 @@ export async function moveTabToLocal(stateDir: string, tab?: string): Promise<{ 
   if (!cloudOwners.has(key) && !cloud.length) return { page: mine(stateDir, tab), moved: false, stopped: false };
   const front = mine(stateDir, tab);
   const address = front && /^https?:/i.test(front.url()) ? front.url() : undefined;
+  const connected = await browserFor(stateDir, true, false);
+  const page = await prepareMovedPage(() => newTabPage(stateDir, connected, egressOwners.get(key), false), address);
   owned.set(key, pages.filter(page => !cloudPages.has(page)));
   chosen.delete(key);
   cloudOwners.delete(key);
   for (const page of cloud) await page.close().catch(quiet('agent/computer/browser'));
   const stopped = await settleCloud(stateDir).catch(() => false);
-  const page = await openComputerPage(stateDir, tab);
-  if (address) await gotoOrStop(page, address, 30_000);
+  adoptPage(stateDir, page, tab);
   lifecycle('browser.cloud.tab', { moved: 'to-local', stopped });
   return { page, moved: true, stopped };
 }
@@ -418,7 +444,7 @@ export async function moveTabToProfile(stateDir: string, name: string, tab?: str
   if (current && !current.isClosed() && profilePages.get(current) === name) return { page: current, moved: false };
   const address = current && /^https?:/i.test(current.url()) ? current.url() : undefined;
   const connected = await browserFor(stateDir, true, false, name, egress);
-  const page = await pageInHostedContext(connected);
+  const page = await prepareMovedPage(() => pageInHostedContext(connected), address);
   markProfilePage(page, name);
   const before = owned.get(key) ?? [];
   owned.set(key, []);
@@ -426,7 +452,6 @@ export async function moveTabToProfile(stateDir: string, name: string, tab?: str
   profileOwners.set(key, name);
   adoptPage(stateDir, page, tab);
   for (const old of before) await old.close().catch(quiet('agent/computer/browser'));
-  if (address) await gotoOrStop(page, address, 30_000);
   lifecycle('browser.profile.tab', { moved: 'to-profile' });
   return { page, moved: true };
 }
@@ -440,12 +465,13 @@ export async function moveTabFromProfile(stateDir: string, tab?: string): Promis
   if (!from && !inProfile.length) return { page: mine(stateDir, tab), moved: false };
   const front = mine(stateDir, tab);
   const address = front && /^https?:/i.test(front.url()) ? front.url() : undefined;
+  const connected = await browserFor(stateDir, true, false);
+  const page = await prepareMovedPage(() => newTabPage(stateDir, connected, egressOwners.get(key), false), address);
   owned.set(key, pages.filter(page => !profilePages.has(page)));
   chosen.delete(key);
   profileOwners.delete(key);
   for (const page of inProfile) await page.close().catch(quiet('agent/computer/browser'));
-  const page = await openComputerPage(stateDir, tab);
-  if (address) await gotoOrStop(page, address, 30_000);
+  adoptPage(stateDir, page, tab);
   lifecycle('browser.profile.tab', { moved: 'to-shared' });
   return { page, moved: true, ...(from ? { from } : {}) };
 }
@@ -622,11 +648,10 @@ export function adoptPage(stateDir: string, page: Page, tab?: string): void {
   // A navigation to a host that never accepts a connection is stopped before it holds up other processes' attaches (navigation-watch.ts).
   if (!cloudPages.has(page)) void watchNavigations(page);
   // The tab registry lists the local Chrome's tabs; a cloud tab is tracked by its session instead.
-  // A separate profile's tabs are in another Chrome, which that registry does not list.
-  if (cloudPages.has(page)) cloudUsedAt.set(stateDir, Date.now()); else if (!profilePages.has(page)) {
+  if (cloudPages.has(page)) cloudUsedAt.set(stateDir, Date.now()); else {
     holdTab(stateDir, page, tab);
     // A network recording running for this label records this page too (network-recordings.ts).
-    joining.set(page, joinRecording(stateDir, held.get(page)?.id, tab).catch(quiet('agent/computer/browser')));
+    joining.set(page, recordedNow(stateDir, page).then(() => joinRecording(stateDir, held.get(page)?.id, tab)).catch(quiet('agent/computer/browser')));
   }
 }
 
@@ -653,7 +678,8 @@ export function markLiveView(stateDir: string, page: Page, address: string | und
 
 /** A page of the shared Chrome by the browser's own id, for a command outside any chat (`clikcode computer browsers watch`). */
 export async function computerPageById(stateDir: string, id: string): Promise<Page | undefined> {
-  const { browser } = await browserFor(stateDir, false);
+  const profile = (await readTabRecords(stateDir)).find(record => record.id === id)?.profile;
+  const { browser } = await browserFor(stateDir, false, false, profile);
   for (const page of browser.contexts().flatMap(context => context.pages())) {
     if (!page.isClosed() && await targetIdOf(page) === id) return page;
   }
@@ -679,6 +705,7 @@ async function flushHeld(stateDir: string, page: Page, entry: Held, force: boole
     id, ...(entry.tab ? { tab: entry.tab } : {}), ownerPid: entry.parked ? 0 : process.pid, owner: entry.parked ? `parked by ${ownerLabel()}` : ownerLabel(),
     openedAt: entry.openedAt, lastUsedAt: entry.lastUsedAt, ...(page.isClosed() ? {} : { url: page.url() }), ...(entry.parked ? { parked: true } : {}), ...(egressOfPage(page) ? { egress: egressOfPage(page)! } : {}),
     ...(entry.liveView ? { liveView: entry.liveView } : {}),
+    ...(profilePages.has(page) ? { profile: profilePages.get(page)! } : {}),
   };
   await writeTabRecord(stateDir, record);
 }
@@ -702,7 +729,6 @@ function holdTab(stateDir: string, page: Page, tab?: string): void {
 /** This chat used `page` just now. Also closes tabs no one holds, at most once a minute. */
 function touchTab(stateDir: string, page: Page): void {
   if (cloudPages.has(page)) { cloudUsedAt.set(stateDir, Date.now()); return; }
-  if (profilePages.has(page)) return;
   const entry = held.get(page);
   if (entry) { entry.lastUsedAt = Date.now(); void flushHeld(stateDir, page, entry, false).catch(quiet('agent/computer/browser')); }
   const now = Date.now();
@@ -712,13 +738,14 @@ function touchTab(stateDir: string, page: Page): void {
 }
 
 /** A tab the host reopened after a recycle for this label, taken over by the worker that names it. */
-async function claimRestored(stateDir: string, context: BrowserContext, tab: string | undefined, egress?: string): Promise<Page | undefined> {
+async function claimRestored(stateDir: string, context: BrowserContext, tab: string | undefined, egress?: string, profile?: string): Promise<Page | undefined> {
   if (!tab) return undefined;
-  // A restored tab goes back to a worker on the same way out (the host restores an egress tab into that egress's context).
-  const record = (await readTabRecords(stateDir)).find(item => item.restoreFor === tab && item.ownerPid === 0 && item.egress === egress);
+  // A named profile owns its route. Shared-browser tabs must also match the restored egress context.
+  const record = (await readTabRecords(stateDir)).find(item => item.restoreFor === tab && item.ownerPid === 0 && item.profile === profile && (profile !== undefined || item.egress === egress));
   if (!record) return undefined;
   for (const page of context.pages()) {
     if (page.isClosed() || await targetIdOf(page) !== record.id) continue;
+    if (profile) markProfilePage(page, profile);
     adoptPage(stateDir, page, tab);
     return page;
   }
@@ -765,20 +792,26 @@ export async function openNewComputerPage(stateDir: string, tab?: string): Promi
   return page;
 }
 
-/** After abandoning a stuck page call: reload the tab. A tab that will not reload in time is replaced by a
- * fresh one at the same address (the old one is closed) and takes its place as this chat's tab. Returns the page to use. */
+/** Replace an abandoned page so an outstanding Playwright action cannot resume on the next call's page. */
 export async function recoverComputerPage(stateDir: string, page: Page, tab?: string): Promise<Page> {
   const address = page.url();
-  const within = <T>(work: Promise<T>, ms: number): Promise<T> => new Promise<T>((resolve, reject) => { const timer = setTimeout(() => reject(new Error('recover timed out')), ms); work.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); }); });
-  try {
-    await within(page.reload({ timeout: 8_000, waitUntil: 'domcontentloaded' }), 10_000);
-    return page;
-  } catch {
-    const fresh = await openNewComputerPage(stateDir, tab);
-    if (/^https?:/i.test(address)) await within(gotoOrStop(fresh, address, 8_000), 10_000).catch(quiet('agent/computer/browser'));
-    void page.close({ runBeforeUnload: false }).catch(quiet('agent/computer/browser'));
-    return fresh;
-  }
+  const key = ownerKey(stateDir, tab);
+  owned.set(key, (owned.get(key) ?? []).filter(other => other !== page));
+  chosen.delete(key);
+  held.delete(page);
+  const fresh = await page.context().newPage();
+  if (ownChromePages.has(page)) ownChromePages.add(fresh);
+  holders.delete(page);
+  if (cloudPages.has(page)) cloudPages.add(fresh);
+  const profile = profilePages.get(page);
+  if (profile) markProfilePage(fresh, profile);
+  const egress = egressOfPage(page);
+  if (egress) pageEgress.set(fresh, egress);
+  adoptPage(stateDir, fresh, tab);
+  void page.close({ runBeforeUnload: false }).catch(quiet('agent/computer/browser'));
+  await joining.get(fresh);
+  if (/^https?:/i.test(address)) await gotoOrStop(fresh, address, 8_000);
+  return fresh;
 }
 
 /** Load `address` in a moved or replaced tab, best effort; a load that gives up is stopped, so it does not hold up other attaches. */
@@ -793,7 +826,7 @@ export async function openComputerPage(stateDir: string, tab?: string): Promise<
   const profile = cloud ? undefined : profileOwners.get(ownerKey(stateDir, tab));
   const connected = await browserFor(stateDir, true, cloud, profile);
   const egress = cloud || profile ? undefined : egressOwners.get(ownerKey(stateDir, tab));
-  const existing = mine(stateDir, tab) ?? (cloud || profile ? undefined : await claimRestored(stateDir, connected.context, tab, egress));
+  const existing = mine(stateDir, tab) ?? (cloud ? undefined : await claimRestored(stateDir, connected.context, tab, egress, profile));
   if (existing) { touchTab(stateDir, existing); return existing; }
   const page = profile ? await pageInHostedContext(connected) : await newTabPage(stateDir, connected, egress, cloud);
   if (cloud) cloudPages.add(page);
@@ -817,7 +850,7 @@ export async function computerPage(stateDir: string, tab?: string): Promise<Page
   const cloud = await onCloud(stateDir, tab);
   const profile = cloud ? undefined : profileOwners.get(ownerKey(stateDir, tab));
   const { context } = await browserFor(stateDir, false, cloud, profile);
-  const page = mine(stateDir, tab) ?? (cloud || profile ? undefined : await claimRestored(stateDir, context, tab, egressOwners.get(ownerKey(stateDir, tab))));
+  const page = mine(stateDir, tab) ?? (cloud ? undefined : await claimRestored(stateDir, context, tab, egressOwners.get(ownerKey(stateDir, tab)), profile));
   if (page) touchTab(stateDir, page);
   if (!page) throw new Error('This chat has no open tab. Open a URL with browser_use first.');
   return page;
@@ -881,6 +914,29 @@ export async function putTabOnDesk(stateDir: string, tab: string | undefined, in
   return { item, address: deskItemAddress(info, item.id) };
 }
 
+/** Expired work keeps only its old Page objects. Remove their ownership before allowing a new call to open a fresh tab. */
+export function quarantineComputerPages(stateDir: string, tab?: string): void {
+  const key = ownerKey(stateDir, tab);
+  const pages = owned.get(key) ?? [];
+  owned.delete(key);
+  chosen.delete(key);
+  arrived.delete(key);
+  for (const page of pages) {
+    holders.delete(page);
+    held.delete(page);
+    void page.close({ runBeforeUnload: false }).catch(quiet('agent/computer/browser'));
+  }
+}
+
+/** Refresh activity for the duration of a tool operation, including a long wait on the page. */
+export function keepComputerPagesActive(stateDir: string, tab?: string): () => void {
+  const touch = (): void => { for (const page of owned.get(ownerKey(stateDir, tab)) ?? []) if (!page.isClosed()) touchTab(stateDir, page); };
+  touch();
+  const timer = setInterval(touch, WRITE_EVERY_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 /** Close this chat's tab only: the Chrome and every other chat's tab stay as they are. A named tab is closed whoever
  * holds it (another worker's, one left by a worker that ended): the name is how an agent says which. */
 export async function closeComputerPage(stateDir: string, tab?: string): Promise<void> {
@@ -891,6 +947,7 @@ export async function closeComputerPage(stateDir: string, tab?: string): Promise
   for (const page of await notDeskHeld(stateDir, pages)) await page.close().catch(quiet('agent/computer/browser'));
   // A closed cloud tab hands its chat back to the local browser, and the billed session stops with its last tab.
   cloudOwners.delete(key);
+  profileOwners.delete(key);
   if (pages.some(page => cloudPages.has(page))) await settleCloud(stateDir).catch(quiet('agent/computer/browser'));
   if (tab) await closeTabsByLabel(stateDir, tab).catch(quiet('agent/computer/browser'));
 }
@@ -905,6 +962,7 @@ export async function closeAllOwnedPages(stateDir: string): Promise<void> {
     chosen.delete(key);
     for (const page of await notDeskHeld(stateDir, pages)) await page.close().catch(quiet('agent/computer/browser'));
     cloudOwners.delete(key);
+    profileOwners.delete(key);
   }
   await settleCloud(stateDir).catch(quiet('agent/computer/browser'));
   await closeTabsOfOwner(stateDir, process.pid).catch(quiet('agent/computer/browser'));
@@ -951,23 +1009,20 @@ export async function releaseComputerBrowser(stateDir: string): Promise<void> {
   // A finished command must not leave a billed session behind: its cloud tabs close, and the session stops with its last tab.
   await closeCloudTabs(stateDir);
   await settleCloud(stateDir).catch(quiet('agent/computer/browser'));
-  const cloud = running.get(cloudRunKey(stateDir));
-  running.delete(cloudRunKey(stateDir));
-  await (await cloud?.catch(quiet('agent/computer/browser')))?.browser.close().catch(quiet('agent/computer/browser'));
-  owned.delete(stateDir);
-  const opening = running.get(stateDir);
-  running.delete(stateDir);
-  await (await opening?.catch(quiet('agent/computer/browser')))?.browser.close().catch(quiet('agent/computer/browser'));
+  const belongs = (key: string): boolean => key === stateDir || key.startsWith(`${stateDir}\u0000`);
+  const connections = [...running].filter(([key]) => belongs(key));
+  for (const [key] of connections) running.delete(key);
+  await Promise.all(connections.map(async ([, opening]) => {
+    await (await opening.catch(quiet('agent/computer/browser')))?.browser.close().catch(quiet('agent/computer/browser'));
+  }));
+  for (const map of [owned, chosen, profileOwners, egressOwners]) for (const key of [...map.keys()]) if (belongs(key)) map.delete(key);
+  for (const key of [...cloudOwners]) if (belongs(key)) cloudOwners.delete(key);
 }
 
 export async function closeComputerBrowser(stateDir: string): Promise<void> {
   // A stop that fails keeps its record on disk, so `clikcode computer browser-use` still shows the session and `off` retries it.
   await stopCloudBrowser(stateDir).catch(quiet('agent/computer/browser'));
-  owned.delete(stateDir);
-  const opening = running.get(stateDir);
-  running.delete(stateDir);
-  const connected = await opening?.catch(quiet('agent/computer/browser'));
-  await connected?.browser.close().catch(quiet('agent/computer/browser'));
+  await releaseComputerBrowser(stateDir);
   try {
     const record = JSON.parse(await fs.readFile(computerHostFile(stateDir), 'utf8')) as { pid?: number };
     if (Number.isSafeInteger(record.pid) && record.pid! > 1) {

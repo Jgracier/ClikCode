@@ -133,7 +133,12 @@ describe('separate profiles', () => {
       expect(separateProfileDir(dir, 'signup')).toBe(path.join(dir, 'computer', 'profiles', 'signup'));
       expect((await fs.stat(separateProfileDir(dir, 'signup'))).mode & 0o777).toBe(0o700);
       expect(await profiles.open('other')).toEqual({ port: 9002 });
+      expect(await profiles.contexts()).toEqual(launched.map(item => item.context));
+      expect(await profiles.context('signup')).toBe(launched[0]!.context);
+      await expect(profiles.open('../outside')).rejects.toThrow('profile name');
       await launched[0]!.context.close();
+      expect(await profiles.contexts()).toEqual([launched[1]!.context]);
+      expect(await profiles.context('signup')).toBeUndefined();
       expect(await profiles.open('signup')).toEqual({ port: 9003 });
       await profiles.closeAll();
       expect(launched.map(item => item.context.closed)).toEqual([1, 1, 1]);

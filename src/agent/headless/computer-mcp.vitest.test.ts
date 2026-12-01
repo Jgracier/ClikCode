@@ -9,6 +9,23 @@ type Reply = { result: { isError: boolean; content: Array<{ text: string }> } };
 const tool = (seen: Array<Record<string, unknown>>, output = (_: Record<string, unknown>) => 'ok') => ({ name: 'browser_use', description: 'd', parameters: { type: 'object' }, run: async (args: Record<string, unknown>) => { seen.push(args); return { output: output(args) }; } }) as never;
 
 describe('the bounded computer tools server', () => {
+  it('delivers image content and cancellation to tools, with an explicit text-only option', async () => {
+    for (const acceptsImages of [undefined, false]) {
+      const controller = new AbortController();
+      let context: Record<string, unknown> | undefined;
+      const image = { mimeType: 'image/png', data: 'aW1hZ2U=' };
+      const screenshot = { name: 'browser_use', description: 'd', parameters: {}, run: async (_args: unknown, ctx: Record<string, unknown>) => { context = ctx; return { output: 'shot', images: [image] }; } } as never;
+      const handle = computerMcpHandler({ tab: 't', maxCalls: 5, tools: [screenshot], activity: '', signal: controller.signal, ...(acceptsImages === undefined ? {} : { acceptsImages }) });
+      const call = () => handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_use', arguments: { action: 'screenshot' } } });
+      const result = await call() as { result: { content: unknown[] } };
+      expect(context?.signal).toBe(controller.signal);
+      expect(context?.acceptsImages).toBe(acceptsImages ?? true);
+      expect(result.result.content).toEqual([{ type: 'text', text: 'shot' }, ...(acceptsImages === false ? [] : [{ type: 'image', ...image }])]);
+      controller.abort();
+      expect((await call() as Reply).result.isError).toBe(true);
+    }
+  });
+
   it('refuses a blocked address before it opens, and leaves a page that lands on one unseen', async () => {
     const seen: Array<Record<string, unknown>> = [];
     const landing = tool(seen, args => args.url === 'about:blank' ? 'Page: about:blank' : 'Page: https://us-east-1.console.aws.amazon.com/iam/home\n- button "Create access key"');

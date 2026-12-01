@@ -24,7 +24,7 @@ const browserUseConnection = vi.fn(async (_dir: string, start: boolean) => (star
 const stopBrowserUse = vi.fn(async () => true);
 vi.mock('./browser-use-cloud.js', () => ({ browserUseConnection: (dir: string, start: boolean) => browserUseConnection(dir, start), stopBrowserUse: () => stopBrowserUse() }));
 
-const { closeAllOwnedPages, closeComputerPage, cloudIdleMs, moveTabToCloud, moveTabToLocal, openComputerPage, privateAddress, releaseComputerBrowser, stopCloudBrowser, tabIsInCloud } = await import('./browser.js');
+const { closeAllOwnedPages, closeComputerPage, cloudIdleMs, moveTabToCloud, moveTabToLocal, openComputerPage, privateAddress, prepareMovedPage, releaseComputerBrowser, stopCloudBrowser, tabIsInCloud } = await import('./browser.js');
 const { browserProvider, setBrowserProvider } = await import('./settings.js');
 
 let dir: string;
@@ -109,4 +109,14 @@ describe('which browser a tab runs in', () => {
     expect(cloudIdleMs({ CLIKCODE_CLOUD_BROWSER_IDLE_MINUTES: '500' })).toBe(55 * 60_000);
     expect(cloudIdleMs({ CLIKCODE_CLOUD_BROWSER_IDLE_MINUTES: 'soon' })).toBe(600_000);
   });
+});
+
+it('keeps the source open and closes the destination when a move cannot navigate', async () => {
+  const source = makePage('https://source.test/form');
+  const destination = makePage('about:blank');
+  destination.goto = async () => { throw new Error('navigation failed'); };
+  await expect(prepareMovedPage(async () => destination as never, source.url())).rejects.toThrow('navigation failed');
+  expect(destination.closed).toBe(true);
+  expect(source.closed).toBe(false);
+  expect(source.url()).toBe('https://source.test/form');
 });
