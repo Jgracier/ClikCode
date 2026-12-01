@@ -363,7 +363,8 @@ export function buildTrace(input: TraceInput): Trace {
   const login = kept.map(() => false);
   const auths = kept.map((call, index) => credentialsOf(call).map(credential => {
     const publishable = credential.in !== 'cookie' && publishableKey(credential.value);
-    if (!publishable) known.add(credential.value);
+    // A plain word (SuperTokens' st-auth-mode: "cookie") names a mode, not a secret: hiding it everywhere hid real words too.
+    if (!publishable && !PLAIN_WORD.test(credential.value)) known.add(credential.value);
     if (credential.in === 'header' && credential.scheme === 'basic') { try { for (const part of Buffer.from(credential.value, 'base64').toString('utf8').split(':')) if (part.length >= 4) known.add(part); } catch { /* fail-open-ok: not base64 */ } }
     const from = sourceOf(credential, kept, index, input.storage);
     if (from && 'call' in from) login[from.call] = true;
@@ -391,7 +392,7 @@ export function buildTrace(input: TraceInput): Trace {
       login: login[index]! || hasPasswordField(sent),
     };
   });
-  return { version: TRACE_VERSION, origin: input.origin, startedAt: input.startedAt.toISOString(), stoppedAt: input.stoppedAt.toISOString(), calls: hideKnown(calls, known) };
+  return { version: TRACE_VERSION, origin: input.origin, startedAt: input.startedAt.toISOString(), stoppedAt: input.stoppedAt.toISOString(), calls: calls.map(call => hideValues(call, known)) };
 }
 
 /** Where a credential came from: a path in an earlier kept answer (exact value first, then a string holding it), then page storage,
@@ -411,7 +412,17 @@ function sourceOf(credential: Credential, kept: readonly RawCall[], index: numbe
   return null;
 }
 
-/** The last guard: no known credential survives anywhere in the trace's strings, whatever field it ended up in. */
+const PLAIN_WORD = /^[a-z]{1,15}$/i;
+
+/** The last guard over each call's values (address, headers, bodies): its structure (a credential's in, name and source path, the
+ * method, the cookie names) is not a value, and a credential that equals one of those words must not rewrite it (assignx, digs:
+ * every auth `in: "cookie"` became "[secret]", 2026-11-30). */
+const hideValues = (call: TraceCall, known: ReadonlySet<string>): TraceCall => ({
+  ...call, url: hideKnown(call.url, known), requestHeaders: hideKnown(call.requestHeaders, known),
+  requestBody: hideKnown(call.requestBody, known), responseBody: hideKnown(call.responseBody, known),
+});
+
+/** No known credential survives anywhere in a value's strings, whatever field it ended up in. */
 function hideKnown<T>(value: T, known: ReadonlySet<string>): T {
   const long = new Set([...known].filter(item => item.length >= 6));
   if (!long.size) return value;
