@@ -161,6 +161,15 @@ it('does not let a word such as below hide a four-digit code', () => {
   expect(verificationCode('Your code follows: 5678')).toBe('5678');
 });
 
+it('reads a code after "code" in a script \\b does not bound (Jahzha writes Arabic)', () => {
+  const mail = { subject: 'كود تفعيل البريد الإلكتروني!', text: 'تفاصيل تفعيل البريد الإلكتروني.. تم إرسال هذا البريد عن طريق منصتنا الإلكترونية. كود التفعيل 9386 جـهـزهـا' };
+  expect(emailVerificationCode(mail)).toBe('9386');
+  expect(looksLikeCodeEmail(mail)).toBe(true);
+  expect(verificationCode('認証コード: 482913')).toBe('482913');
+  expect(verificationCode('Ваш код подтверждения 5521')).toBe('5521');
+  expect(looksLikeCodeEmail({ subject: 'رسالة ترحيب', text: 'شكرا لتسجيلك' })).toBe(false);
+});
+
 it('reads a subject-only code and refuses conflicting subject and body codes', () => {
   expect(emailVerificationCode({ subject: '1234 is your bubbles login code', text: 'Enter the code from the subject.' })).toBe('1234');
   expect(looksLikeCodeEmail({ subject: '1234 is your bubbles login code', text: 'Enter the code from the subject.' })).toBe(true);

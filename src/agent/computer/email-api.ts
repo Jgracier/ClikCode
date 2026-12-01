@@ -293,6 +293,21 @@ export function siteBrands(names: readonly string[], site: string): string[] {
     .filter(part => part.length <= 40 && part.split(/\s+/).length <= 4 && part.split(/[^a-z0-9]+/).some(word => word.length >= 4 && host.includes(word))))];
 }
 
+const letters = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** Does the sender header fit what was asked: a part of the sender's name or address, spaces and punctuation ignored, so "Diginius"
+ * fits "Diginius Insight <noreply@diginiusinsight.com>". */
+export function fromMatches(header: string, from: string | undefined): boolean {
+  if (!from) return true;
+  const want = letters(from);
+  return !want || letters(header).includes(want);
+}
+/** Every word asked for is in the subject (any case, any order). */
+export function subjectMatches(subject: string, words: string | undefined): boolean {
+  if (!words) return true;
+  const have = letters(subject);
+  return words.split(/\s+/).map(letters).filter(Boolean).every(word => have.includes(word));
+}
+
 /**
  * Waits for the newest email that matches, arrived after `since` (default: the last 15 minutes), and returns its text and
  * links. A match is `from` / `subject`, and for `site` the sender must belong to it (domain or name, then subject, then body).
@@ -304,10 +319,13 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
   const address = await pickMailbox(stateDir, { address: query.address });
   const endpoints = query.endpoints ?? GOOGLE;
   const since = query.since ?? Date.now() - 15 * 60_000;
-  const q = [query.from ? `from:(${query.from})` : '', query.subject ? `subject:(${query.subject})` : '', `after:${Math.floor(since / 1000) - 1}`].filter(Boolean).join(' ');
+  // from and subject are matched here, not by Gmail: Gmail's from:/subject: match whole words, so from:(diginius) never found mail
+  // from diginiusinsight.com, and an agent's guess at the sender name lost mail that was in the inbox (2026-12-01).
+  const q = `after:${Math.floor(since / 1000) - 1}`;
+  const described = [query.from ? `from:(${query.from})` : '', query.subject ? `subject:(${query.subject})` : '', q].filter(Boolean).join(' ');
   const timeoutMs = query.timeoutMs ?? 90_000;
   const deadline = Date.now() + timeoutMs;
-  const timeout = (): Error => new Error(`No email matched ${query.site ? `an email for ${vendorOf(query.site)}` : q} within ${Math.round(timeoutMs / 1000)} seconds.`);
+  const timeout = (): Error => new Error(`No email matched ${query.site ? `an email for ${vendorOf(query.site)}` : described} within ${Math.round(timeoutMs / 1000)} seconds.`);
   const budget = AbortSignal.timeout(Math.max(1, timeoutMs));
   const signal = query.signal ? AbortSignal.any([query.signal, budget]) : budget;
   const readMessages = new Map<string, FoundEmail>();
@@ -343,7 +361,7 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
         if (pageToken && pages.has(pageToken)) throw new Error('Gmail repeated a message page token.');
         if (pageToken) pages.add(pageToken);
       } while (pageToken);
-      found = found.filter(mail => mail.receivedAt >= since && (!query.accept || query.accept(mail)));
+      found = found.filter(mail => mail.receivedAt >= since && fromMatches(mail.from, query.from) && subjectMatches(mail.subject, query.subject) && (!query.accept || query.accept(mail)));
       if (query.site) {
         // A vendor that sends through an unrelated mail service names itself only deeper in the body: look further
         // there when this is the only real (non-marketing) email that arrived since the request.

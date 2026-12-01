@@ -1558,6 +1558,15 @@ async function mailboxAddress(stateDir: string): Promise<string | undefined> {
 const mailboxLabel = async (stateDir: string, account?: number): Promise<string> => account === undefined ? await mailboxAddress(stateDir) ?? 'Gmail account /u/0' : `Gmail account /u/${account}`;
 
 /** The addresses that say which mailbox a page's email goes to, best first: the one typed into the page's email box, then the saved logins of the site. */
+/** When a read for one kind of mail (code or link) found none, whether the other kind came for this site: Mediagraph sent a
+ * verify link while its agent asked three times for a code, each a "No email matched" (2026-12-01). Not consumed. */
+async function otherKindNote(ctx: ToolContext, page: Page, args: WebArgs, want: 'code' | 'link'): Promise<string> {
+  const other = want === 'code' ? 'link' : 'code';
+  const mail = await findEmail(ctx.stateDir, { address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, accept: other === 'link' ? looksLikeLinkEmail : looksLikeCodeEmail, timeoutMs: 6_000, ownMs: 3_000, signal: ctx.signal }).catch(() => undefined);
+  if (!mail) return '';
+  return ` An email for this site with a ${other} and no ${want} is in ${mail.mailbox} ("${mail.subject.slice(0, 80)}"): use ${other === 'link' ? 'open_email_link' : 'read_email_code'}.`;
+}
+
 async function mailboxHints(stateDir: string, page: Page): Promise<string[]> {
   const typed = await page.locator('input[type=email], input[name*=email i], input[id*=email i], input[autocomplete=username], input[autocomplete=email]').evaluateAll(nodes => nodes.map(n => (n as unknown as { value?: string }).value ?? '').filter(v => /^[^\s@]+@[^\s@]+$/.test(v.trim()))).catch(() => [] as string[]);
   return [...typed.map(v => v.trim()), ...await loginAddresses(stateDir, page.url())];
@@ -1722,7 +1731,11 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
     }
     case 'open_email_link': {
       if (await emailConnected(ctx.stateDir)) {
-        const mail = await findEmail(ctx.stateDir, { address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, consume: true, accept: args.from || args.subject ? (m => m.links.length > 0) : looksLikeLinkEmail, timeoutMs: (args.seconds ?? 90) * 1000, signal: ctx.signal });
+        const mail = await findEmail(ctx.stateDir, { address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, consume: true, accept: args.from || args.subject ? (m => m.links.length > 0) : looksLikeLinkEmail, timeoutMs: (args.seconds ?? 90) * 1000, signal: ctx.signal })
+          .catch(async (error: unknown) => {
+            if (!(error instanceof Error) || !/^No email matched/.test(error.message)) throw error;
+            throw new Error(`${error.message}${await otherKindNote(ctx, page, args, 'link')}`);
+          });
         const anchors = mail.anchors?.length ? mail.anchors : mail.links.map(href => ({ href, text: '' }));
         const pick = pickLink(anchors, args.link);
         if (!pick) throw new Error(`The email has no ${args.link ? `link mentioning "${args.link}"` : 'usable link'}. Links found: ${anchors.slice(0, 6).map(link => link.text.trim() || displayUrl(link.href)).join(', ') || 'none'}.`);
@@ -1785,6 +1798,8 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
           .catch(async (error: unknown) => {
             if (!(error instanceof Error) || !/^No email matched/.test(error.message)) throw error;
             // Say where it looked: the usual cause is that the mail went to another address, not that the filter was wrong.
+            const note = await otherKindNote(ctx, page, args, 'code');
+            if (note) throw new Error(`${error.message}${note}`);
             throw new Error(`${error.message} Looked in ${args.address ?? (await emailStatus(ctx.stateDir)).mailboxes.map(m => m.email).join(', ')} (inbox and spam, the last 15 minutes). If the site emailed another address, connect that mailbox (email_connect with address). If the sender's name differs, leave from out: the page's site then picks the email.`);
           });
         const code = emailVerificationCode(mail);

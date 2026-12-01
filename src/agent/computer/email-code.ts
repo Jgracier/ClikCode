@@ -7,6 +7,9 @@ import { emailConnected, EmailAmbiguous, MARKETING, findEmail, loginAddresses, t
 import { Parked, vendorOf } from './parking.js';
 import { saveTask } from './work-queue.js';
 
+/** "Code" in scripts whose letters \b does not bound: Arabic, Persian, Hebrew, Cyrillic, Chinese, Japanese, Korean, Thai, Greek. */
+const SCRIPT_CODE_WORDS = /كود|رمز|کد|קוד|код|验证码|驗證碼|认证码|確認コード|認証コード|コード|인증\s?번호|인증\s?코드|코드|รหัส|κωδικ/u;
+const SCRIPT_CODE = new RegExp(`(?:${SCRIPT_CODE_WORDS.source})\\D{0,30}?(\\d{4,10})(?!\\d)`, 'u');
 const LETTER_CODE = /\b(?:one[- ]time (?:password|passcode|code|pin)|otp|passcode|verification code|security code|login code|sign[- ]?in code)\b[^A-Za-z0-9]{1,20}([A-Za-z0-9]{4,8})\b/gi;
 const NOT_A_CODE = /^(?:CODE|OTP|PIN|HERE|BELOW|ABOVE|THIS|THAT|YOUR|WILL|EXPIRES?|VALID|ENTER|PLEASE|USE|SENT|FROM|WITH|ONLY|ONCE|NEVER|DEAR|HELLO|HI|SHARE|TEAM|IS)$/;
 /** The one-time code in an email: a 4-8 character code (or a 4-10 digit number) that the text calls a code, else a lone 6-digit
@@ -20,6 +23,9 @@ export function verificationCode(text: string): string | undefined {
   ];
   // A match such as "code below" is not a code. Keep looking rather than letting that word hide a later numeric match.
   for (const pattern of patterns) for (const match of flat.matchAll(pattern)) if (/\d/.test(match[1]!)) return match[1];
+  // A number after "code" in a script \b does not see ("كود التفعيل 9386", Jahzha).
+  const scriptCode = SCRIPT_CODE.exec(flat)?.[1];
+  if (scriptCode) return scriptCode;
   // A code of capitals, or capitals and digits ("Your One Time Password QLHVSL OTP is valid", "... FH0T7J OTP is valid", Virifi):
   // written right after a one-time-code phrase, and not a capitalised word such as CODE or BELOW.
   for (const match of flat.matchAll(LETTER_CODE)) if (match[1] === match[1]!.toUpperCase() && !NOT_A_CODE.test(match[1]!)) return match[1];
@@ -52,7 +58,8 @@ const LINK_WORDS = /\b(?:verify|verification|confirm(?:ation)?|activate|activati
 /** An email that is a verification message with a code in it, not a newsletter that happens to hold a six-digit number. */
 export function looksLikeCodeEmail(mail: { subject: string; text: string }): boolean {
   if (MARKETING.test(mail.subject) || MARKETING.test(mail.text.slice(0, 200))) return false;
-  return emailVerificationCode(mail) !== undefined && CODE_WORDS.test(`${mail.subject} ${mail.text.slice(0, 300)}`);
+  const head = `${mail.subject} ${mail.text.slice(0, 300)}`;
+  return emailVerificationCode(mail) !== undefined && (CODE_WORDS.test(head) || SCRIPT_CODE_WORDS.test(head));
 }
 /** An email that is a verification or sign-in message with a link to follow. */
 export function looksLikeLinkEmail(mail: { subject: string; text: string; links: string[] }): boolean {
