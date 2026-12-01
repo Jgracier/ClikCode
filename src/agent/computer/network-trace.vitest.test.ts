@@ -79,6 +79,10 @@ describe('scrubbing', () => {
     expect(scrubJson({ 'user[email]': 'a@b.co', 'user[password]': 'Hunter2!pass', 'user[remember_me]': ['0', '1'], authenticity_token: 'abc' }, new Set()))
       .toEqual({ 'user[email]': 'a@b.co', 'user[password]': '[secret]', 'user[remember_me]': ['0', '1'], authenticity_token: '[secret]' });
   });
+  it('keeps a small count under a signature or token name, but hides numeric PINs, codes and long numbers', () => {
+    expect(scrubJson({ dynamicTables: { Signature: 0, AuthConfig: 2, Note: 0 }, pin: 12, code: 123456, session_id: 48213977, token: 'abcdef' }, new Set()))
+      .toEqual({ dynamicTables: { Signature: 0, AuthConfig: 2, Note: 0 }, pin: '[secret]', code: '[secret]', session_id: '[secret]', token: '[secret]' });
+  });
 });
 
 describe('caps', () => {
