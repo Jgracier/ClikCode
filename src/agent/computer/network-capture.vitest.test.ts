@@ -94,4 +94,32 @@ describe('NetworkRecorder', () => {
     expect(trace.calls.filter(call => call.url.includes('/api/ping'))).toHaveLength(3);
     expect(recorder.dropped).toBe(2);
   });
+
+  it('keeps a sign-in answer read while paused at the response stage, after the page navigated away from it, and always continues', async () => {
+    const sent: string[] = [];
+    const listeners = new Map<string, Array<(params: never) => void>>();
+    const session: CdpLike & { emit(event: string, params: unknown): void } = {
+      on: (event, listener) => { listeners.set(event, [...listeners.get(event) ?? [], listener]); },
+      emit: (event, params) => { for (const listener of listeners.get(event) ?? []) listener(params as never); },
+      send: async (method) => {
+        sent.push(method);
+        if (method === 'Network.getResponseBody') throw new Error('No resource with given identifier found');
+        if (method === 'Fetch.getResponseBody') return { body: Buffer.from(JSON.stringify({ data: { token: 'tok_abcdefgh12345678' } })).toString('base64'), base64Encoded: true };
+        return {};
+      },
+    };
+    const recorder = new NetworkRecorder({ origin: 'https://app.acme.test' });
+    await recorder.attach(session, 'T1');
+    expect(sent).toContain('Fetch.enable');
+    session.emit('Network.requestWillBeSent', { requestId: '1', type: 'XHR', frameId: 'T1', request: { url: 'https://app.acme.test/api/auth/login', method: 'POST', headers: { 'Content-Type': 'application/json' }, postData: JSON.stringify({ email: 'a@b.test', password: 'hunter22' }) } });
+    session.emit('Fetch.requestPaused', { requestId: 'interception-1', networkId: '1', responseStatusCode: 201, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }] });
+    await recorder.settle();
+    session.emit('Network.responseReceived', { requestId: '1', response: { status: 201, headers: { 'content-type': 'application/json' }, mimeType: 'application/json' } });
+    session.emit('Network.loadingFinished', { requestId: '1' });
+    session.emit('Fetch.requestPaused', { requestId: 'interception-2', networkId: '9', responseStatusCode: 200, responseHeaders: [] });
+    await recorder.settle();
+    expect(sent.filter(method => method === 'Fetch.continueResponse')).toHaveLength(2);
+    expect(sent).not.toContain('Network.getResponseBody');
+    expect(recorder.trace().calls[0]).toMatchObject({ login: true, responseBody: { data: { token: '[secret]' } } });
+  });
 });

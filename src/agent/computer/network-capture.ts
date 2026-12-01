@@ -69,6 +69,8 @@ export class NetworkRecorder {
   private readonly storage = new Map<string, StorageHit>();
   private readonly checked = new Set<string>();
   private readonly pending = new Set<Promise<unknown>>();
+  /** Answers read while paused at the response stage, by tagged request id, until the call's loadingFinished takes them. */
+  private readonly answers = new Map<string, { body: string; base64Encoded: boolean }>();
   private readonly sessions = new Set<CdpLike>();
   private sessionCount = 0;
   dropped = 0;
@@ -112,11 +114,21 @@ export class NetworkRecorder {
     session.on('Network.loadingFinished', ((event: { requestId: string }) => {
       const key = tag + event.requestId;
       const held = this.held.get(key);
+      const answer = this.answers.get(key);
+      this.answers.delete(key);
       if (!held) return;
       this.held.delete(key);
-      if (held.textual && held.call.status !== 204) this.track(this.readBody(held));
+      if (held.textual && held.call.status !== 204) this.track(this.readBody(held, answer));
     }) as (params: never) => void);
-    session.on('Network.loadingFailed', ((event: { requestId: string }) => { this.held.delete(tag + event.requestId); }) as (params: never) => void);
+    session.on('Network.loadingFailed', ((event: { requestId: string }) => { this.held.delete(tag + event.requestId); this.answers.delete(tag + event.requestId); }) as (params: never) => void);
+    // A page that navigates as soon as its sign-in answers (mainstack, 2026-12-01) takes that answer's body with it: asked for after
+    // loadingFinished, Chrome has "No resource with given identifier found". So an app call's answer is also read while it is paused
+    // at the response stage, before the page sees it. The pause always ends: continued whatever the read did. This session's
+    // interception goes when the recording detaches it.
+    session.on('Fetch.requestPaused', ((event: { requestId: string; networkId?: string; responseStatusCode?: number; responseHeaders?: Array<{ name: string; value: string }> }) => {
+      this.track(this.readPaused(session, tag, event));
+    }) as (params: never) => void);
+    await session.send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'XHR', requestStage: 'Response' }, { urlPattern: '*', resourceType: 'Fetch', requestStage: 'Response' }] }).catch(quiet('agent/computer/network-capture'));
     await session.send('Network.enable', { maxPostDataSize: MAX_POST });
   }
 
@@ -176,8 +188,25 @@ export class NetworkRecorder {
     })());
   }
 
-  private async readBody(held: Held): Promise<void> {
-    const got = await held.session.send('Network.getResponseBody', { requestId: held.id }).catch(quiet('agent/computer/network-capture')) as { body?: string; base64Encoded?: boolean } | undefined;
+  private async readPaused(session: CdpLike, tag: string, event: { requestId: string; networkId?: string; responseStatusCode?: number; responseHeaders?: Array<{ name: string; value: string }> }): Promise<void> {
+    try {
+      const status = event.responseStatusCode ?? 0;
+      const type = event.responseHeaders?.find(header => header.name.toLowerCase() === 'content-type')?.value ?? '';
+      const key = event.networkId ? tag + event.networkId : undefined;
+      if (key && this.held.has(key) && status >= 200 && status < 300 && status !== 204 && /json|text\/plain|javascript/i.test(type)) {
+        const got = await session.send('Fetch.getResponseBody', { requestId: event.requestId }).catch(quiet('agent/computer/network-capture')) as { body?: string; base64Encoded?: boolean } | undefined;
+        if (got && typeof got.body === 'string' && got.body.length <= MAX_PARSE * 2) this.answers.set(key, { body: got.body, base64Encoded: !!got.base64Encoded });
+      }
+    } finally {
+      await session.send('Fetch.continueResponse', { requestId: event.requestId })
+        .catch(() => session.send('Fetch.continueRequest', { requestId: event.requestId }))
+        .catch(quiet('agent/computer/network-capture'));
+    }
+  }
+
+  private async readBody(held: Held, answer?: { body: string; base64Encoded: boolean }): Promise<void> {
+    const live = answer ? undefined : await held.session.send('Network.getResponseBody', { requestId: held.id }).catch(quiet('agent/computer/network-capture')) as { body?: string; base64Encoded?: boolean } | undefined;
+    const got = answer ? { body: answer.base64Encoded ? Buffer.from(answer.body, 'base64').toString('utf8') : answer.body, base64Encoded: false } : live;
     if (!got || typeof got.body !== 'string' || got.base64Encoded) return;
     const text = got.body.slice(0, MAX_PARSE);
     if (/json/i.test(held.call.mimeType ?? '') || /^\s*[{[]/.test(text)) {
