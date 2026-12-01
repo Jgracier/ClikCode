@@ -214,11 +214,18 @@ export function trimJson(value: unknown, depth = RESPONSE_DEPTH, items = RESPONS
 export function scrubJson(value: unknown, known: ReadonlySet<string>, name = ''): unknown {
   const hidden = Boolean(name) && secretName(name);
   if (typeof value === 'string') return hidden ? SECRET : scrubText(value, known);
-  if (typeof value === 'number') return hidden ? SECRET : value;
+  if (typeof value === 'number') return hidden && secretNumber(name, value) ? SECRET : value;
   if (Array.isArray(value)) return value.map(item => scrubJson(item, known, name));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, inner]) => [key, scrubKey(key, inner, known, hidden ? name : '')]));
   return value;
 }
+
+/** Numeric credentials are PINs, codes and passwords. A signature, token or session is an opaque string, so a small integer under
+ * such a name is a count or a version (a "Signature" table's row count), and hiding it made a login body look like it carried a
+ * value a connection cannot supply. A long number under any secret name stays hidden. */
+const NUMERIC_SECRET = /pass(?:word|wd|phrase)?$|^pwd$|^otp$|^code$|^pin$|secret/i;
+const secretNumber = (name: string, value: number): boolean =>
+  NUMERIC_SECRET.test(name) || NUMERIC_SECRET.test(leafName(name)) || !Number.isInteger(value) || Math.abs(value) >= 1000;
 
 /** Names that say what a token is, not what it holds: their value stays even under a secret-named field. */
 const DESCRIPTIVE = /^(?:token_type|expires_in|expires_at|expiry|scope|auth_type|authenticated|session_expires_at|has_password|password_set|created_at|updated_at)$/i;
