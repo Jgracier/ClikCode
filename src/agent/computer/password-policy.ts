@@ -224,6 +224,17 @@ export function fitsPolicy(password: string, policy: PasswordPolicy): boolean {
   return true;
 }
 
+/** Whether a password saved for a site may be typed into its sign-up form again: it fits the page and has every kind of character a
+ * new one would. A page that shows its rules only after submit (SurveyCTO, Flowy, Cloudify, Voiz, RaidLog) let a password saved by
+ * a try that dropped symbols be reused run after run, and each run was refused for a missing symbol. */
+export function reusableOnSignup(password: string, policy: PasswordPolicy): boolean {
+  if (!fitsPolicy(password, policy)) return false;
+  // A symbol is asked for only where the page's pattern would take one (a letters-and-digits pattern keeps its saved password).
+  const symbolFits = !!policy.symbols && matchesPatterns(password.slice(0, -1) + policy.symbols[0], policy.patterns);
+  const kinds = [/[a-z]/, /[A-Z]/, /\d/, ...(symbolFits ? [/[^A-Za-z0-9]/] : [])];
+  return password.length < kinds.length || kinds.every(kind => kind.test(password));
+}
+
 /** What an error next to the password box complains about. */
 export function classifyRejection(text: string): { tooShort?: number | true; tooLong?: number | true; characters?: boolean } {
   const out: { tooShort?: number | true; tooLong?: number | true; characters?: boolean } = {};
