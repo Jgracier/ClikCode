@@ -219,8 +219,21 @@ export function scrubJson(value: unknown, known: ReadonlySet<string>, name = '')
   if (typeof value === 'string') return hidden ? SECRET : scrubText(value, known);
   if (typeof value === 'number') return hidden && secretNumber(name, value) ? SECRET : value;
   if (Array.isArray(value)) return value.map(item => scrubJson(item, known, name));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, inner]) => [key, scrubKey(key, inner, known, hidden ? name : '')]));
+  if (value && typeof value === 'object') {
+    // A named field's value is judged by the field's own name: {id: 'password', value: '…'} hides its value as a password field does.
+    const field = fieldNameOf(value);
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, inner]) => [key, field !== undefined && key === 'value' ? scrubJson(inner, known, hidden ? name : field) : scrubKey(key, inner, known, hidden ? name : '')]));
+  }
   return value;
+}
+
+/** A form sent as a list of named fields (SuperTokens' formFields: [{id: 'password', value}], digs 2026-12-01): an entry names
+ * itself by id/name/key/field beside its value. */
+export function fieldNameOf(item: unknown): string | undefined {
+  if (!item || typeof item !== 'object' || Array.isArray(item) || !('value' in item)) return undefined;
+  const record = item as Record<string, unknown>;
+  const key = ['id', 'name', 'key', 'field'].find(k => typeof record[k] === 'string');
+  return key ? record[key] as string : undefined;
 }
 
 /** Numeric credentials are PINs, codes and passwords. A signature, token or session is an opaque string, so a small integer under
@@ -302,7 +315,12 @@ export function requestBodyValue(postData: string | undefined, contentType: stri
 /** Whether a request body carries a password-like field (a JSON key or form field at any depth). */
 export function hasPasswordField(body: unknown): boolean {
   if (Array.isArray(body)) return body.some(hasPasswordField);
-  if (body && typeof body === 'object') return Object.entries(body as Record<string, unknown>).some(([key, inner]) => (PASSWORD_NAME.test(leafName(key)) && inner !== '' && inner !== null) || hasPasswordField(inner));
+  if (body && typeof body === 'object') {
+    const field = fieldNameOf(body);
+    const value = (body as Record<string, unknown>).value;
+    if (field !== undefined && PASSWORD_NAME.test(leafName(field)) && value !== '' && value !== null) return true;
+    return Object.entries(body as Record<string, unknown>).some(([key, inner]) => (PASSWORD_NAME.test(leafName(key)) && inner !== '' && inner !== null) || hasPasswordField(inner));
+  }
   return false;
 }
 
