@@ -130,6 +130,8 @@ describe('caps', () => {
     expect(trace.calls.map(item => [item.url.split('?')[0], item.firstParty])).toEqual([['https://abc123.supabase.co/auth/v1/token', false], ['https://abc123.supabase.co/rest/v1/opportunities', false]]);
     expect(isAppCall('https://app.acme.test', calls[2]!)).toBe(false);
     // A tracker's id in the query, and a sign-in provider's own header, are not the app's backend.
+    // A sign-in on another site (Cognito) carries the password: it is the app's sign-in, kept with its token answer.
+    expect(isAppCall('https://app.acme.test', call({ method: 'POST', url: 'https://cognito-idp.us-east-1.amazonaws.com/', headers: { 'content-type': 'application/x-amz-json-1.1', 'x-amz-target': 'AWSCognitoIdentityProviderService.InitiateAuth' }, postData: '{"AuthFlow":"USER_PASSWORD_AUTH","ClientId":"abc","AuthParameters":{"USERNAME":"a@b.co","PASSWORD":"pw-123456"}}' }))).toBe(true);
     expect(isAppCall('https://app.acme.test', call({ method: 'POST', url: 'https://www.google-analytics.com/g/collect?v=2&tid=G-E0J0J41ZRF&gtm=45je5bq0v9208935690za200zd9208935690' }))).toBe(false);
     expect(isAppCall('https://app.acme.test', call({ method: 'POST', url: 'https://accounts.google.com/v3/signin/_/AccountsSignInUi/browserinfo', headers: { 'x-browser-validation': 'Xk3vQ9mZp2LrT8wYc5NbH1dJ7fG0sA4e' } }))).toBe(false);
     expect(isAppCall('https://app.acme.test', call({ method: 'POST', url: 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=AIzaSyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUvW' }))).toBe(true);

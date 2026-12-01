@@ -79,9 +79,12 @@ export function isFirstParty(origin: string, url: string): boolean {
  * header, a header named for a key or token, or a publishable key (Firebase's ?key=AIza…). A Supabase or Firebase app reads its data
  * from the provider's host that way. A tracker's ids ride in the query (Google Analytics' gtm) or in headers of other names
  * (x-browser-validation), so trackers, sign-in providers and CDNs stay out. */
-export function isAppCall(origin: string, call: Pick<RawCall, 'headers' | 'url'>): boolean {
+export function isAppCall(origin: string, call: Pick<RawCall, 'headers' | 'url'> & { postData?: string }): boolean {
   if (isFirstParty(origin, call.url)) return true;
-  return credentialsOf(call).some(credential => publishableKey(credential.value) || (credential.in === 'header' && secretName(credential.name)));
+  if (credentialsOf(call).some(credential => publishableKey(credential.value) || (credential.in === 'header' && secretName(credential.name)))) return true;
+  // A sign-in sent to another site (Cognito's cognito-idp, an auth API on its own domain) carries the password, and its answer
+  // holds the token the app's reads send: without it a recording shows the token but never where it came from (stralign, 2026-12-01).
+  return !!call.postData && hasPasswordField(requestBodyValue(call.postData, contentTypeOf(call.headers)));
 }
 
 /** Addresses of files, not API calls: a fetch() of a script, a stylesheet, a picture or a font. */
