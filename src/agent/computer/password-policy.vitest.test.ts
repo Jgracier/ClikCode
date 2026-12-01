@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyRejection, DEFAULT_POLICY, fitsPolicy, generatePassword, generatePassword as gen, hasRepeatOrSequence, parsePolicy, relax } from './password-policy.js';
+import { classifyRejection, DEFAULT_POLICY, fitsPolicy, generatePassword, generatePassword as gen, hasRepeatOrSequence, parsePolicy, relax, reusableOnSignup } from './password-policy.js';
 
 const many = (policy = DEFAULT_POLICY): string[] => Array.from({ length: 60 }, () => generatePassword(policy));
 
@@ -215,6 +215,14 @@ it('SurveyCTO: "1 other character (not a letter and not a number)" requires a sy
   expect(fitsPolicy('Abcdefgh2345Kmn!', policy)).toBe(true);
   expect(fitsPolicy('Abcdefgh2345Kmnp', parsePolicy({}))).toBe(true);
   expect(parsePolicy({ text: 'Use a non-alphanumeric character' }).rules?.requireSymbol).toBe(true);
+});
+
+it('a page that shows no rule before submit still never gets a saved password without a symbol (surveycto, flowyteam, voiz, raidlog)', () => {
+  expect(reusableOnSignup('Abcdefgh2345Kmnp', parsePolicy({}))).toBe(false);
+  expect(reusableOnSignup('Abcdefgh2345Kmn!', parsePolicy({}))).toBe(true);
+  expect(reusableOnSignup('abcdefgh2345kmn!', parsePolicy({}))).toBe(false);
+  // A site that forbids symbols keeps its saved password.
+  expect(reusableOnSignup('Abcdefgh2345Kmnp', parsePolicy({ pattern: '[A-Za-z0-9]{8,20}' }))).toBe(true);
 });
 
 it('"at least 1 punctuation character" asks for a symbol, not a longer password', () => {
