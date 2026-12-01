@@ -13,11 +13,12 @@
  *   node scripts/install-local.mjs --force   install whatever dist holds (still refused when HEAD is
  *                                            behind origin/main; --even-if-behind overrides that too)
  *
- * Layout: ~/.local/share/clikcode/release/{dist,package.json,node_modules -> checkout's}, swapped
+ * Layout: ~/.local/share/clikcode/release/{dist,package.json,source.json,node_modules -> deps/<tree>/node_modules}, swapped
  * in whole by a rename, and ~/.local/bin/clikcode -> release/dist/index.js. */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { realpathSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, lstatSync, readlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chunksToCarry, liveStarts } from './release-chunks.mjs';
@@ -57,26 +58,54 @@ for (const file of ['index.js', 'cli.js']) if (!existsSync(join(dist, file))) { 
 
 const share = join(homedir(), '.local', 'share', 'clikcode');
 const release = join(share, 'release');
+const deps = join(share, 'deps');
+
+/** The install's own copy of the checkout's packages, one per installed package tree (npm's hidden lockfile names it): hard
+ * links where the filesystem allows, so a copy costs no space until the checkout changes or is deleted. */
+function ownedModules(from) {
+  const lock = [join(from, '.package-lock.json'), join(repo, 'package-lock.json')].find(existsSync);
+  const key = createHash('sha256').update(lock ? readFileSync(lock) : readdirSync(from).join('\n')).digest('hex').slice(0, 16);
+  const target = join(deps, key, 'node_modules');
+  if (existsSync(join(target, 'playwright-core', 'package.json'))) return target;
+  const temp = join(deps, `${key}.${process.pid}`);
+  rmSync(temp, { recursive: true, force: true });
+  mkdirSync(temp, { recursive: true });
+  try { execFileSync('cp', ['-al', from, join(temp, 'node_modules')], { stdio: 'ignore' }); }
+  catch {
+    rmSync(join(temp, 'node_modules'), { recursive: true, force: true });
+    cpSync(from, join(temp, 'node_modules'), { recursive: true, verbatimSymlinks: true });
+  }
+  rmSync(join(deps, key), { recursive: true, force: true });
+  renameSync(temp, join(deps, key));
+  return target;
+}
+
+/** Package copies no install uses: all but this install's and the one before it (a process still running that build may
+ * yet load a package it resolved there). Anything else in deps went with the old shared-folder fallback. */
+function pruneModules(keep) {
+  const kept = new Set(keep.filter(Boolean).map(path => dirname(path)));
+  if (!existsSync(deps)) return;
+  for (const name of readdirSync(deps)) if (!kept.has(join(deps, name))) rmSync(join(deps, name), { recursive: true, force: true });
+}
 const next = join(share, `release.${process.pid}`);
 rmSync(next, { recursive: true, force: true });
 mkdirSync(next, { recursive: true });
 cpSync(dist, join(next, 'dist'), { recursive: true });
 cpSync(join(repo, 'package.json'), join(next, 'package.json'));
-// The bundle leaves npm packages external: they resolve through the checkout's node_modules.
-// Its real path: run from a worktree whose node_modules is itself a link, the install must not point into the worktree.
-// A target inside the temp folder disappears on reboot or cleanup and takes the installed CLI with it
-// ("Cannot find package yaml"). Use the shared deps folder then, or refuse rather than install a time bomb.
-let modules = realpathSync(join(repo, 'node_modules'));
-if (modules.startsWith(realpathSync(tmpdir()) + '/')) {
-  const stable = join(share, 'deps', 'node_modules');
-  if (!existsSync(join(stable, 'playwright-core'))) {
-    console.error(`node_modules resolves into ${modules} (temporary). Install from a checkout with its own node_modules.`);
-    process.exit(1);
-  }
-  modules = stable;
-}
+// The bundle leaves npm packages external: they resolve through the release's node_modules. Those are the install's own
+// copy, never a link into a checkout or worktree, which can be deleted under it: on 2026-12-01 an install from the worktree
+// ck-voice-tools, removed later, left every new command unable to load playwright-core, and browser_use failed for hours as
+// "Chrome could not start". A ClikCode Remote clone (share/src) stays linked: only its own installer replaces it.
+const checkoutModules = realpathSync(join(repo, 'node_modules'));
+const clone = join(share, 'src');
+const modules = existsSync(clone) && checkoutModules.startsWith(realpathSync(clone) + '/') ? checkoutModules : ownedModules(checkoutModules);
 symlinkSync(modules, join(next, 'node_modules'));
+// Which checkout built it, for /update's advice (self-update.ts detectInstall): the node_modules link no longer says.
+writeFileSync(join(next, 'source.json'), `${JSON.stringify({ repo })}\n`);
 execFileSync(process.execPath, [join(next, 'dist', 'index.js'), '--version'], { stdio: 'ignore' });
+// The browser and every page tool load playwright-core only when used: an install that cannot is refused here, not found later.
+execFileSync(process.execPath, ['--input-type=module', '-e', "await import('playwright-core')"], { cwd: join(next, 'dist'), stdio: 'ignore' });
+const previousModules = (() => { try { return realpathSync(join(release, 'node_modules')); } catch { return undefined; } })();
 
 // Chunks of earlier builds stay while a process that may still load one runs (release-chunks.mjs).
 const bin = join(homedir(), '.local', 'bin', 'clikcode');
@@ -99,6 +128,7 @@ const old = join(share, `release.old.${process.pid}`);
 if (existsSync(release)) renameSync(release, old);
 renameSync(next, release);
 rmSync(old, { recursive: true, force: true });
+pruneModules([modules, previousModules]);
 for (const stale of readdirSync(share)) if (/^release\.(old\.)?\d+$/.test(stale)) rmSync(join(share, stale), { recursive: true, force: true });
 
 const target = join(release, 'dist', 'index.js');
