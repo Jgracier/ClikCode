@@ -24,6 +24,12 @@ describe('resource notes', () => {
     expect(withResourceNotes('other', 'untouched')).toBe('untouched');
   });
 
+  it('keep only the latest spoken-turn note', async () => {
+    await holdResourceNote('s-voice', '[spoken] first');
+    await holdResourceNote('s-voice', '[spoken] second');
+    expect(withResourceNotes('s-voice', 'hi')).toBe(`${wrapResourceNote('[spoken] second')}\n\nhi`);
+  });
+
   it('never go in front of a command prompt: /compact goes alone and the notes wait for the next turn', async () => {
     await holdResourceNote('cmd', 'Disk I/O is stalling the machine (8% full stall time).');
     expect(withResourceNotes('cmd', '/compact')).toBe('/compact');
