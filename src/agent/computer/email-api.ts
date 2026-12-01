@@ -333,7 +333,6 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
     : `The mail search for ${query.site ? `an email for ${vendorOf(query.site)}` : described} did not finish within ${Math.round(timeoutMs / 1000)} seconds (${listed} messages listed so far); wait longer or search a shorter time back.`);
   const budget = AbortSignal.timeout(Math.max(1, timeoutMs));
   const signal = query.signal ? AbortSignal.any([query.signal, budget]) : budget;
-  const readMessages = new Map<string, FoundEmail>();
   try {
     for (;;) {
       signal.throwIfAborted();
@@ -344,7 +343,7 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
       const pages = new Set<string>();
       do {
         signal.throwIfAborted();
-        const list = await fetch(`${endpoints.gmail}/messages?${new URLSearchParams({ q, maxResults: '100', ...(pageToken ? { pageToken } : {}), ...(query.spam ? { includeSpamTrash: 'true' } : {}) })}`, { headers, signal });
+        const list = await gmailGet(`${endpoints.gmail}/messages?${new URLSearchParams({ q, maxResults: '100', ...(pageToken ? { pageToken } : {}), ...(query.spam ? { includeSpamTrash: 'true' } : {}) })}`, headers, signal);
         if (!list.ok) throw new Error(`Gmail would not list messages (HTTP ${list.status}).`);
         const page = await list.json() as { messages?: { id: string }[]; nextPageToken?: string };
         // Read in parallel: one at a time, a busy mailbox's three hours took 26 seconds a pass, longer than most waits, and every
@@ -356,9 +355,9 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
             // Gmail message IDs are scoped to their mailbox, not the whole install.
             const claimId = `${norm(address)}:${id}`;
             if (query.consume && (await isClaimed(stateDir, claimId) || await isClaimed(stateDir, id))) return;
-            const prior = readMessages.get(id);
+            const prior = readMessages.get(claimId);
             if (prior) { found.push(prior); return; }
-            const res = await fetch(`${endpoints.gmail}/messages/${encodeURIComponent(id)}?format=full`, { headers, signal });
+            const res = await gmailGet(`${endpoints.gmail}/messages/${encodeURIComponent(id)}?format=full`, headers, signal);
             if (!res.ok) throw new Error(`Gmail would not read a message (HTTP ${res.status}).`);
             const message = await res.json() as { internalDate?: string; payload?: Part & { headers?: { name: string; value: string }[] } };
             const header = (name: string): string => message.payload?.headers?.find(h => h.name.toLowerCase() === name)?.value ?? '';
@@ -366,7 +365,7 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
             const plain = collect(message.payload, 'text/plain').join('\n');
             const mail: FoundEmail = { id, from: header('from'), subject: header('subject'), text: mailText(plain, html), links: [...new Set([...hrefs(html), ...textLinks(plain)])], anchors: anchors(html), receivedAt: Number(message.internalDate ?? 0), mailbox: address };
             found.push(mail);
-            readMessages.set(id, mail);
+            remember(claimId, mail);
           }));
         }
         pageToken = page.nextPageToken;
@@ -397,6 +396,27 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
     if (query.signal?.aborted) throw query.signal.reason;
     if (budget.aborted) throw timeout();
     throw error;
+  }
+}
+
+/** Messages already read, by mailbox and id, shared by every wait in this process: a message does not change, and several agents
+ * waiting at once each read the same inbox again until Gmail refused them all with 429. */
+const readMessages = new Map<string, FoundEmail>();
+const READ_CACHE = 5_000;
+function remember(key: string, mail: FoundEmail): void {
+  readMessages.set(key, mail);
+  if (readMessages.size > READ_CACHE) readMessages.delete(readMessages.keys().next().value!);
+}
+
+/** A Gmail read that waits out "too many requests" (429, or 503 while busy) instead of ending the wait: one refusal ended every
+ * search that ran alongside another agent's. Waits as long as Retry-After says, else 1, 2, 4, 8 seconds; the signal bounds it. */
+async function gmailGet(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
+  for (let delay = 1_000; ; delay = Math.min(delay * 2, 8_000)) {
+    const res = await fetch(url, { headers, signal });
+    if (res.status !== 429 && res.status !== 503) return res;
+    await res.body?.cancel().catch(() => undefined);
+    const after = Number(res.headers.get('retry-after'));
+    await sleep(after > 0 ? Math.min(after * 1000, 30_000) : delay, signal);
   }
 }
 
