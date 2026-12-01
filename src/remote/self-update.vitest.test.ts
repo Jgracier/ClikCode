@@ -43,6 +43,17 @@ describe('which install this is', () => {
     expect(await detectInstall(bin, home)).toEqual({ kind: 'checkout', repo });
   });
 
+  it('an install-local with its own package copy is the checkout it records, not the copy', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'cc-kind-owned-'));
+    const repo = mkdtempSync(join(tmpdir(), 'cc-kind-repo-'));
+    mkdirSync(join(repo, '.git'));
+    const copy = join(home, '.local', 'share', 'clikcode', 'deps', '0123456789abcdef', 'node_modules');
+    mkdirSync(copy, { recursive: true });
+    const bin = managedLayout(home, copy);
+    file(join(home, '.local', 'share', 'clikcode', 'release', 'source.json'), JSON.stringify({ repo }));
+    expect(await detectInstall(bin, home)).toEqual({ kind: 'checkout', repo });
+  });
+
   it('the npm package, and a checkout run from its own dist', async () => {
     const prefix = mkdtempSync(join(tmpdir(), 'cc-kind-npm-'));
     const entry = file(join(prefix, 'lib', 'node_modules', 'clikcode', 'dist', 'index.js'));

@@ -19,7 +19,7 @@
  * Running chats keep their build until they are quiet, then switch
  * (worker/worker-idle.ts). Nothing here blocks the event loop: every step is
  * a child process. */
-import { realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { CLIKCODE_COMMIT, CLIKCODE_VERSION } from '../version.js';
@@ -47,8 +47,9 @@ export async function detectInstall(entry: string, home = homedir()): Promise<In
     const modules = join(release, 'node_modules');
     const linked = await exists(modules) ? await real(modules) : undefined;
     if (await exists(join(clone, '.git')) && (!linked || inside(linked, await real(clone)))) return { kind: 'managed' };
-    // install-local from a checkout elsewhere: its node_modules say which.
-    const repo = linked ? dirname(linked) : undefined;
+    // install-local from a checkout elsewhere: it records which (source.json); an older install's node_modules link says.
+    const recorded = await readFile(join(release, 'source.json'), 'utf8').then(text => (JSON.parse(text) as { repo?: unknown }).repo, () => undefined);
+    const repo = typeof recorded === 'string' ? recorded : linked ? dirname(linked) : undefined;
     return { kind: 'checkout', ...(repo && await exists(join(repo, '.git')) ? { repo } : {}) };
   }
   if (basename(packageRoot) === 'clikcode' && basename(dirname(packageRoot)) === 'node_modules') return { kind: 'npm', packageRoot };
