@@ -75,6 +75,10 @@ describe('scrubbing', () => {
     expect(scrubbed).toEqual({ id: '3f2b6c1e-8a4d-4b7e-9c2a-1d5e6f7a8b9c', password: '[secret]', tokens: { access: '[secret]', expires_in: 3600 }, author: 'Jane Doe', note: 'has [secret] inside', key2: '[secret]' });
     expect(secretLooking('hello world this is long')).toBe(false);
   });
+  it('hides a bracketed form field by its last part (Rails user[password], user[authenticity_token])', () => {
+    expect(scrubJson({ 'user[email]': 'a@b.co', 'user[password]': 'Hunter2!pass', 'user[remember_me]': ['0', '1'], authenticity_token: 'abc' }, new Set()))
+      .toEqual({ 'user[email]': 'a@b.co', 'user[password]': '[secret]', 'user[remember_me]': ['0', '1'], authenticity_token: '[secret]' });
+  });
 });
 
 describe('caps', () => {
