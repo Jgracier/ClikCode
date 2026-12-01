@@ -8,7 +8,7 @@ const none = new Set<string>();
 it('recognises key-shaped text and rejects words, URLs, emails and plain numbers', () => {
   expect(keyShaped(KEY)).toBe(true);
   expect(keyShaped('ghp_16C7e42F292c6912E7710c838347Ae178B4a')).toBe(true);
-  for (const text of ['applicationprogramminginterface', 'https://example.com/abc123def456ghi', 'someone.longname1234@example.com', '12345678901234567890', 'short1']) expect(keyShaped(text)).toBe(false);
+  for (const text of ['applicationprogramminginterface', 'https://example.com/abc123def456ghi', 'someone.longname1234@example.com', '12345678901234567890', 'short1', '2026-11-30T21:33:39.123Z', '2026-12-29T00:00:00+00:00']) expect(keyShaped(text)).toBe(false);
 });
 
 it('takes the key that is new on the page and was returned under a credential field', () => {
