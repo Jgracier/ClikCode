@@ -541,7 +541,10 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
     const onLogin = here.controls.some(c => pressable(c) && SIGN_IN_ENTRY.test(c.name));
     const toSignUp = onLogin ? here.controls.find(c => pressable(c) && /sign ?up|create (an )?account|register|get started/i.test(c.name) && !SIGN_IN_ENTRY.test(c.name)) : undefined;
     if (toSignUp && await click(toSignUp.name)) { await sleep(800); here = await look(); }
-    for (const field of here.fields.length ? here.fields : v.fields) await act(`fill ${field}`, () => port.fill(field));
+    // No sign-up form here (a provider sign-in already landed on the app): its boxes are the product's, never filled as a sign-up
+    // (alias-url-shortener's "Paste a URL" box and Create, 2026-11-28). The key search carries on from this page.
+    if (!here.hasPassword && !here.fields.some(f => /e-?mail/i.test(f))) return;
+    for (const field of here.fields) await act(`fill ${field}`, () => port.fill(field));
     // A free sign-up's required "I agree to the Terms" box is ticked, as its "By continuing you agree" button is pressed (the user's yes,
     // 2026-12-01). Only a free one: a form that asks for a card keeps its box for the person.
     if (here.untickedTerms && port.tickTerms && keygrabWall(here.text, false, false, { fields: here.fields })?.kind !== 'payment') await act('tick the terms box', async () => await port.tickTerms!() ? undefined : 'the terms box did not tick');
