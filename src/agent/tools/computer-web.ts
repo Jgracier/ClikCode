@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { defineTool } from '../tool-contract.js';
 import { detectHumanCheck, passHumanCheck, type HumanCheckResult } from '../computer/human-check.js';
-import { adoptPage, allTabs, arrivedPages, closeComputerPage, ownedPages, computerPage, moveTabToCloud, moveTabToLocal, moveTabFromProfile, moveTabToProfile, tabIsInCloud, openComputerPage, openNewComputerPage, recoverComputerPage, startComputerBrowser, tabProfile, targetIdOf } from '../computer/browser.js';
+import { quarantineComputerPages, keepComputerPagesActive, adoptPage, allTabs, arrivedPages, closeComputerPage, ownedPages, computerPage, moveTabToCloud, moveTabToLocal, moveTabFromProfile, moveTabToProfile, tabIsInCloud, openComputerPage, openNewComputerPage, recoverComputerPage, startComputerBrowser, tabProfile, targetIdOf } from '../computer/browser.js';
 import { checkKey, clickExtras, clickWith, closeTab, dragStep, fillTarget, hoverStep, listTabs, PAGE_ACTIONS, PAGE_DESCRIPTION, PAGE_PARAMETERS, pageAction, scrollStep, waitForState, withScreenshot, type PageAction, type PageArgs, type ScrollDirection, type StepExtras } from '../computer/page-control.js';
 import { COMPUTER_OFF, captchaSolvingAllowed, computerEnabled, generatedPasswordsAllowed, unattendedEnabled } from '../computer/settings.js';
 import { MAX_TOOL_IMAGE_BYTES, sniffImage } from '../images.js';
@@ -265,8 +265,9 @@ export { verificationCode };
 export function displayUrl(url: string): string {
   try {
     const parsed = new URL(url);
-    for (const [key, value] of [...parsed.searchParams.entries()]) if (value.length > 40 || /^(?:code|token|access_token|id_token|state|key|secret)$/i.test(key)) parsed.searchParams.set(key, '…');
-    if (parsed.hash.length > 40) parsed.hash = '#…';
+    parsed.username = ''; parsed.password = '';
+    for (const [key, value] of [...parsed.searchParams.entries()]) if (value.length > 40 || /^(?:code|otp|(?:access_|refresh_|id_)?token|state|(?:api[_-]?)?key|secret|password|client_secret)$/i.test(key)) parsed.searchParams.set(key, '…');
+    if (parsed.hash.length > 40 || /(?:code|token|secret|password|key)=/i.test(parsed.hash)) parsed.hash = '#…';
     return parsed.href.replace(/%E2%80%A6/g, '…');
   } catch { return url.slice(0, 200); }
 }
@@ -587,7 +588,7 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
         await closeComputerPage(ctx.stateDir, args.tab);
         return { output: before > 1 ? `Closed ${before} tabs named "${args.tab}".` : `Closed the tab named "${args.tab}".` };
       }
-      if (args.action === 'close' && (args.index !== undefined)) { await computerPage(ctx.stateDir, args.tab); return { output: await closeTab(args, { stateDir: ctx.stateDir, ...(args.tab ? { tab: args.tab } : {}) }) }; }
+      if (args.action === 'close' && (args.index !== undefined)) { await computerPage(ctx.stateDir, args.tab); return { output: await closeTab(args, { stateDir: ctx.stateDir, displayUrl, ...(args.tab ? { tab: args.tab } : {}) }) }; }
       if (args.action === 'close') { await closeComputerPage(ctx.stateDir, args.tab); return { output: 'This chat\'s tab is closed.' }; }
       if (args.action === 'auth_code') {
         // The six-digit code an authenticator app would show. The seed lives server-side in ClikDeploy
@@ -692,6 +693,7 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
       stopped.catch(quiet('agent/tools/computer-web'));
       ctx.signal?.addEventListener('abort', onAbort, { once: true });
       let work: Promise<ToolRunResult> | undefined;
+      const stopActivity = keepComputerPagesActive(ctx.stateDir, args.tab);
       try {
         throwIfStopped(ctx.signal);
         // When the page was last acted on (the click on "Send code"): read_sms_code takes only texts sent after it.
@@ -707,7 +709,8 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
         return lead ? { ...noted, output: `${lead}\n\n${noted.output}` } : noted;
       } finally {
         ctx.signal?.removeEventListener('abort', onAbort);
-        if (work && ctx.signal?.aborted) hold(work);
+        stopActivity();
+        if (work && ctx.signal?.aborted) hold(work, STOP_GRACE_MS, () => quarantineComputerPages(ctx.stateDir, args.tab));
         bindDialogs(page, true);
       }
     } catch (error) {
@@ -859,13 +862,15 @@ function uploadPaths(args: WebArgs): string[] {
 export const STOP_GRACE_MS = 15_000;
 
 const queues = sharedState('computer-web-queue', () => new Map<string, Promise<unknown>>());
-/** Runs `job` after the calls queued before it under `key`. `hold(work)` keeps the queue until `work` settles (at most `ms`) even after
+/** Runs `job` after the calls queued before it under `key`. `hold(work)` keeps the queue until `work` settles (or its pages are quarantined after `ms`) even after
  * the job has answered: a stopped call answers at once, and the next call must not drive the tab while the stopped work still does. */
-export function inOrder<T>(key: string, job: (hold: (work: Promise<unknown>, ms?: number) => void) => Promise<T>, graceMs = STOP_GRACE_MS): Promise<T> {
+export function inOrder<T>(key: string, job: (hold: (work: Promise<unknown>, ms?: number, quarantine?: () => void) => void) => Promise<T>, graceMs = STOP_GRACE_MS): Promise<T> {
   const holds: Array<Promise<unknown>> = [];
-  const hold = (work: Promise<unknown>, ms = graceMs): void => {
+  const hold = (work: Promise<unknown>, ms = graceMs, quarantine?: () => void): void => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    holds.push(Promise.race([work.catch(quiet('agent/tools/computer-web')), new Promise(resolve => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer)));
+    const settled = work.catch(quiet('agent/tools/computer-web'));
+    // Only a caller that can revoke the old work's page ownership may release a still-running job.
+    holds.push((quarantine ? Promise.race([settled, new Promise<void>(resolve => { timer = setTimeout(() => { quarantine(); resolve(); }, ms); })]) : settled).finally(() => clearTimeout(timer)));
   };
   const start = (): Promise<T> => job(hold);
   const run = (queues.get(key) ?? Promise.resolve()).then(start, start);
@@ -949,6 +954,7 @@ async function waitOn(page: Page, step: Step, signal?: AbortSignal): Promise<Ste
 
 /** One thing done to the page, in words. Throws with the reason it could not be done. */
 async function doStep(page: Page, step: Step, ctx?: ToolContext): Promise<StepOutcome> {
+  throwIfStopped(ctx?.signal);
   switch (step.do) {
     case 'upload': {
       // Only a file the user put in their profile (a custom detail whose name ends _file, such as logo_file) can be sent to a site.
@@ -1243,6 +1249,7 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
   let usedCard = false;
   let onCardForm: boolean | undefined;
   for (const field of fields) {
+    throwIfStopped(ctx.signal);
     if (values.has(field.step)) continue;
     if (clock) clock.field = field.label || String(field.step.target);
     // A box the page already filled and locked (the account's email on a post-signup page) is left alone: nothing to type, nothing to ask.
@@ -1404,7 +1411,7 @@ export async function runSteps(page: Page, steps: readonly Step[], ctx: ToolCont
   const blankFirst = steps.find(step => step.do === 'fill' && step.text === undefined);
   try {
     // A single fill is raced as a whole by the caller (fillWhole), whose clock is used here; a batch times only its fill work.
-    steps = wholeFill ? await askForFills(page, steps, ctx, profileLabel, notes, wholeFill) : await withFillDeadline(String(blankFirst?.target ?? ''), clock => askForFills(page, steps, ctx, profileLabel, notes, clock));
+    steps = wholeFill ? await askForFills(page, steps, ctx, profileLabel, notes, wholeFill) : await withFillDeadline(String(blankFirst?.target ?? ''), clock => askForFills(page, steps, fillContext(ctx, clock), profileLabel, notes, clock));
   } catch (error) {
     if (!(error instanceof FillTimeout)) throw error;
     // The tab stays usable: the page is described again (briefly) so the next call starts from what it shows now.
@@ -1421,9 +1428,11 @@ export async function runSteps(page: Page, steps: readonly Step[], ctx: ToolCont
     arrivedPages(ctx.stateDir, tab);
     let halted = false;
     try {
+      throwIfStopped(ctx.signal);
       // Steps are journaled for an automatic recipe (see recipe-recorder.ts); a replay is not journaled again.
       const before = guard ? undefined : { url: current.url(), label: await controlName(current, step.target) };
-      const done = step.do === 'fill' && !wholeFill ? await withFillDeadline(String(step.target ?? 'a field'), () => doStep(current, step, ctx), Math.max(30_000, 10_000 + (step.text?.length ?? 0) / 5)) : await doStep(current, step, ctx);
+      const done = step.do === 'fill' && !wholeFill ? await withFillDeadline(String(step.target ?? 'a field'), clock => doStep(current, step, fillContext(ctx, clock)), Math.max(30_000, 10_000 + (step.text?.length ?? 0) / 5)) : await doStep(current, step, ctx);
+      throwIfStopped(ctx.signal);
       // A step a recipe cannot replay by control text (right-click, a canvas position, a drag) leaves the journal unsaved rather than wrong.
       if (before && typeof done === 'string') {
         const replayable = PLAIN_STEPS.has(step.do) && !(step.do === 'click' && (clickExtras(step) || step.x !== undefined));
@@ -1469,6 +1478,7 @@ export async function runSteps(page: Page, steps: readonly Step[], ctx: ToolCont
         return { output: `${[...notes, `Step ${index + 1} (${step.do}${step.target ? ` ${step.target}` : ''}) failed: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`].join('\n')}${view ? `\n\n${view.output}` : ''}`, isError: true };
       }
     }
+    throwIfStopped(ctx.signal);
     const next = arrivedPages(ctx.stateDir, tab).at(-1);
     if (next) {
       // Google's account chooser in a popup: the account is chosen and consent pressed, and the page that opened it carries on.
@@ -1627,13 +1637,18 @@ function stepExtras(args: WebArgs): StepExtras {
   return out;
 }
 
+function fillContext(ctx: ToolContext, clock: FillClock): ToolContext {
+  return { ...ctx, signal: ctx.signal ? AbortSignal.any([ctx.signal, clock.signal]) : clock.signal };
+}
+
 /** A single fill, raced as a whole: reading the fields, the vault and generate-password paths, typing, and settling all count. When the
- * time is up the work is abandoned (Playwright cannot cancel a pending call), the tab is recovered and the page described afresh. */
-export async function fillWhole(page: Page, args: WebArgs, ctx: ToolContext, run: (clock: FillClock) => Promise<ToolRunResult> = clock => act(page, args, ctx, clock), ms = Math.max(FILL_DEADLINE_MS, 10_000 + (args.text?.length ?? 0) / 5)): Promise<ToolRunResult> {
+ * time is up the work is abandoned (Playwright cannot cancel a pending call), the tab is replaced and the page described afresh. */
+export async function fillWhole(page: Page, args: WebArgs, ctx: ToolContext, run: (clock: FillClock) => Promise<ToolRunResult> = clock => act(page, args, fillContext(ctx, clock), clock), ms = Math.max(FILL_DEADLINE_MS, 10_000 + (args.text?.length ?? 0) / 5)): Promise<ToolRunResult> {
   try { return await withFillDeadline(String(args.target ?? 'a field'), run, ms); }
   catch (error) {
     if (!(error instanceof FillTimeout)) throw error;
-    const fresh = await recoverComputerPage(ctx.stateDir, page, args.tab).catch(() => page);
+    const fresh = await recoverComputerPage(ctx.stateDir, page, args.tab).catch(quiet('agent/tools/computer-web'));
+    if (!fresh) return { output: `${error.message} The abandoned page was removed; open the page again to continue.`, isError: true };
     const view = hasPendingDialog(fresh) ? undefined : await withFillDeadline('page', () => observeComputerPage(fresh, false, false, undefined, true), 8_000).catch(quiet('agent/tools/computer-web'));
     return { output: `${error.message}${view ? `\n\n${view.output}` : ''}`, isError: true };
   }

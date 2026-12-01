@@ -41,6 +41,8 @@ export interface CdpLike {
 /** Answers read in full to find where a credential came from; larger ones are kept as text only. */
 const MAX_PARSE = 1_000_000;
 const MAX_POST = 65_536;
+/** ExtraInfo can arrive before its request, or after completion. Bound even orphaned events. */
+export const MAX_EARLY_HEADERS = MAX_TRACE_CALLS;
 const KIND: Record<string, TraceKind> = { XHR: 'xhr', Fetch: 'fetch' };
 
 interface CdpRequest { url: string; method: string; headers: Record<string, string>; postData?: string; hasPostData?: boolean }
@@ -57,6 +59,15 @@ export interface RecorderOptions {
   allParties?: boolean;
   /** Keep only calls whose address contains these words. */
   find?: string;
+}
+
+/** A diagnostic read must never keep an intercepted application response paused indefinitely. */
+export const RESPONSE_READ_MS = 5_000;
+async function readWithin(work: Promise<unknown>): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), RESPONSE_READ_MS); })]);
+  } finally { clearTimeout(timer); }
 }
 
 export class NetworkRecorder {
@@ -91,7 +102,12 @@ export class NetworkRecorder {
       const key = tag + event.requestId;
       const held = this.held.get(key);
       // Wire headers (Cookie among them, which the page's own request never shows) may come before or after the request itself.
-      if (held) held.call.headers = { ...held.call.headers, ...lowerHeaders(event.headers) }; else this.early.set(key, lowerHeaders(event.headers));
+      if (held) held.call.headers = { ...held.call.headers, ...lowerHeaders(event.headers) };
+      else {
+        this.early.delete(key);
+        this.early.set(key, lowerHeaders(event.headers));
+        if (this.early.size > MAX_EARLY_HEADERS) this.early.delete(this.early.keys().next().value!);
+      }
       if (held) this.noteCredentials(held);
     }) as (params: never) => void);
     session.on('Network.responseReceived', ((event: { requestId: string; response: CdpResponse }) => {
@@ -114,13 +130,14 @@ export class NetworkRecorder {
     session.on('Network.loadingFinished', ((event: { requestId: string }) => {
       const key = tag + event.requestId;
       const held = this.held.get(key);
+      this.early.delete(key);
       const answer = this.answers.get(key);
       this.answers.delete(key);
       if (!held) return;
       this.held.delete(key);
       if (held.textual && held.call.status !== 204) this.track(this.readBody(held, answer));
     }) as (params: never) => void);
-    session.on('Network.loadingFailed', ((event: { requestId: string }) => { this.held.delete(tag + event.requestId); this.answers.delete(tag + event.requestId); }) as (params: never) => void);
+    session.on('Network.loadingFailed', ((event: { requestId: string }) => { this.early.delete(tag + event.requestId); this.held.delete(tag + event.requestId); this.answers.delete(tag + event.requestId); }) as (params: never) => void);
     // A page that navigates as soon as its sign-in answers (mainstack, 2026-12-01) takes that answer's body with it: asked for after
     // loadingFinished, Chrome has "No resource with given identifier found". So an app call's answer is also read while it is paused
     // at the response stage, before the page sees it. The pause always ends: continued whatever the read did. This session's
@@ -134,6 +151,8 @@ export class NetworkRecorder {
 
   private onRequest(session: CdpLike, key: string, event: { request: CdpRequest; type?: string; frameId?: string; redirectResponse?: CdpResponse }, topFrame?: string): void {
     const { request } = event;
+    const wire = this.early.get(key);
+    this.early.delete(key);
     // A redirect ends the call it answered (its status is the redirect's) and starts the next one under the same id.
     const before = this.held.get(key);
     if (before && event.redirectResponse) {
@@ -149,7 +168,6 @@ export class NetworkRecorder {
     if (!kind || !/^https?:/.test(request.url)) return;
     if (this.options.find && !request.url.toLowerCase().includes(this.options.find.toLowerCase())) return;
     if (isStaticAsset(request.url)) return;
-    const wire = this.early.get(key);
     const headers = { ...lowerHeaders(request.headers), ...wire };
     if (!this.options.allParties && this.origin && !isAppCall(this.origin, { headers, url: request.url, ...(request.postData !== undefined ? { postData: request.postData } : {}) })) return;
     const shape = callShape(request.method, request.url);
@@ -194,7 +212,7 @@ export class NetworkRecorder {
       const type = event.responseHeaders?.find(header => header.name.toLowerCase() === 'content-type')?.value ?? '';
       const key = event.networkId ? tag + event.networkId : undefined;
       if (key && this.held.has(key) && status >= 200 && status < 300 && status !== 204 && /json|text\/plain|javascript/i.test(type)) {
-        const got = await session.send('Fetch.getResponseBody', { requestId: event.requestId }).catch(quiet('agent/computer/network-capture')) as { body?: string; base64Encoded?: boolean } | undefined;
+        const got = await readWithin(session.send('Fetch.getResponseBody', { requestId: event.requestId })).catch(quiet('agent/computer/network-capture')) as { body?: string; base64Encoded?: boolean } | undefined;
         if (got && typeof got.body === 'string' && got.body.length <= MAX_PARSE * 2) this.answers.set(key, { body: got.body, base64Encoded: !!got.base64Encoded });
       }
     } finally {

@@ -26,9 +26,15 @@ export async function untilStopped<T>(work: (signal: AbortSignal) => Promise<T>)
 /** A stdio server's input is over: the client closed stdin, or the process was told to stop. */
 export function untilInputEnds(lines: Interface, signal?: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => {
-    lines.once('close', resolve);
-    if (signal?.aborted) resolve();
-    signal?.addEventListener('abort', () => { lines.close(); resolve(); }, { once: true });
+    const done = (): void => {
+      lines.off('close', done);
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    };
+    const abort = (): void => { lines.close(); done(); };
+    lines.once('close', done);
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
   });
 }
 

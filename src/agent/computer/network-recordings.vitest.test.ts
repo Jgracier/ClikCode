@@ -51,6 +51,19 @@ async function host(browser: ReturnType<typeof fakeBrowser>, pid = 4242): Promis
 }
 
 describe('a recording held by the browser host', () => {
+  it('attaches and detaches each target through its own browser connection', async () => {
+    const main = fakeBrowser();
+    const profile = fakeBrowser();
+    const hosts = new HostRecordings(dir, async target => target === 'T2' ? profile.cdp : main.cdp);
+    expect((await hosts.start('mixed', ['T1', 'T2'])).attached).toBe(2);
+    main.call('T1', 'r1', 'https://app.acme.test/api/first', { id: 1 });
+    profile.call('T2', 'r2', 'https://app.acme.test/api/second', { id: 2 });
+    const trace = await hosts.stop('mixed');
+    expect(trace.calls.map(call => call.url).sort()).toEqual(['https://app.acme.test/api/first', 'https://app.acme.test/api/second']);
+    expect(main.sent.filter(item => item.method === 'Target.detachFromTarget').map(item => item.params?.sessionId)).toEqual(['S-T1']);
+    expect(profile.sent.filter(item => item.method === 'Target.detachFromTarget').map(item => item.params?.sessionId)).toEqual(['S-T2']);
+  });
+
   it('signs the open site out first when asked (its own API site on another ending too), so the sign-in made next is recorded; never another site', async () => {
     const browser = fakeBrowser();
     await host(browser);

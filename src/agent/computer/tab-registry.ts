@@ -40,6 +40,8 @@ export interface TabRecord {
   restoreFor?: string;
   /** The egress the page's traffic leaves through (egress.ts); absent for home. A recycle restores it into that egress's context. */
   egress?: string;
+  /** Separate persistent browser profile; absent for the shared browser. */
+  profile?: string;
   /** The address a live view of this tab is served at (show), while one is. */
   liveView?: string;
   /** A stand-in written by a sweep for a page no worker recorded: `openedAt` is when a sweep first saw it. A worker's own record
@@ -50,7 +52,7 @@ export interface TabRecord {
   anchor?: boolean;
 }
 
-export interface BrowserTarget { id: string; type: string; url: string; title?: string }
+export interface BrowserTarget { id: string; type: string; url: string; title?: string; profile?: string }
 
 interface TabLimits { idleMs: number; maxTabs: number }
 
@@ -156,35 +158,65 @@ export function planTabClosures(input: {
 
 // ── the browser's own list of tabs ──────────────────────────────────────────────────────────────────────────────
 
-async function devToolsBase(stateDir: string): Promise<string | undefined> {
+async function devToolsBase(stateDir: string, profile?: string): Promise<string | undefined> {
   try {
-    const port = Number((await fs.readFile(path.join(stateDir, 'computer', 'chrome', 'DevToolsActivePort'), 'utf8')).split('\n')[0]);
+    const port = Number((await fs.readFile(path.join(stateDir, 'computer', ...(profile ? ['profiles', profile] : ['chrome']), 'DevToolsActivePort'), 'utf8')).split('\n')[0]);
     return Number.isInteger(port) && port > 0 && port < 65536 ? `http://127.0.0.1:${port}` : undefined;
   } catch { return undefined; }
 }
 
-/** The pages Chrome has open, by its DevTools endpoint. Undefined when the browser is not running. */
+/** Discover live profile processes too, so every local browser uses the same registry and cleanup. */
+async function browserEndpoints(stateDir: string): Promise<Array<{ base: string; profile?: string }>> {
+  const endpoints: Array<{ base: string; profile?: string }> = [];
+  const shared = await devToolsBase(stateDir);
+  if (shared) endpoints.push({ base: shared });
+  const directory = path.join(stateDir, 'computer', 'profiles');
+  for (const name of await fs.readdir(directory).catch(() => [] as string[])) {
+    if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) continue;
+    // A dead Chrome leaves its port file behind. It must not prevent other browsers from being swept.
+    const lock = await fs.readlink(path.join(directory, name, 'SingletonLock')).catch(() => '');
+    const pid = Number(/-(\d+)$/.exec(lock)?.[1]);
+    // Windows Chrome does not expose the Unix SingletonLock symlink; probe its endpoint conservatively.
+    if (process.platform !== 'win32' && (!pid || !pidIsAlive(pid))) continue;
+    const base = await devToolsBase(stateDir, name);
+    if (base) endpoints.push({ base, profile: name });
+  }
+  return endpoints;
+}
+
+/** A partial target list is unsafe for cleanup: an unresponsive live browser keeps its records until it answers. */
 async function listBrowserTargets(stateDir: string): Promise<BrowserTarget[] | undefined> {
-  const base = await devToolsBase(stateDir);
-  if (!base) return undefined;
+  const endpoints = await browserEndpoints(stateDir);
+  if (!endpoints.length) return undefined;
   try {
-    const response = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(5_000) });
-    if (!response.ok) return undefined;
-    const all = await response.json() as BrowserTarget[];
-    return all.filter(target => target.type === 'page' && !/^devtools:/.test(target.url));
+    return (await Promise.all(endpoints.map(async ({ base, profile }) => {
+      const response = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(5_000) });
+      if (!response.ok) throw new Error('Browser target list unavailable');
+      const all = await response.json() as BrowserTarget[];
+      return all.filter(target => target.type === 'page' && !/^devtools:/.test(target.url)).map(target => ({ ...target, ...(profile ? { profile } : {}) }));
+    }))).flat();
   } catch { return undefined; }
 }
 
-async function closeBrowserTarget(stateDir: string, id: string): Promise<boolean> {
-  const base = await devToolsBase(stateDir);
+async function targetBase(stateDir: string, id: string, profile?: string): Promise<string | undefined> {
+  const record = (await readTabRecords(stateDir)).find(item => item.id === id);
+  const name = profile ?? record?.profile;
+  if (name && !/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) return undefined;
+  return devToolsBase(stateDir, name);
+}
+
+async function closeBrowserTarget(stateDir: string, id: string, profile?: string): Promise<boolean> {
+  const base = await targetBase(stateDir, id, profile);
   if (!base) return false;
   try { return (await fetch(`${base}/json/close/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(5_000) })).ok; }
   catch { return false; }
 }
 
-/** Bring a page to the front of the shared Chrome's window. */
+/** Bring a page to the front of its own local browser window. */
 export async function activateBrowserTarget(stateDir: string, id: string): Promise<boolean> {
-  const base = await devToolsBase(stateDir);
+  const view = (await allTabs(stateDir))?.find(item => item.id === id);
+  if (!view) return false;
+  const base = await targetBase(stateDir, id, view.profile);
   if (!base) return false;
   try { return (await fetch(`${base}/json/activate/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(5_000) })).ok; }
   catch { return false; }
@@ -208,7 +240,7 @@ export function listedUrl(url: string): string {
 
 export interface TabView extends TabRecord { title?: string; recorded: boolean }
 
-const standIn = (target: Pick<BrowserTarget, 'id' | 'url'>, now: number): TabRecord => ({ id: target.id, ownerPid: 0, owner: 'not recorded', openedAt: now, lastUsedAt: now, url: target.url, unrecorded: true });
+const standIn = (target: Pick<BrowserTarget, 'id' | 'url' | 'profile'>, now: number): TabRecord => ({ id: target.id, ownerPid: 0, owner: 'not recorded', openedAt: now, lastUsedAt: now, url: target.url, ...(target.profile ? { profile: target.profile } : {}), unrecorded: true });
 
 /** Every page in the shared Chrome with its owner, joined from the records and the browser's own list. */
 export async function allTabs(stateDir: string, deps: Pick<SweepDeps, 'now' | 'list'> = {}): Promise<TabView[] | undefined> {
@@ -218,7 +250,7 @@ export async function allTabs(stateDir: string, deps: Pick<SweepDeps, 'now' | 'l
   const byId = new Map((await readTabRecords(stateDir)).map(record => [record.id, record]));
   return targets.map((target): TabView => {
     const record = byId.get(target.id);
-    if (record) return { ...record, url: target.url || record.url, ...(target.title ? { title: target.title } : {}), recorded: true };
+    if (record) return { ...record, ...(target.profile ? { profile: target.profile } : {}), url: target.url || record.url, ...(target.title ? { title: target.title } : {}), recorded: true };
     return { ...standIn(target, now), ...(target.title ? { title: target.title } : {}), recorded: false };
   });
 }
@@ -232,7 +264,7 @@ function logName(view: TabRecord): { tab: string; owner: string; url: string } {
 /** Close one tab and log it. */
 async function closeTabLogged(stateDir: string, view: TabRecord, reason: CloseReason, deps: SweepDeps = {}): Promise<boolean> {
   const now = deps.now ?? Date.now();
-  const closed = await (deps.close ?? (id => closeBrowserTarget(stateDir, id)))(view.id);
+  const closed = await (deps.close ?? (id => closeBrowserTarget(stateDir, id, view.profile)))(view.id);
   if (closed) {
     await removeTabRecord(stateDir, view.id);
     lifecycle('browser.tab.closed', { id: view.id, reason, ageMs: now - view.openedAt, idleMs: now - view.lastUsedAt, ...logName(view) });
@@ -252,12 +284,15 @@ export async function sweepTabs(stateDir: string, deps: SweepDeps = {}): Promise
   const plan = planTabClosures({ records: views, liveIds: live, now, limits: deps.limits ?? tabLimits(), alive: deps.alive ?? pidIsAlive, deskHeld });
   for (const id of records.map(record => record.id)) if (!live.has(id)) await removeTabRecord(stateDir, id);
   // A page no one recorded gets its stand-in on disk, so the next sweep, in whatever process, sees how long it has been there.
-  for (const view of views) if (!view.recorded) await writeStandIn(stateDir, standIn({ id: view.id, url: view.url ?? '' }, now));
+  for (const view of views) if (!view.recorded) await writeStandIn(stateDir, standIn({ id: view.id, url: view.url ?? '', ...(view.profile ? { profile: view.profile } : {}) }, now));
   // Chrome quits with its last window: leave the most recently used page.
   let closes = deps.only ? plan.close.filter(entry => deps.only!.includes(entry.reason)) : plan.close;
-  if (closes.length >= views.length && views.length) {
-    const spare = [...views].sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0]!.id;
-    closes = closes.filter(entry => entry.id !== spare);
+  for (const profile of new Set(views.map(view => view.profile))) {
+    const group = views.filter(view => view.profile === profile);
+    if (group.every(view => closes.some(entry => entry.id === view.id))) {
+      const spare = [...group].sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0]!.id;
+      closes = closes.filter(entry => entry.id !== spare);
+    }
   }
   const done: { view: TabView; reason: CloseReason }[] = [];
   for (const entry of closes) {

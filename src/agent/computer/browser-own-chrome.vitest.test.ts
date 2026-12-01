@@ -67,7 +67,22 @@ it('finds the profile Chrome pid from its lock and counts only running processes
 
 it('gives up a browser start that never settles, so the start lease is released for the next worker', async () => {
   const { withinStartLimit } = await import('./browser.js');
-  await expect(withinStartLimit(new Promise<never>(() => undefined), 30)).rejects.toThrow(/did not finish .* and was given up/);
-  await expect(withinStartLimit(Promise.resolve('connected'), 30)).resolves.toBe('connected');
-  await expect(withinStartLimit(Promise.reject(new Error('no chrome')), 30)).rejects.toThrow('no chrome');
+  await expect(withinStartLimit(() => new Promise<never>(() => undefined), 30)).rejects.toThrow(/did not finish .* and was given up/);
+  await expect(withinStartLimit(async () => 'connected', 30)).resolves.toBe('connected');
+  await expect(withinStartLimit(async () => { throw new Error('no chrome'); }, 30)).rejects.toThrow('no chrome');
+});
+
+it('aborts timed-out startup before it can launch a replacement host', async () => {
+  const { withinStartLimit } = await import('./browser.js');
+  let resume!: () => void;
+  let launched = false;
+  const blocked = new Promise<void>(resolve => { resume = resolve; });
+  let finished!: Promise<void>;
+  await expect(withinStartLimit(signal => {
+    finished = (async () => { await blocked; signal.throwIfAborted(); launched = true; })();
+    return finished;
+  }, 10)).rejects.toThrow(/did not finish/);
+  resume();
+  await expect(finished).rejects.toThrow(/did not finish/);
+  expect(launched).toBe(false);
 });

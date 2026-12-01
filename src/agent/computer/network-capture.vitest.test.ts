@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { describeCalls, findInStorage, jsonShape, NetworkRecorder, safeUrl, type CdpLike } from './network-capture.js';
+import { describe, expect, it, vi } from 'vitest';
+import { describeCalls, findInStorage, jsonShape, MAX_EARLY_HEADERS, NetworkRecorder, RESPONSE_READ_MS, safeUrl, type CdpLike } from './network-capture.js';
 import type { TraceCall } from './network-trace.js';
 
 describe('network capture helpers', () => {
@@ -48,6 +48,48 @@ function fakeSession(bodies: Record<string, string>, storage: Record<string, str
 }
 
 describe('NetworkRecorder', () => {
+  it('releases an intercepted response when reading its body never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      const session = fakeSession({});
+      const original = session.send;
+      const sent: string[] = [];
+      session.send = async (method, params) => {
+        sent.push(method);
+        return method === 'Fetch.getResponseBody' ? new Promise(() => undefined) : original(method, params);
+      };
+      const recorder = new NetworkRecorder({ origin: 'https://a.test' });
+      await recorder.attach(session);
+      session.emit('Network.requestWillBeSent', { requestId: '1', type: 'Fetch', request: { url: 'https://a.test/api/items', method: 'GET', headers: {} } });
+      session.emit('Fetch.requestPaused', { requestId: 'paused', networkId: '1', responseStatusCode: 200, responseHeaders: [{ name: 'content-type', value: 'application/json' }] });
+      expect(sent).not.toContain('Fetch.continueResponse');
+      await vi.advanceTimersByTimeAsync(RESPONSE_READ_MS);
+      expect(sent).toContain('Fetch.continueResponse');
+      await recorder.settle();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('discards completed or failed wire headers and bounds orphan events', async () => {
+    const session = fakeSession({});
+    const recorder = new NetworkRecorder();
+    await recorder.attach(session);
+    const early = (recorder as unknown as { early: Map<string, unknown> }).early;
+    for (const order of ['before', 'after']) {
+      for (let id = 0; id < 300; id++) {
+        const requestId = `${order}-${id}`;
+        const headers = () => session.emit('Network.requestWillBeSentExtraInfo', { requestId, headers: { cookie: 'private-cookie' } });
+        if (order === 'before') headers();
+        session.emit('Network.requestWillBeSent', { requestId, type: 'Image', request: { url: 'https://a.test/pixel.png', method: 'GET', headers: {} } });
+        if (order === 'after') headers();
+        session.emit(id % 2 ? 'Network.loadingFinished' : 'Network.loadingFailed', { requestId });
+      }
+      expect(early.size).toBe(0);
+    }
+    for (let id = 0; id < MAX_EARLY_HEADERS + 20; id++) session.emit('Network.requestWillBeSentExtraInfo', { requestId: String(id), headers: { cookie: 'orphan' } });
+    expect(early.size).toBe(MAX_EARLY_HEADERS);
+    expect(recorder.trace().calls).toHaveLength(0);
+  });
+
   it('keeps first-party API calls, follows a token from a login answer and through storage, and never writes it', async () => {
     const token = 'tok_9f8e7d6c5b4a39281706f5e4d3c2b1a0';
     const session = fakeSession({ '1': JSON.stringify({ user: { id: 7 }, access_token: token }), '2': JSON.stringify({ items: [1, 2, 3, 4, 5] }) }, { auth: JSON.stringify({ token }) });

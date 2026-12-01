@@ -508,11 +508,11 @@ async function pickTab(args: TabArgs, deps: Pick<PageDeps, 'stateDir' | 'tab'>):
   return found[0]!;
 }
 
-export async function closeTab(args: TabArgs, deps: Pick<PageDeps, 'stateDir' | 'tab'>): Promise<string> {
+export async function closeTab(args: TabArgs, deps: Pick<PageDeps, 'stateDir' | 'tab' | 'displayUrl'>): Promise<string> {
   const page = await pickTab(args, deps);
   const url = page.url();
   await closeOwnedPage(deps.stateDir, page, deps.tab);
-  return `Closed the tab${url ? ` (${url.slice(0, 80)})` : ''}.\n${await listTabs({ ...deps, displayUrl: value => value.slice(0, 120) })}`;
+  return `Closed the tab${url ? ` (${displayTabUrl(url, deps).slice(0, 80)})` : ''}.\n${await listTabs(deps)}`;
 }
 
 /** Moves one entry back (-1) or forward (1) in the tab's own history and waits for the page there to be readable; false when there
@@ -560,7 +560,7 @@ export async function pageAction(page: Page, args: PageArgs & { action: string; 
     case 'evaluate': return { output: await evaluateOnPage(page, args, deps) };
     case 'console': return { output: await readConsole(page, { scripts: true, ...(args.level ? { level: args.level } : {}), ...(args.limit ? { limit: args.limit } : {}), ...(args.find ? { find: args.find } : {}), ...(args.clear ? { clear: true } : {}) }) };
     case 'screenshot': {
-      if (!deps.acceptsImages) return { output: 'This host cannot show images. Use observe to read the page.' };
+      if (!deps.acceptsImages) return { output: 'This host cannot show images. Use observe to read the page.', isError: true };
       const target = args.target?.trim() ? await deps.locate(page, args.target) : undefined;
       const shot = await takeScreenshot(page, { ...(target ? { target } : {}), ...(args.full ? { full: true } : {}), label: target ? `Screenshot of ${args.target}.` : args.full ? 'Screenshot of the whole page.' : 'Screenshot of the visible page.' });
       return shot.images ? { output: `${shot.output}\nPage: ${deps.displayUrl(page.url())}`, images: shot.images } : { output: shot.output, ...(/too large/.test(shot.output) ? { isError: true } : {}) };

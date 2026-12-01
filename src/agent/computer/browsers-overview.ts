@@ -32,6 +32,7 @@ export interface BrowserTabRow {
   idleMs: number;
   parked: boolean;
   egress?: string;
+  profile?: string;
   recorded: boolean;
   /** On the handoff desk, waiting on the person. */
   waiting?: { label: string; kind: string; note?: string; waitedMs: number; address?: string };
@@ -145,7 +146,7 @@ export async function browsersOverview(stateDir: string, deps: OverviewDeps = {}
       n: index + 1, id: view.id, ...(view.tab ? { name: view.tab } : {}), owner: view.owner, ownerPid: view.ownerPid, ...(chat ? { chat } : {}),
       ownerAlive: view.ownerPid > 0 && alive(view.ownerPid), url: listedUrl(view.url ?? ''), ...(view.title ? { title: view.title } : {}),
       ageMs: Math.max(0, now - view.openedAt), idleMs: Math.max(0, now - view.lastUsedAt), parked: view.parked === true,
-      ...(view.egress ? { egress: view.egress } : {}), recorded: view.recorded,
+      ...(view.egress ? { egress: view.egress } : {}), ...(view.profile ? { profile: view.profile } : {}), recorded: view.recorded,
       ...(item ? { waiting: { label: item.label, kind: item.kind, ...(item.note ? { note: item.note } : {}), waitedMs: Math.max(0, now - item.createdAt), ...(desk.info ? { address: deskItemAddress(desk.info, item.id) } : {}) } } : {}),
       ...(liveView ? { liveView } : {}),
     };
@@ -207,6 +208,7 @@ export function browsersText(overview: BrowsersOverview, how: string, options: {
       tab.waiting ? `WAITING ON YOU ${duration(tab.waiting.waitedMs)}: ${tab.waiting.label} [${tab.waiting.kind}]${tab.waiting.note ? ` ${tab.waiting.note}` : ''}` : undefined,
       tab.parked ? 'parked' : undefined,
       tab.liveView ? `live view open ${tab.liveView}` : undefined,
+      tab.profile ? `profile ${tab.profile}` : undefined,
       tab.egress ? `via ${tab.egress}` : undefined,
     ].filter(Boolean);
     lines.push(`${String(tab.n).padStart(2)}. ${tab.title ? `${tab.title.slice(0, 60)} · ` : ''}${shortUrl(tab.url)}`);

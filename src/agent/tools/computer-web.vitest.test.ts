@@ -405,9 +405,10 @@ describe('a stopped call', () => {
     finish();
     await next;
     expect(log).toEqual(['work ended', 'next ran']);
-    // Work that never ends holds the queue only for the grace time.
-    const stuck = inOrder('stop-chat-2', async hold => { hold(new Promise(() => undefined), 40); }, 40);
-    const after = inOrder('stop-chat-2', async () => 'ran');
+    // Work that never ends may release the queue only after its pages are quarantined.
+    let quarantined = false;
+    const stuck = inOrder('stop-chat-2', async hold => { hold(new Promise(() => undefined), 40, () => { quarantined = true; }); }, 40);
+    const after = inOrder('stop-chat-2', async () => { expect(quarantined).toBe(true); return 'ran'; });
     await stuck;
     expect(await after).toBe('ran');
   });
@@ -529,4 +530,10 @@ describe('a handoff with a human check on the page', () => {
     expect(await humanCheckBeforeHandoff('https://vendor.example/mfa', 'tab', new Set(), { detect: async () => undefined, pass: async () => { passes++; return { outcome: 'none' }; } })).toBeUndefined();
     expect(passes).toBe(0);
   });
+});
+
+it('redacts URL credentials and short tokens in fragments and query parameters', () => {
+  const shown = displayUrl('https://user:private@a.test/callback?refresh_token=short&api-key=abc&limit=5#access_token=small');
+  expect(shown).not.toMatch(/user|private|short|abc|small/);
+  expect(shown).toContain('limit=5');
 });
