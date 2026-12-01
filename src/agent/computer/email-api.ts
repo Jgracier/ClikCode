@@ -325,7 +325,12 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
   const described = [query.from ? `from:(${query.from})` : '', query.subject ? `subject:(${query.subject})` : '', q].filter(Boolean).join(' ');
   const timeoutMs = query.timeoutMs ?? 90_000;
   const deadline = Date.now() + timeoutMs;
-  const timeout = (): Error => new Error(`No email matched ${query.site ? `an email for ${vendorOf(query.site)}` : described} within ${Math.round(timeoutMs / 1000)} seconds.`);
+  // `passes` counts searches that read every listed message; a wait that ended before one finished did not look at the mail.
+  let passes = 0;
+  let listed = 0;
+  const timeout = (): Error => new Error(passes
+    ? `No email matched ${query.site ? `an email for ${vendorOf(query.site)}` : described} within ${Math.round(timeoutMs / 1000)} seconds.`
+    : `The mail search for ${query.site ? `an email for ${vendorOf(query.site)}` : described} did not finish within ${Math.round(timeoutMs / 1000)} seconds (${listed} messages listed so far); wait longer or search a shorter time back.`);
   const budget = AbortSignal.timeout(Math.max(1, timeoutMs));
   const signal = query.signal ? AbortSignal.any([query.signal, budget]) : budget;
   const readMessages = new Map<string, FoundEmail>();
@@ -342,25 +347,33 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
         const list = await fetch(`${endpoints.gmail}/messages?${new URLSearchParams({ q, maxResults: '100', ...(pageToken ? { pageToken } : {}), ...(query.spam ? { includeSpamTrash: 'true' } : {}) })}`, { headers, signal });
         if (!list.ok) throw new Error(`Gmail would not list messages (HTTP ${list.status}).`);
         const page = await list.json() as { messages?: { id: string }[]; nextPageToken?: string };
-        for (const { id } of page.messages ?? []) {
-          // Gmail message IDs are scoped to their mailbox, not the whole install.
-          const claimId = `${norm(address)}:${id}`;
-          if (query.consume && (await isClaimed(stateDir, claimId) || await isClaimed(stateDir, id))) continue;
-          const prior = readMessages.get(id);
-          if (prior) { found.push(prior); continue; }
-          const res = await fetch(`${endpoints.gmail}/messages/${encodeURIComponent(id)}?format=full`, { headers, signal });
-          if (!res.ok) throw new Error(`Gmail would not read a message (HTTP ${res.status}).`);
-          const message = await res.json() as { internalDate?: string; payload?: Part & { headers?: { name: string; value: string }[] } };
-          const header = (name: string): string => message.payload?.headers?.find(h => h.name.toLowerCase() === name)?.value ?? '';
-          const html = collect(message.payload, 'text/html').join('\n');
-          const plain = collect(message.payload, 'text/plain').join('\n');
-          found.push({ id, from: header('from'), subject: header('subject'), text: mailText(plain, html), links: [...new Set([...hrefs(html), ...textLinks(plain)])], anchors: anchors(html), receivedAt: Number(message.internalDate ?? 0), mailbox: address });
-          readMessages.set(id, found[found.length - 1]!);
+        // Read in parallel: one at a time, a busy mailbox's three hours took 26 seconds a pass, longer than most waits, and every
+        // such wait ended as "No email matched" without having looked at the mail at all (2026-12-01).
+        const ids = (page.messages ?? []).map(message => message.id);
+        listed += ids.length;
+        for (let start = 0; start < ids.length; start += READ_PARALLEL) {
+          await Promise.all(ids.slice(start, start + READ_PARALLEL).map(async id => {
+            // Gmail message IDs are scoped to their mailbox, not the whole install.
+            const claimId = `${norm(address)}:${id}`;
+            if (query.consume && (await isClaimed(stateDir, claimId) || await isClaimed(stateDir, id))) return;
+            const prior = readMessages.get(id);
+            if (prior) { found.push(prior); return; }
+            const res = await fetch(`${endpoints.gmail}/messages/${encodeURIComponent(id)}?format=full`, { headers, signal });
+            if (!res.ok) throw new Error(`Gmail would not read a message (HTTP ${res.status}).`);
+            const message = await res.json() as { internalDate?: string; payload?: Part & { headers?: { name: string; value: string }[] } };
+            const header = (name: string): string => message.payload?.headers?.find(h => h.name.toLowerCase() === name)?.value ?? '';
+            const html = collect(message.payload, 'text/html').join('\n');
+            const plain = collect(message.payload, 'text/plain').join('\n');
+            const mail: FoundEmail = { id, from: header('from'), subject: header('subject'), text: mailText(plain, html), links: [...new Set([...hrefs(html), ...textLinks(plain)])], anchors: anchors(html), receivedAt: Number(message.internalDate ?? 0), mailbox: address };
+            found.push(mail);
+            readMessages.set(id, mail);
+          }));
         }
         pageToken = page.nextPageToken;
         if (pageToken && pages.has(pageToken)) throw new Error('Gmail repeated a message page token.');
         if (pageToken) pages.add(pageToken);
       } while (pageToken);
+      passes++;
       found = found.filter(mail => mail.receivedAt >= since && fromMatches(mail.from, query.from) && subjectMatches(mail.subject, query.subject) && (!query.accept || query.accept(mail)));
       if (query.site) {
         // A vendor that sends through an unrelated mail service names itself only deeper in the body: look further
@@ -386,6 +399,9 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
     throw error;
   }
 }
+
+/** Messages read from Gmail at once. */
+const READ_PARALLEL = 10;
 
 /** How long the chosen mailbox is waited on alone before the other connected mailboxes are tried too. */
 const OWN_MAILBOX_MS = 20_000;
@@ -414,7 +430,7 @@ export async function findEmail(stateDir: string, query: Parameters<typeof waitF
   const stop = new AbortController();
   const signal = query.signal ? AbortSignal.any([query.signal, stop.signal]) : stop.signal;
   try {
-    const addresses = primaryError instanceof Error && /^No email matched/.test(primaryError.message) ? [chosen, ...others] : others;
+    const addresses = primaryError instanceof Error && /^No email matched|did not finish within/.test(primaryError.message) ? [chosen, ...others] : others;
     return await Promise.any(addresses.map(address => attempt(address, Math.max(1, deadline - Date.now()), signal)));
   } catch (error) {
     if (query.signal?.aborted) throw error;

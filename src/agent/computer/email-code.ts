@@ -81,7 +81,7 @@ export async function emailedCode(stateDir: string, options: { site: string; sin
     } catch (error) {
       if (error instanceof EmailAmbiguous) return { hold: error.message };
       if (options.signal?.aborted) throw error;
-      if (!/^No email matched/.test((error as Error).message)) return { hold: (error as Error).message };
+      if (!/^No email matched|did not finish within/.test((error as Error).message)) return { hold: (error as Error).message };
     }
   }
   return { hold: `no email with a code for ${vendorOf(options.site)} arrived in ${Math.round(passes * passMs / 1000)} seconds (inbox, then spam, ${passes} passes)` };
