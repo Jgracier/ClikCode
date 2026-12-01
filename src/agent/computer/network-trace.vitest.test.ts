@@ -32,6 +32,24 @@ describe('credentials and their sources', () => {
     expect(trace.calls[0]!.responseBody).toEqual({ note: 'cookie banner' });
   });
 
+  it('a record id the app sends back (x-business-id: an ObjectId) keeps its source but stays visible in paths and answers; tokens stay hidden', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl';
+    const business = '656f1c2e9b1e8a3f4c2d1e0a';
+    const trace = buildTrace({
+      origin: 'https://app.acme.test', startedAt: at, stoppedAt: at, storage: new Map(),
+      calls: [
+        call({ method: 'POST', url: 'https://app.acme.test/api/login', postData: '{"email":"a@b.co","password":"hunter2pass"}', headers: { 'content-type': 'application/json' }, body: { data: { accessToken: jwt, business: { _id: business } } }, leaves: new Map([[jwt, 'data.accessToken'], [business, 'data.business._id']]) }),
+        call({ url: `https://app.acme.test/api/businesses/${business}/store`, headers: { authorization: `Bearer ${jwt}`, 'x-business-id': business, 'x-api-key': 'k_8ZpQ2mX9vT4rL7wN3bY6cH1dJ5fG0sA' }, body: { id: business } }),
+      ],
+    });
+    const read = trace.calls[1]!;
+    expect(read.url).toBe(`https://app.acme.test/api/businesses/${business}/store`);
+    expect(read.responseBody).toEqual({ id: business });
+    expect(read.auth.find(auth => auth.name === 'x-business-id')?.from).toEqual({ call: 0, path: 'data.business._id' });
+    expect(read.requestHeaders).toMatchObject({ authorization: '[secret]', 'x-api-key': '[secret]', 'x-business-id': business });
+    expect(trace.calls[0]!.responseBody).toEqual({ data: { accessToken: '[secret]', business: { _id: business } } });
+  });
+
   it('traces a token to an earlier answer, to storage, to a cookie, or to nothing', () => {
     const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl';
     const stored = 'st_1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d';

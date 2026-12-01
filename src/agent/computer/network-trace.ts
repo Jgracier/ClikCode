@@ -123,6 +123,11 @@ export function secretLooking(value: string): boolean {
   return v.length >= 24 && keyShaped(v);
 }
 
+/** A record's id (a Mongo ObjectId, a hex or dashed UUID, a number): random-looking, but the account's data, not a credential. In a URL path
+ * or under a name that does not say secret it is kept: hidden, 99 of 232 recordings lost the address of their reads to `/[secret]/`
+ * (mainstack's /businesses/<ObjectId>/store, 2026-12-01). */
+export const idShaped = (value: string): boolean => /^[0-9a-f]{12,40}$/i.test(value) || UUID.test(value) || /^\d+$/.test(value);
+
 /** A form field's own name: a bracketed one (Rails/PHP `user[password]`, facturenet 2026-12-01) is judged by its last part. */
 const leafName = (name: string): string => name.replace(/^.*\[([^\]]+)\]$/, '$1');
 export const secretName = (name: string): boolean => SECRET_NAME.test(name) || SECRET_NAME.test(leafName(name));
@@ -254,7 +259,7 @@ function scrubKey(key: string, value: unknown, known: ReadonlySet<string>, secre
 
 /** A string with known credentials (and their URL-encoded forms) hidden; a string that looks like a secret is hidden whole. */
 export function scrubText(text: string, known: ReadonlySet<string>): string {
-  if (secretLooking(text)) return SECRET;
+  if (secretLooking(text) && !idShaped(text)) return SECRET;
   let out = text;
   for (const value of [...known].sort((a, b) => b.length - a.length)) {
     for (const form of new Set([value, encodeURIComponent(value)])) if (form.length >= 6 && out.includes(form)) out = out.split(form).join(SECRET);
@@ -333,10 +338,10 @@ export function traceUrl(raw: string, known: ReadonlySet<string>): string {
     // address's, and rebuilt they would no longer be one (ezycommunity's stop failed on "Invalid URL").
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return `${u.protocol}…`;
     u.username = ''; u.password = '';
-    const pairs = [...u.searchParams].map(([name, value]) => [name, !publishableKey(value) && (secretName(name) || secretLooking(value) || known.has(value)) ? SECRET : value] as const);
+    const pairs = [...u.searchParams].map(([name, value]) => [name, !publishableKey(value) && (secretName(name) || (secretLooking(value) && !idShaped(value)) || known.has(value)) ? SECRET : value] as const);
     const query = pairs.length ? `?${pairs.map(([name, value]) => `${encodeURIComponent(name)}=${value === SECRET ? SECRET : encodeURIComponent(value)}`).join('&')}` : '';
     // A credential in the path itself (a webhook token, /share/<token>) goes too.
-    const pathname = u.pathname.split('/').map(part => { const plain = decodeSafe(part); return known.has(plain) || secretLooking(plain) ? SECRET : part; }).join('/');
+    const pathname = u.pathname.split('/').map(part => { const plain = decodeSafe(part); return known.has(plain) || (secretLooking(plain) && !idShaped(plain)) ? SECRET : part; }).join('/');
     return `${u.origin}${pathname}${query}`;
   } catch { return raw.slice(0, 500); }
 }
@@ -348,7 +353,7 @@ export function traceHeaders(headers: Record<string, string>, known: ReadonlySet
     const lower = name.toLowerCase();
     if (lower.startsWith(':')) continue;
     const plain = PLAIN_HEADER.test(lower) && lower !== 'referer';
-    if (!plain && (secretName(lower) || secretLooking(value))) { out[lower] = SECRET; continue; }
+    if (!plain && (secretName(lower) || (secretLooking(value) && !idShaped(value)))) { out[lower] = SECRET; continue; }
     out[lower] = lower === 'referer' ? traceUrl(value, known) : scrubText(value, known);
   }
   return out;
@@ -385,7 +390,9 @@ export function buildTrace(input: TraceInput): Trace {
   const auths = kept.map((call, index) => credentialsOf(call).map(credential => {
     const publishable = credential.in !== 'cookie' && publishableKey(credential.value);
     // A plain word (SuperTokens' st-auth-mode: "cookie") names a mode, not a secret: hiding it everywhere hid real words too.
-    if (!publishable && !PLAIN_WORD.test(credential.value)) known.add(credential.value);
+    // An id the app sends back (x-business-id: an ObjectId) is kept with its source, but not hidden: the same id names the reads' paths.
+    const id = idShaped(credential.value) && !secretName(credential.name);
+    if (!publishable && !id && !PLAIN_WORD.test(credential.value)) known.add(credential.value);
     if (credential.in === 'header' && credential.scheme === 'basic') { try { for (const part of Buffer.from(credential.value, 'base64').toString('utf8').split(':')) if (part.length >= 4) known.add(part); } catch { /* fail-open-ok: not base64 */ } }
     const from = sourceOf(credential, kept, index, input.storage);
     if (from && 'call' in from) login[from.call] = true;
