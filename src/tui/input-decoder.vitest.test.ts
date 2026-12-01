@@ -1,6 +1,6 @@
 import { stdin, stdout } from 'node:process';
 import { describe, expect, it, vi } from 'vitest';
-import { KEEP_STDIN_FLOWING, TerminalInputDecoder, forgetSlowLink, askCursorRow, retakeKeyboard, takeTerminalKeys, waitingEnterAction } from './input-decoder.js';
+import { KEEP_STDIN_FLOWING, TerminalInputDecoder, forgetSlowLink, askCursorRow, onVoiceTurn, retakeKeyboard, takeTerminalKeys, waitingEnterAction } from './input-decoder.js';
 import { editWaitingComposer } from './composer-edit.js';
 import { terminalFacts } from './probe.js';
 
@@ -277,5 +277,27 @@ describe('a sequence split by a slow link is not an Esc and typed text', () => {
       decoder.push('\u001b'); at(1_600); later(decoder); at(3_000);
       expect(decoder.push('[A')).toEqual(['[', 'A']);
     } finally { vi.useRealTimers(); forgetSlowLink(); }
+  });
+});
+
+describe("ClikDeploy's phone marking a sentence as spoken", () => {
+  it('hands the note to listeners and types nothing, however the link chunks it', () => {
+    stdin.on('data', KEEP_STDIN_FLOWING);
+    const keys: string[] = [];
+    const notes: string[] = [];
+    const stop = takeTerminalKeys((key) => keys.push(key));
+    const stopVoice = onVoiceTurn((note) => notes.push(note));
+    try {
+      const marker = `\u001b]7702;v;${Buffer.from('Answer in speech.').toString('base64')}\u001b\\`;
+      stdin.emit('data', Buffer.from(marker.slice(0, 9)));
+      stdin.emit('data', Buffer.from(`${marker.slice(9)}hi`));
+      expect(notes).toEqual(['Answer in speech.']);
+      expect(keys).toEqual(['h', 'i']);
+    } finally {
+      stopVoice();
+      stop();
+      stdin.off('data', KEEP_STDIN_FLOWING);
+      stdin.pause();
+    }
   });
 });

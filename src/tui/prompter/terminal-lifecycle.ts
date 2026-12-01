@@ -114,6 +114,7 @@ export function close(this: TerminalHarnessPrompter): void {
 
   input.off('data', KEEP_STDIN_FLOWING);
   this.stopFocusReports?.();
+  this.stopVoiceTurns?.();
   process.off('SIGWINCH', this.onResize);
   process.off('SIGCONT', this.onContinue);
   process.off('exit', restoreTerminal);

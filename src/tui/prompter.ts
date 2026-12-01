@@ -13,6 +13,7 @@ import type { FocusState } from './terminal-signals.js';
 import { sessionTranscriptMessages, settledTranscriptMessages } from '../turn/checkpoint.js';
 import { TurnTranscript } from '../turn/transcript.js';
 import { VoiceReply, voicePresence } from './voice-reply.js';
+import { onVoiceTurn } from './input-decoder.js';
 import type { HarnessPrompter, JournalState, PickerOption, PickerSettings } from '../harness/prompter.js';
 import type { HarnessSession } from '../session/model.js';
 import { ActivityEntry, commonPrefixLength, rebaseActivityOffsets } from './render/activity-log.js';
@@ -64,6 +65,9 @@ type ScreenOwner = 'chat' | 'picker' | 'held' | 'suspended' | 'closed';
 /** Rows of the live conversation with their group tags. */
 type ScrollTail = { rows: string[]; tags: Array<string | undefined> };
 const EMPTY_TAIL: ScrollTail = { rows: [], tags: [] };
+
+/** How long after the phone's voice note the sentence it belongs to may start a turn. */
+const VOICE_NOTE_MS = 10_000;
 
 export class TerminalHarnessPrompter implements HarnessPrompter {
   closed = false;
@@ -279,6 +283,15 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
   /** Whether the terminal says it is being looked at (terminal-signals.ts). */
   focus: FocusState = { since: 0 };
   stopFocusReports?: () => void;
+  stopVoiceTurns?: () => void;
+  /** The phone's note for the sentence it is typing because the person said it (input-decoder.ts VOICE_TURN), until a turn takes it. */
+  private voiceNote: { note: string; at: number } | undefined;
+  /** The note for a turn starting now, once: only for a sentence the phone said it was typing a moment ago (a typed one gets none). */
+  takeVoiceNote(): string | undefined {
+    const held = this.voiceNote;
+    this.voiceNote = undefined;
+    return held && Date.now() - held.at < VOICE_NOTE_MS ? held.note : undefined;
+  }
   /** The window title last written, so an unchanged one is not written. */
   terminalTitle?: string;
   /** Long pastes held as placeholders so far, for the next one's number. */
@@ -423,6 +436,7 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
     // UI sets its own while it runs (syncTerminalSignals).
     if (inheritedScreen) terminalModes.titlePushed = true;
     else this.takeTerminalTitle();
+    this.stopVoiceTurns = onVoiceTurn((note) => { this.voiceNote = { note, at: Date.now() }; });
     this.stopFocusReports = onTerminalFocus((focused) => { this.focus = { focused, since: Date.now() }; });
     output.write('\u001b[?25h');
     process.on('SIGWINCH', this.onResize);

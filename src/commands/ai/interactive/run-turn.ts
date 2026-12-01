@@ -5,6 +5,7 @@ import chalk from 'chalk';
 import type { HarnessSession } from '../../../session/model.js';
 import { sessionProviderLabel } from '../../../harness/protocol/labels.js';
 import { runSessionTurn } from '../../../turn/session-turn.js';
+import { holdResourceNote } from '../../../turn/resource-notes.js';
 import { TerminalHarnessPrompter } from '../../../tui/prompter.js';
 import { prepareTurn } from '../../../session/attach.js';
 import { sessionTranscriptMessages } from '../../../turn/checkpoint.js';
@@ -45,6 +46,10 @@ export async function runTimedTurn(
       throw error;
     }) : false;
     if (terminal && signedIn) terminal.turnStarting();
+    // A sentence the person said on ClikDeploy's phone (its voice marker came just before it): the
+    // phone's note on answering speech rides this turn, unseen in the transcript.
+    const voiceNote = terminal?.takeVoiceNote();
+    if (voiceNote) await holdResourceNote(targetId, `[spoken] ${voiceNote}`).catch(quiet('commands/ai/interactive/run-turn'));
     // A draft is written now, because this message is what makes the chat
     // a conversation; the waiting line says what a local model is doing.
     const { state: activeState, active } = await prepareTurn(targetId);

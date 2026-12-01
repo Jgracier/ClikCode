@@ -23,6 +23,7 @@ function warningKey(note: string): string | undefined {
   if (note.includes('Disk I/O is stalling the machine')) return 'io';
   if (note.includes('Memory is getting tight:')) return 'memory';
   if (note.includes('Disk is getting tight:') || note.includes('Disk is almost full:')) return 'disk-space';
+  if (note.includes('[spoken]')) return 'voice';
   return undefined;
 }
 /** The worker owns the conversation; only it writes a pending notice. */

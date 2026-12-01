@@ -68,6 +68,14 @@ const DEVICE_ATTRIBUTES_REPLY = /^\u001b\[\?[0-9;]*c$/;
 
 /** A private-mode report no one here asked for -- `CSI ? Pn $ y` (DECRQM) -- is a terminal talking, never typing. (The phone page's
  * `CSI ? 9701 ; rows t` size report is no longer decoded: the page stopped sending it, ClikDeployMobile b5e31c7.) */
+/** ClikDeploy's phone, before it types a sentence the person SAID (its terminal voice): `OSC 7702 ; v ; <base64 note> ST`. The note
+ * tells the model the message was spoken and how to answer it (the phone owns the words). Never typed text. */
+const VOICE_TURN = /^\u001b\]7702;v;([A-Za-z0-9+/=]{0,4096})(?:\u0007|\u001b\\)$/;
+const voiceListeners = new Set<(note: string) => void>();
+export function onVoiceTurn(listener: (note: string) => void): () => void {
+  voiceListeners.add(listener);
+  return () => { voiceListeners.delete(listener); };
+}
 const PRIVATE_REPORT = /^\u001b\[\?\d+(?:;\d+)*\$y$/;
 
 /** Readers attached now (listenForTerminalKeys), and what the terminal sent
@@ -393,6 +401,12 @@ function listenForTerminalKeys(onKey: (key: string) => void, retake?: () => void
       }
       // An answer to the probe can be an OSC too (the rows a phone covers at the top): taken before OSC replies are dropped.
       if (noteProbeReply(key) || PRIVATE_REPORT.test(key)) continue;
+      const voice = VOICE_TURN.exec(key);
+      if (voice) {
+        const note = Buffer.from(voice[1]!, 'base64').toString('utf8').trim();
+        if (note) for (const listener of [...voiceListeners]) listener(note);
+        continue;
+      }
       if (key.startsWith('\u001b]')) continue;
       // Answers to the questions the opening handshake asks: Primary DA comes
       // back as `CSI ? ... c`, XTVERSION as a DCS string. Neither is a key,
