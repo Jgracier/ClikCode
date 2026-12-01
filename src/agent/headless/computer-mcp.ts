@@ -113,6 +113,7 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
         const callArgs = (message.params?.arguments ?? {}) as Record<string, unknown>;
         const mask = (text: string): string => scrubSecrets(text).replace(/[A-Za-z0-9._%+-]+@/g, '…@').slice(0, 240);
         const filters = /email/.test(action) ? Object.fromEntries(['from', 'subject', 'address', 'seconds'].filter(k => callArgs[k] !== undefined).map(k => [k, mask(String(callArgs[k]))])) : undefined;
+        lifecycle('headless.tool.start', { tool: name, action, tab: options.tab });
         try {
           // The tab is ours, whatever the caller passes.
           const args = { ...(message.params?.arguments ?? {}), tab: options.tab } as Record<string, unknown>;

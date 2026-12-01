@@ -5,7 +5,7 @@ import { quiet } from '../../runtime/lifecycle-log.js';
 import { sleep } from '../../runtime/sleep.js';
 import { StoppedError } from './stopped.js';
 import { approach, glideTo, holdMs, typeLikeAPerson } from './human-input.js';
-import type { Frame, Locator, Page } from 'playwright-core';
+import type { ElementHandle, Frame, Locator, Page } from 'playwright-core';
 import type { ToolRunResult } from '../tool-contract.js';
 import { MAX_TOOL_IMAGE_BYTES, sniffImage } from '../images.js';
 import { allTabs, closeOwnedPage, focusOwnedPage, ownedPages } from './browser.js';
@@ -403,23 +403,36 @@ export async function evaluateOnPage(page: Page, args: { expression?: string; ta
   const frames = allFrames(page);
   const shadowed: Frame[] = [];
   for (const frame of frames) if (await frame.evaluate(shadowFields, SENSITIVE).then(count => count > 0, () => false)) shadowed.push(frame);
-  const limit = new Promise<never>((_resolve, reject) => { setTimeout(() => reject(new Error('The script did not finish in 15 seconds.')), 15_000).unref?.(); });
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const limit = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { expired = true; reject(new Error('The script did not finish in 15 seconds.')); }, 15_000); timer.unref?.(); });
+  let element: ElementHandle | null | undefined;
   limit.catch(quiet('agent/computer/page-control'));
   try {
     // The expression is evaluated where the element lives; a function it yields is called (with the element, when there is one).
-    const element = target ? await target.elementHandle({ timeout: 5_000 }) : undefined;
-    const frame = (element ? await element.ownerFrame() : undefined) ?? page.mainFrame();
-    const yielded = await frame.evaluateHandle(code);
+    element = target ? await Promise.race([target.elementHandle({ timeout: 5_000 }), limit]) : undefined;
+    const frame = (element ? await Promise.race([element.ownerFrame(), limit]) : undefined) ?? page.mainFrame();
+    // Playwright awaits promises returned by the expression itself, before a handle exists.
+    // Apply the same deadline here as when calling a function yielded by that expression.
+    const pending = frame.evaluateHandle(code).then(async handle => {
+      if (expired) await handle.dispose().catch(quiet('agent/computer/page-control'));
+      return handle;
+    });
+    const yielded = await Promise.race([pending, limit]);
     try {
       const run = element
         ? yielded.evaluate((value, node) => typeof value === 'function' ? (value as (arg: unknown) => unknown)(node) : value, element)
         : yielded.evaluate(value => typeof value === 'function' ? (value as () => unknown)() : value);
       return await hideFieldValues(page, showResult(await Promise.race([run, limit])), held);
-    } finally { await yielded.dispose().catch(quiet('agent/computer/page-control')); await element?.dispose().catch(quiet('agent/computer/page-control')); }
+    } finally { await yielded.dispose().catch(quiet('agent/computer/page-control')); }
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).split('\n').slice(0, 3).join('\n');
     throw new Error(await hideFieldValues(page, message, held));
-  } finally { for (const frame of shadowed) await frame.evaluate(unshadowFields, SENSITIVE).catch(quiet('agent/computer/page-control')); }
+  } finally {
+    clearTimeout(timer!);
+    await element?.dispose().catch(quiet('agent/computer/page-control'));
+    for (const frame of shadowed) await frame.evaluate(unshadowFields, SENSITIVE).catch(quiet('agent/computer/page-control'));
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------- screenshot
