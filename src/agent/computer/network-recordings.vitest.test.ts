@@ -18,8 +18,8 @@ function fakeBrowser() {
       if (method === 'Target.getTargetInfo') return { targetInfo: { targetId: params?.targetId, type: 'page', url: 'https://app.acme.test/home' } };
       if (method === 'Target.attachToTarget') { const id = `S-${String(params?.targetId)}`; sessions.set(String(params?.targetId), id); return { sessionId: id }; }
       if (method === 'Network.getResponseBody') return { body: bodies.get(`${sessionId}/${String(params?.requestId)}`) ?? '', base64Encoded: false };
-      if (method === 'Runtime.evaluate') return { result: { value: String(params?.expression).includes('indexedDB.deleteDatabase') ? 2 : { localStorage: {}, sessionStorage: {} } } };
-      if (method === 'Network.getAllCookies') return { cookies: [{ name: 'sid', domain: '.acme.test', path: '/' }, { name: 'api_sid', domain: 'api.acme.test', path: '/' }, { name: 'SID', domain: '.google.com', path: '/' }] };
+      if (method === 'Runtime.evaluate') return { result: { value: String(params?.expression).includes('indexedDB.deleteDatabase') ? { databases: 2, hosts: ['app.acme.test', 'api.acme.cloud', 'api.stripe.com'] } : { localStorage: {}, sessionStorage: {} } } };
+      if (method === 'Network.getAllCookies') return { cookies: [{ name: 'sid', domain: '.acme.test', path: '/' }, { name: 'api_sid', domain: 'api.acme.test', path: '/' }, { name: 'SID', domain: '.google.com', path: '/' }, { name: 'refresh', domain: 'api.acme.cloud', path: '/' }, { name: '__stripe_sid', domain: '.stripe.com', path: '/' }] };
       sent.push({ method, ...(params ? { params } : {}), ...(sessionId ? { sessionId } : {}) });
       return {};
     },
@@ -51,12 +51,12 @@ async function host(browser: ReturnType<typeof fakeBrowser>, pid = 4242): Promis
 }
 
 describe('a recording held by the browser host', () => {
-  it('signs the open site out first when asked, so the sign-in made next is recorded; never another site', async () => {
+  it('signs the open site out first when asked (its own API site on another ending too), so the sign-in made next is recorded; never another site', async () => {
     const browser = fakeBrowser();
     await host(browser);
     const started = await startRecording(dir, 'vendor', ['T1'], 'T1');
-    expect(started.signedOut).toEqual({ site: 'acme.test', cookies: 2, databases: 2 });
-    expect(browser.sent.filter(item => item.method === 'Network.deleteCookies').map(item => item.params)).toEqual([{ name: 'sid', domain: '.acme.test', path: '/' }, { name: 'api_sid', domain: 'api.acme.test', path: '/' }]);
+    expect(started.signedOut).toEqual({ site: 'acme.test', cookies: 3, databases: 2 });
+    expect(browser.sent.filter(item => item.method === 'Network.deleteCookies').map(item => item.params)).toEqual([{ name: 'sid', domain: '.acme.test', path: '/' }, { name: 'api_sid', domain: 'api.acme.test', path: '/' }, { name: 'refresh', domain: 'api.acme.cloud', path: '/' }]);
     expect(browser.sent.at(-1)).toMatchObject({ method: 'Page.reload', sessionId: 'S-T1' });
     await stopRecording(dir, 'vendor');
   });
