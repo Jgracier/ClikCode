@@ -701,7 +701,7 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
         // The page the batch ended on, which is not `page` when a popup took over.
         const ended = await computerPage(ctx.stateDir, args.tab).catch(() => page);
         const withPicture = !done.isError && args.with_screenshot && ctx.acceptsImages === true && args.action !== 'screenshot' && !ended.isClosed() ? await withScreenshot(done, ended) : done;
-        const shown = withPicture.isError ? withPicture : await withSignInHints(withPicture, ended, ctx.stateDir);
+        const shown = withPicture.isError ? withPicture : await withSignInHints(withPicture, ended, ctx.stateDir, async () => { const { recordingKey, recordingRunning } = await import('../computer/network-recordings.js'); return recordingRunning(ctx.stateDir, recordingKey(args.tab)); });
         const noted = withDialogNotices(shown, page);
         const lead = [late, leftBehind].filter(Boolean).join('\n\n');
         return lead ? { ...noted, output: `${lead}\n\n${noted.output}` } : noted;
@@ -1499,13 +1499,16 @@ export async function runSteps(page: Page, steps: readonly Step[], ctx: ToolCont
  * profile's `sso_email` (the one every site was signed up with, so a returning site finds its account); a
  * consent screen asking for more than a sign-in needs is flagged, because "Continue" there hands a site
  * the user's calendar, mail or files. */
-export async function withSignInHints(result: ToolRunResult, page: Page, stateDir: string): Promise<ToolRunResult> {
+export async function withSignInHints(result: ToolRunResult, page: Page, stateDir: string, recording: () => Promise<boolean> = async () => false): Promise<ToolRunResult> {
   let url: URL;
   try { url = new URL(page.url()); } catch { return result; }
   if (url.hostname !== 'accounts.google.com') {
     // A sign-in or sign-up page: say which way in to take (Google, else GitHub, else the profile's email and password).
     const text = await page.evaluate(() => (globalThis as unknown as { document: { body: { innerText: string } } }).document.body.innerText.slice(0, 20_000)).catch(() => '');
-    const hint = signInMethodHint({ ...signInProviders(text), email: /\b(?:sign ?in|log ?in)\b/i.test(text) && /\be-?mail\b/i.test(text) && /\bpassword\b/i.test(text) });
+    const form = /\be-?mail\b/i.test(text) && /\bpassword\b/i.test(text);
+    const offered = { ...signInProviders(text), email: form && /\b(?:sign ?in|log ?in)\b/i.test(text) };
+    const recorded = (offered.google || offered.github || form) && await recording().catch(() => false);
+    const hint = signInMethodHint(recorded ? { ...offered, email: form, recording: true } : offered);
     return hint ? { ...result, output: `${result.output}\n\n${hint}` } : result;
   }
   const hints: string[] = [];
@@ -1530,7 +1533,13 @@ export function signInProviders(text: string): { google: boolean; github: boolea
  * The way in to take on a sign-in or sign-up page, in the user's order: Google (no password, no email check), else
  * GitHub, else the profile's email and password. Nothing is said about a page that offers neither.
  */
-export function signInMethodHint(offered: { google: boolean; github: boolean; email?: boolean }): string | undefined {
+export function signInMethodHint(offered: { google: boolean; github: boolean; email?: boolean; recording?: boolean }): string | undefined {
+  // While this tab's API calls are recorded, the recording is replayed by a connection: a password sign-in can be replayed, a Google
+  // or GitHub one cannot (it needs the browser's provider session). Then the profile email and a password come first.
+  if (offered.recording && (offered.google || offered.github || offered.email)) {
+    return 'A network recording is running in this tab: sign in or sign up with the profile email and a password (login action, or fill the form with no text), not Google or GitHub. A connection built from the recording replays a password sign-in; it cannot replay a Google or GitHub one.'
+      + (offered.email ? '' : ' This page shows no email form: look for "Sign up with email", "Use email instead" or "Continue with email".');
+  }
   if (offered.google) return 'This page offers Google: use it ("Continue with Google" / "Sign in with Google") instead of a password or a new account; the account chooser follows.';
   if (offered.github) return 'This page offers GitHub and not Google: use "Continue with GitHub" (including when it is the one marked "Last used"). GitHub has no Google sign-in of its own: if GitHub asks to sign in, use login with the saved GitHub account, and read any verification code with read_email_code.';
   if (offered.email) return 'This page offers neither Google nor GitHub: sign in with the profile email (login action).';

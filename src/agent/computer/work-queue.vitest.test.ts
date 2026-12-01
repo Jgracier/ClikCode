@@ -72,5 +72,9 @@ describe('sign-in method hints', () => {
     expect(signInMethodHint({ google: false, github: true })).toContain('GitHub and not Google');
     expect(signInMethodHint({ google: false, github: true })).toContain('no Google sign-in of its own');
     expect(signInMethodHint({ google: false, github: false })).toBeUndefined();
+    // While the tab is recorded for a connection, a password sign-in comes first: a Google one cannot be replayed.
+    expect(signInMethodHint({ google: true, github: true, email: true, recording: true })).toContain('profile email and a password');
+    expect(signInMethodHint({ google: true, github: false, recording: true })).toContain('Sign up with email');
+    expect(signInMethodHint({ google: false, github: false, recording: true })).toBeUndefined();
   });
 });
