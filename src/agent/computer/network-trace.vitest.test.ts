@@ -59,6 +59,9 @@ describe('scrubbing', () => {
   it('keeps plain query values and hides secret ones', () => {
     expect(traceUrl('https://u:p@a.test/x?limit=5&token=abc&q=ab', new Set(['ab']))).toBe('https://a.test/x?limit=5&token=[secret]&q=[secret]');
     expect(traceUrl('https://a.test/hooks/k_8ZpQ2mX9vT4rL7wN3bY6cH1dJ5fG0sA/run', new Set())).toBe('https://a.test/hooks/[secret]/run');
+    // An opaque address has the origin "null": it is named by its scheme, never rebuilt into something that is not an address (ezycommunity).
+    expect(traceUrl('data:application/json,{"a":1}', new Set())).toBe('data:…');
+    expect(traceUrl('blob:https://a.test/9f1c', new Set())).toBe('blob:…');
     const web = 'AIzaSyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUvW';
     expect(traceUrl(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${web}`, new Set())).toBe(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${web}`);
   });
