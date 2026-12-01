@@ -120,7 +120,9 @@ export function secretLooking(value: string): boolean {
   return v.length >= 24 && keyShaped(v);
 }
 
-export const secretName = (name: string): boolean => SECRET_NAME.test(name);
+/** A form field's own name: a bracketed one (Rails/PHP `user[password]`, facturenet 2026-12-01) is judged by its last part. */
+const leafName = (name: string): string => name.replace(/^.*\[([^\]]+)\]$/, '$1');
+export const secretName = (name: string): boolean => SECRET_NAME.test(name) || SECRET_NAME.test(leafName(name));
 
 // ── credentials a request carries ──
 
@@ -290,7 +292,7 @@ export function requestBodyValue(postData: string | undefined, contentType: stri
 /** Whether a request body carries a password-like field (a JSON key or form field at any depth). */
 export function hasPasswordField(body: unknown): boolean {
   if (Array.isArray(body)) return body.some(hasPasswordField);
-  if (body && typeof body === 'object') return Object.entries(body as Record<string, unknown>).some(([key, inner]) => (PASSWORD_NAME.test(key) && inner !== '' && inner !== null) || hasPasswordField(inner));
+  if (body && typeof body === 'object') return Object.entries(body as Record<string, unknown>).some(([key, inner]) => (PASSWORD_NAME.test(leafName(key)) && inner !== '' && inner !== null) || hasPasswordField(inner));
   return false;
 }
 
