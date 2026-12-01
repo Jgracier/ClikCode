@@ -134,26 +134,38 @@ export class HostRecordings {
 
 export interface SignedOut { site: string; cookies: number; databases: number }
 /** Forgets the page's sign-in: its origin's local and session storage and IndexedDB (where Supabase and Firebase keep the session), and
- * every cookie of its site (the registrable domain, subdomains too, so an api. host's session goes with it), in the page's own browser
- * context; then the page reloads signed out. Google is refused: the shared browser's Google session is what the mailbox and every
- * "Sign in with Google" use. */
+ * every cookie of its site (the registrable domain, subdomains too, so an api. host's session goes with it) and of the app's own API site on
+ * another ending that its fetch/XHR calls went to (appflowy.com's session lives on appflowy.cloud: kept, it signed the app back in
+ * without a password, 2026-12-01), in the page's own browser context; then the page reloads signed out. Google is refused: the shared
+ * browser's Google session is what the mailbox and every "Sign in with Google" use. */
 async function signOutSite(cdp: BrowserCdp, target: string, sessionId: string): Promise<SignedOut> {
   const url = String(((await cdp.send('Target.getTargetInfo', { targetId: target })).targetInfo as { url?: string } | undefined)?.url ?? '');
   if (!/^https?:/.test(url)) throw new Error('The page to sign out is not a website: open the app in this tab first.');
   const site = registrableDomain(new URL(url).hostname);
-  if (site === 'google.com') throw new Error('sign_out never signs the browser out of Google: the mailbox and every Google sign-in use that session.');
+  if (SHARED_SIGN_IN.has(site)) throw new Error('sign_out never signs the browser out of Google: the mailbox and every Google sign-in use that session.');
   const cleared = await cdp.send('Runtime.evaluate', { expression: CLEAR_STORAGE, awaitPromise: true, returnByValue: true }, sessionId);
-  const databases = Number((cleared.result as { value?: unknown } | undefined)?.value ?? 0) || 0;
+  const answer = (cleared.result as { value?: { databases?: unknown; hosts?: unknown } } | undefined)?.value;
+  const databases = Number(answer?.databases ?? 0) || 0;
+  const apiSites = (Array.isArray(answer?.hosts) ? answer.hosts : []).filter((host): host is string => typeof host === 'string').map(host => registrableDomain(host));
+  // Only the app's own API sites (the same name on another ending): the shared browser holds other vendors' sessions too (a Stripe or
+  // Intercom widget the page calls), and signing those out would break their own connections.
+  const sites = new Set([site, ...apiSites.filter(name => sameName(name, site))].filter(name => name && !SHARED_SIGN_IN.has(name)));
   const { cookies = [] } = await cdp.send('Network.getAllCookies', {}, sessionId) as { cookies?: Array<{ name: string; domain: string; path: string }> };
-  const mine = cookies.filter(cookie => { const domain = cookie.domain.replace(/^\./, ''); return domain === site || domain.endsWith(`.${site}`); });
+  const mine = cookies.filter(cookie => { const domain = cookie.domain.replace(/^\./, ''); return [...sites].some(name => domain === name || domain.endsWith(`.${name}`)); });
   for (const cookie of mine) await cdp.send('Network.deleteCookies', { name: cookie.name, domain: cookie.domain, path: cookie.path }, sessionId);
   await cdp.send('Page.reload', { ignoreCache: true }, sessionId);
   return { site, cookies: mine.length, databases };
 }
+/** Sites whose session the whole browser shares (the mailbox, every "Sign in with Google"): never signed out. */
+const SHARED_SIGN_IN = new Set(['google.com', 'googleapis.com', 'gstatic.com', 'gmail.com', 'youtube.com']);
+/** Two sites of one name on different endings (appflowy.com and appflowy.cloud). */
+export const sameName = (a: string, b: string): boolean => a.split('.')[0] === b.split('.')[0];
 /** Run in the page: empties its storage and deletes its IndexedDB databases (a deletion an open connection holds finishes as the reload
- * closes it); answers how many databases. */
+ * closes it); answers how many databases, and the hosts the page's own fetch/XHR calls went to. */
 const CLEAR_STORAGE = `(async () => { try { localStorage.clear(); } catch {} try { sessionStorage.clear(); } catch {} let n = 0;
-  try { for (const db of await indexedDB.databases()) if (db.name) { indexedDB.deleteDatabase(db.name); n++; } } catch {} return n; })()`;
+  try { for (const db of await indexedDB.databases()) if (db.name) { indexedDB.deleteDatabase(db.name); n++; } } catch {}
+  let hosts = []; try { hosts = [...new Set(performance.getEntriesByType('resource').filter(e => e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest').map(e => new URL(e.name).hostname))]; } catch {}
+  return { databases: n, hosts }; })()`;
 
 async function readMarkerFile(file: string): Promise<Marker | undefined> {
   try {
