@@ -8,6 +8,8 @@
  * Only text that grows the answer is sent: a replacement that rewrites what was already sent (a retry on another account) is not said
  * twice; its new end is. */
 import { stdout } from 'node:process';
+import type { HarnessActivityEvent } from '../harness/prompter.js';
+import { toolStatusVerb } from '../harness/protocol/activity-view.js';
 
 export const writesVoiceReply = (env: NodeJS.ProcessEnv = process.env): boolean => env.CLIKDEPLOY_CLIENT === 'mobile';
 
@@ -16,9 +18,23 @@ const osc = (body: string) => `\u001b]7702;${body}\u001b\\`;
 /** ClikCode is here (h) or has gone (q): the phone answers by voice at once only where ClikCode is running. Empty off the phone. */
 export const voicePresence = (here: boolean, env: NodeJS.ProcessEnv = process.env): string => (writesVoiceReply(env) ? osc(here ? 'h' : 'q') : '');
 
+/** What a call is doing, as one spoken phrase: the call's own description (Bash and Agent carry one), else its status verb for a
+ * read, edit, search, fetch or shell run. Nothing for a call with neither: a tool's raw name is not worth saying aloud. */
+export function spokenTool(event: Pick<HarnessActivityEvent, 'label' | 'category' | 'agent' | 'call'>): string {
+  const description = event.call?.input?.description;
+  const own = typeof description === 'string' ? description.trim().split(/\r?\n/, 1)[0]!.replace(/[.\s]+$/, '') : '';
+  const said = own || (event.agent || event.category ? toolStatusVerb(event) : '');
+  return said ? said[0]!.toUpperCase() + said.slice(1) : '';
+}
+
 export class VoiceReply {
   private open = false;
   private sent = '';
+  /** Answer text has been sent since the last call began. */
+  private narrated = false;
+  /** Anything has been sent this turn: a phrase after it starts with a space. */
+  private spoke = false;
+  private readonly calls = new Set<string>();
 
   constructor(
     private readonly write: (sequence: string) => void = (sequence) => void stdout.write(sequence),
@@ -29,6 +45,9 @@ export class VoiceReply {
     if (!this.on) return;
     this.open = true;
     this.sent = '';
+    this.narrated = false;
+    this.spoke = false;
+    this.calls.clear();
     this.write(osc('s'));
   }
 
@@ -38,7 +57,22 @@ export class VoiceReply {
     const grows = text.startsWith(this.sent);
     const piece = grows ? text.slice(this.sent.length) : '';
     this.sent = text;
-    if (piece) this.write(osc(`d;${Buffer.from(piece, 'utf8').toString('base64')}`));
+    if (piece) { this.narrated = true; this.piece(piece); }
+  }
+
+  /** A call began: say what it does, once per call (a call arrives in several frames), unless the answer said something since the
+   * last call began -- it narrated this step itself. So a run of silent calls is heard step by step instead of as silence. */
+  tool(id: string, phrase: string): void {
+    if (!this.on || !this.open || !phrase || this.calls.has(id)) return;
+    this.calls.add(id);
+    const narrated = this.narrated;
+    this.narrated = false;
+    if (!narrated) this.piece(`${this.spoke ? ' ' : ''}${phrase}. `);
+  }
+
+  private piece(text: string): void {
+    this.spoke = true;
+    this.write(osc(`d;${Buffer.from(text, 'utf8').toString('base64')}`));
   }
 
   end(stopped: boolean): void {

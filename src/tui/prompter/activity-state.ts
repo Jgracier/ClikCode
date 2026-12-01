@@ -12,6 +12,7 @@ import { PlanEntry } from '../render/plan-block.js';
 import { thoughtRow } from '../render/tool-rows.js';
 import { callDecision, markThought, turnMarkLines } from '../render/turn-mark-rows.js';
 import type { TerminalHarnessPrompter } from '../prompter.js';
+import { spokenTool } from '../voice-reply.js';
 
 export function activity(this: TerminalHarnessPrompter, message: string, markId?: string): void {
   if (markId) this.markDrawn(markId);
@@ -115,7 +116,12 @@ export function activityEvent(this: TerminalHarnessPrompter, event: HarnessActiv
     this.schedulePaint();
     return;
   }
-  if (event.kind === 'tool-start') { this.settleThought(); if (this.turn) this.turn.callAt = ++this.statusOrder; }
+  if (event.kind === 'tool-start') {
+    this.settleThought();
+    if (this.turn) this.turn.callAt = ++this.statusOrder;
+    // Said once its arguments are known: the first frame (the name alone) has no description yet.
+    if (this.turn && event.id && event.call?.input) this.voiceReply.tool(event.id, spokenTool(event));
+  }
   if (event.id && (event.kind === 'tool-done' || event.kind === 'tool-error')) this.liveChildren.parentEnded(event.id);
   const anchor = this.turn ? this.activityAnchor : this.restingAnchor();
   const responseOffset = this.turn ? live?.responseOffset ?? this.liveResponse.length : undefined;
