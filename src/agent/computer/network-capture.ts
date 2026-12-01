@@ -151,7 +151,7 @@ export class NetworkRecorder {
     if (isStaticAsset(request.url)) return;
     const wire = this.early.get(key);
     const headers = { ...lowerHeaders(request.headers), ...wire };
-    if (!this.options.allParties && this.origin && !isAppCall(this.origin, { headers, url: request.url })) return;
+    if (!this.options.allParties && this.origin && !isAppCall(this.origin, { headers, url: request.url, ...(request.postData !== undefined ? { postData: request.postData } : {}) })) return;
     const shape = callShape(request.method, request.url);
     const seen = this.shapes.get(shape) ?? 0;
     if (seen >= MAX_SAME_CALL || this.calls.length >= MAX_TRACE_CALLS) { this.dropped++; return; }
