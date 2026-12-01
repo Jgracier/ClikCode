@@ -222,9 +222,11 @@ export async function writeTrace(file: string, trace: Trace): Promise<string> {
   return resolved;
 }
 
+const pathOf = (url: string): string => { try { const u = new URL(url); if (/^https?:$/.test(u.protocol)) return u.pathname; } catch { /* not a URL: named as it is */ } return url.slice(0, 80); };
+
 /** A trace in one line: how many calls, the sign-in calls and the credentials they set up. */
 export function summarizeTrace(trace: Trace): string {
-  const logins = trace.calls.map((call, index) => call.login ? `#${index} ${call.method} ${new URL(call.url).pathname}` : '').filter(Boolean);
+  const logins = trace.calls.map((call, index) => call.login ? `#${index} ${call.method} ${pathOf(call.url)}` : '').filter(Boolean);
   const auth = [...new Set(trace.calls.flatMap(call => call.auth.map(item => `${item.in} ${item.name}${item.scheme ? ` (${item.scheme})` : ''}`)))];
   return `${trace.calls.length} call${trace.calls.length === 1 ? '' : 's'} on ${trace.origin}${logins.length ? `; sign-in: ${logins.slice(0, 5).join(', ')}` : ''}${auth.length ? `; credentials: ${auth.slice(0, 8).join(', ')}` : ''}.`;
 }

@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { serveEgress, type BrowserCdp, type CdpEventListener } from './egress-host.js';
-import { HostRecordings, joinRecording, recordingStatus, startRecording, stopRecording } from './network-recordings.js';
+import { HostRecordings, joinRecording, recordingStatus, startRecording, stopRecording, summarizeTrace } from './network-recordings.js';
 
 /** A browser-level CDP connection with pages T1 and T2; the test sends their network events. */
 function fakeBrowser() {
@@ -109,5 +109,12 @@ describe('a recording held by the browser host', () => {
     stopServer = served.stop;
     await fs.writeFile(path.join(dir, 'computer', 'host.json'), JSON.stringify({ pid: 9, egressSocket: socket }));
     await expect(startRecording(dir, 'vendor')).rejects.toThrow(/older than network recording/);
+  });
+});
+
+describe('summarizeTrace', () => {
+  it('names a sign-in call whose address is not a URL instead of throwing', () => {
+    const trace = { origin: 'https://a.test', calls: [{ method: 'POST', url: 'capacitor:…', login: true, auth: [] }, { method: 'POST', url: 'https://a.test/api/login', login: true, auth: [] }] } as never;
+    expect(summarizeTrace(trace)).toBe('2 calls on https://a.test; sign-in: #0 POST capacitor:…, #1 POST /api/login.');
   });
 });

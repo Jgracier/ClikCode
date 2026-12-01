@@ -299,6 +299,9 @@ export function hasPasswordField(body: unknown): boolean {
 export function traceUrl(raw: string, known: ReadonlySet<string>): string {
   try {
     const u = new URL(raw);
+    // Only a web address is rebuilt from its origin and path: data:, blob: and app schemes have the origin "null" or another
+    // address's, and rebuilt they would no longer be one (ezycommunity's stop failed on "Invalid URL").
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return `${u.protocol}…`;
     u.username = ''; u.password = '';
     const pairs = [...u.searchParams].map(([name, value]) => [name, !publishableKey(value) && (secretName(name) || secretLooking(value) || known.has(value)) ? SECRET : value] as const);
     const query = pairs.length ? `?${pairs.map(([name, value]) => `${encodeURIComponent(name)}=${value === SECRET ? SECRET : encodeURIComponent(value)}`).join('&')}` : '';
