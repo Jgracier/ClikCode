@@ -108,6 +108,11 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
         const began = Date.now();
         const action = String((message.params?.arguments as { action?: unknown } | undefined)?.action ?? '').slice(0, 40);
         let ok = false;
+        // A failed call keeps its first words (emails masked, secrets scrubbed), and an email read its filters, so a miss can be traced.
+        let why: string | undefined;
+        const callArgs = (message.params?.arguments ?? {}) as Record<string, unknown>;
+        const mask = (text: string): string => scrubSecrets(text).replace(/[A-Za-z0-9._%+-]+@/g, '…@').slice(0, 240);
+        const filters = /email/.test(action) ? Object.fromEntries(['from', 'subject', 'address', 'seconds'].filter(k => callArgs[k] !== undefined).map(k => [k, mask(String(callArgs[k]))])) : undefined;
         try {
           // The tab is ours, whatever the caller passes.
           const args = { ...(message.params?.arguments ?? {}), tab: options.tab } as Record<string, unknown>;
@@ -123,10 +128,12 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
           const pagesBlocked = patterns.length ? await (options.tabPages ?? liveTabPages)(stateDir, options.tab).then(held => leaveBlockedPages(patterns, held)).catch(quiet('agent/headless/computer-mcp')) : false;
           if (shownBlocked || pagesBlocked) return reply({ content: [{ type: 'text', text: refusal }], isError: true });
           ok = !result.isError;
+          if (!ok) why = mask(result.output);
           return reply({ content: [{ type: 'text', text: scrubSecrets(result.output) }], isError: !!result.isError });
         } catch (error) {
+          why = mask(error instanceof Error ? error.message : String(error));
           return reply({ content: [{ type: 'text', text: scrubSecrets(error instanceof Error ? error.message : String(error)) }], isError: true });
-        } finally { await markActivity(activity, '.'); lifecycle('headless.tool', { tool: name, action, ok, ms: Date.now() - began, tab: options.tab }); }
+        } finally { await markActivity(activity, '.'); lifecycle('headless.tool', { tool: name, action, ok, ms: Date.now() - began, tab: options.tab, ...(why ? { why } : {}), ...(filters && Object.keys(filters).length ? { filters } : {}) }); }
       }
       default: return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } };
     }

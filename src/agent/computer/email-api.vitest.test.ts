@@ -189,6 +189,18 @@ describe('waiting for mail', () => {
     expect(verificationCode(mail.text)).toBe('654321');
   });
 
+  it('finds mail from a sender whose domain only starts with the name asked for (Gmail from: matches whole words, so it is matched here)', async () => {
+    await connect();
+    messages = [
+      { id: 'other', internalDate: String(Date.now()), from: 'noreply@elsewhere.io', subject: 'Verify your email', html: '<a href="https://elsewhere.io/v">Verify</a>' },
+      { id: 'want', internalDate: String(Date.now()), from: 'Diginius Insight <noreply@diginiusinsight.com>', subject: 'Verify your email for Diginius Insight', html: '<a href="https://diginiusinsight.com/v">Verify</a>' },
+    ];
+    expect((await waitForEmail(dir, { from: 'diginius', endpoints, timeoutMs: 2_000, pollMs: 50 })).id).toBe('want');
+    expect((await waitForEmail(dir, { from: 'Diginius Insight', endpoints, timeoutMs: 2_000, pollMs: 50 })).id).toBe('want');
+    expect((await waitForEmail(dir, { subject: 'diginius verify', endpoints, timeoutMs: 2_000, pollMs: 50 })).id).toBe('want');
+    await expect(waitForEmail(dir, { from: 'acme', endpoints, timeoutMs: 200, pollMs: 50 })).rejects.toThrow(/No email matched from:\(acme\)/);
+  });
+
   it('gives up with a plain reason when nothing arrives', async () => {
     await connect();
     await expect(waitForEmail(dir, { from: 'nobody@x.io', endpoints, timeoutMs: 300, pollMs: 50 })).rejects.toThrow(/No email matched .* within/);
