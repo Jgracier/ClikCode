@@ -63,6 +63,17 @@ describe.skipIf(!smoke)('page control in real Chrome', () => {
     if (stateDir) { await closeComputerBrowser(stateDir); await rm(stateDir, { recursive: true, force: true }); }
   }, 30_000);
 
+  it('returns from a pending promise expression and can read the page afterwards', async () => {
+    const began = Date.now();
+    const stuck = await run({ action: 'evaluate', expression: 'window.__pendingEvaluation = new Promise(() => {})' });
+    expect(stuck.isError).toBe(true);
+    expect(stuck.output).toContain('did not finish in 15 seconds');
+    expect(Date.now() - began).toBeLessThan(25_000);
+    const next = await run({ action: 'evaluate', expression: 'delete window.__pendingEvaluation; document.title' });
+    expect(next.isError).not.toBe(true);
+    expect(next.output).toContain('Start');
+  }, 30_000);
+
   it('goes forward, back and reloads, and says so when there is no history', async () => {
     const link = refOf(view, 'link', 'Next page');
     expect(link).toBeTruthy();
