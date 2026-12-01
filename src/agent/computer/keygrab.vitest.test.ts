@@ -195,6 +195,18 @@ describe('keygrab email route when the form is not accepted', () => {
     expect(done).toMatchObject({ ok: false, stop: { human: { kind: 'decision', reasonCode: 'terms-checkbox' } } });
     expect(site.log.some(l => /click I agree/.test(l))).toBe(false);
   });
+  it("an app page after sign-in is not a sign-up form: its boxes are never filled (alias-url-shortener)", async () => {
+    const login: Page = { text: 'Log in', fields: ['Email', 'Password'], password: true, controls: ['Log in'], on: { 'Log in': 'https://vendor.example/dashboard' } };
+    const dash: Page = { text: 'My Links Dashboard', fields: ['Paste a URL and press Enter to shorten it…'], controls: ['Create', 'Settings'] };
+    const site = fakeSite({ 'https://vendor.example/': login, 'https://vendor.example/dashboard': dash });
+    site.port.login = async () => { site.log.push('login'); return { ok: false, message: 'no saved login' }; };
+    const opened = site.port.look;
+    let first = true;
+    site.port.look = async () => { if (first && site.log.includes('login')) { first = false; await site.port.open('https://vendor.example/dashboard'); } return opened(); };
+    await run(site);
+    expect(site.log.some(l => /^fill Paste a URL/.test(l))).toBe(false);
+    expect(site.log).not.toContain('click Create');
+  });
   it('a free sign-up ticks its terms box before pressing sign up', async () => {
     const form: Page = { text: 'Create your account', fields: ['Work email*', 'Password*'], password: true, controls: ['Sign up here'], untickedTerms: 'I agree to the Terms and Conditions *', on: { 'Sign up here': 'https://vendor.example/' } };
     const site = fakeSite({ 'https://vendor.example/': form });
