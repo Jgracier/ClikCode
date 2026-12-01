@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { bannerButton, chooserOptions, keygrabWall, runKeygrab, startCandidates, type KeyView, type KeygrabPort } from './keygrab.js';
 
 type Ctl = string | { name: string; leaf?: boolean; href?: string; footer?: boolean };
-interface Page { text: string; captchaFrame?: boolean; controls?: Ctl[]; fields?: string[]; password?: boolean; on?: Record<string, string>; key?: boolean }
+interface Page { text: string; captchaFrame?: boolean; untickedTerms?: string; controls?: Ctl[]; fields?: string[]; password?: boolean; on?: Record<string, string>; key?: boolean }
 
 /** A scripted site: pages by address, a click moves to the page its name maps to, anything unlisted is a 404. */
 function fakeSite(pages: Record<string, Page>, start = 'https://vendor.example/', extra: { login?: { ok: boolean; to?: string }; code?: string; email?: string; html?: Record<string, string>; status?: Record<string, number> } = {}) {
@@ -13,7 +13,7 @@ function fakeSite(pages: Record<string, Page>, start = 'https://vendor.example/'
   const pageOf = (url: string): Page => pages[url] ?? { text: '404 page not found' };
   const port: KeygrabPort = {
     open: async url => { log.push(`open ${url}`); at = url; return undefined; },
-    look: async (): Promise<KeyView> => { const p = pageOf(at); return { url: at, text: p.text, controls: (p.controls ?? []).map(c => typeof c === 'string' ? { name: c } : c), fields: p.fields ?? [], hasPassword: p.password === true, ...(p.captchaFrame ? { captchaFrame: true } : {}) }; },
+    look: async (): Promise<KeyView> => { const p = pageOf(at); return { url: at, text: p.text, controls: (p.controls ?? []).map(c => typeof c === 'string' ? { name: c } : c), fields: p.fields ?? [], hasPassword: p.password === true, ...(p.untickedTerms ? { untickedTerms: p.untickedTerms } : {}), ...(p.captchaFrame ? { captchaFrame: true } : {}) }; },
     click: async name => {
       log.push(`click ${name}`);
       const to = pageOf(at).on?.[name];
@@ -187,6 +187,13 @@ describe('keygrab email route when the form is not accepted', () => {
     expect(done.ok).toBe(false);
     expect(site.log.some(l => l.startsWith('open ') && l !== 'open https://vendor.example/')).toBe(false);
     if (!done.ok) expect(done.stop.pageText).toContain('Please select a plan');
+  });
+  it('a terms box left unticked is a typed decision, never ticked (easyhire)', async () => {
+    const form: Page = { text: 'Create your account', fields: ['Work email*', 'Password*'], password: true, controls: ['Sign up here'], untickedTerms: 'I agree to the Terms and Conditions *', on: { 'Sign up here': 'https://vendor.example/' } };
+    const site = fakeSite({ 'https://vendor.example/': form });
+    const done = await run(site);
+    expect(done).toMatchObject({ ok: false, stop: { human: { kind: 'decision', reasonCode: 'terms-checkbox' } } });
+    expect(site.log.some(l => /click I agree/.test(l))).toBe(false);
   });
 });
 
