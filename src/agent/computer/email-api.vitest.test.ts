@@ -20,6 +20,7 @@ let endpoints: GoogleEndpoints;
 let refreshes = 0;
 let pageSize = 100;
 let stallListing = false;
+let readDelayMs = 0;
 let messages: { id: string; internalDate: string; from: string; subject: string; html: string }[] = [];
 const b64 = (text: string): string => Buffer.from(text).toString('base64url');
 
@@ -28,8 +29,9 @@ beforeEach(async () => {
   refreshes = 0;
   pageSize = 100;
   stallListing = false;
+  readDelayMs = 0;
   messages = [];
-  server = http.createServer((req, res) => {
+  server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const json = (value: unknown, status = 200): void => { res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value)); };
     if (url.pathname === '/token') {
@@ -54,6 +56,7 @@ beforeEach(async () => {
     }
     const match = /^\/gmail\/messages\/(.+)$/.exec(url.pathname);
     if (match) {
+      if (readDelayMs) await new Promise(resolve => setTimeout(resolve, readDelayMs));
       const m = messages.find(x => x.id === match[1])!;
       return json({ internalDate: m.internalDate, payload: { mimeType: 'multipart/alternative', headers: [{ name: 'From', value: m.from }, { name: 'Subject', value: m.subject }], parts: [{ mimeType: 'text/html', body: { data: b64(m.html) } }] } });
     }
@@ -245,10 +248,20 @@ it('cancels an in-flight Gmail request when the caller stops', async () => {
   await expect(pending).rejects.toBe(reason);
 });
 
+it('reads a busy mailbox in parallel: 60 messages at 50ms each fit a 1.5-second wait (one at a time took 3 seconds)', async () => {
+  await connect();
+  readDelayMs = 50;
+  const now = Date.now();
+  messages = Array.from({ length: 60 }, (_, i) => ({ id: `m${i}`, internalDate: String(now - 1000 - i), from: `News ${i} <news@shop${i}.io>`, subject: 'Weekly deals', html: '<p>deals</p>' }));
+  messages[30] = { id: 'm30', internalDate: String(now - 1030), from: 'Acme <no-reply@acme.io>', subject: 'Your Acme code', html: '<p>Your code is 482913</p>' };
+  const mail = await waitForEmail(dir, { subject: 'acme code', since: now - 60_000, endpoints, timeoutMs: 1500, pollMs: 50 });
+  expect(mail.id).toBe('m30');
+}, 4000);
+
 it('bounds a stalled Gmail request by the verification wait, not the fetch timeout', async () => {
   await connect();
   stallListing = true;
-  await expect(waitForEmail(dir, { site: 'https://acme.io', endpoints, timeoutMs: 100 })).rejects.toThrow(/No email matched/);
+  await expect(waitForEmail(dir, { site: 'https://acme.io', endpoints, timeoutMs: 100 })).rejects.toThrow(/did not finish within/);
 }, 1000);
 
 describe('a wait for an email', () => {
