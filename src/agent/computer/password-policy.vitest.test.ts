@@ -63,7 +63,9 @@ it('relaxes the rules from what the site said, narrowing symbols each try', () =
   const symbols = relax(DEFAULT_POLICY, 'Special characters are not allowed', 1);
   expect(symbols.symbols).toBe('!@#');
   expect(relax(symbols, 'Special characters are not allowed', 2).symbols).toBe('');
-  expect(relax(DEFAULT_POLICY, 'Something went wrong with the password', 3).symbols).toBe('');
+  // A bare refusal keeps a symbol however many tries: Das Keyboard Q's "Password is invalid" means one is missing (qapp).
+  expect(relax(DEFAULT_POLICY, 'Something went wrong with the password', 3).symbols).toBe('!@#');
+  expect(relax(relax(DEFAULT_POLICY, 'Password is invalid', 1), 'Password is invalid', 2).symbols).toBe('!@#');
   const short = relax({ ...DEFAULT_POLICY, length: 10, maxLength: 128 }, 'Password must be at least 20 characters', 1);
   expect(short.length).toBeGreaterThanOrEqual(20);
   // Never below a floor the page set, never above its ceiling.

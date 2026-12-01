@@ -234,11 +234,12 @@ export function classifyRejection(text: string): { tooShort?: number | true; too
   if (/too short|at least|minimum|not long enough|longer|more characters|min(?:imum)? length|\d+\s*\+\s*char/.test(lower)) out.tooShort = learned.minLength > DEFAULT_POLICY.minLength ? learned.minLength : true;
   if (/too long|at most|maximum|no more than|exceed|shorter|fewer|up to \d+|max(?:imum)? length/.test(lower)) out.tooLong = learned.maxLength < HARD_MAX ? learned.maxLength : true;
   // "Must include a special character" asks for a symbol; it is not a complaint about the ones used. Likewise a
-  // complaint about repeats or sequences says nothing about which characters are allowed.
+  // complaint about repeats or sequences says nothing about which characters are allowed. A bare "invalid" or "weak" is not a
+  // complaint about characters either: weak asks for more kinds, and Das Keyboard Q's "is invalid" means a symbol is missing.
   const asksForSymbol = !!rules?.requireSymbol && !FORBIDS_SYMBOLS.test(text);
   const aboutRules = !!(rules?.noRepeat || rules?.noSequence || rules?.maxIdentical) && !FORBIDS_SYMBOLS.test(text);
   if (!asksForSymbol && /special|symbol|not allowed|illegal|unsupported|alphanumeric|forbidden|disallow|punctuation|spaces?/.test(lower)
-    || (!aboutRules && !asksForSymbol && /character|invalid|weak|letters? and/.test(lower) && !out.tooShort && !out.tooLong)) out.characters = true;
+    || (!aboutRules && !asksForSymbol && /character|letters? and/.test(lower) && !out.tooShort && !out.tooLong)) out.characters = true;
   return out;
 }
 
@@ -253,12 +254,12 @@ export function relax(policy: PasswordPolicy, rejection: string, attempt: number
   else if (said.tooShort) { length = Math.min(Math.max(length + 8, 16), HARD_MAX); minLength = Math.max(minLength, length); }
   if (typeof said.tooLong === 'number') length = Math.min(length, said.tooLong);
   else if (said.tooLong) { length = Math.max(Math.min(length - 8, 16), 8); maxLength = Math.min(maxLength, length); }
-  // Each try narrows the symbols: a short safe set, then none.
+  // Each try narrows the symbols to a short safe set; none only when the refusal is about characters. A bare "Password is invalid"
+  // is no reason to drop them: Das Keyboard Q says exactly that to a password WITHOUT a symbol (qapp, 2026-12-01).
   const rules = mergeRules(policy.rules, learned.rules);
   let symbols = policy.symbols;
-  if (attempt === 1 && said.characters) symbols = policy.symbols.length > 3 ? '!@#' : policy.symbols;
-  else if (attempt >= 2 && (said.characters || attempt >= 3)) symbols = '';
-  else if (attempt === 1 && !said.tooShort && !said.tooLong) symbols = policy.symbols.length > 3 ? '!@#' : policy.symbols;
+  if (attempt >= 2 && said.characters) symbols = '';
+  else if (attempt >= 1 && !said.tooShort && !said.tooLong || said.characters) symbols = policy.symbols.length > 3 ? '!@#' : policy.symbols;
   if (!symbols && rules?.requireSymbol) symbols = '!@#';
   if (attempt >= 3 && !said.tooShort) length = Math.min(length, Math.max(minLength, 16));
   if (maxLength < minLength) minLength = maxLength;
