@@ -33,6 +33,8 @@ export interface KeygrabPort {
   login(): Promise<{ ok: boolean; message: string }>;
   /** The code in the newest verification email, when a mailbox is connected. */
   emailCode(): Promise<string | undefined>;
+  /** Ticks the sign-up form's unticked terms box; true when it is ticked. Absent: the box stays the person's. */
+  tickTerms?(): Promise<boolean>;
   /** The current authenticator-app code for the open site, when its seed is kept for this account (undefined when none is). */
   authenticatorCode?(): Promise<string | undefined>;
   /** Whether the user's standing card rule lets a saved card into this payment page (its own words say nothing is charged until used,
@@ -540,6 +542,9 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
     const toSignUp = onLogin ? here.controls.find(c => pressable(c) && /sign ?up|create (an )?account|register|get started/i.test(c.name) && !SIGN_IN_ENTRY.test(c.name)) : undefined;
     if (toSignUp && await click(toSignUp.name)) { await sleep(800); here = await look(); }
     for (const field of here.fields.length ? here.fields : v.fields) await act(`fill ${field}`, () => port.fill(field));
+    // A free sign-up's required "I agree to the Terms" box is ticked, as its "By continuing you agree" button is pressed (the user's yes,
+    // 2026-12-01). Only a free one: a form that asks for a card keeps its box for the person.
+    if (here.untickedTerms && port.tickTerms && keygrabWall(here.text, false, false, { fields: here.fields })?.kind !== 'payment') await act('tick the terms box', async () => await port.tickTerms!() ? undefined : 'the terms box did not tick');
     const submit = [...here.controls].reverse().find(c => pressable(c) && /^(sign ?up|create( account)?|register|continue|next|get started|submit)$/i.test(c.name)) ?? [...here.controls].reverse().find(c => pressable(c) && SUBMIT.test(c.name) && c.name.length <= 30);
     if (!submit) throw await stop('unknown', `the sign-in form has no button the runner knows (${done.message})`, undefined, here);
     await click(submit.name);
@@ -556,10 +561,10 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
     await verifyEmail();
     // Still on a form with a password box: the site did not accept it (a required choice, a rejected address). The page says why.
     const after = await look();
-    // A required terms box is the person's to tick: agents never accept terms (easyhire's termAgree, 2026-11-30).
+    // A terms box still unticked (it would not tick, or this browser cannot): the person's to tick (easyhire's termAgree, 2026-11-30).
     if (after.hasPassword && after.fields.length && after.untickedTerms) {
       const host = hostOf(after.url) || 'the vendor';
-      throw await stop('unknown', `the sign-up form wants its terms box ticked ("${after.untickedTerms.slice(0, 120)}"), which an agent never does`, { kind: 'decision', reasonCode: 'terms-checkbox', url: pathOf(after.url) || after.url, instructions: `Decide whether to accept ${host}'s terms: tick the box and press sign up, or retire the connector.` }, after);
+      throw await stop('unknown', `the sign-up form wants its terms box ticked ("${after.untickedTerms.slice(0, 120)}") and it could not be ticked`, { kind: 'decision', reasonCode: 'terms-checkbox', url: pathOf(after.url) || after.url, instructions: `Decide whether to accept ${host}'s terms: tick the box and press sign up, or retire the connector.` }, after);
     }
     if (after.hasPassword && after.fields.length) throw await stop('unknown', 'the sign-up form was not accepted (it is still showing)', undefined, after);
   };
