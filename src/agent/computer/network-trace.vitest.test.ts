@@ -23,6 +23,15 @@ describe('credentials and their sources', () => {
     expect(found.map(item => `${item.in}:${item.name}:${item.scheme}`)).toEqual(['header:Authorization:basic', 'header:x-csrf-token:null', 'cookie:session_id:null', 'query:api_key:null']);
   });
 
+  it('a credential-named header holding a plain word (st-auth-mode: cookie) hides no structure: the cookie credential stays in: cookie', () => {
+    const trace = buildTrace({
+      origin: 'https://app.acme.test', startedAt: at, stoppedAt: at, storage: new Map(),
+      calls: [call({ url: 'https://app.acme.test/api/me', headers: { 'st-auth-mode': 'cookie', cookie: 'sAccessToken=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl' }, body: { note: 'cookie banner' } })],
+    });
+    expect(trace.calls[0]!.auth.map(auth => `${auth.in}:${auth.name}`)).toEqual(['header:st-auth-mode', 'cookie:sAccessToken']);
+    expect(trace.calls[0]!.responseBody).toEqual({ note: 'cookie banner' });
+  });
+
   it('traces a token to an earlier answer, to storage, to a cookie, or to nothing', () => {
     const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl';
     const stored = 'st_1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d';
