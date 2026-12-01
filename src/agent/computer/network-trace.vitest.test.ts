@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTrace, credentialsOf, fitJson, isAppCall, isFirstParty, multipartFields, registrableDomain, requestBodyValue, scrubJson, secretLooking, traceHeaders, traceUrl, trimJson, type RawCall } from './network-trace.js';
+import { buildTrace, credentialsOf, fitJson, hasPasswordField, isAppCall, isFirstParty, multipartFields, registrableDomain, requestBodyValue, scrubJson, secretLooking, traceHeaders, traceUrl, trimJson, type RawCall } from './network-trace.js';
 
 const call = (over: Partial<RawCall>): RawCall => ({ method: 'GET', url: 'https://app.acme.test/api', kind: 'fetch', headers: {}, status: 200, responseHeaders: {}, setCookies: [], ...over });
 const at = new Date('2026-11-29T00:00:00Z');
@@ -87,6 +87,12 @@ describe('scrubbing', () => {
   it('hides a bracketed form field by its last part (Rails user[password], user[authenticity_token])', () => {
     expect(scrubJson({ 'user[email]': 'a@b.co', 'user[password]': 'Hunter2!pass', 'user[remember_me]': ['0', '1'], authenticity_token: 'abc' }, new Set()))
       .toEqual({ 'user[email]': 'a@b.co', 'user[password]': '[secret]', 'user[remember_me]': ['0', '1'], authenticity_token: '[secret]' });
+  });
+  it('hides a named field by its own name (SuperTokens formFields: [{id: "password", value}]) and counts it as a sign-in', () => {
+    const body = { formFields: [{ id: 'email', value: 'a@b.co' }, { id: 'password', value: 'nK*K!jyey_6wkZB' }] };
+    expect(scrubJson(body, new Set())).toEqual({ formFields: [{ id: 'email', value: 'a@b.co' }, { id: 'password', value: '[secret]' }] });
+    expect(hasPasswordField(body)).toBe(true);
+    expect(hasPasswordField({ formFields: [{ id: 'email', value: 'a@b.co' }] })).toBe(false);
   });
   it('keeps a small count under a signature or token name, but hides numeric PINs, codes and long numbers', () => {
     expect(scrubJson({ dynamicTables: { Signature: 0, AuthConfig: 2, Note: 0 }, pin: 12, code: 123456, session_id: 48213977, token: 'abcdef' }, new Set()))
