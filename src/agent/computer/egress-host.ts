@@ -119,7 +119,7 @@ export type SeparateProfileOpener = (name: string, egress?: string) => Promise<{
 /** Other requests the host's socket answers: `{netrec: ...}` lines go to the network recordings (network-recordings.ts). */
 export type HostRequestHandler = (asked: Record<string, unknown>) => Promise<unknown>;
 
-export async function serveEgress(socketPath: string, contexts: Pick<EgressContexts, 'ensure'>, openProfile?: SeparateProfileOpener, netrec?: HostRequestHandler): Promise<{ stop(): Promise<void> }> {
+export async function serveEgress(socketPath: string, contexts: Pick<EgressContexts, 'ensure'>, openProfile?: SeparateProfileOpener, netrec?: HostRequestHandler, videorec?: HostRequestHandler): Promise<{ stop(): Promise<void> }> {
   if (process.platform !== 'win32') await fs.unlink(socketPath).catch(quiet('agent/computer/egress-host'));
   const server: Server = createServer(client => {
     let buffer = '';
@@ -130,7 +130,7 @@ export async function serveEgress(socketPath: string, contexts: Pick<EgressConte
       const end = buffer.indexOf('\n');
       if (end < 0) { if (buffer.length > 4_096) client.destroy(); return; }
       client.off('data', onData);
-      let asked: { egress?: unknown; profile?: unknown; netrec?: unknown } = {};
+      let asked: { egress?: unknown; profile?: unknown; netrec?: unknown; videorec?: unknown } = {};
       try { asked = JSON.parse(buffer.slice(0, end)) as typeof asked; } catch { asked = {}; }
       buffer = '';
       const answer = (work: Promise<unknown>): void => void work.then(
@@ -140,6 +140,10 @@ export async function serveEgress(socketPath: string, contexts: Pick<EgressConte
       if (asked !== null && typeof asked === 'object' && asked.netrec !== undefined) {
         if (!netrec) { client.end(`${JSON.stringify({ error: 'This browser host does not record network calls.' })}\n`); return; }
         answer(netrec(asked as Record<string, unknown>));
+        return;
+      }
+      if (asked !== null && typeof asked === 'object' && asked.videorec !== undefined) {
+        answer(videorec ? videorec(asked as Record<string, unknown>) : Promise.reject(new Error('Restart the browser host to enable video recording.')));
         return;
       }
       const forProfile = asked !== null && typeof asked === 'object' && asked.profile !== undefined;
@@ -164,7 +168,7 @@ export async function serveEgress(socketPath: string, contexts: Pick<EgressConte
 }
 
 /** The host's egress service: tunnels, contexts and the socket. */
-export async function startEgressService(stateDir: string, profile: string, tunnels: TunnelManager = tunnelManager(stateDir), openProfile?: SeparateProfileOpener): Promise<{ socket: string; contexts: EgressContexts; stop(): Promise<void> }> {
+export async function startEgressService(stateDir: string, profile: string, tunnels: TunnelManager = tunnelManager(stateDir), openProfile?: SeparateProfileOpener, videorec?: HostRequestHandler): Promise<{ socket: string; contexts: EgressContexts; stop(): Promise<void> }> {
   const cdp = rawBrowserCdp(profile);
   const contexts = new EgressContexts(cdp, name => egressServer(stateDir, name, tunnels));
   const socket = egressSocketPath(stateDir);
@@ -180,7 +184,7 @@ export async function startEgressService(stateDir: string, profile: string, tunn
     return connection();
   });
   await recordings.clearStale();
-  const served = await serveEgress(socket, contexts, openProfile, asked => recordings.handle(asked));
+  const served = await serveEgress(socket, contexts, openProfile, asked => recordings.handle(asked), videorec);
   return { socket, contexts, stop: async () => { await served.stop(); tunnels.closeAll(); } };
 }
 

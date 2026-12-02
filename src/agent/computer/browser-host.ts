@@ -9,6 +9,7 @@ import { headlessSetting, HOME_EGRESS } from './settings.js';
 import { restoreTabs, startBrowserJanitor, takeRecycle } from './browser-janitor.js';
 import { startHandoffDesk } from './handoff-desk.js';
 import { findTailnetAddress } from './tailnet-handoff.js';
+import { HostVideoRecordings } from './video-recordings.js';
 import { startEgressService } from './egress-host.js';
 import { egressServer, egressTimeZone, tunnelManager } from './egress.js';
 import { pidIsAlive } from '../../session/store/locks.js';
@@ -252,7 +253,8 @@ export async function runComputerHost(stateDir: string): Promise<void> {
     server: name => egressServer(stateDir, name, tunnels),
     timeZone: (name, server) => egressTimeZone(stateDir, name, server),
   });
-  const egress = await startEgressService(stateDir, profile, tunnels, (name, through) => profiles.open(name, through)).catch(quiet('agent/computer/browser-host'));
+  const videos = new HostVideoRecordings(stateDir, context);
+  const egress = await startEgressService(stateDir, profile, tunnels, (name, through) => profiles.open(name, through), asked => videos.handle(asked)).catch(quiet('agent/computer/browser-host'));
   await writeHostStatus(stateDir, { pid: process.pid, state: 'running' });
   const record = JSON.stringify({ pid: process.pid, display: hostDisplay({ headless, virtualDisplay }), ...(egress ? { egressSocket: egress.socket } : {}) });
   try {
