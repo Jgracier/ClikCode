@@ -12,10 +12,10 @@ const pointerOverlay = String.raw`(enabled) => {
   host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
   const shadow = host.attachShadow({ mode: 'closed' });
   const cursor = document.createElement('div');
-  cursor.style.cssText = 'position:absolute;left:0;top:0;display:none;width:26px;height:32px;filter:drop-shadow(0 1px 2px #0009);';
-  cursor.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="32" viewBox="0 0 26 32"><path d="M2 2v23l6-6 5 10 5-2-5-10h9Z" fill="white" stroke="#202124" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+  cursor.style.cssText = 'position:absolute;left:0;top:0;display:none;width:16px;height:20px;filter:drop-shadow(0 1px 2px #0009);';
+  cursor.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="20" viewBox="0 0 26 32"><path d="M2 2v23l6-6 5 10 5-2-5-10h9Z" fill="white" stroke="#202124" stroke-width="1.5" stroke-linejoin="round"/></svg>';
   const ring = document.createElement('div');
-  ring.style.cssText = 'position:absolute;display:none;width:30px;height:30px;margin:-15px;border:2px solid #4285f4;border-radius:50%;box-sizing:border-box;';
+  ring.style.cssText = 'position:absolute;display:none;width:22px;height:22px;margin:-11px;border:2px solid #4285f4;border-radius:50%;box-sizing:border-box;';
   shadow.append(ring, cursor);
   const mount = () => { if (!host.isConnected) document.documentElement?.append(host); };
   mount();
@@ -23,7 +23,7 @@ const pointerOverlay = String.raw`(enabled) => {
   const move = (event) => {
     mount();
     cursor.style.display = 'block';
-    cursor.style.transform = "translate(" + (event.clientX - 2) + "px," + (event.clientY - 2) + "px)";
+    cursor.style.transform = "translate(" + (event.clientX - 1.25) + "px," + (event.clientY - 1.25) + "px)";
   };
   document.addEventListener('mousemove', move, { capture: true, passive: true, signal: controller.signal });
   document.addEventListener('mousedown', event => {
