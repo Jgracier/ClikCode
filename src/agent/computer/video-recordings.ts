@@ -13,7 +13,7 @@ import { showRecordedPointer } from './recorded-pointer.js';
 const exec = promisify(execFile);
 const KEY = /^[a-z0-9][a-z0-9._-]{0,119}$/i;
 const MAX_MS = 15 * 60_000;
-const DEMO_GUIDANCE = 'Demonstrate through the visible UI using ordinary clicks, typing and scrolling. Take one clear step at a time; let pages settle and leave important prompts and results readable before continuing. Scroll in small readable sections. Complete setup and debugging outside the take. Do not use JavaScript or API shortcuts to stand in for user actions, manufacture results, or hide failures. Existing pointer movement and typing are paced naturally; avoid unnecessary waits.';
+const DEMO_GUIDANCE = 'Demonstrate through the visible UI using ordinary clicks, typing and scrolling. Prepare the sequence before recording and batch consecutive UI actions to avoid tool-call gaps. Move directly to the next control when the page is ready; pause only for loading or to read an important prompt or result. Scroll in small readable sections. Complete setup and debugging outside the take. Do not use JavaScript or API shortcuts to stand in for user actions, manufacture results, or hide failures. Existing pointer movement and typing are paced naturally; avoid unnecessary waits.';
 type Frame = { file: string; at: number };
 type Recording = { page: Page; pages: Set<Page>; pointers: Map<Page, Promise<() => Promise<void>>>; dir: string; frames: Frame[]; started: number; timer?: NodeJS.Timeout; pending?: Promise<void>; withheld: number; bytes: number; stopping?: Promise<unknown>; error?: string };
 const marker = (state: string, key: string): string => path.join(state, 'computer', 'video-recordings', `${key}.json`);
