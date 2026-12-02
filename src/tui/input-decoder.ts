@@ -26,6 +26,16 @@ const SLOW_LINK_ESCAPE_TIMEOUT_MS = 500;
 /** How long after an Esc was given up on (or an unfinished `ESC [ ...` dropped) the rest of its sequence is still taken as the rest. */
 const REJOIN_WINDOW_MS = 1_000;
 
+const BRACKETED_PASTE_START = '\u001b[200~';
+
+/** How a key is written to cursor.log. A bracketed paste starts with an
+ * escape like the keys that are logged, but its body is what the user
+ * pasted -- a sign-in code, an API key -- so only its size is written.
+ * (A pasted Claude sign-in code was found in an iMac's cursor.log.) */
+export function inputLogText(key: string): string {
+  return key.startsWith(BRACKETED_PASTE_START) ? `paste(${key.length} chars)` : JSON.stringify(key);
+}
+
 /** What a split sequence's remainder looks like when it arrives alone: the rest of a CSI (`[A`, `[1;5C`, `[200~` is a paste and
  * not rejoined), or an SS3 cursor key (`OA`..`OD`, `OH`, `OF`). Never `OK`: a word typed after Esc must stay typed. */
 const CSI_REMAINDER = /^\[[\d;:?<]*[@-~]?$/;
@@ -384,7 +394,7 @@ function listenForTerminalKeys(onKey: (key: string) => void, retake?: () => void
       // we do not decode, a key decoded and dropped); the log tells them apart.
       // Backspace too: it is what a Mac or iPhone "delete" key sends.
       if (key.startsWith('\u001b') || key.charCodeAt(0) < 0x20 || key === '\u007f') {
-        logCursorEvent(`input ${JSON.stringify(key)} screen=${output.columns ?? '?'}x${output.rows ?? '?'}`);
+        logCursorEvent(`input ${inputLogText(key)} screen=${output.columns ?? '?'}x${output.rows ?? '?'}`);
       }
       // A DSR reply is the terminal talking back, not the user typing: whoever
       // asked (askCursorRow) gets it, and one nobody asked for is dropped.
