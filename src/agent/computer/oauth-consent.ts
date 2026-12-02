@@ -300,9 +300,14 @@ async function readScopeBoxes(page: Page): Promise<ScopeBox[]> {
     const all = Array.from(doc.querySelectorAll(selector));
     const out: { index: number; name: string; checked: boolean }[] = [];
     all.forEach((n, index) => {
-      const holder = n.closest?.('label') ?? n.parentElement;
-      if (!n.getClientRects().length && !holder?.getClientRects().length) return;
-      let name = String(n.getAttribute('aria-label') || n.labels?.[0]?.textContent || '').replace(/\s+/g, ' ').trim();
+      // Native inputs may be hidden behind an associated label or an ARIA checkbox. An arbitrary visible
+      // parent does not make a hidden input actionable, and a wrapper plus its input is only one checkbox.
+      if (n.getAttribute('role') === 'checkbox' && n.querySelector('input[type=checkbox]')) return;
+      const shown = (el: any): boolean => !!el?.getClientRects().length && !['hidden', 'collapse'].includes((globalThis as unknown as { getComputedStyle(el: unknown): { visibility: string } }).getComputedStyle(el).visibility);
+      const label = Array.from(n.labels ?? []).find(shown);
+      const holder = n.closest?.('[role=checkbox]');
+      if (!shown(n) && !label && !shown(holder)) return;
+      let name = String(n.getAttribute('aria-label') || String(n.getAttribute('aria-labelledby') || '').split(/\s+/).map((id: string) => (globalThis as any).document.getElementById(id)?.textContent || '').join(' ').trim() || n.labels?.[0]?.textContent || holder?.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
       for (let up = n.parentElement, depth = 0; !name && up && depth < 8; up = up.parentElement, depth++) {
         if (Array.from(up.querySelectorAll(selector)).length > 1) break;
         name = String(up.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -321,20 +326,36 @@ async function clickNode(node: ReturnType<Page['locator']>, timeout = 3_000): Pr
   return node.evaluate(n => { (n as unknown as { click(): void }).click(); return true; }).catch(() => false);
 }
 
+/** Check rather than toggle: a hidden native input can be activated by its associated label or ARIA wrapper. */
+async function checkScope(node: ReturnType<Page['locator']>): Promise<boolean> {
+  if (await node.setChecked(true, { timeout: 1_500 }).then(() => true, () => false)) return true;
+  return node.evaluate((n: any) => {
+    if (n.disabled || n.getAttribute('aria-disabled') === 'true') return false;
+    if (n.checked === true || n.getAttribute('aria-checked') === 'true') return true;
+    const target = Array.from(n.labels ?? []).find((label: any) => label.getClientRects().length) as any
+      ?? n.closest('[role=checkbox]');
+    if (!target || target.getAttribute('aria-disabled') === 'true') return false;
+    target.click();
+    return true;
+  }).catch(() => false);
+}
+
 /** Ticks the scope boxes a consent page shows (if it is a recognized consent page): one box per round, in view, then the boxes are read again,
  * because "Select all" ticks the rest itself and a second press on one of those would untick it. Stops with why a box is still unticked. */
 async function tickScopes(page: Page, text: string, options: { appNames?: readonly string[]; redirectHost?: string }): Promise<{ ticked: number } | { stop: string }> {
   let ticked = 0;
-  let boxes = await readScopeBoxes(page).catch(() => [] as ScopeBox[]);
+  let boxes = await readScopeBoxes(page);
   const rounds = boxes.length + 3;
   for (let round = 0; round < rounds; round++) {
     const next = scopeTicks(boxes, text, options)[0];
     if (next === undefined) break;
     const before = boxes.find(b => b.index === next);
-    if (!(await clickNode(page.locator(BOXES).nth(next)))) return { stop: `A scope checkbox on the consent page could not be pressed (${before?.name || 'unnamed'}). Nothing was pressed.` };
-    ticked++;
+    if (!(await checkScope(page.locator(BOXES).nth(next)))) return { stop: `A scope checkbox on the consent page could not be pressed (${before?.name || 'unnamed'}). Nothing was pressed.` };
     await page.waitForTimeout(200).catch(quiet('agent/computer/oauth-consent'));
-    boxes = await readScopeBoxes(page).catch(() => [] as ScopeBox[]);
+    boxes = await readScopeBoxes(page);
+    const after = boxes.find(b => b.index === next);
+    if (!after?.checked) return { stop: `A scope checkbox did not become checked (${before?.name || 'unnamed'}). Consent was not submitted.` };
+    ticked++;
   }
   if (boxes.length && !scopesTicked(boxes)) return { stop: `The consent page has scope checkboxes that would not tick (${boxes.filter(b => !b.checked && !NOT_A_SCOPE.test(b.name)).map(b => b.name || 'unnamed').slice(0, 6).join(' | ')}). Nothing was pressed.` };
   return { ticked };

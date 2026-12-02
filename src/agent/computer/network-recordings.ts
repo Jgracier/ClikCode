@@ -67,14 +67,23 @@ export class HostRecordings {
       await fs.mkdir(markerDir(this.stateDir), { recursive: true });
       await fs.writeFile(markerPath(this.stateDir, key), JSON.stringify({ hostPid: this.pid, startedAt: recording.recorder.startedAt.toISOString() } satisfies Marker), { mode: 0o600 });
     }
-    // The label's pages open now, whichever process holds them (a CLI start holds none), and those the caller named.
-    const labelled = (await readTabRecords(this.stateDir).catch(() => [])).filter(record => record.tab === key).map(record => record.id);
-    for (const target of new Set([...targets, ...labelled, ...(signOut ? [signOut] : [])])) await this.attach(key, target).catch(quiet('agent/computer/network-recordings'));
-    const sessionId = signOut ? recording.targets.get(signOut) : undefined;
-    if (signOut && !sessionId) throw new Error('The page to sign out is not open: open the app in this tab first.');
-    const signedOut = sessionId ? await signOutSite(await this.cdp(signOut), signOut!, sessionId) : undefined;
-    lifecycle('browser.netrec.start', { key, pages: recording.targets.size, ...(signedOut ? { signedOut: signedOut.site } : {}) });
-    return { startedAt: recording.recorder.startedAt.toISOString(), attached: recording.targets.size, ...(running ? { already: true as const } : {}), ...(signedOut ? { signedOut } : {}) };
+    try {
+      // Registry entries can be stale; explicit targets are required. Never report a recording as started
+      // after silently failing to attach the page the caller asked to record.
+      const labelled = (await readTabRecords(this.stateDir).catch(() => [])).filter(record => record.tab === key).map(record => record.id);
+      const required = new Set([...targets, ...(signOut ? [signOut] : [])]);
+      for (const target of required) await this.attach(key, target);
+      for (const target of new Set(labelled)) if (!required.has(target)) await this.attach(key, target).catch(quiet('agent/computer/network-recordings'));
+      const sessionId = signOut ? recording.targets.get(signOut) : undefined;
+      if (signOut && !sessionId) throw new Error('The page to sign out is not open: open the app in this tab first.');
+      const signedOut = sessionId ? await signOutSite(await this.cdp(signOut), signOut!, sessionId) : undefined;
+      lifecycle('browser.netrec.start', { key, pages: recording.targets.size, ...(signedOut ? { signedOut: signedOut.site } : {}) });
+      return { startedAt: recording.recorder.startedAt.toISOString(), attached: recording.targets.size, ...(running ? { already: true as const } : {}), ...(signedOut ? { signedOut } : {}) };
+    } catch (error) {
+      // Roll back only the recording created by this request; an existing recording belongs to its caller.
+      if (!running) await this.stop(key).catch(quiet('agent/computer/network-recordings'));
+      throw error;
+    }
   }
 
   async attach(key: string, target: string): Promise<void> {
