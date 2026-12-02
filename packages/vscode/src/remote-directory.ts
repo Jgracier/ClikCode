@@ -15,7 +15,7 @@ import type { MachineUpdate } from './model/types';
 export interface ListedMachine {
   id: string;
   name: string;
-  state: 'local' | MachineView['state'] | 'available' | 'unavailable' | 'unsupported';
+  state: 'local' | MachineView['state'] | 'available' | 'unavailable';
   chats: number;
   needsYou: number;
   /** A remote machine's ClikCode is another commit than this editor's. */
@@ -124,7 +124,7 @@ class RemoteDirectory {
       })),
       ...discovered.map((machine): ListedMachine => ({
         id: `tailscale:${machine.nodeId}`, name: machine.name,
-        state: machine.os === 'windows' ? 'unsupported' : machine.online ? 'available' : 'unavailable',
+        state: machine.online ? 'available' : 'unavailable',
         chats: 0, needsYou: 0,
       })),
     ];

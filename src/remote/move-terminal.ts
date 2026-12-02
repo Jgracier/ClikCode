@@ -84,9 +84,9 @@ function machineList(
       };
     }),
     ...tailnet.found.map((machine) => {
-      const offline = machine.os === 'windows' ? 'Windows, not supported yet' : machine.online ? undefined : 'offline';
+      const offline = machine.online ? undefined : 'offline';
       return {
-        label: machine.name, detail: `· ${machine.os} · ${machine.os === 'windows' ? 'not supported yet' : offline ?? 'add: install ClikCode'}`,
+        label: machine.name, detail: `· ${machine.os} · ${offline ?? 'add: install ClikCode'}`,
         value: discoveredValue(machine), group: TAILNET, ...(offline ? { offline } : {}),
       };
     }),
@@ -196,7 +196,7 @@ export async function moveTerminalChat(
     if (!choice.machine) return { local: (await moveChat(source, localMoveEnd(), sessionId)).sessionId };
     channel = await links?.channel(choice.machine.id).catch(quiet('remote/move-terminal'));
     if (!channel) {
-      bridge = new TerminalBridge(choice.machine.sshTarget, startBridge);
+      bridge = new TerminalBridge(choice.machine.sshTarget, startBridge, undefined, undefined, choice.machine.os);
       await bridge.connected();
     }
     const outcome = await moveChat(source, remoteMoveEnd(channel ?? bridge!, choice.machine), sessionId);

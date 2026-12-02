@@ -60,7 +60,7 @@ export function remoteResume(chatId: string): RemoteOpen {
 const REMOTE_FEATURES: readonly IdeFeature[] = ['session-delta', 'copy'];
 
 /** Starts the machine's bridge (`ide-bridge --stdio` over ssh); a test's own. */
-export type RemoteBridgeStarter = (target: string) => ChildProcessWithoutNullStreams;
+export type RemoteBridgeStarter = (target: string, os?: string) => ChildProcessWithoutNullStreams;
 
 /** One chat channel into a machine's ClikCode (its multiplexed bridge, over ssh): a chat on the window's connection to that machine
  * (`link`: no new ssh, no new process there -- the host is already running), or, where there is no window connection to use (a
@@ -91,7 +91,7 @@ export class TerminalBridge {
 
   constructor(
     private readonly target: string, start?: RemoteBridgeStarter, private readonly requestTimeoutMs = REQUEST_TIMEOUT_MS,
-    link?: (chat: string, handlers: LinkTapHandlers) => LinkTap | undefined,
+    link?: (chat: string, handlers: LinkTapHandlers) => LinkTap | undefined, os?: string,
   ) {
     this.ready = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`No answer from ${target}`)), 30_000);
@@ -132,11 +132,11 @@ export class TerminalBridge {
       };
       if (link) { attach(link(this.chat, handlers)); return; }
       // Not retried (`wanted`) and never updated from here: the caller decides what a failure means.
-      const own = new RemoteLink({ id: `own-${this.chat}`, name: target, sshTarget: target, addedAt: '' }, () => {
+      const own = new RemoteLink({ id: `own-${this.chat}`, name: target, sshTarget: target, addedAt: '', ...(os ? { os } : {}) }, () => {
         if (this.tap || this.stopped) return;
         if (own.view.state === 'connected') attach(own.tap(this.chat, handlers));
         else if (own.view.state === 'offline') ended(new Error(own.view.error ?? `The connection to ${target} ended`));
-      }, { board: false, autoUpdate: false, wanted: () => false, ...(start ? { spawn: (to: string) => start(to) } : {}) });
+      }, { board: false, autoUpdate: false, wanted: () => false, ...(start ? { spawn: (to: string) => start(to, os) } : {}) });
       this.own = own;
       own.start();
     });
@@ -223,11 +223,11 @@ async function answerUi(bridge: TerminalBridge, terminal: TerminalHarnessPrompte
   bridge.post({ type: 'ui-response', id: event.id, result });
 }
 
-async function runSignIn(target: string, spec: string, terminal: TerminalHarnessPrompter): Promise<void> {
+async function runSignIn(target: string, spec: string, os: string | undefined, terminal: TerminalHarnessPrompter): Promise<void> {
   await terminal.suspend();
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn('ssh', sshArgv(target, remoteTerminalScript(spec), ['-tt']), { stdio: 'inherit' });
+      const child = spawn('ssh', sshArgv(target, remoteTerminalScript(spec, os), ['-tt']), { stdio: 'inherit' });
       child.once('error', reject);
       child.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`Remote sign-in exited ${code ?? '?'}`)));
     });
@@ -328,7 +328,7 @@ export async function runRemoteChat(
       if (!reached.ok) { terminal.remoteMachineName = undefined; throw new RemoteUnavailable(`${machine.name} cannot be reached: ${reached.reason}`); }
     }
     // On the window's connection to the machine when it has one (no ssh, no process started there); else over an ssh of its own.
-    const bridge = new TerminalBridge(machine.sshTarget, startBridge, undefined, startBridge ? undefined : (chat, handlers) => tapWindowMachine(machine.id, chat, handlers));
+    const bridge = new TerminalBridge(machine.sshTarget, startBridge, undefined, startBridge ? undefined : (chat, handlers) => tapWindowMachine(machine.id, chat, handlers), machine.os);
     // A sub-agent opened in this window is read from the machine its chat runs on: its transcript is there, not on this computer's disk.
     terminal.subAgentRead = (parentId) => bridge.request<{ rows?: import('../harness/subagent-read.js').SubAgentRow[] } | undefined>({ type: 'subagent', parentId, action: 'read' }).then((data) => data?.rows ?? []);
     terminal.subAgentSteer = (ref, text) => bridge.request({ type: 'subagent', parentId: ref.id, action: 'steer', text, ...(ref.agentId ? { agentId: ref.agentId } : {}) })
@@ -577,7 +577,7 @@ export async function runRemoteChat(
           });
           return;
         }
-        case 'sign-in': void runSignIn(machine.sshTarget, event.spec, terminal).then(
+        case 'sign-in': void runSignIn(machine.sshTarget, event.spec, machine.os, terminal).then(
           () => bridge.post({ type: 'sign-in-result', id: event.id }),
           (error: unknown) => bridge.post({ type: 'sign-in-result', id: event.id, error: error instanceof Error ? error.message : String(error) }),
         ); return;

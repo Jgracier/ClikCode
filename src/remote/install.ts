@@ -30,8 +30,12 @@
 import { WIRE_GZIP_ENV } from '../ide/wire-gzip.js';
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
-import { runSsh, sshFailure, sshFailureMessage, type SshResult } from './ssh.js';
-import { shellQuote } from './shell.js';
+import { POWERSHELL_RUNNER, runSsh, scriptResult, sshFailure, sshFailureMessage, type SshResult } from './ssh.js';
+import { isPowerShell, isWindowsOs, shellQuote, type RemoteScript } from './shell.js';
+import {
+  MINGIT, WINDOWS_MIN_BUILD, windowsBridgeScript, windowsBuildScript, windowsGitInstallScript, windowsNodeInstallScript,
+  windowsProbeScript, windowsRemoveOwnNodeScript, windowsSourceScript, windowsUninstallScript, windowsVerifyScript,
+} from './install-windows.js';
 
 const REMOTE_REPO_URL = 'https://github.com/Jgracier/ClikCode.git';
 const NODE_MIRROR = 'https://nodejs.org/dist';
@@ -111,6 +115,8 @@ export interface Probe {
   ownNodeVersion?: string;
   /** ClikCode's own Node (an earlier install's) is there but does not run: what it said. */
   ownNodeError?: string;
+  /** The Windows build number (`19045` = Windows 10 22H2), on Windows. */
+  winBuild?: string;
   /** What ~/.local/bin/clikcode is: absent, ClikCode Remote's own link, or something else. */
   clikcode?: 'ours' | 'other';
 }
@@ -121,8 +127,8 @@ export type InstallOutcome =
   /** `from`: the commit the clone was at before (an update). */
   | { ok: true; info: RemoteInfo; probe: Probe; from?: string }
   /** `auth`: the login was refused -- the caller may ask for a user and try
-   * again. `windows`: not supported yet. */
-  | { ok: false; step: InstallStep; message: string; auth?: boolean; windows?: boolean; unreachable?: boolean };
+   * again. */
+  | { ok: false; step: InstallStep; message: string; auth?: boolean; unreachable?: boolean };
 
 /** `vX.Y.Z` is at least 22.12. */
 export function nodeIsNewEnough(version: string | undefined): boolean {
@@ -169,22 +175,21 @@ export function parseProbe(stdout: string): Probe | undefined {
   const clikcode = value('clikcode');
   return {
     os: value('os') ?? '', arch: value('arch') ?? '', home: value('home') ?? '',
-    ...Object.fromEntries((['macos', 'git', 'node', 'nodeVersion', 'nodeError', 'ownNodeVersion', 'ownNodeError'] as const)
+    ...Object.fromEntries((['macos', 'winBuild', 'git', 'node', 'nodeVersion', 'nodeError', 'ownNodeVersion', 'ownNodeError'] as const)
       .flatMap((key) => (value(key) ? [[key, value(key)]] : []))),
     ...(clikcode === 'ours' || clikcode === 'other' ? { clikcode } : {}),
   };
 }
 
 /** What a machine whose shell is cmd.exe or PowerShell prints for `sh -c`. */
-function looksLikeWindows(result: SshResult, probe?: Probe): boolean {
-  if (probe) return /^(MINGW|MSYS|CYGWIN|Windows)/i.test(probe.os);
+function looksLikeWindows(result: SshResult): boolean {
   return /is not recognized as an internal or external command|The term 'sh' is not recognized|CommandNotFoundException|Windows/i.test(`${result.stdout}\n${result.stderr}`);
 }
 
 /** nodejs.org's names for an OS and a CPU. */
 function nodePlatform(probe: Probe): { os: string; arch: string } | undefined {
-  const os = probe.os === 'Linux' ? 'linux' : probe.os === 'Darwin' ? 'darwin' : undefined;
-  const arch = ({ x86_64: 'x64', amd64: 'x64', aarch64: 'arm64', arm64: 'arm64' } as Record<string, string>)[probe.arch];
+  const os = probe.os === 'Linux' ? 'linux' : probe.os === 'Darwin' ? 'darwin' : isWindowsOs(probe.os) ? 'win' : undefined;
+  const arch = ({ x86_64: 'x64', amd64: 'x64', aarch64: 'arm64', arm64: 'arm64' } as Record<string, string>)[probe.arch.toLowerCase()];
   return os && arch ? { os, arch } : undefined;
 }
 
@@ -206,7 +211,12 @@ const atLeast = (version: readonly number[], floor: readonly number[]): boolean 
  *   older                 refused: nothing ClikCode can run, runs there. */
 export function nodeSource(probe: Probe, machine: string, pins: Readonly<Record<number, MacPortsNode>> = macportsPins()): NodeSource {
   const platform = nodePlatform(probe);
-  if (!platform) return { kind: 'refused', message: `${machine} is ${probe.os || 'an unknown OS'} on ${probe.arch || 'an unknown CPU'}; ClikCode Remote installs on Linux and macOS (x64, arm64).` };
+  if (!platform) return { kind: 'refused', message: `${machine} is ${probe.os || 'an unknown OS'} on ${probe.arch || 'an unknown CPU'}; ClikCode Remote installs on Linux, macOS and Windows (x64, arm64).` };
+  if (platform.os === 'win') {
+    const build = Number(probe.winBuild);
+    if (!Number.isInteger(build) || build < WINDOWS_MIN_BUILD) return { kind: 'refused', message: `${machine} runs Windows build ${probe.winBuild || 'unknown'}; ClikCode needs Windows 10 or newer (Node.js ${MIN_NODE.join('.')} or newer does not run on older Windows).` };
+    return { kind: 'nodejs', line: 'latest-v24.x', ...platform };
+  }
   if (platform.os === 'linux') return { kind: 'nodejs', line: 'latest-v24.x', ...platform };
   const version = macosVersion(probe.macos);
   if (!version) return { kind: 'refused', message: `${machine} did not say which macOS it runs (sw_vers -productVersion), so ClikCode cannot tell which Node.js runs there. Install Node.js ${MIN_NODE.join('.')} or newer there yourself and add it again.` };
@@ -252,7 +262,8 @@ const NODE_SCRIPT_END = [
 /** Downloads Node's tarball for this OS and CPU from nodejs.org's `line`,
  * checks its SHA-256 against the SHASUMS256.txt published beside it, and
  * unpacks it into ~/.local/share/clikcode/node. */
-function nodeInstallScript(source: Extract<NodeSource, { kind: 'nodejs' }>, mirror = nodeMirror()): string {
+function nodeInstallScript(source: Extract<NodeSource, { kind: 'nodejs' }>, mirror = nodeMirror()): RemoteScript {
+  if (source.os === 'win') return windowsNodeInstallScript({ mirror, line: source.line, arch: source.arch });
   return [
     ...NODE_SCRIPT_START,
     `base=${shellQuote(`${mirror}/${source.line}`)}`,
@@ -416,12 +427,14 @@ function verifyScript(): string {
  * protocol revision 11 on always multiplexes; CLIKCODE_IDE_MULTIPLEX is only
  * for a ClikCode there that predates it, which would otherwise never say
  * host-ready, so it is never found out of date and updated. */
-export function bridgeScript(): string {
+export function bridgeScript(os?: string): RemoteScript {
+  if (isWindowsOs(os)) return windowsBridgeScript();
   return [withOwnNode, `CLIKCODE_IDE_MULTIPLEX=1 ${WIRE_GZIP_ENV}=1 exec ${BIN_LINK} ide-bridge --stdio`].join('\n');
 }
 
 /** Run a vendor's interactive sign-in on the machine that owns the chat. */
-export function remoteTerminalScript(spec: string): string {
+export function remoteTerminalScript(spec: string, os?: string): RemoteScript {
+  if (isWindowsOs(os)) throw new Error('Signing in to a vendor from a Windows machine through ClikCode Remote is not supported yet: sign in there directly.');
   return [withOwnNode, `exec ${BIN_LINK} ide-terminal ${shellQuote(spec)}`].join('\n');
 }
 
@@ -458,14 +471,15 @@ function stepError(result: SshResult): string {
 
 async function probeMachine(target: string): Promise<{ probe?: Probe; failed?: Extract<InstallOutcome, { ok: false }> }> {
   const step: InstallStep = 'Checking the machine';
-  const result = await runSsh(target, probeScript(), { timeoutMs: 60_000 });
+  let result = await runSsh(target, probeScript(), { timeoutMs: 60_000 });
+  // No `sh` (cmd.exe or PowerShell is the login shell): the Windows form of the check.
+  if (!sshFailure(result) && !parseProbe(result.stdout) && looksLikeWindows(result)) result = await runSsh(target, windowsProbeScript(), { timeoutMs: 90_000 });
   const failure = sshFailure(result);
   if (failure) {
     return { failed: { ok: false, step, message: sshFailureMessage(target, result), ...(failure === 'auth' ? { auth: true } : {}), ...(failure === 'unreachable' ? { unreachable: true } : {}) } };
   }
   const probe = parseProbe(result.stdout);
-  if (!probe || looksLikeWindows(result, probe)) {
-    if (looksLikeWindows(result, probe)) return { failed: { ok: false, step, windows: true, message: `${target} runs Windows. ClikCode Remote does not support Windows machines yet.` } };
+  if (!probe) {
     return { failed: { ok: false, step, message: `${target} did not run the check (${stepError(result)}). ClikCode Remote needs a POSIX shell (sh) there.` } };
   }
   return { probe };
@@ -492,7 +506,8 @@ export async function installOnMachine(target: string, reporter: InstallReporter
   if (probed.failed) return probed.failed;
   const probe = probed.probe!;
   if (!nodePlatform(probe)) return fail('Checking the machine', `${target} is ${probe.os || 'an unknown OS'} on ${probe.arch || 'an unknown CPU'}; ClikCode Remote installs on Linux and macOS (x64, arm64).`);
-  if (probe.clikcode === 'other') return fail('Checking the machine', `${target} already has a ~/.local/bin/clikcode that ClikCode Remote did not install. Move it away (or remove it) and choose the machine again.`);
+  const windows = isWindowsOs(probe.os);
+  if (probe.clikcode === 'other') return fail('Checking the machine', `${target} already has a ${windows ? '~\\.local\\bin\\clikcode.cmd' : '~/.local/bin/clikcode'} that ClikCode Remote did not install. Move it away (or remove it) and choose the machine again.`);
   // A Node counts only when it runs (the probe ran `node -v`) and is new
   // enough. Without one, where Node would come from is decided here, and a
   // machine nothing runs on is refused before anything is downloaded.
@@ -500,7 +515,7 @@ export async function installOnMachine(target: string, reporter: InstallReporter
   const systemUsable = nodeIsNewEnough(probe.nodeVersion);
   const source = options.update || ownUsable || systemUsable ? undefined : nodeSource(probe, target);
   if (source?.kind === 'refused') return fail('Checking the machine', source.message);
-  reporter.done('Checking the machine', probe.os === 'Darwin' ? `macOS${probe.macos ? ` ${probe.macos}` : ''} ${probe.arch}` : `${probe.os} ${probe.arch}`);
+  reporter.done('Checking the machine', probe.os === 'Darwin' ? `macOS${probe.macos ? ` ${probe.macos}` : ''} ${probe.arch}` : windows ? `Windows${probe.winBuild ? ` (build ${probe.winBuild})` : ''} ${probe.arch}` : `${probe.os} ${probe.arch}`);
 
   if (!options.update) {
     progress.begin('Node.js');
@@ -509,15 +524,19 @@ export async function installOnMachine(target: string, reporter: InstallReporter
     reporter.done('Node.js', node.detail);
 
     progress.begin('git');
-    if (!probe.git) {
+    if (!probe.git && windows) {
+      const git = await gitStep(target, probe);
+      if (!git.ok) return fail('git', git.message);
+      reporter.done('git', git.detail);
+    } else if (!probe.git) {
       const remedy = probe.os === 'Darwin' ? 'run `xcode-select --install` there' : "install it with the machine's package manager (for example `sudo apt install git`)";
       return fail('git', `${target} has no git. ClikCode never uses sudo: ${remedy}, then choose the machine again.`);
     }
-    reporter.done('git', probe.git);
+    else reporter.done('git', probe.git);
   }
 
   // No `running` commit: over SSH every update is built and checked.
-  const updated = await runManagedUpdate(sshRunner(target), target, progress, options.commit ? { commit: options.commit } : {});
+  const updated = await runManagedUpdate(sshRunner(target), target, progress, { ...(options.commit ? { commit: options.commit } : {}), ...(windows ? { windows } : {}) });
   if (!updated.ok) return updated;
   if (updated.upToDate) return fail('Checking the install', `ClikCode on ${target} was not checked.`);
   return { ok: true, info: updated.info, probe, ...(updated.from ? { from: updated.from } : {}) };
@@ -534,7 +553,7 @@ async function nodeStep(target: string, probe: Probe, source: NodeSource | undef
   if (nodeIsNewEnough(probe.ownNodeVersion)) return { ok: true, detail: `ClikCode's own ${probe.ownNodeVersion}` };
   if (!source) {
     if (ownThere) {
-      const removed = await runSsh(target, `rm -rf ${SHARE}/node && echo removed=ok`, { timeoutMs: 60_000 });
+      const removed = await runSsh(target, isWindowsOs(probe.os) ? windowsRemoveOwnNodeScript() : `rm -rf ${SHARE}/node && echo removed=ok`, { timeoutMs: 60_000 });
       if (keyValues(removed.stdout).get('removed') !== 'ok') return { ok: false, message: `Removing ClikCode's own Node on ${target}, which ${ownWas}, failed: ${sshFailure(removed) ? sshFailureMessage(target, removed) : stepError(removed)}.` };
     }
     return { ok: true, detail: `${probe.nodeVersion} (already installed)${ownThere ? `; ClikCode's own Node, which ${ownWas}, removed` : ''}` };
@@ -554,34 +573,55 @@ async function nodeStep(target: string, probe: Probe, source: NodeSource | undef
     ...(probe.nodeError ? [`the node at ${probe.node} does not run, so it is not used`] : []),
     ...(ownThere ? [`it replaces ClikCode's own Node, which ${ownWas}`] : []),
   ];
-  return { ok: true, detail: `${version} from ${from} into ~/.local/share/clikcode/node (${source.kind === 'nodejs' ? 'SHA-256 checked' : 'SHA-256 pinned'}, runs)${notes.length ? `; ${notes.join('; ')}` : ''}` };
+  return { ok: true, detail: `${version} from ${from} into ${isWindowsOs(probe.os) ? '~\\.local\\share\\clikcode\\node' : '~/.local/share/clikcode/node'} (${source.kind === 'nodejs' ? 'SHA-256 checked' : 'SHA-256 pinned'}, runs)${notes.length ? `; ${notes.join('; ')}` : ''}` };
+}
+
+/** Windows only: the pinned MinGit, unpacked as ClikCode's own git (a Windows machine rarely has one,
+ * and Git for Windows' installer wants administrator rights). */
+async function gitStep(target: string, probe: Probe): Promise<{ ok: true; detail: string } | { ok: false; message: string }> {
+  const arch = nodePlatform(probe)?.arch;
+  if (arch !== 'x64' && arch !== 'arm64') return { ok: false, message: `${target} has no git, and ClikCode has no git build for ${probe.arch || 'that CPU'}. Install Git for Windows there, then choose the machine again.` };
+  const result = await runSsh(target, windowsGitInstallScript(arch), { timeoutMs: STEP_TIMEOUT_MS });
+  if (result.code !== 0) {
+    if (sshFailure(result)) return { ok: false, message: sshFailureMessage(target, result) };
+    return { ok: false, message: `Installing git (MinGit ${MINGIT[arch].file}) on ${target} failed: ${stepError(result)}. Install Git for Windows there, then choose the machine again.` };
+  }
+  return { ok: true, detail: `${keyValues(result.stdout).get('gitVersion') || 'git'} (MinGit, SHA-256 pinned) into ~\\.local\\share\\clikcode\\git` };
 }
 
 // ---- the managed clone's update: one implementation, run over SSH or here --
 
 /** Runs a script on the machine being updated: over SSH for Remote, in a
  * local `sh` for /update on this machine. Never throws: `code` says. */
-export type ScriptRunner = (script: string, options: { timeoutMs: number }) => Promise<SshResult>;
+export type ScriptRunner = (script: RemoteScript, options: { timeoutMs: number }) => Promise<SshResult>;
 
 const sshRunner = (target: string): ScriptRunner => (script, options) => runSsh(target, script, options);
 
-/** `script` in this machine's `sh`, in $HOME, without blocking. */
+/** `script` in this machine's shell -- `sh`, or on Windows the machine's own
+ * `powershell.exe` with the runner `ssh.ts` uses -- in $HOME, without blocking. */
 export const localRunner: ScriptRunner = (script, options) => new Promise((resolve) => {
+  const ps = isPowerShell(script);
   let child;
   try {
-    child = spawn('/bin/sh', ['-c', script], { cwd: homedir(), stdio: ['ignore', 'pipe', 'pipe'] });
+    child = ps
+      ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-OutputFormat', 'Text', '-EncodedCommand', Buffer.from(POWERSHELL_RUNNER, 'utf16le').toString('base64')], { cwd: homedir(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+      : spawn('/bin/sh', ['-c', script], { cwd: homedir(), stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
     resolve({ code: 127, stdout: '', stderr: error instanceof Error ? error.message : String(error) });
     return;
   }
+  if (ps && child.stdin) {
+    child.stdin.on('error', () => {});
+    child.stdin.end(script.powershell);
+  }
   let stdout = '';
   let stderr = '';
-  child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
-  child.stderr.on('data', (chunk: Buffer) => { stderr = `${stderr}${chunk.toString('utf8')}`.slice(-20_000); });
+  child.stdout!.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
+  child.stderr!.on('data', (chunk: Buffer) => { stderr = `${stderr}${chunk.toString('utf8')}`.slice(-20_000); });
   const timer = setTimeout(() => { stderr += '\ntimed out'; child.kill('SIGTERM'); }, options.timeoutMs);
   timer.unref();
   child.once('error', (error) => { clearTimeout(timer); resolve({ code: 127, stdout, stderr: error.message }); });
-  child.once('close', (code) => { clearTimeout(timer); resolve({ code: code ?? 1, stdout, stderr }); });
+  child.once('close', (code) => { clearTimeout(timer); resolve(ps ? scriptResult(code ?? 1, stdout, stderr) : { code: code ?? 1, stdout, stderr }); });
 });
 
 /** The steps of updating the managed clone, wherever it is. */
@@ -614,18 +654,21 @@ type ManagedUpdateOutcome =
  * when it updates itself -- a clone already at the target with that build
  * running is up to date, and nothing is rebuilt. */
 export async function runManagedUpdate(
-  run: ScriptRunner, where: string, progress: Progress, options: { commit?: string; running?: string } = {},
+  run: ScriptRunner, where: string, progress: Progress, options: { commit?: string; running?: string; windows?: boolean } = {},
 ): Promise<ManagedUpdateOutcome> {
+  const windows = options.windows === true;
+  const home = windows ? '~\\.local\\share\\clikcode\\src' : '~/.local/share/clikcode/src';
+  const launcher = windows ? '~\\.local\\bin\\clikcode.cmd' : '~/.local/bin/clikcode';
   const fail = (step: InstallStep, message: string): Extract<InstallOutcome, { ok: false }> => ({ ok: false, step, message });
   const source = 'Getting ClikCode from GitHub';
   progress.begin(source);
-  const fetched = await run(sourceScript(repoUrl(), options.commit), { timeoutMs: STEP_TIMEOUT_MS });
+  const fetched = await run(windows ? windowsSourceScript(repoUrl(), options.commit) : sourceScript(repoUrl(), options.commit), { timeoutMs: STEP_TIMEOUT_MS });
   const values = keyValues(fetched.stdout);
   if (fetched.code !== 0) {
     if (sshFailure(fetched)) return fail(source, sshFailureMessage(where, fetched));
     const said = values.get('step-error') ?? '';
-    if (said.startsWith('not-ours')) return fail(source, `~/.local/share/clikcode/src on ${where} is a checkout of ${said.slice(9) || 'another repository'}, not ${repoUrl()}; ClikCode will not touch it. Move it away, then try again.`);
-    if (said === 'not-a-checkout') return fail(source, `~/.local/share/clikcode/src on ${where} exists and is not a git checkout; ClikCode will not touch it. Move it away, then try again.`);
+    if (said.startsWith('not-ours')) return fail(source, `${home} on ${where} is a checkout of ${said.slice(9) || 'another repository'}, not ${repoUrl()}; ClikCode will not touch it. Move it away, then try again.`);
+    if (said === 'not-a-checkout') return fail(source, `${home} on ${where} exists and is not a git checkout; ClikCode will not touch it. Move it away, then try again.`);
     if (said.startsWith('unknown-commit') || (options.commit && said.startsWith('fetch'))) return fail(source, `${repoUrl()} has no commit ${options.commit} that ${where} could fetch. Push it to main, or name another commit.`);
     return fail(source, `Getting ClikCode on ${where} failed: ${stepError(fetched)}. Check that it can reach github.com.`);
   }
@@ -637,16 +680,17 @@ export async function runManagedUpdate(
   const build = 'Building and installing';
   progress.begin(build);
   const pinned = Boolean(options.commit);
-  const built = await run(buildScript(pinned), { timeoutMs: BUILD_TIMEOUT_MS });
+  const built = await run(windows ? windowsBuildScript(pinned, PNPM_FALLBACK) : buildScript(pinned), { timeoutMs: BUILD_TIMEOUT_MS });
   if (built.code !== 0 || keyValues(built.stdout).get('build') !== 'ok') {
-    const rerun = pinned ? 'pnpm install --frozen-lockfile && pnpm run build && pnpm run install-local --force --even-if-behind' : 'pnpm install --frozen-lockfile && pnpm run install-local';
-    return fail(build, `Building ClikCode on ${where} failed: ${stepError(built)}. Run \`cd ~/.local/share/clikcode/src && ${rerun}\` there to see the whole error.`);
+    const and = windows ? '; ' : ' && ';
+    const rerun = (pinned ? ['pnpm install --frozen-lockfile', 'pnpm run build', 'pnpm run install-local --force --even-if-behind'] : ['pnpm install --frozen-lockfile', 'pnpm run install-local']).join(and);
+    return fail(build, `Building ClikCode on ${where} failed: ${stepError(built)}. Run \`cd ${home}${and}${rerun}\` there to see the whole error.`);
   }
-  progress.done(build, '~/.local/bin/clikcode');
+  progress.done(build, launcher);
 
   const check = 'Checking the install';
   progress.begin(check);
-  const verify = await run(verifyScript(), { timeoutMs: 60_000 });
+  const verify = await run(windows ? windowsVerifyScript() : verifyScript(), { timeoutMs: 60_000 });
   const info = parseRemoteInfo(keyValues(verify.stdout).get('info'));
   if (verify.code !== 0 || !info) return fail(check, `ClikCode on ${where} did not start: ${stepError(verify)}.`);
   progress.done(check, `ClikCode ${info.version}${info.commit ? ` (${info.commit.slice(0, 8)})` : ''}`);
@@ -668,8 +712,8 @@ export function parseRemoteInfo(text: string | undefined): RemoteInfo | undefine
   }
 }
 
-export async function uninstallFromMachine(target: string, data: boolean): Promise<{ ok: boolean; message?: string }> {
-  const result = await runSsh(target, uninstallScript(data), { timeoutMs: 120_000 });
+export async function uninstallFromMachine(target: string, data: boolean, os?: string): Promise<{ ok: boolean; message?: string }> {
+  const result = await runSsh(target, isWindowsOs(os) ? windowsUninstallScript(data) : uninstallScript(data), { timeoutMs: 120_000 });
   if (result.code === 0 && keyValues(result.stdout).get('uninstall') === 'ok') return { ok: true };
   return { ok: false, message: sshFailure(result) ? sshFailureMessage(target, result) : stepError(result) };
 }

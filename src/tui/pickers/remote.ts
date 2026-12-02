@@ -133,7 +133,6 @@ interface AddedMachine { id?: string; notice?: string }
  * already added is its record; one whose install did not finish goes on
  * with the user it was given. */
 export async function addDiscoveredMachine(host: RemoteHost, found: DiscoveredMachine): Promise<AddedMachine> {
-  if (found.os === 'windows') throw new Error(`${found.name} runs Windows: ClikCode Remote does not support it yet.`);
   const existing = (await readMachines()).find((machine) => machine.tailscale?.nodeId === found.nodeId);
   if (existing?.ready) return { id: existing.id };
   let target = existing?.sshTarget ?? validateSshTarget(found.dnsName ?? found.hostName);
@@ -167,7 +166,6 @@ async function installNew(host: RemoteHost, machine: RemoteMachine, recorded = f
   const { outcome } = await runInstall(host, machine, false);
   if (!outcome.ok) {
     say(host, chalk.red('✗'), `${outcome.step}: ${outcome.message}`);
-    if (outcome.windows) await forgetMachine(machine.id);
     return {};
   }
   const { info } = outcome;
@@ -176,12 +174,12 @@ async function installNew(host: RemoteHost, machine: RemoteMachine, recorded = f
   const existing = info.installationId ? (await readMachines()).find((other) => other.id !== machine.id && other.installationId === info.installationId) : undefined;
   if (existing) {
     await forgetMachine(machine.id);
-    await updateMachine(existing.id, (record) => installedRecord(record, info));
+    await updateMachine(existing.id, (record) => installedRecord(record, info, outcome.probe));
     reconnectWindowMachine(existing.id);
     return { id: existing.id, notice: `${machine.name} is ${existing.name}, already added: it is up to date now.` };
   }
   await updateMachine(machine.id, (record) => {
-    installedRecord(record, info);
+    installedRecord(record, info, outcome.probe);
     record.lastSeen = new Date().toISOString();
   });
   return { id: machine.id, notice: `${machine.name} is added. Its chats are on the board (← on an empty prompt, ← again for machines); sign in to providers there from its own chats.` };

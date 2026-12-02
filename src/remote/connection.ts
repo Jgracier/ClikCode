@@ -26,6 +26,7 @@ import { createInterface } from 'node:readline';
 import { listedChats, type IdeConversation, type IdeEvent, type IdeHostEvent, type IdeHostRequest, type IdeRequest } from '../ide/protocol.js';
 import { IDE_PROTOCOL } from '../ide/protocol-version.js';
 import { bridgeScript } from './install.js';
+import type { RemoteScript } from './shell.js';
 import { decodeWireLine } from '../ide/wire-gzip.js';
 import { autoUpdates, localBuildCommit, type AutoUpdates } from './updates.js';
 import { readMachines, updateMachine, type RemoteMachine } from './machines.js';
@@ -78,7 +79,7 @@ const CACHE_WRITE_MS = 5_000;
 
 interface LinkOptions {
   /** Starts the remote bridge; ssh by default. */
-  spawn?: (target: string, script: string) => ChildProcess;
+  spawn?: (target: string, script: RemoteScript) => ChildProcess;
   localCommit?: string;
   backoffMs?: readonly number[];
   /** What identifies this machine's network now (tests give their own); a change ends a long pause. */
@@ -194,7 +195,7 @@ export class RemoteLink {
     lifecycle('remote.connect', { machine: machine.name, attempt: this.attempt });
     let child: ChildProcess;
     try {
-      child = this.options.spawn ? this.options.spawn(machine.sshTarget, bridgeScript()) : startBridge(machine.sshTarget, this.options.self);
+      child = this.options.spawn ? this.options.spawn(machine.sshTarget, bridgeScript(machine.os)) : startBridge(machine.sshTarget, this.options.self, machine.os);
     } catch (error) {
       this.lost(error instanceof Error ? error.message : String(error));
       return;

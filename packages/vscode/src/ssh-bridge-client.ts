@@ -36,8 +36,8 @@ export class SshBridgeClient extends MultiplexBridge {
     });
   }
 
-  static start(target: string, runtime: Runtime): SshBridgeClient {
-    return new SshBridgeClient(startBridge(target), runtime);
+  static start(target: string, runtime: Runtime, os?: string): SshBridgeClient {
+    return new SshBridgeClient(startBridge(target, undefined, os), runtime);
   }
 
   send(request: IdeRequest): boolean { return this.post(request); }

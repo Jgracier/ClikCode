@@ -37,7 +37,6 @@ describe('a machine row', () => {
   it('says what choosing a machine from the tailnet does, or why it cannot be chosen', () => {
     expect(discoveredMeta(listed({ id: 'tailscale:n1', state: 'available' }))).toBe('Connect · install from GitHub main');
     expect(discoveredMeta(listed({ id: 'tailscale:n1', state: 'unavailable' }))).toBe('offline');
-    expect(discoveredMeta(listed({ id: 'tailscale:n1', state: 'unsupported' }))).toBe('Windows is not supported yet');
   });
 
   it('carries a connection’s update state, and an old failure only while it still needs one', () => {

@@ -30,7 +30,7 @@ export function machineMeta(machine: ListedMachine, currentId: string): string {
 /** A machine from the tailnet, not added yet: what choosing it does, or why it cannot be chosen. */
 export function discoveredMeta(machine: ListedMachine): string {
   if (machine.state === 'available') return 'Connect · install from GitHub main';
-  return machine.state === 'unsupported' ? 'Windows is not supported yet' : 'offline';
+  return 'offline';
 }
 
 /** Whether the row offers Update: this computer always (as /update does);

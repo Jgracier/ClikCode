@@ -456,7 +456,7 @@ export async function interactiveSessionPicker(
           })) ?? []),
           ...tailnet.map((machine) => ({
             label: machine.name,
-            detail: `· ${machine.os} · ${machine.os === 'windows' ? 'not supported yet' : machine.online ? 'add: install ClikCode' : 'offline'}`,
+            detail: `· ${machine.os} · ${machine.online ? 'add: install ClikCode' : 'offline'}`,
             value: `tailscale:${machine.nodeId}`, group: 'On your tailnet',
           })),
         ],
@@ -469,7 +469,6 @@ export async function interactiveSessionPicker(
       if (result && 'addMachine' in result) {
         const found = tailnet.find((machine) => `tailscale:${machine.nodeId}` === result.addMachine);
         if (!found) return undefined;
-        if (found.os === 'windows') return { notice: `${found.name} runs Windows: ClikCode Remote does not support it yet.` };
         if (!found.online) return { notice: `${found.name} is offline: turn it on, then choose it again.` };
         addingMachine = found;
       }

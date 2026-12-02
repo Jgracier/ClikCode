@@ -38,13 +38,14 @@ export class BridgePool {
   private readonly single = new Set<string>();
 
   constructor(private readonly start: Starter = (runtime, cwd) => runtime.entry.startsWith('remote:')
-    ? SshBridgeClient.start(runtime.entry.slice('remote:'.length), runtime)
+    ? SshBridgeClient.start(runtime.entry.slice('remote:'.length), runtime, runtime.remoteOs)
     : BridgeClient.start(runtime, cwd)) {}
 
   /** One SSH bridge per remote machine, shared by its chats in this window. */
   connectRemote(machine: RemoteMachine): BridgeEndpoint {
     const runtime: Runtime = {
       node: 'ssh', entry: `remote:${machine.sshTarget}`, env: {}, nodeSource: 'path', entrySource: 'setting',
+      ...(machine.os ? { remoteOs: machine.os } : {}),
     };
     return this.connect(runtime, undefined);
   }

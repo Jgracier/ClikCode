@@ -36,6 +36,8 @@ export interface Runtime {
   /** Where the entry came from, for the log: the `clikcode.path` setting, a
    * `clikcode` on PATH, or the copy inside the extension. */
   entrySource: 'setting' | 'path' | 'bundled';
+  /** For a remote machine's bridge: the OS its record says (`windows`), which picks the shell its script is written for. */
+  remoteOs?: string;
 }
 
 export class RuntimeError extends Error {

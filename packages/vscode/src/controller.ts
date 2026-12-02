@@ -897,7 +897,7 @@ export class ClikCodeController implements vscode.Disposable {
   private async connectDiscovered(machineId: string): Promise<string> {
     const { status } = await readTailscaleStatus();
     const found = status && discoverMachines(status).find((machine) => `tailscale:${machine.nodeId}` === machineId);
-    if (!found || !found.online || found.os === 'windows') throw new Error('That Tailscale machine is unavailable.');
+    if (!found || !found.online) throw new Error('That Tailscale machine is unavailable.');
     const existing = (await readMachines()).find((machine) => machine.tailscale?.nodeId === found.nodeId);
     if (existing?.ready) return existing.id;
     let target = existing?.sshTarget ?? validateSshTarget(found.dnsName ?? found.hostName);
