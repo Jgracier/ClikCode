@@ -33,7 +33,7 @@ import { homedir } from 'node:os';
 import { POWERSHELL_RUNNER, runSsh, scriptResult, sshFailure, sshFailureMessage, type SshResult } from './ssh.js';
 import { isPowerShell, isWindowsOs, shellQuote, type RemoteScript } from './shell.js';
 import {
-  MINGIT, WINDOWS_MIN_BUILD, windowsBridgeScript, windowsBuildScript, windowsGitInstallScript, windowsNodeInstallScript,
+  MINGIT, WINDOWS_MIN_BUILD, windowsBridgeScript, windowsTerminalScript, windowsBuildScript, windowsGitInstallScript, windowsNodeInstallScript,
   windowsProbeScript, windowsRemoveOwnNodeScript, windowsSourceScript, windowsUninstallScript, windowsVerifyScript,
 } from './install-windows.js';
 
@@ -434,7 +434,7 @@ export function bridgeScript(os?: string): RemoteScript {
 
 /** Run a vendor's interactive sign-in on the machine that owns the chat. */
 export function remoteTerminalScript(spec: string, os?: string): RemoteScript {
-  if (isWindowsOs(os)) throw new Error('Signing in to a vendor from a Windows machine through ClikCode Remote is not supported yet: sign in there directly.');
+  if (isWindowsOs(os)) return windowsTerminalScript(spec);
   return [withOwnNode, `exec ${BIN_LINK} ide-terminal ${shellQuote(spec)}`].join('\n');
 }
 
