@@ -201,13 +201,17 @@ async function filesSignIn(entries: readonly AuthFile[], environment: Environmen
   return any;
 }
 
-/** Signed in by a credential on disk (not an API-key variable). */
+/** Signed in by a stored credential (not an API-key variable): a file on
+ * disk or, on a Mac, the Keychain item the catalog names. Claude Code on a
+ * Mac writes no .credentials.json at all; checking files alone rejected
+ * every successful Claude sign-in there as "ended without signing in". */
 export async function authFilePresent(
-  harness: Pick<AiLocalHarnessDefinition, 'authFiles'>,
+  harness: Pick<AiLocalHarnessDefinition, 'authFiles'> & Partial<Pick<AiLocalHarnessDefinition, 'authKeychain' | 'profileEnv'>>,
   profileEnvironment: Readonly<Record<string, string>>,
   processEnvironment: Environment = process.env,
 ): Promise<boolean> {
-  return filesSignIn(harness.authFiles ?? [], { ...processEnvironment, ...profileEnvironment });
+  const environment = { ...processEnvironment, ...profileEnvironment };
+  return await filesSignIn(harness.authFiles ?? [], environment) || keychainSignIn(harness, environment);
 }
 
 /** A profile of one harness: its directory and the environment the vendor
