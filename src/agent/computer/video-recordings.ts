@@ -12,6 +12,7 @@ import { showsSecret } from './secret-scrubber.js';
 const exec = promisify(execFile);
 const KEY = /^[a-z0-9][a-z0-9._-]{0,119}$/i;
 const MAX_MS = 15 * 60_000;
+const DEMO_GUIDANCE = 'Demonstrate through the visible UI using ordinary clicks, typing and scrolling. Take one clear step at a time; let pages settle and leave important prompts and results readable before continuing. Scroll in small readable sections. Complete setup and debugging outside the take. Do not use JavaScript or API shortcuts to stand in for user actions, manufacture results, or hide failures. Existing pointer movement and typing are paced naturally; avoid unnecessary waits.';
 type Frame = { file: string; at: number };
 type Recording = { page: Page; pages: Set<Page>; dir: string; frames: Frame[]; started: number; timer?: NodeJS.Timeout; pending?: Promise<void>; withheld: number; bytes: number; stopping?: Promise<unknown>; error?: string };
 const marker = (state: string, key: string): string => path.join(state, 'computer', 'video-recordings', `${key}.json`);
@@ -78,7 +79,7 @@ export class HostVideoRecordings {
       return held.stopping ??= this.finish(key, held, asked.out);
     }
     if (asked.videorec !== 'start') throw new Error('Recording op must be start, status or stop.');
-    if (held) return { running: true, already: true };
+    if (held) return { running: true, already: true, guidance: DEMO_GUIDANCE };
     if (this.running.size >= 2) throw new Error('Stop an existing video first (at most two recordings).');
     await exec('ffmpeg', ['-version'], { timeout: 5000 });
     const page = await this.find(asked.target);
@@ -92,7 +93,7 @@ export class HostVideoRecordings {
     catch (error) { await fs.rm(dir, { recursive: true, force: true }); throw error; }
     this.running.set(key, recording);
     this.schedule(recording);
-    return { running: true, maxMinutes: 15 };
+    return { running: true, maxMinutes: 15, guidance: DEMO_GUIDANCE };
   }
   private schedule(held: Recording): void {
     if (held.stopping || held.error) return;
