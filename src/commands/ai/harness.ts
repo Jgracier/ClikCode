@@ -4,7 +4,9 @@ import { forceStoreSession } from '../../session/ephemeral.js';
 import type { HarnessPrompter } from '../../harness/prompter.js';
 import { isClikCodeAgent } from '../../session/route.js';
 import { randomUUID } from 'node:crypto';
+import chalk from 'chalk';
 import { ensureNativeHarness } from '../../harness/transport/native/inspect.js';
+import { harnessNeedsInstall } from '../../harness/transport/native/install.js';
 import { loginNativeHarness } from '../../harness/transport/native/login.js';
 import type { AiHarnessAccount, AiHarnessPermissionMode } from '../../harness/definition.js';
 import type { HarnessSession } from '../../session/model.js';
@@ -34,10 +36,17 @@ import { harnessCommand } from '../../session/state/paths.js';
  * isn't authenticated yet. The goal: every harness either works immediately
  * or ClikCode gets you to "working" itself, instead of erroring and telling
  * you to go run something separately. */
-export async function aiHarnessSelect(harnessCommandName: string, sessionId: string, options: { emit?: boolean; signIn?: boolean; prompter?: HarnessPrompter } = {}): Promise<void> {
+export async function aiHarnessSelect(harnessCommandName: string, sessionId: string, options: { emit?: boolean; signIn?: boolean; prompter?: HarnessPrompter; background?: boolean } = {}): Promise<void> {
   const harness = localHarnessForCommand(harnessCommandName);
   if (!harness) throw new Error(`unknown local harness: ${harnessCommandName}`);
   if (!harnessCanRunTurns(harness)) throw new Error(`${harness.displayName} does not publish a non-interactive turn contract (CLI or ACP) required by the centralized ClikCode UI.`);
+  // Chosen in the terminal and not here yet: downloaded in the background,
+  // so the user can go on -- this chat's composer, other chats (←) -- meanwhile.
+  const terminal = TERMINAL.active;
+  if (options.background && terminal && await harnessNeedsInstall(harness)) {
+    selectAfterBackgroundInstall(terminal, harness, sessionId);
+    return;
+  }
   // Installed now, while the user watches it happen (install.ts shows it on
   // whatever surface this is), rather than as a surprise on the first turn.
   const freshInstall = await ensureNativeHarness(harness);
@@ -172,10 +181,43 @@ export async function aiHarnessSelect(harnessCommandName: string, sessionId: str
   });
 }
 
+/** The download of `harness` for chat `sessionId`, off the composer: its
+ * label on that chat's transfer row (shown in that chat only), how it ended
+ * as a line in it (held until it is opened). Then the chat is bound to it as
+ * a pick nobody asked for is -- no sign-in now, which could take the screen
+ * from another chat; its first message signs in (signInBeforeUse). A
+ * message sent before the download ends waits for it (the turn's own
+ * ensureNativeHarness joins this install). */
+const backgroundSelects = new Map<string, Promise<void>>();
+
+function selectAfterBackgroundInstall(
+  terminal: NonNullable<typeof TERMINAL.active>, harness: NonNullable<ReturnType<typeof localHarnessForCommand>>, sessionId: string,
+): void {
+  const label = (text: string): void => { terminal.setTransfer(sessionId, text.replace(/…$/, ' in the background…')); };
+  terminal.noteFor(sessionId, `Downloading ${harness.displayName} in the background: ← for other chats meanwhile; a message sent here waits for it.`);
+  const selecting = ensureNativeHarness(harness, { reporter: { start: label, done: () => undefined, failed: () => undefined } })
+    .then(() => { terminal.setTransfer(sessionId); return aiHarnessSelect(harness.command, sessionId, { emit: false, signIn: false }); })
+    .then(async () => {
+      const state = await readState({ transcripts: [] });
+      const session = state.sessions.find((item) => item.id === sessionId);
+      const account = session?.accountId ? state.accounts.find((item) => item.id === session.accountId) : undefined;
+      const signIn = account?.status === 'needs_login' ? '; its first message here signs in' : '';
+      terminal.noteFor(sessionId, chalk.green(`✓ ${harness.displayName} is installed, and this chat is on it${signIn}.`));
+    })
+    .catch((error: unknown) => {
+      terminal.setTransfer(sessionId);
+      terminal.noteFor(sessionId, chalk.red(`✗ ${error instanceof Error ? error.message : String(error)}`));
+    })
+    .finally(() => { backgroundSelects.delete(sessionId); });
+  backgroundSelects.set(sessionId, selecting);
+}
+
 /** About to send on a chat whose provider has no signed-in account (marked
  * by a pick nobody asked for -- opening ClikCode): sign in now, the way an
  * explicit pick does; true when it did. A no-op for anything else. */
 export async function signInBeforeUse(id: string): Promise<boolean> {
+  // Its provider still downloading: the message waits for it, then is sent there.
+  await backgroundSelects.get(id);
   const state = await readState({ transcripts: [] });
   const session = state.sessions.find((item) => item.id === id);
   if (!session?.nativeHarness || session.route !== 'local') return false;
