@@ -55,6 +55,7 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
       : (await import('../ide/bridge.js')).runIdeBridge(config)));
   // What ClikCode Remote reads of an installation it made: version, commit, installation id.
   program.command('remote-info', { hidden: true }).action(async () => (await import('../remote/info.js')).printRemoteInfo());
+  program.command('windows-helper', { hidden: true }).action(async () => (await import('../remote/windows-helper.js')).installWindowsHelper());
   // /update from a shell: this machine's ClikCode, the way it was installed.
   // `--entry`: read the install from that entry instead of this one (an
   // editor updating the ClikCode it runs; tests).
