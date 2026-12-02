@@ -18,12 +18,13 @@ const osc = (body: string) => `\u001b]7702;${body}\u001b\\`;
 /** ClikCode is here (h) or has gone (q): the phone answers by voice at once only where ClikCode is running. Empty off the phone. */
 export const voicePresence = (here: boolean, env: NodeJS.ProcessEnv = process.env): string => (writesVoiceReply(env) ? osc(here ? 'h' : 'q') : '');
 
-/** What a call is doing, as one spoken phrase: the call's own description (Bash and Agent carry one), else its status verb for a
- * read, edit, search, fetch or shell run. Nothing for a call with neither: a tool's raw name is not worth saying aloud. */
+/** What a call is for, as one spoken phrase: the call's own description (Bash and Agent carry one), else its status verb for a read,
+ * edit, search or fetch. Nothing for a shell run without a description, or any call with neither: a program or tool name ("running
+ * cd") says nothing about why, so the model's own words, or silence, are better. */
 export function spokenTool(event: Pick<HarnessActivityEvent, 'label' | 'category' | 'agent' | 'call'>): string {
   const description = event.call?.input?.description;
   const own = typeof description === 'string' ? description.trim().split(/\r?\n/, 1)[0]!.replace(/[.\s]+$/, '') : '';
-  const said = own || (event.agent || event.category ? toolStatusVerb(event) : '');
+  const said = own || (event.category === 'run' && !event.agent ? '' : event.agent || event.category ? toolStatusVerb(event) : '');
   return said ? said[0]!.toUpperCase() + said.slice(1) : '';
 }
 
