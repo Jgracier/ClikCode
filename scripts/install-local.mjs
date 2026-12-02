@@ -14,15 +14,19 @@
  *                                            behind origin/main; --even-if-behind overrides that too)
  *
  * Layout: ~/.local/share/clikcode/release/{dist,package.json,source.json,node_modules -> deps/<tree>/node_modules}, swapped
- * in whole by a rename, and ~/.local/bin/clikcode -> release/dist/index.js. */
+ * in whole by a rename, and ~/.local/bin/clikcode -> release/dist/index.js.
+ *
+ * On Windows the same layout, with what Windows has in place of what it lacks: node_modules is a directory junction (no
+ * privilege needed, unlike a symlink), and ~/.local/bin/clikcode.cmd is a launcher that runs this Node on release/dist/index.js. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, lstatSync, readlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chunksToCarry, liveStarts } from './release-chunks.mjs';
 
+const windows = process.platform === 'win32';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const force = process.argv.includes('--force');
 const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
@@ -50,7 +54,7 @@ if (!force) {
     console.error(`not installing: uncommitted source changes would be in the build:\n${dirty}`);
     process.exit(1);
   }
-  execFileSync('node', ['scripts/build.mjs'], { cwd: repo, stdio: 'inherit' });
+  execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: repo, stdio: 'inherit' });
 }
 
 const dist = join(repo, 'dist');
@@ -98,8 +102,9 @@ cpSync(join(repo, 'package.json'), join(next, 'package.json'));
 // "Chrome could not start". A ClikCode Remote clone (share/src) stays linked: only its own installer replaces it.
 const checkoutModules = realpathSync(join(repo, 'node_modules'));
 const clone = join(share, 'src');
-const modules = existsSync(clone) && checkoutModules.startsWith(realpathSync(clone) + '/') ? checkoutModules : ownedModules(checkoutModules);
-symlinkSync(modules, join(next, 'node_modules'));
+const inside = (child, parent) => { const path = relative(parent, child); return path !== '' && !path.startsWith('..') && !isAbsolute(path); };
+const modules = existsSync(clone) && inside(checkoutModules, realpathSync(clone)) ? checkoutModules : ownedModules(checkoutModules);
+symlinkSync(modules, join(next, 'node_modules'), 'junction');
 // Which checkout built it, for /update's advice (self-update.ts detectInstall): the node_modules link no longer says.
 writeFileSync(join(next, 'source.json'), `${JSON.stringify({ repo })}\n`);
 execFileSync(process.execPath, [join(next, 'dist', 'index.js'), '--version'], { stdio: 'ignore' });
@@ -108,7 +113,7 @@ execFileSync(process.execPath, ['--input-type=module', '-e', "await import('play
 const previousModules = (() => { try { return realpathSync(join(release, 'node_modules')); } catch { return undefined; } })();
 
 // Chunks of earlier builds stay while a process that may still load one runs (release-chunks.mjs).
-const bin = join(homedir(), '.local', 'bin', 'clikcode');
+const bin = join(homedir(), '.local', 'bin', windows ? 'clikcode.cmd' : 'clikcode');
 const carriedFile = join(release, 'carried-chunks.json');
 if (existsSync(join(release, 'dist'))) {
   const isChunk = (name) => /^chunk-[A-Z0-9]+\.js$/.test(name);
@@ -132,10 +137,18 @@ pruneModules([modules, previousModules]);
 for (const stale of readdirSync(share)) if (/^release\.(old\.)?\d+$/.test(stale)) rmSync(join(share, stale), { recursive: true, force: true });
 
 const target = join(release, 'dist', 'index.js');
-const current = existsSync(bin) || lstatSync(bin, { throwIfNoEntry: false }) ? (lstatSync(bin).isSymbolicLink() ? readlinkSync(bin) : undefined) : undefined;
-if (current !== target) {
+if (windows) {
+  // The launcher names the Node that built this release (ClikCode Remote's own, or the one on PATH), by full path: a cmd.exe
+  // that finds no `node` on its PATH (ssh sessions) still runs it. CRLF, as cmd.exe reads.
+  const launcher = `@echo off\r\n"${process.execPath}" "${target}" %*\r\n`;
   mkdirSync(dirname(bin), { recursive: true });
-  if (lstatSync(bin, { throwIfNoEntry: false })) unlinkSync(bin);
-  symlinkSync(target, bin);
+  if (!existsSync(bin) || readFileSync(bin, 'utf8') !== launcher) writeFileSync(bin, launcher);
+} else {
+  const current = existsSync(bin) || lstatSync(bin, { throwIfNoEntry: false }) ? (lstatSync(bin).isSymbolicLink() ? readlinkSync(bin) : undefined) : undefined;
+  if (current !== target) {
+    mkdirSync(dirname(bin), { recursive: true });
+    if (lstatSync(bin, { throwIfNoEntry: false })) unlinkSync(bin);
+    symlinkSync(target, bin);
+  }
 }
 console.log(`installed ${git('rev-parse', '--short', 'HEAD')} -> ${target}`);
