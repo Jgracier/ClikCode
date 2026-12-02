@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { breakawayAssemblyPath, breakawayLaunch, breakawayLauncherScript, inSshSession, windowsArgument, windowsCommandLine } from './windows-breakaway.js';
+import { breakawayCompileScript, breakawayHelperPath, breakawayLaunch, inSshSession, windowsArgument, windowsCommandLine } from './windows-breakaway.js';
 
 /** CommandLineToArgvW's reading of one argument (the rules the C runtime and Node on Windows use). */
 function readBack(quoted: string): string {
@@ -44,36 +44,39 @@ describe('windowsArgument', () => {
 
 describe('breakawayLaunch', () => {
   const base = { execPath: 'C:\\node\\node.exe', stateDirectory: 'C:\\Users\\u\\.clikcode', stderrFile: 'C:\\log\\start.log' };
+  const argv = ['C:\\c\\cli.js', 'worker', 'a b'];
+  const env = { SSH_CONNECTION: 'x', PATH: 'C:\\bin' };
+  const helper = breakawayHelperPath(base.stateDirectory);
 
   it('applies only on Windows inside an SSH session', () => {
     expect(inSshSession({})).toBe(false);
     expect(inSshSession({ SSH_CONNECTION: '1.2.3.4 5 6.7.8.9 22' })).toBe(true);
     expect(inSshSession({ SSH_CLIENT: '1.2.3.4 5 22' })).toBe(true);
-    expect(breakawayLaunch(['w'], { ...base, platform: 'linux', env: { SSH_CONNECTION: 'x' } })).toBeUndefined();
-    expect(breakawayLaunch(['w'], { ...base, platform: 'win32', env: {} })).toBeUndefined();
+    expect(breakawayLaunch(['w'], { ...base, platform: 'linux', env: { SSH_CONNECTION: 'x' }, exists: () => true })).toBeUndefined();
+    expect(breakawayLaunch(['w'], { ...base, platform: 'win32', env: {}, exists: () => true })).toBeUndefined();
   });
 
-  it('hands the launcher its inputs in the environment, keeping the rest', () => {
-    const launch = breakawayLaunch(['C:\\c\\cli.js', 'worker', 'a b'], { ...base, platform: 'win32', env: { SSH_CONNECTION: 'x', PATH: 'C:\\bin' } });
+  it('runs the compiled helper directly, its inputs in the environment and the rest kept', () => {
+    const launch = breakawayLaunch(argv, { ...base, platform: 'win32', env, exists: (path) => path === helper });
+    expect(launch).toEqual({
+      command: helper, args: [],
+      env: { ...env, CLIKCODE_BREAKAWAY_COMMAND: 'C:\\node\\node.exe C:\\c\\cli.js worker "a b"', CLIKCODE_BREAKAWAY_STDERR: 'C:\\log\\start.log' },
+    });
+  });
+
+  it('compiles the helper through PowerShell the first time, then runs it', () => {
+    const launch = breakawayLaunch(argv, { ...base, platform: 'win32', env, exists: () => false });
     expect(launch?.command).toBe('powershell.exe');
     expect(launch?.args.slice(0, -1)).toEqual(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand']);
-    expect(Buffer.from(launch!.args.at(-1)!, 'base64').toString('utf16le')).toBe(breakawayLauncherScript);
-    expect(launch?.env).toMatchObject({
-      SSH_CONNECTION: 'x', PATH: 'C:\\bin',
-      CLIKCODE_BREAKAWAY_COMMAND: 'C:\\node\\node.exe C:\\c\\cli.js worker "a b"',
-      CLIKCODE_BREAKAWAY_STDERR: 'C:\\log\\start.log',
-      CLIKCODE_BREAKAWAY_ASSEMBLY: breakawayAssemblyPath(base.stateDirectory),
-    });
-    expect(launch?.env.CLIKCODE_BREAKAWAY_SOURCE).toContain('CREATE_BREAKAWAY_FROM_JOB');
-  });
-
-  it('removes its inputs before starting the worker', () => {
-    for (const name of ['COMMAND', 'STDERR', 'ASSEMBLY', 'SOURCE']) {
-      expect(breakawayLauncherScript.indexOf(`Env:CLIKCODE_BREAKAWAY_${name}`)).toBeLessThan(breakawayLauncherScript.indexOf('::Start('));
-    }
+    expect(Buffer.from(launch!.args.at(-1)!, 'base64').toString('utf16le')).toBe(breakawayCompileScript);
+    expect(launch?.env).toMatchObject({ ...env, CLIKCODE_BREAKAWAY_HELPER: helper, CLIKCODE_BREAKAWAY_COMMAND: 'C:\\node\\node.exe C:\\c\\cli.js worker "a b"' });
+    const source = launch!.env.CLIKCODE_BREAKAWAY_SOURCE!;
+    expect(source).toContain('CREATE_BREAKAWAY_FROM_JOB');
+    // The helper removes every input before the worker starts.
+    for (const name of ['COMMAND', 'STDERR', 'HELPER', 'SOURCE']) expect(source).toMatch(new RegExp(`"CLIKCODE_BREAKAWAY_${name}"[^;]*\\) Environment\\.SetEnvironmentVariable\\(name, null\\)`));
   });
 
   it('keeps one compiled copy per version of its code', () => {
-    expect(breakawayAssemblyPath('/s')).toMatch(/\/s\/bin\/breakaway-[0-9a-f]{12}\.dll$/);
+    expect(breakawayHelperPath('/s')).toMatch(/\/s\/bin\/breakaway-[0-9a-f]{12}\.exe$/);
   });
 });

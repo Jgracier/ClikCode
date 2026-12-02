@@ -97,7 +97,7 @@ function launchWorker(sessionId: string, extra: readonly string[], signal: (exit
     busExists: existsSync, stderrFile: startLog,
   }) : undefined;
   const breakaway = viaManager ? undefined : breakawayLaunch(argv, {
-    platform: process.platform, env: process.env, execPath: process.execPath, stateDirectory: stateDirectory(), stderrFile: startLog,
+    platform: process.platform, env: process.env, execPath: process.execPath, stateDirectory: stateDirectory(), stderrFile: startLog, exists: existsSync,
   });
   let launcherRunning = false;
   const handle = { close: () => { readiness?.destroy(); }, launching: () => launcherRunning };
@@ -105,7 +105,10 @@ function launchWorker(sessionId: string, extra: readonly string[], signal: (exit
   if (!via) { direct(); return handle; }
   lifecycle(viaManager ? 'client.worker.spawn-via-user-manager' : 'client.worker.spawn-breakaway', { worker: sessionId });
   launcherRunning = true;
-  const launcher = spawn(via.command, via.args, { env: via.env, stdio: 'ignore', detached: true, windowsHide: true });
+  // Not detached on Windows: PowerShell started without a console (what
+  // detached means there) exits 0 at once having run nothing. The launcher
+  // lives only seconds; what it starts is outside the session either way.
+  const launcher = spawn(via.command, via.args, { env: via.env, stdio: 'ignore', detached: process.platform !== 'win32', windowsHide: true });
   const fallBack = (why: string): void => {
     if (breakaway) lifecycle('client.worker.breakaway-failed', { worker: sessionId, why });
     direct();
