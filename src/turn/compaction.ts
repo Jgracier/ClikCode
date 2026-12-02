@@ -86,9 +86,12 @@ export const CODEX_COMPACT_PROMPT = `You are performing a context checkpoint com
 
 /** Claude Code's settings (claude-agent-acp `_meta.claudeCode.options.settings`) with a PreCompact
  * hook whose output Claude Code adds to its summary's instructions, for its own threshold and a
- * `/compact` alike. */
-export function claudeCompactSettings(): Record<string, unknown> {
-  return { hooks: { PreCompact: [{ hooks: [{ type: 'command', command: `echo ${COMPACT_INSTRUCTIONS}` }] }] } };
+ * `/compact` alike. The text is quoted, so sh and PowerShell both print it as one line (an unquoted
+ * PowerShell `echo` splits it at every comma). Claude Code runs a hook in Git Bash on Windows and
+ * warns on every compaction where there is none, so there the hook names PowerShell. */
+export function claudeCompactSettings(platform: NodeJS.Platform = process.platform): Record<string, unknown> {
+  const hook = { type: 'command', command: `echo "${COMPACT_INSTRUCTIONS}"`, ...(platform === 'win32' ? { shell: 'powershell' } : {}) };
+  return { hooks: { PreCompact: [{ hooks: [hook] }] } };
 }
 
 /** The only words a person sees about it. */
