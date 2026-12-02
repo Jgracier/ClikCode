@@ -334,7 +334,7 @@ export async function runRemoteChat(
     terminal.subAgentSteer = (ref, text) => bridge.request({ type: 'subagent', parentId: ref.id, action: 'steer', text, ...(ref.agentId ? { agentId: ref.agentId } : {}) })
       .then(() => undefined, (error: unknown) => (error instanceof Error ? error.message : String(error)));
     // Images typed into a message here, copied to this machine for the chat to read; taken off again when the chat is left.
-    const images = new RemoteImages(machine.sshTarget);
+    const images = new RemoteImages(machine.sshTarget, undefined, undefined, undefined, machine.os);
     let session: HarnessSession | undefined;
     let account: string | undefined;
     let running = false;

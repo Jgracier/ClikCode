@@ -268,7 +268,7 @@ Write-Output ('info=' + $info.Trim())`);
  * prints is the bridge's alone. */
 export function windowsBridgeScript(): PowerShellScript {
   return powershell([
-    "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')",
+    "$ProgressPreference = 'SilentlyContinue'; $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')",
     `$env:CLIKCODE_IDE_MULTIPLEX = '1'; $env:${WIRE_GZIP_ENV} = '1'`,
     "& (Join-Path $env:USERPROFILE '.local\\bin\\clikcode.cmd') ide-bridge --stdio",
     'exit $LASTEXITCODE',

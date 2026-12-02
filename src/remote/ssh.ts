@@ -61,6 +61,24 @@ export function spawnSsh(target: string, script: RemoteScript): ChildProcessWith
   return spawn('ssh', sshArgv(target, script, ['-T']), { stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
+/** Copies the local file `from` to `to` on `target` over scp (sftp). For bytes
+ * going to a Windows machine: Windows OpenSSH stalls a large stream on the
+ * stdin of a command (about 135 KB in), where its sftp server does not. `to`
+ * is taken literally by the far side; a Windows path may use `/`. */
+export function copyToMachine(target: string, from: string, to: string, timeoutMs = 120_000): Promise<SshResult> {
+  return new Promise((resolve) => {
+    const child = spawn('scp', [...SSH_OPTIONS, '-q', '--', from, `${validateSshTarget(target)}:${to}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
+    child.stderr.on('data', (chunk: Buffer) => { stderr = `${stderr}${chunk.toString('utf8')}`.slice(-16_000); });
+    const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
+    timer.unref?.();
+    child.once('error', (error) => { clearTimeout(timer); resolve({ code: 255, stdout, stderr: error.message }); });
+    child.once('close', (code) => { clearTimeout(timer); resolve({ code: code ?? 1, stdout, stderr }); });
+  });
+}
+
 /** The line a script ends with on stderr: its own exit status. */
 const EXIT_MARK = '__clikcode_exit=';
 

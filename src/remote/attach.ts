@@ -22,6 +22,7 @@ export class RemoteImages {
     private readonly workspace: () => string = () => process.cwd(),
     private readonly upload: typeof uploadRemoteImage = uploadRemoteImage,
     private readonly remove: typeof removeRemoteImage = removeRemoteImage,
+    private readonly os?: string,
   ) {}
 
   /** `text` as the machine should be sent it: every image it names that is a file here, copied there, named as it is there. */
@@ -32,7 +33,7 @@ export class RemoteImages {
       if (!there) {
         const info = await stat(path);
         if (info.size > IMAGE_MAX_BYTES) throw new Error(`${basename(path)} is over 20 MiB: images are limited to that.`);
-        there = await this.upload(this.target, basename(path), await readFile(path));
+        there = await this.upload(this.target, basename(path), await readFile(path), this.os);
         this.copied.set(path, there);
       }
       sent = sent.split(token).join(there);
@@ -50,6 +51,6 @@ export class RemoteImages {
   async release(): Promise<void> {
     const paths = [...this.copied.values()];
     this.copied.clear();
-    await Promise.all(paths.map((path) => this.remove(this.target, path).catch(quiet('remote/attach'))));
+    await Promise.all(paths.map((path) => this.remove(this.target, path, this.os).catch(quiet('remote/attach'))));
   }
 }
