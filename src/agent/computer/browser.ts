@@ -20,6 +20,7 @@ import { browserDisplay, browserProvider, type BrowserDisplay } from './settings
 import { browserUseConnection, stopBrowserUse } from './browser-use-cloud.js';
 import { contextEgress, egressOfPage, egressServer, ownChromePages, pageEgress } from './egress.js';
 import { EgressNotServed, requestHostedContext, requestSeparateProfile } from './egress-host.js';
+import { joinVideoRecording } from './video-recordings.js';
 import { joinRecording } from './network-recordings.js';
 import { addDeskItem, deskHeldTargets, deskItemAddress, readDeskInfo, type DeskItem, type DeskKind } from './handoff-desk-store.js';
 
@@ -651,7 +652,7 @@ export function adoptPage(stateDir: string, page: Page, tab?: string): void {
   if (cloudPages.has(page)) cloudUsedAt.set(stateDir, Date.now()); else {
     holdTab(stateDir, page, tab);
     // A network recording running for this label records this page too (network-recordings.ts).
-    joining.set(page, recordedNow(stateDir, page).then(() => joinRecording(stateDir, held.get(page)?.id, tab)).catch(quiet('agent/computer/browser')));
+    joining.set(page, recordedNow(stateDir, page).then(async () => { await joinRecording(stateDir, held.get(page)?.id, tab); await joinVideoRecording(stateDir, await held.get(page)?.id, tab); }).catch(quiet('agent/computer/browser')));
   }
 }
 
@@ -763,6 +764,7 @@ export async function focusOwnedPage(stateDir: string, page: Page, tab?: string)
   const key = ownerKey(stateDir, tab);
   if (!(owned.get(key) ?? []).includes(page) || page.isClosed()) throw new Error('That tab is not one of this chat\'s open tabs.');
   chosen.set(key, page);
+  await joinVideoRecording(stateDir, () => targetIdOf(page), tab);
   await page.bringToFront().catch(quiet('agent/computer/browser'));
 }
 
