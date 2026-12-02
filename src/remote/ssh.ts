@@ -80,7 +80,7 @@ export function reportingExit(script: RemoteScript): string {
  * ends a step with `throw 'clik-exit:N'` -- `exit` would end this runner
  * before it said how the script ended -- and the runner says it on stderr
  * as the sh form does. Output is UTF-8, as the other side's reader decodes it. */
-const POWERSHELL_RUNNER = [
+export const POWERSHELL_RUNNER = [
   "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$c=0",
   "try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{}",
   "try{",

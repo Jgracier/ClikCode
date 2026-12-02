@@ -290,7 +290,10 @@ user?", typed, with nothing suggested or assumed (Esc adds nothing) — and
 remembers it as `user@host`. A refused login asks once more.
 Nothing is copied from this machine — no accounts, sign-ins or settings: the
 other machine signs in to its providers from scratch, in its own chats.
-Windows machines are listed but not supported yet.
+Windows machines (10 and newer, x64 or arm64) install the same way, through PowerShell
+over the machine's own ssh server: ClikCode keeps a Node.js and, if there is no git, a
+pinned MinGit under `%USERPROFILE%\.local\share\clikcode`, with no administrator
+rights. Signing in to a vendor from a Windows machine's chat is not supported yet.
 
 It works both ways. Whenever this machine connects to another one, from the
 board, `/machine`, a chat running there or VS Code, it tells the ClikCode there

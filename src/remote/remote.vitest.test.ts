@@ -284,7 +284,7 @@ describe('installing on a machine', () => {
     // MacPorts builds no nodejs22 for 10.13 or 10.14.
     expect(nodeSource(probe('Darwin', 'x86_64', '10.14.6'), 'imac', MACPORTS_NODE)).toMatchObject({ kind: 'refused', message: expect.stringMatching(/^macOS 10\.14\.6 is too old/) });
     expect(nodeSource(probe('Darwin', 'x86_64'), 'imac')).toMatchObject({ kind: 'refused', message: expect.stringMatching(/did not say which macOS/) });
-    expect(nodeSource(probe('FreeBSD', 'amd64'), 'bsd')).toMatchObject({ kind: 'refused', message: expect.stringMatching(/installs on Linux and macOS/) });
+    expect(nodeSource(probe('FreeBSD', 'amd64'), 'bsd')).toMatchObject({ kind: 'refused', message: expect.stringMatching(/installs on Linux, macOS and Windows/) });
   });
 
   it('probes the macOS version, and counts a node only when it runs', () => {
@@ -384,9 +384,9 @@ describe('installing on a machine', () => {
     expect(scripts).not.toMatch(/\bsudo\b(?! apt install git)/);
   });
 
-  it('says Windows is not supported yet, and an offline machine is unreachable', async () => {
+  it('says a machine with no sh and no PowerShell did not run the check, and an offline machine is unreachable', async () => {
     host(root, 'winbox', { windows: true });
-    expect(await installOnMachine('winbox', steps().reporter)).toMatchObject({ ok: false, windows: true });
+    expect(await installOnMachine('winbox', steps().reporter)).toMatchObject({ ok: false, step: 'Checking the machine', message: expect.stringMatching(/did not run the check/) });
     host(root, 'gone', { offline: true });
     expect(await installOnMachine('gone', steps().reporter)).toMatchObject({ ok: false, unreachable: true, step: 'Checking the machine' });
   });
@@ -765,7 +765,7 @@ describe('/machine and the tailnet', () => {
       [undefined, localMachineName(), '· this chat is here'],
       ['On your tailnet', 'devbox', '· linux · add: install ClikCode'],
       ['On your tailnet', 'imac', '· macOS · add: install ClikCode'],
-      ['On your tailnet', 'winbox', '· windows · not supported yet'],
+      ['On your tailnet', 'winbox', '· windows · add: install ClikCode'],
       ['On your tailnet', 'macbook', '· macOS · offline'],
       ['Somewhere else', 'Add by SSH address…', '· user@host or a Host alias from ~/.ssh/config'],
     ]);
@@ -803,11 +803,9 @@ describe('/machine and the tailnet', () => {
     expect(after.filter((row) => row.group === 'On your tailnet').map((row) => row.label)).toEqual(['devbox', 'imac', 'winbox', 'macbook']);
   });
 
-  it('moves nothing to an offline or Windows machine', async () => {
+  it('moves nothing to an offline machine', async () => {
     await updateMachines(() => []);
     const seen = { rows: [] as readonly PickerOption<unknown>[], lines: [] as string[] };
-    await expect(moveTerminalChat(picker({ 'Move this chat to': () => 'tailscale:nWin' }, seen), { local: 'x' }, 'x', false, localMoveEnd()))
-      .rejects.toThrow(/winbox is Windows, not supported yet/);
     await expect(moveTerminalChat(picker({ 'Move this chat to': () => 'tailscale:nMac' }, seen), { local: 'x' }, 'x', false, localMoveEnd()))
       .rejects.toThrow(/macbook is offline/);
     expect(await readMachines()).toEqual([]);

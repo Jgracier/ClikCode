@@ -17,7 +17,8 @@
  * that machine's chats. */
 import { quiet } from '../runtime/lifecycle-log.js';
 import { CLIKCODE_COMMIT } from '../version.js';
-import { installOnMachine, type InstallOutcome, type InstallReporter, type RemoteInfo } from './install.js';
+import { installOnMachine, type InstallOutcome, type InstallReporter, type Probe, type RemoteInfo } from './install.js';
+import { isWindowsOs } from './shell.js';
 import { readMachines, updateMachine, updatePolicy, type RemoteMachine } from './machines.js';
 
 /** The commit other machines are brought to: this build's.
@@ -34,8 +35,10 @@ export function pinnedUpdateLine(line: string, editorCommit: string | undefined)
   return editorCommit && /^\/update\s*$/i.test(line.trim()) ? `/update ${editorCommit}` : line;
 }
 
-export function installedRecord(record: RemoteMachine, info: RemoteInfo): void {
+export function installedRecord(record: RemoteMachine, info: RemoteInfo, probe?: Pick<Probe, 'os'>): void {
   record.ready = true;
+  // What the machine said it is: the bridge's script is written for its shell (a Tailscale record already says).
+  if (!record.os && probe && isWindowsOs(probe.os)) record.os = 'windows';
   record.installed = { version: info.version, ...(info.commit ? { commit: info.commit } : {}), at: new Date().toISOString() };
   if (info.installationId) record.installationId = info.installationId;
   record.needsUpdate = false;
@@ -49,7 +52,7 @@ const noSteps: InstallReporter = { start: () => undefined, done: () => undefined
 export async function updateRemoteMachine(machine: RemoteMachine, reporter: InstallReporter = noSteps, options: { commit?: string } = {}): Promise<InstallOutcome> {
   const outcome = await installOnMachine(machine.sshTarget, reporter, { update: true, ...(options.commit ? { commit: options.commit } : {}) });
   await updateMachine(machine.id, (record) => {
-    if (outcome.ok) installedRecord(record, outcome.info);
+    if (outcome.ok) installedRecord(record, outcome.info, outcome.probe);
     else record.updateError = `${outcome.step}: ${outcome.message}`;
   }).catch(quiet('remote/updates'));
   return outcome;

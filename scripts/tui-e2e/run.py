@@ -755,7 +755,7 @@ SCENARIOS = {
         ],
         'watch': [],
         'snap_contains': {
-            'list': ['Move this chat to', 'On your tailnet', 'devbox', 'imac', 'macbook', 'winbox  · windows · not supported yet', 'Add by SSH address'],
+            'list': ['Move this chat to', 'On your tailnet', 'devbox', 'imac', 'macbook', 'winbox  · windows · add: install ClikCode', 'Add by SSH address'],
             'user': ['Log in to devbox as which user?'],
             'user-invalid': ['"bad user" is not a user name.', 'Log in to devbox as which user?'],
             # Added from /machine, the (empty) chat starts there.
@@ -778,7 +778,7 @@ SCENARIOS = {
         'snap_pair_same_row': [('board', 'board-updated', 'Fix the login page'), ('board', 'board-updated', 'Write the migration tests')],
         # Each step of the install is said in the chat as it happens.
         'ever': ['Installing ClikCode on devbox (dev@devbox.tail-fake.ts.net)', '1/6 Checking the machine', '2/6 Node.js', '3/6 git', '4/6 Getting ClikCode from GitHub', '5/6 Building and installing'],
-        'never': ['Windows machines', 'ENOENT'],
+        'never': ['ENOENT'],
     },
     # The machines Tailscale knows and that are not added are in every list of
     # machines, not only /remote: /machine's, and the board's Machines. Choosing
@@ -806,7 +806,7 @@ SCENARIOS = {
         },
         'snap_lacks': {'machine': ['studios-imac', 'old-server', 'iphone', 'gaming-pc', 'friends-laptop'], 'machines': ['studios-imac', 'friends-laptop'],
                        'added': ['devbox  · linux'], 'user': ['Another user…', "ssh's default"]},
-        'never': ['ENOENT', 'Windows machines'],
+        'never': ['ENOENT'],
     },
     # /machine: the chat's machine is one of its settings, and choosing another
     # moves the chat there -- its conversation, on devbox's own ClikCode -- and

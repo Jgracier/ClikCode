@@ -31,7 +31,7 @@ import { CLIKCODE_COMMIT, CLIKCODE_VERSION } from '../version.js';
 import { harnessIndexPath } from '../session/state/paths.js';
 import { isForgotten, newMachineRecord, readForgotten, readMachines, updateMachines, type ForgottenMachine, type RemoteMachine } from './machines.js';
 import { readTailscaleStatus, type TailscaleStatus } from './tailscale.js';
-import { targetHost, validateSshTarget, withUser } from './shell.js';
+import { isWindowsOs, powershell, targetHost, validateSshTarget, withUser } from './shell.js';
 import { runSsh, spawnSsh } from './ssh.js';
 import { bridgeScript } from './install.js';
 
@@ -40,8 +40,8 @@ import { bridgeScript } from './install.js';
  * starts here -- the board's and /machine's (connection.ts), a terminal chat
  * running there (terminal-chat.ts), VS Code's (ssh-bridge-client.ts) -- so
  * whichever way this machine reaches another, that one can reach it back. */
-export function startBridge(target: string, self: () => Promise<PeerMachine | undefined> = selfAsPeer): ChildProcessWithoutNullStreams {
-  const child = spawnSsh(target, bridgeScript());
+export function startBridge(target: string, self: () => Promise<PeerMachine | undefined> = selfAsPeer, os?: string): ChildProcessWithoutNullStreams {
+  const child = spawnSsh(target, bridgeScript(os));
   announceWhenReady(child, self);
   return child;
 }
@@ -82,7 +82,7 @@ export interface PeerMachine {
   commit?: string;
 }
 
-const OS_NAMES: Readonly<Record<string, string>> = { darwin: 'macOS', linux: 'linux' };
+const OS_NAMES: Readonly<Record<string, string>> = { darwin: 'macOS', linux: 'linux', win32: 'windows' };
 
 /** This machine as a peer, from Tailscale's own record of it; undefined
  * without Tailscale (or a name in it). Pure: tested on fixtures. */
@@ -187,8 +187,8 @@ function wouldAdd(machines: readonly RemoteMachine[], forgotten: readonly Forgot
 
 /** Whether this machine can log in to the peer: a machine it could not
  * reach (a tailnet policy that allows one way only) is not listed at all. */
-type ReachBack = (target: string) => Promise<boolean>;
-const sshReachBack: ReachBack = async (target) => (await runSsh(target, 'true', { timeoutMs: 20_000 })).code === 0;
+type ReachBack = (target: string, os?: string) => Promise<boolean>;
+const sshReachBack: ReachBack = async (target, os) => (await runSsh(target, isWindowsOs(os) ? powershell('$null = 0') : 'true', { timeoutMs: 20_000 })).code === 0;
 
 /** A `host-peer` arrived (ide/bridge-mux.ts): recorded in machines.json. */
 export async function recordPeer(peer: PeerMachine, reach: ReachBack = sshReachBack): Promise<'refreshed' | 'added' | 'unreachable' | 'skipped'> {
@@ -202,7 +202,7 @@ export async function recordPeer(peer: PeerMachine, reach: ReachBack = sshReachB
     return 'refreshed';
   }
   // Outside the write: an ssh login takes seconds.
-  if (!await reach(peer.sshTarget).catch(() => false)) return 'unreachable';
+  if (!await reach(peer.sshTarget, peer.os).catch(() => false)) return 'unreachable';
   await updateMachines((list, gone) => withPeer(list, peer, own, { forgotten: gone, add: true }));
   return 'added';
 }

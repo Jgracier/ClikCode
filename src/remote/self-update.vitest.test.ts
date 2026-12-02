@@ -74,7 +74,8 @@ describe('which install this is', () => {
 /** A runner that answers by script, recording what ran. */
 function scriptedRunner(answers: Array<[RegExp, SshResult]>): ScriptRunner & { ran: string[] } {
   const ran: string[] = [];
-  const run: ScriptRunner = async (script: string) => {
+  const run: ScriptRunner = async (given) => {
+    const script = given as string;
     ran.push(script);
     return answers.find(([pattern]) => pattern.test(script))?.[1] ?? { code: 127, stdout: '', stderr: 'not expected' };
   };
@@ -120,7 +121,8 @@ describe('/update, by kind', () => {
     let machine: { home: string; bin: string };
     const saved = process.env.CLIKCODE_REMOTE_REPO_URL;
     /** This "machine"'s own sh: its HOME and PATH. */
-    const runHere: ScriptRunner = (script) => new Promise((resolve) => {
+    const runHere: ScriptRunner = (given) => new Promise((resolve) => {
+      const script = given as string;
       const child = spawn('/bin/sh', ['-c', script], { cwd: machine.home, env: { HOME: machine.home, PATH: machine.bin, LANG: 'C' } });
       let stdout = '';
       let stderr = '';
