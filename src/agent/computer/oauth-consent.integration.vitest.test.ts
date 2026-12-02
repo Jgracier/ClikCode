@@ -10,7 +10,7 @@ beforeAll(async () => { if (enabled) browser = await chromium.launch({ channel: 
 afterAll(async () => { await browser?.close(); });
 
 /** A vendor with the screens Google shows (chooser, Advanced, Go to (unsafe), Continue) or one that wants a password first. */
-async function fakeWorld(mode: 'consent' | 'login' | 'granular' | 'warning' | 'google' | 'google-challenge' | 'google-chooser-twice') {
+async function fakeWorld(mode: 'hidden-scopes' | 'disabled-scopes' | 'consent' | 'login' | 'granular' | 'warning' | 'google' | 'google-challenge' | 'google-chooser-twice') {
   let connected = false;
   let authHits = 0, tileHits = 0;
   let mailtoClicks = 0;
@@ -55,6 +55,11 @@ async function fakeWorld(mode: 'consent' | 'login' | 'granular' | 'warning' | 'g
       return void res.writeHead(302, { location: mode === 'google-challenge' && authHits === 1 ? '/v3/signin/challenge/pwd' : here }).end();
     }
     if (mode === 'login') return html('<h1>Sign in</h1><input type="email" value="me@example.com"><input type="password" id="p"><button>Sign in</button>');
+    if (mode === 'hidden-scopes' || mode === 'disabled-scopes') return html(`<h1>Acme wants to access your account</h1>
+      <div><input type="checkbox" hidden aria-label="Unused hidden template"></div>
+      <label><input id="scope" type="checkbox" ${mode === 'disabled-scopes' ? 'disabled' : 'hidden'}>Read your projects</label>
+      <div role="checkbox" aria-label="Read your tasks"><input id="tasks" type="checkbox" checked></div>
+      <button onclick="location='${redirect}?'+(document.getElementById('scope').checked?'code=good':'error=access_denied')">Allow</button>`);
     if (mode === 'granular') return html(`<p>ClikDeploy wants access to your Google Account</p><label><input type="checkbox" id="all" onclick="for(const c of document.querySelectorAll('.sc'))c.checked=this.checked">Select all</label>
       <label><input type="checkbox" class="sc">View your activity</label><label><input type="checkbox" class="sc">View your sleep</label>
       <button onclick="location='/auth?deny=1'">Cancel</button>
@@ -178,4 +183,23 @@ it.skipIf(!enabled)('Google flow: a password challenge that comes back after the
     expect(error?.message).toContain('Nothing was typed');
     expect(await page.locator('#p').inputValue()).toBe('');
   } finally { world.close(); }
+}, 40_000);
+
+it.skipIf(!enabled)('checks a hidden native input through its label and ignores hidden templates and duplicate ARIA wrappers', async () => {
+  const world = await fakeWorld('hidden-scopes');
+  const page = await browser!.newPage();
+  try {
+    await oauthConnect('slack', page, { platform: world.platform, timeoutMs: 20_000 });
+    expect(await world.status('slack')).toEqual({ connected: true });
+  } finally { await page.close(); world.close(); }
+}, 40_000);
+
+it.skipIf(!enabled)('does not submit consent when a required scope stays disabled and unchecked', async () => {
+  const world = await fakeWorld('disabled-scopes');
+  const page = await browser!.newPage();
+  try {
+    await expect(oauthConnect('slack', page, { platform: world.platform, timeoutMs: 20_000 })).rejects.toThrow(/checkbox/);
+    expect(await world.status('slack')).toEqual({ connected: false });
+    expect(await page.locator('#scope').isChecked()).toBe(false);
+  } finally { await page.close(); world.close(); }
 }, 40_000);

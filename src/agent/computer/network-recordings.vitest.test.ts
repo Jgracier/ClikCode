@@ -51,6 +51,33 @@ async function host(browser: ReturnType<typeof fakeBrowser>, pid = 4242): Promis
 }
 
 describe('a recording held by the browser host', () => {
+  it('rejects a failed explicit target and rolls back the recording so retry starts cleanly', async () => {
+    const browser = fakeBrowser();
+    let fail = true;
+    const recordings = new HostRecordings(dir, async target => {
+      if (target === 'T2' && fail) throw new Error('target disappeared');
+      return browser.cdp;
+    });
+    await expect(recordings.start('vendor', ['T1', 'T2'])).rejects.toThrow('target disappeared');
+    expect(browser.sent).toContainEqual({ method: 'Target.detachFromTarget', params: { sessionId: 'S-T1' } });
+    await expect(fs.access(path.join(dir, 'computer', 'netrec', 'vendor.json'))).rejects.toThrow();
+    fail = false;
+    expect(await recordings.start('vendor', ['T2'])).toMatchObject({ attached: 1 });
+    await recordings.stop('vendor');
+  });
+
+  it('preserves an existing recording when an additional explicit target fails', async () => {
+    const browser = fakeBrowser();
+    const recordings = new HostRecordings(dir, async target => {
+      if (target === 'T2') throw new Error('target disappeared');
+      return browser.cdp;
+    });
+    await recordings.start('vendor', ['T1']);
+    await expect(recordings.start('vendor', ['T2'])).rejects.toThrow('target disappeared');
+    browser.call('T1', 'r1', 'https://app.acme.test/api/projects', { id: 1 });
+    expect((await recordings.stop('vendor')).calls).toHaveLength(1);
+  });
+
   it('attaches and detaches each target through its own browser connection', async () => {
     const main = fakeBrowser();
     const profile = fakeBrowser();
