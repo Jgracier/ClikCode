@@ -72,7 +72,7 @@ type WebArgs = {
   topic?: string;
   action: 'open' | 'close' | 'observe' | 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'upload' | 'steps' | 'login' | 'handoff' | 'show' | 'capture_secret' | 'send_secret' | 'send_login' | 'secrets' | 'accounts' | 'profile' | 'card' | 'open_email_link' | 'read_email_code' | 'read_sms_code' | 'email_connect' | 'oauth_connect' | 'notes' | 'recipe' | 'queue' | 'network' | 'network_record' | 'record' | 'read_value' | 'forget_login' | 'add_login' | 'cloud' | 'isolate' | 'human_check' | 'auth_code' | 'help' | 'hover' | 'drag' | PageAction | FilesEnvAction;
   tab?: string; at?: 'start' | 'end'; url?: string; host?: string; note?: string; recipe_op?: 'save' | 'get' | 'run' | 'list'; login_route?: string; key_page?: string; capture_hint?: string; target?: string; mfa_account?: string; text?: string; key?: string; direction?: ScrollDirection; steps?: Step[] | string; full?: boolean; find?: string; gone?: boolean; seconds?: number; accept_dialog?: boolean;
-  new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; secret_name?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; op?: 'start' | 'stop' | 'status'; out?: string; sign_out?: boolean; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
+  new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; site?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; secret_name?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; op?: 'start' | 'stop' | 'status'; out?: string; sign_out?: boolean; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
 } & PageArgs & FilesEnvArgs;
 
 /** What was opened (host and path only: the rest of a mailed link is its token) and the other links by text. */
@@ -382,6 +382,7 @@ const WEB_PARAMETERS = { type: 'object', additionalProperties: true, required: [
     values: { type: ['object', 'string'], additionalProperties: { type: 'string' }, description: 'send_secret to clikdeploy-connection: connection values ({org_api_key:"..."}, {app_id:"secret:<saved name>"}). oauth_connect: per-account sign-in address parts ({shop:"bobs-bikes"}).' },
     ask: { type: 'boolean', description: 'profile: ask the user now for name, email, phone and address and save them as a profile (also happens when none exists).' },
     from: { type: 'string', description: 'open_email_link, read_email_code, read_sms_code: the sender (or "any"); default: the site.' },
+    site: { type: 'string', description: 'Email reads: the vendor HTTPS/HTTP address whose mail to read, independently of the current tab. Invalid addresses are refused.' },
     subject: { type: 'string', description: 'open_email_link, read_email_code: words from the subject.' },
     link: { type: 'string', description: 'open_email_link: words or domain of the link to open (default: the first real link in the message).' },
     account: { type: 'integer', description: 'open_email_link, read_email_code: Gmail account number /u/N (default 0).' },
@@ -884,7 +885,12 @@ export function inOrder<T>(key: string, job: (hold: (work: Promise<unknown>, ms?
 /** Whose email a read_email_code / open_email_link may take: unless the sender is named, it must belong to the page's site, with a
  * subject too -- a subject alone ("verification") fits every vendor's mail, and the message is consumed, so parallel sign-ups
  * took each other's codes. A page that is no site (about:blank) adds nothing. */
-export function emailSiteScope(args: { from?: string }, pageUrl: string, pageNames: readonly string[] = []): { site?: string; brands?: string[] } {
+export function emailSiteScope(args: { from?: string; site?: string }, pageUrl: string, pageNames: readonly string[] = []): { site?: string; brands?: string[] } {
+  if (args.site) {
+    const url = new URL(args.site);
+    if (!/^https?:$/.test(url.protocol) || !url.hostname.includes('.')) throw new Error('site must be an HTTP(S) vendor address');
+    return { site: url.href };
+  }
   if (args.from) return {};
   try {
     if (!/^https?:$/.test(new URL(pageUrl).protocol) || !new URL(pageUrl).hostname.includes('.')) return {};
@@ -1594,6 +1600,7 @@ async function mailboxHints(stateDir: string, page: Page): Promise<string[]> {
 
 /** The newest message matching from/subject in the signed-in Gmail, opened; its body. Waits for one that has just been sent. */
 async function openLatestEmail(page: Page, args: WebArgs, stateDir: string): Promise<Locator> {
+  if (args.site) throw new Error(`${args.action} with an explicit site requires a connected email API mailbox (email_connect). Gmail fallback cannot enforce that vendor scope.`);
   if (!args.from && !args.subject) throw new Error(`${args.action} needs from or subject.`);
   // The mailbox is the profile's sign-in account (every sign-up used it), not whichever Gmail happens to be first.
   const mailbox = args.account ?? await mailboxAddress(stateDir) ?? 0;
@@ -1804,16 +1811,16 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       const email = (await profileEmail(ctx.stateDir));
       const values = oauthValues(args.values);
       const done = await oauthConnect(args.target?.trim() ?? '', page, { email, stateDir: ctx.stateDir, signal: ctx.signal, ...(values ? { values } : {}), progress: line => line && ctx.emitOutput?.(line) });
-      return { output: `Connected ${done.connector}: ClikDeploy shows an active connection. ${done.steps.filter(Boolean).join(' ')}` };
+      return { output: `Connected ${done.connector}: the platform confirms an active connection. ${done.steps.filter(Boolean).join(' ')}` };
     }
     case 'read_sms_code': {
       // Only a text sent after the page was last acted on (the click that asked for it) counts, else the last three minutes; a code
       // handed out once never comes back, so a resend gets the new one. Without from, the text must name the page's site.
       const { waitForTextedCode } = await import('../computer/sms-code.js');
       const since = pageActedAt.get(page) ?? Date.now() - 180_000;
-      const found = await waitForTextedCode(ctx.stateDir, { since, ...(args.seconds ? { seconds: args.seconds } : {}), ...(args.from ? { from: args.from } : { site: page.url() }), ...(ctx.signal ? { signal: ctx.signal } : {}) });
+      const found = await waitForTextedCode(ctx.stateDir, { since, ...(args.seconds ? { seconds: args.seconds } : {}), ...(args.from ? { from: args.from } : { site: args.site ? emailSiteScope(args, page.url()).site : page.url() }), ...(ctx.signal ? { signal: ctx.signal } : {}) });
       if ('error' in found) throw new Error(found.error);
-      return { output: `Code: ${found.code} (texted by ${found.from}). Type it into the page that asked for it.` };
+      return { structuredContent: { kind: 'sms-code', code: found.code }, output: `Code: ${found.code} (texted by ${found.from}). Type it into the page that asked for it.` };
     }
     case 'read_email_code': {
       if (await emailConnected(ctx.stateDir)) {
@@ -1829,7 +1836,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
           });
         const code = emailVerificationCode(mail);
         if (!code) throw new Error(`The email from ${args.from ?? args.subject} has no code in it. It says: "${mail.text.replace(/\s+/g, ' ').slice(0, 160)}".`);
-        return { output: `Code: ${code} (read from ${mail.mailbox}). Type it into the page that asked for it.` };
+        return { structuredContent: { kind: 'email-code', code, mailbox: mail.mailbox }, output: `Code: ${code} (read from ${mail.mailbox}). Type it into the page that asked for it.` };
       }
       // A one-time sign-up or sign-in code is short-lived and meant to be typed, so it is returned as text
       // (an API key never is). The page the code is for is left as it was: Gmail is read in a tab of its own.
@@ -1838,7 +1845,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
         const text = await (await openLatestEmail(mail, args, ctx.stateDir)).innerText();
         const code = verificationCode(text);
         if (!code) throw new Error(`The email from ${args.from ?? args.subject} has no code in it. It says: "${text.replace(/\s+/g, ' ').slice(0, 160)}".`);
-        return { output: `Code: ${code} (read from ${await mailboxLabel(ctx.stateDir, args.account)}). Type it into the page that asked for it; it is already waiting in the tab you left.` };
+        return { structuredContent: { kind: 'email-code', code }, output: `Code: ${code} (read from ${await mailboxLabel(ctx.stateDir, args.account)}). Type it into the page that asked for it; it is already waiting in the tab you left.` };
       } finally { await mail.close().catch(quiet('agent/tools/computer-web')); }
     }
     case 'login': {

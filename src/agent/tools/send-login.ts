@@ -22,6 +22,7 @@ export type SendLoginArgs = {
 const PLACEHOLDER = 'saved-login';
 
 export async function sendLogin(args: SendLoginArgs, ctx: Pick<ToolContext, 'stateDir' | 'signal'>): Promise<ToolRunResult> {
+  let cause: string | undefined;
   try {
     const site = args.site?.trim();
     if (!site) throw new Error('Name the site whose saved login to send: host "acme.com" (or url).');
@@ -54,7 +55,7 @@ export async function sendLogin(args: SendLoginArgs, ctx: Pick<ToolContext, 'sta
     // Destinations with a username slot the caller left out get the login's username, checked here as a slot value would be.
     const destinations = await loadDestinations(ctx.stateDir);
     const fills = plan.filter(item => destinations[item.to] && slotsOf(destinations[item.to]!).includes('username') && item.with?.username === undefined);
-    if (fills.length && !username) throw new Error(`The saved login for ${site} has no username or email yet (the sign-up never showed it), so ${fills[0]!.to} cannot be filled. Give with.username yourself, or finish the sign-up first.`);
+    if (fills.length && !username) { cause = 'username-missing'; throw new Error(`The saved login for ${site} has no username or email yet (the sign-up never showed it), so ${fills[0]!.to} cannot be filled. Give with.username yourself, or finish the sign-up first.`); }
     if (fills.length && !SAFE_VALUE.test(username!)) throw new Error(`The saved username for ${site} has characters a destination slot does not take (only letters, digits and . @ : / - _ and spaces).`);
     const checked = plan.map(item => fills.includes(item) ? { ...item, with: { ...item.with, username: PLACEHOLDER } } : item);
     const problem = await destinationProblem(ctx.stateDir, checked, (id) => declaredConnectionValues(id, ctx.signal), (id) => declaredAuthKind(id, ctx.signal));
@@ -65,8 +66,8 @@ export async function sendLogin(args: SendLoginArgs, ctx: Pick<ToolContext, 'sta
     const output = [
       ...kept,
       ...sent.map(delivery => `${delivery.ok ? 'SENT' : 'NOT SENT'} - ${delivery.label}: ${delivery.message}`),
-      `The saved login for ${site} was sent (${fills.length ? 'username and ' : ''}password); neither was shown to you.${unused.length ? ` ${unused.join(', ')} take${unused.length === 1 ? 's' : ''} no username, so only the password went there.` : ''}`,
+      `The saved login for ${site} ${sent.every(delivery => delivery.ok) ? 'was sent' : 'was not delivered to every destination'} (${fills.length ? 'username and ' : ''}password); neither was shown to you.${unused.length ? ` ${unused.join(', ')} take${unused.length === 1 ? 's' : ''} no username, so only the password went there.` : ''}`,
     ].join('\n');
-    return { output: scrubSecrets(output), ...(sent.every(delivery => delivery.ok) ? {} : { isError: true }) };
-  } catch (error) { return { output: scrubSecrets(error instanceof Error ? error.message : String(error)), isError: true }; }
+    return { structuredContent: { kind: 'delivery', deliveries: sent }, output: scrubSecrets(output), ...(sent.every(delivery => delivery.ok) ? {} : { isError: true }) };
+  } catch (error) { return { structuredContent: { kind: 'delivery', deliveries: [], ...(cause ? { cause } : {}) }, output: scrubSecrets(error instanceof Error ? error.message : String(error)), isError: true }; }
 }

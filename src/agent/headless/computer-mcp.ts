@@ -13,6 +13,14 @@ import { scrubSecrets } from '../computer/secret-scrubber.js';
 import { withFileLock } from '../../session/store/locks.js';
 import { ACTIVITY_ENV, MAX_CALLS_ENV, markActivity, readActivity } from './activity.js';
 
+/** Scrub values before serialization so escaping cannot corrupt the JSON envelope. */
+function scrubStructured(value: unknown): unknown {
+  if (typeof value === 'string') return scrubSecrets(value);
+  if (Array.isArray(value)) return value.map(scrubStructured);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [scrubSecrets(key), scrubStructured(item)]));
+  return value;
+}
+
 type Rpc = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Record<string, any> };
 export interface ComputerMcpOptions {
   tab: string;
@@ -136,7 +144,7 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
           return reply({ content: [
             { type: 'text', text: scrubSecrets(result.output) },
             ...(options.acceptsImages === false ? [] : (result.images ?? []).map(image => ({ type: 'image', data: image.data, mimeType: image.mimeType }))),
-          ], isError: !!result.isError });
+          ], ...(result.structuredContent ? { structuredContent: scrubStructured(result.structuredContent) } : {}), isError: !!result.isError });
         } catch (error) {
           why = mask(error instanceof Error ? error.message : String(error));
           return reply({ content: [{ type: 'text', text: scrubSecrets(error instanceof Error ? error.message : String(error)) }], isError: true });

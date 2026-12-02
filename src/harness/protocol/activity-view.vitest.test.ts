@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentSpinnerGlyph, mergeActivity } from './activity-view.js';
+import { activityOutcome, callFailed, agentSpinnerGlyph, mergeActivity } from './activity-view.js';
 
 it('keeps the vendor agent id when its completion frame omits it', () => {
   expect(mergeActivity(
@@ -14,4 +14,14 @@ describe('agentSpinnerGlyph', () => {
     for (const glyph of lap) expect(glyph).toMatch(/^[\u2800-\u28ff]{2}$/u);
     expect(new Set(lap).size).toBeGreaterThan(8);
   });
+});
+
+it('classifies stopped tools consistently in individual and aggregate status', () => {
+  for (const kind of ['tool-done', 'tool-error'] as const) {
+    const stopped = { kind, stopped: true, exitCode: 130 };
+    expect(callFailed(stopped)).toBe(false);
+    expect(activityOutcome(stopped)?.failed).toBe(false);
+    expect(callFailed({ ...stopped, stopped: false })).toBe(true);
+    expect(activityOutcome({ ...stopped, stopped: false })?.failed).toBe(true);
+  }
 });

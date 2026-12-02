@@ -31,6 +31,9 @@ it('sends the saved username and password to a basic destination, on stdin, and 
   expect(result.output).toContain('SENT - test-basic (acme): stored');
   expect(result.output).not.toContain(PASSWORD);
   expect(result.output).not.toContain('bot@example.com');
+  expect(result.structuredContent).toMatchObject({ kind: 'delivery', deliveries: [{ ok: true }] });
+  expect(JSON.stringify(result.structuredContent)).not.toContain(PASSWORD);
+  expect(JSON.stringify(result.structuredContent)).not.toContain('bot@example.com');
   expect(JSON.parse(await readFile(join(dir, 'stdin-basic'), 'utf8'))).toEqual({ username: 'bot@example.com', password: PASSWORD });
   expect(await readFile(join(dir, 'argv-basic'), 'utf8')).not.toContain(PASSWORD);
 });
@@ -60,6 +63,8 @@ it('refuses with the real reason: no login, several logins, a refused login, an 
   await setLoginRejected(dir, 'https://two.example.com', one, true);
   expect((await sendLogin({ site: 'two.example.com', label: 'a@example.com', to: 'test-key' }, ctx())).output).toContain('was refused by the site earlier');
   await saveLoginFields(dir, 'https://early.example.com', { username: '(email not captured)', password: 'pw-c-123456' });
-  expect((await sendLogin({ site: 'early.example.com', to: 'test-basic', with: { integration: 'x' } }, ctx())).output).toContain('has no username or email yet');
+  const missing = await sendLogin({ site: 'early.example.com', to: 'test-basic', with: { integration: 'x' } }, ctx());
+  expect(missing.output).toContain('has no username or email yet');
+  expect(missing.structuredContent).toEqual({ kind: 'delivery', deliveries: [], cause: 'username-missing' });
   expect((await sendLogin({ site: 'two.example.com', label: 'b@example.com', to: 'nowhere' }, ctx())).output).toContain('no destination named "nowhere"');
 });

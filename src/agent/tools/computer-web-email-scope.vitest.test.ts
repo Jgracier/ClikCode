@@ -17,3 +17,10 @@ describe('whose email a code or link read may take', () => {
     expect(emailSiteScope({}, 'https://app.acme.com/login', ['Sign in', 'Get started'])).toEqual({ site: 'https://app.acme.com/login' });
   });
 });
+
+it('keeps an explicit vendor scope when the browser is blank or on a different parallel site', () => {
+  expect(emailSiteScope({ site: 'https://acme.example/verify' }, 'about:blank')).toEqual({ site: 'https://acme.example/verify' });
+  expect(emailSiteScope({ site: 'https://acme.example/verify' }, 'https://other.example')).toEqual({ site: 'https://acme.example/verify' });
+  expect(() => emailSiteScope({ site: 'about:blank' }, 'https://other.example')).toThrow();
+  expect(() => emailSiteScope({ site: 'not a URL' }, 'https://other.example')).toThrow();
+});

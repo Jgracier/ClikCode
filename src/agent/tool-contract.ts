@@ -71,6 +71,8 @@ export interface SubagentCall {
 
 export interface ToolRunResult {
   output: string;
+  /** Machine-readable outcome, with the same secret policy as output. */
+  structuredContent?: Record<string, unknown>;
   isError?: boolean;
   /** Pictures for the model to see with the result; `output` says what they are. */
   images?: ImageInput[];

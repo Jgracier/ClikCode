@@ -592,7 +592,7 @@ it('clikdeploy-connection says a held connect was held, in fixed words, even whe
   // about the key, and an earlier active connection must not be read as this key connecting.
   await fakeConnect(pretty({ status: 'success', command: 'tools run', tool: 'connect_connector', data: { approvalRequired: true, message: 'This write needs your approval.' } }), shown({ id: 'c1', status: 'active' }));
   const [held] = await sendKey();
-  expect(held!.ok).toBe(false);
+  expect(held).toMatchObject({ ok: false, cause: 'approval-required' });
   expect(held!.message).toBe("NOT connected: held for a person's approval - ClikDeploy did not run the connect (This write needs your approval.). The key is still saved; send it again once the write is approved.");
 });
 
@@ -601,4 +601,9 @@ it('a custom-auth connector is sent through clikdeploy-connection (its key becom
   expect(await destinationProblem(dir, plan, undefined, async () => 'custom')).toBeUndefined();
   expect(await destinationProblem(dir, plan, undefined, async () => 'jwt')).toBeUndefined();
   expect(await destinationProblem(dir, [{ to: 'clikdeploy-connection-basic', with: { integration: 'smsglobal', username: 'me' } }], undefined, async () => 'custom')).toContain('does not fit');
+});
+
+it('preserves the platform error code independently of delivery text', async () => {
+  await fakeConnect(pretty({ status: 'error', error: { code: 'session-answer-invalid', message: 'Localized failure' } }), shown(undefined));
+  expect((await sendKey())[0]).toMatchObject({ ok: false, cause: 'session-answer-invalid' });
 });

@@ -372,7 +372,7 @@ function fill(text: string, params: Record<string, string>, secret: string): str
   return text.replace(SLOT, (_all, slot: string, json?: string) => slot === 'secret' ? (json ? JSON.stringify(secret).slice(1, -1) : secret) : params[slot] ?? '');
 }
 
-export type Delivery = { label: string; ok: boolean; message: string };
+export type Delivery = { label: string; ok: boolean; message: string; cause?: string };
 
 const say = (text: string): string => {
   const start = text.indexOf('{');
@@ -547,7 +547,7 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
       // Said in fixed words, so a caller can tell it from anything the vendor said about the key: nothing was learned about the key.
       const held = firstJsonObject<{ data?: { approvalRequired?: unknown; message?: unknown } }>(result.text)?.data;
       if (held?.approvalRequired === true) {
-        out.push({ label, ok: false, message: `NOT connected: ${HELD_FOR_APPROVAL}${typeof held.message === 'string' && held.message ? ` (${scrubSecrets(held.message).replace(/\s+/g, ' ').slice(0, 160)})` : ''}. The key is still saved; send it again once the write is approved.` });
+        out.push({ label, ok: false, cause: 'approval-required', message: `NOT connected: ${HELD_FOR_APPROVAL}${typeof held.message === 'string' && held.message ? ` (${scrubSecrets(held.message).replace(/\s+/g, ' ').slice(0, 160)})` : ''}. The key is still saved; send it again once the write is approved.` });
         continue;
       }
       const failed = result.code !== 0 || /"status"\s*:\s*"error"/.test(result.text) || /"success"\s*:\s*false/.test(result.text);
@@ -557,7 +557,9 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
         continue;
       }
       const reason = failed ? said || `the connect command failed (exit ${result.code})` : state.reason ? `${state.reason}${said ? `; the command said: ${said}` : ''}` : '';
-      out.push(state.connected && !failed ? { label, ok: true, message: 'connected' } : { label, ok: false, message: `NOT connected: ${scrubSecrets(reason || 'no active connection found after connecting')}` });
+      const answer = firstJsonObject<{ error?: { code?: string }; data?: { error?: { code?: string }; code?: string } }>(result.text);
+      const cause = answer?.error?.code ?? answer?.data?.error?.code ?? answer?.data?.code;
+      out.push(state.connected && !failed ? { label, ok: true, message: 'connected' } : { label, ok: false, message: `NOT connected: ${scrubSecrets(reason || 'no active connection found after connecting')}`, ...(typeof cause === 'string' ? { cause } : {}) });
       continue;
     }
     const ok = result.code === 0;

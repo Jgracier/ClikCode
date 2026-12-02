@@ -1,3 +1,4 @@
+import { registerSecret, forgetSecrets } from '../computer/secret-scrubber.js';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -118,4 +119,21 @@ describe('the bounded computer tools server', () => {
     expect(tries).toBe(2);
     expect(seen).toHaveLength(1);
   });
+});
+
+it('preserves structured computer outcomes independently of display wording', async () => {
+  const structuredContent = { kind: 'email-code', code: '123456' };
+  const t = { name: 'account_use', description: 'd', parameters: {}, run: async () => ({ output: 'localized display', structuredContent }) } as never;
+  const handle = computerMcpHandler({ tab: 't', maxCalls: 5, tools: [t], activity: '' });
+  expect(await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'account_use', arguments: {} } })).toMatchObject({ result: { structuredContent, content: [{ type: 'text', text: 'localized display' }] } });
+});
+
+it('scrubs structured secrets without breaking escaped JSON values', async () => {
+  const secret = 'token"with\\escapes';
+  registerSecret(secret);
+  try {
+    const t = { name: 'account_use', description: 'd', parameters: {}, run: async () => ({ output: 'ok', structuredContent: { nested: [secret], other: 'safe' } }) } as never;
+    const handle = computerMcpHandler({ tab: 't', maxCalls: 1, tools: [t], stateDir: '/tmp/none', activity: '' });
+    expect(await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'account_use', arguments: {} } })).toMatchObject({ result: { isError: false, structuredContent: { nested: ['[secret hidden]'], other: 'safe' } } });
+  } finally { forgetSecrets(); }
 });

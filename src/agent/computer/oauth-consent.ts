@@ -488,11 +488,11 @@ async function driveConsent(connector: string, firstPage: Page, options: OAuthCo
         let last = '';
         for (let tries = 0; tries < 8; tries++) {
           const state = await status(connector, options.signal);
-          if (state.connected) { steps.push('Confirmed: ClikDeploy shows an active connection.'); return { connector, steps }; }
+          if (state.connected) { steps.push('Confirmed: the platform shows an active connection.'); return { connector, steps }; }
           last = state.reason ?? '';
           await page.waitForTimeout(2_500).catch(quiet('agent/computer/oauth-consent'));
         }
-        throw new ConsentStop(`The callback page was reached but ClikDeploy shows no active connection${last ? ` (${scrubSecrets(last)})` : ''}.`);
+        throw new ConsentStop(`The callback page was reached but the platform shows no active connection${last ? ` (${scrubSecrets(last)})` : ''}.`);
       }
       const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
       const step = providerFor(options.providerHost ?? host)?.id === 'google' ? googleStep(url, text) : undefined;

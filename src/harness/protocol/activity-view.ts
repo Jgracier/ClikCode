@@ -472,14 +472,14 @@ export function nextTurnTickMs(clock: TurnClock, now: number, animating: boolean
  * non-zero exit. Independent of what else it reported -- a vendor that sends
  * no exit code or duration still has a failure, and its output tail is shown. */
 export function callFailed(event: Pick<HarnessActivityEvent, 'kind' | 'stopped' | 'exitCode'>): boolean {
-  return (event.kind === 'tool-error' && !event.stopped) || (event.kind === 'tool-done' && event.exitCode !== undefined && event.exitCode !== 0);
+  return !event.stopped && (event.kind === 'tool-error' || (event.kind === 'tool-done' && event.exitCode !== undefined && event.exitCode !== 0));
 }
 
 /** What follows a finished call: a non-zero exit and a run of a second or
  * more -- the exceptions, since every call exits 0 in under a second. */
 export function activityOutcome(event: Pick<HarnessActivityEvent, 'kind' | 'stopped' | 'exitCode' | 'durationMs' | 'childTools' | 'childTokens'>): { parts: string[]; failed: boolean } | undefined {
   if (event.kind !== 'tool-done' && event.kind !== 'tool-error') return undefined;
-  const failed = (event.kind === 'tool-error' && !event.stopped) || (event.exitCode !== undefined && event.exitCode !== 0);
+  const failed = callFailed(event);
   const parts = [
     ...(event.childTools ? [toolUses(event.childTools)] : []),
     // A sub-agent's spend, as Claude Code shows it: "30k tokens".
