@@ -65,6 +65,7 @@ describe('the answer as words for the phone (OSC 7702)', () => {
   it('a call is said by its own description, else its status verb, else not at all', () => {
     expect(spokenTool({ label: 'Bash(bash scripts/ship-phone.sh --status)', category: 'run', call: { name: 'Bash', input: { command: 'x', description: 'Check phone status.\nmore' } } })).toBe('Check phone status');
     expect(spokenTool({ label: 'Read(src/tui/app.ts)', category: 'read', call: { name: 'Read', input: { file_path: 'src/tui/app.ts' } } })).toBe('Reading app.ts');
+    expect(spokenTool({ label: 'Bash(cd src && ls)', category: 'run', call: { name: 'Bash', input: { command: 'cd src && ls' } } })).toBe('');
     expect(spokenTool({ label: 'mcp__linear__list_issues', call: { name: 'mcp__linear__list_issues', input: {} } })).toBe('');
   });
 });
