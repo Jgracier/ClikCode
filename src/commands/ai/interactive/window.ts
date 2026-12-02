@@ -163,20 +163,29 @@ function createCatalogWarmer(onCommands?: (target: HarnessSession) => void): Cha
 }
 
 /** The status line's usage: the Gateway's credit, or the account's reading. */
-function createUsageRefresher(config: Conf, terminal: TerminalHarnessPrompter | undefined): ChatWindow['refreshUsage'] {
+export function createUsageRefresher(config: Conf, terminal: TerminalHarnessPrompter | undefined): ChatWindow['refreshUsage'] {
+  // Only for the chat on screen, and only one that is here. A chat on another machine (remote/terminal-chat.ts) is on screen
+  // in this same window -- after a /machine move, under the same id, its record here marked moved -- and its usage is that
+  // machine's, sent by it: this window's 15 s tick, still reading the record here, drew this machine's account over it, and the
+  // other machine's reading took it away again. A chat on the PC showed this machine's Claude usage, on and off.
+  const onScreen = (target: HarnessSession): boolean => {
+    if (!terminal || TERMINAL.active !== terminal || target.movedTo) return false;
+    const shown = terminal.currentSession;
+    return !shown || (shown.id === target.id && !shown.movedTo);
+  };
   return (target: HarnessSession, targetState: HarnessState, afterTurn = false): void => {
-    if (!terminal) return;
+    if (!terminal || !onScreen(target)) return;
     // A Gateway conversation's allowance is its credit.
     if (isGatewayService(target)) {
       void gatewayCreditLabel(config, { fresh: afterTurn }).then((label) => {
         const status = gatewayConversationUsageLabel(conversationCost(targetState, target.id), label);
-        if (TERMINAL.active === terminal) terminal.usage(status);
+        if (onScreen(target)) terminal.usage(status);
       }).catch(quiet('commands/ai/interactive/window'));
       return;
     }
     void nativeUsageReading(target, targetState).then((reading) => {
       // A turn parked for the reset says so instead of when it comes back.
-      if (TERMINAL.active === terminal) terminal.usage(reading?.label, target.resumeAt ? resumeWaitLabel(target.resumeAt) : usageResetLabel(reading?.windows));
+      if (onScreen(target)) terminal.usage(reading?.label, target.resumeAt ? resumeWaitLabel(target.resumeAt) : usageResetLabel(reading?.windows));
     }).catch(quiet('commands/ai/interactive/window'));
   };
 }
