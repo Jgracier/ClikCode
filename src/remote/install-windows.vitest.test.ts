@@ -47,7 +47,11 @@ describe('the Windows scripts', () => {
     expect(isPowerShell(script) && script.powershell.length < 1000).toBe(true);
     expect(isPowerShell(bridgeScript('linux'))).toBe(false);
   });
-  it('refuse a vendor sign-in terminal on Windows with a clear message', () => {
-    expect(() => remoteTerminalScript('{}', 'windows')).toThrow(/not supported yet/);
+  it('a vendor sign-in terminal on Windows runs the machine\'s own clikcode.cmd, and fits a command line', () => {
+    const script = remoteTerminalScript('abc_DEF-123', 'windows');
+    expect(isPowerShell(script) && script.powershell).toContain("clikcode.cmd') ide-terminal 'abc_DEF-123'");
+    expect(isPowerShell(script) && script.powershell).toContain("GetEnvironmentVariable('Path', 'User')");
+    expect(isPowerShell(script) && script.powershell.length < 1000).toBe(true);
+    expect(isPowerShell(remoteTerminalScript('abc', 'linux'))).toBe(false);
   });
 });

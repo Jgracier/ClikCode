@@ -293,7 +293,7 @@ other machine signs in to its providers from scratch, in its own chats.
 Windows machines (10 and newer, x64 or arm64) install the same way, through PowerShell
 over the machine's own ssh server: ClikCode keeps a Node.js and, if there is no git, a
 pinned MinGit under `%USERPROFILE%\.local\share\clikcode`, with no administrator
-rights. Signing in to a vendor from a Windows machine's chat is not supported yet.
+rights. Signing in to a vendor from a Windows machine's chat works the same as on any other machine.
 
 It works both ways. Whenever this machine connects to another one, from the
 board, `/machine`, a chat running there or VS Code, it tells the ClikCode there

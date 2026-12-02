@@ -270,10 +270,21 @@ Write-Output ('info=' + $info.Trim())`);
  * (cmd.exe's limit is 8191 characters), and runs no runner, so what it
  * prints is the bridge's alone. */
 export function windowsBridgeScript(): PowerShellScript {
+  return windowsClikcodeScript(`$env:CLIKCODE_IDE_MULTIPLEX = '1'; $env:${WIRE_GZIP_ENV} = '1'`, 'ide-bridge --stdio');
+}
+
+/** A vendor's own interactive command on this Windows machine (`clikcode ide-terminal <spec>`), under
+ * the `ssh -tt` console the sign-in runs in. `spec` is base64url, so it is safe inside the quotes. */
+export function windowsTerminalScript(spec: string): PowerShellScript {
+  return windowsClikcodeScript('', `ide-terminal '${spec}'`);
+}
+
+/** `clikcode.cmd <args>` as the machine's user would run it: their own PATH, not the SSH session's. */
+function windowsClikcodeScript(setup: string, args: string): PowerShellScript {
   return powershell([
     "$ProgressPreference = 'SilentlyContinue'; $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')",
-    `$env:CLIKCODE_IDE_MULTIPLEX = '1'; $env:${WIRE_GZIP_ENV} = '1'`,
-    "& (Join-Path $env:USERPROFILE '.local\\bin\\clikcode.cmd') ide-bridge --stdio",
+    ...(setup ? [setup] : []),
+    `& (Join-Path $env:USERPROFILE '.local\\bin\\clikcode.cmd') ${args}`,
     'exit $LASTEXITCODE',
   ].join('\n'));
 }
