@@ -16,8 +16,17 @@ reaching it is said, never silent. Each says what happens at it.
 | Model stream | `gateway-client.ts` | cut after eight Gateway keepalives (120 s) of silence, or four times the longest pause that stream has shown, whichever is longer | a dead connection otherwise hangs the turn; the Gateway sends a keepalive every 15 s |
 | Tool output | context profile | first and last part kept, with a note | a prompt can only hold so much |
 | Bash tool | `bash.ts` | 120 s by default, 600 s at most, or background | as Claude Code's |
+| New native commands and browser processes | `resource-admission.ts` | On Linux, defers launches at 10% memory full PSI, 20% I/O full PSI, or 80% CPU some PSI (10-second averages). Returns `RESOURCE_BUSY` with a retry hint; no process is started and existing work continues | Prevents adding work to an overloaded host. Read-only command diagnostics and explicitly marked `resource_recovery` commands remain available. These are admission thresholds, not proof of which process caused pressure |
 | `!command` in the terminal | `shell-run.ts` | none; Esc stops it. A headless call stops at 30 minutes | the command is the user's own |
 | Instruction files | `context.ts` | 32 KB in total; the file that crosses it is marked `[truncated]`, and files left out are named in the prompt | the system prompt is bounded at 64 KB |
 | Tools sent to the Gateway | `openai-client.ts` | at most 128; any left out are named to the model | the server refuses more |
 | Imported vendor chat | `session/discovery` | the last 200 messages | opening a years-long history must not bloat state |
 | File rewind | `file-checkpoints.ts` | 50 turns or 200 MB | disk |
+
+Resource admission reads Linux PSI; unavailable measurements and other operating systems do not block launches.
+`CLIKCODE_RESOURCE_ADMISSION=0` disables admission for a host that manages it externally.
+The check covers native Bash and monitor tool launches and new managed browser processes. External harness tools and
+daemon-created containers do not pass through the native Bash tool. Their existing work must not be described
+as covered by this admission check. Existing command memory and I/O guards still require measured ownership
+before stopping a workload. A new default agent slice uses CPUWeight=50 and IOWeight=50; existing slices and
+host-defined slice settings are preserved.

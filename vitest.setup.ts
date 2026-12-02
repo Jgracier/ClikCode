@@ -21,6 +21,9 @@ process.env.HOME = root;
 process.env.CLIKCODE_HOME = join(root, '.clikcode');
 process.env.TMPDIR = scratch;
 process.env.CLIKCODE_LIFECYCLE_LOG = '0';
+// Ordinary tool tests must not depend on other jobs' load on the shared host.
+// Resource-admission tests inject actual pressure fixtures and exercise the gate.
+process.env.CLIKCODE_RESOURCE_ADMISSION = '0';
 // The shell running the suite does not choose the screen model: a ClikDeploy phone shell carries
 // CLIKDEPLOY_CLIENT=mobile, which turns inline off (inline.ts), and a user's own opt-ins would too.
 for (const name of ['CLIKDEPLOY_CLIENT', 'CLIKCODE_INLINE', 'CLIKCODE_MOUSE']) delete process.env[name];

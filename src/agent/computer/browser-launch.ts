@@ -11,6 +11,7 @@ import type { BrowserContext, BrowserType } from 'playwright-core';
 import { pidIsAlive } from '../../session/store/locks.js';
 import { stripAnsi } from '../../tui/render/width.js';
 import { atomicWriteFile } from '../../session/store/files.js';
+import { admitResourceWorkload } from '../../worker/resource-admission.js';
 
 /** Chrome first; Edge (same engine, preinstalled on Windows) when Chrome is not installed. */
 export const BROWSER_CHANNELS = ['chrome', 'msedge'] as const;
@@ -126,6 +127,7 @@ type LaunchOptions = Parameters<BrowserType['launchPersistentContext']>[1];
 
 /** Chrome, else Edge, else Playwright's Chromium, fetched once when it is not there. */
 export async function launchComputerBrowser(chromium: BrowserType, profile: string, options: NonNullable<LaunchOptions>, stateDir: string, install: (onProgress: (line: string) => void) => Promise<void> = installChromium): Promise<BrowserContext> {
+  await admitResourceWorkload('browser');
   const launch = (channel?: string): Promise<BrowserContext> => chromium.launchPersistentContext(profile, { ...options, ...(channel ? { channel } : {}) });
   try { return await launchFirst(launch); }
   catch (error) { if (!(error instanceof NoBrowserError)) throw error; }
