@@ -17,6 +17,7 @@ import { reconnectWindowMachine } from '../../remote/connection.js';
 import { forgetMachine, newMachineRecord, readMachines, updateMachine, updateMachines, updatePolicy, type RemoteMachine } from '../../remote/machines.js';
 import { installedRecord, localBuildCommit, updateRemoteMachine } from '../../remote/updates.js';
 import type { DiscoveredMachine } from '../../remote/tailscale.js';
+import { loginWasRefused, runInstallJob } from '../../remote/install-jobs.js';
 import { installOnMachine, uninstallFromMachine, type InstallOutcome, type InstallReporter } from '../../remote/install.js';
 import { defaultLoginUser } from '../../remote/ssh.js';
 import { targetHost, targetUser, validateSshTarget, withUser } from '../../remote/shell.js';
@@ -69,40 +70,53 @@ function say(host: RemoteHost, mark: string, text: string, tail = ''): void {
  * reached at, or by installation id once it has one). */
 export { notYetAdded } from '../../remote/tailscale.js';
 
-/** The step lines: each finished step, numbered, with what it found. */
-function stepLines(host: RemoteHost): InstallReporter {
+/** The step lines: each finished step, numbered, with what it found; and
+ * the step now running on the machine's job (its /machine row). */
+function stepLines(host: RemoteHost, progress: (step: string, index: number, total: number) => void): InstallReporter {
   let current = 0;
   let total = 0;
   return {
-    start: (_step, index, count) => { current = index; total = count; },
+    start: (step, index, count) => { current = index; total = count; progress(step, index, count); },
     done: (step, detail) => say(host, chalk.green('✓'), `${current}/${total} ${step}`, detail ? ` · ${detail}` : ''),
   };
 }
 
-/** Runs the install (or update) and says how it went; on a refused login,
- * asks once more which user to log in as, and remembers it for the machine. An
- * update goes to this build's commit when it has one (else GitHub main). */
-async function runInstall(host: RemoteHost, machine: RemoteMachine, update: boolean): Promise<{ outcome: InstallOutcome; machine: RemoteMachine }> {
-  let target = machine.sshTarget;
-  let asked = false;
+/** Runs the install (or update) of `machine` in the background (install-jobs.ts):
+ * the list it was chosen from closes at once, and the user can go back to
+ * other chats while it runs; each step is a line in the chat on screen, and
+ * `finished` says how it ended. A refused login is not asked about here -- a
+ * question could land on any chat -- but the next install asks it first. An
+ * update goes to this build's commit when it has one (else GitHub main).
+ * Returns what to say now. */
+function startInstall(
+  host: RemoteHost, machine: RemoteMachine, update: boolean,
+  finished: (outcome: InstallOutcome) => Promise<string | undefined>,
+): string {
   const commit = update ? localBuildCommit() : undefined;
-  for (;;) {
-    host.line(`${update ? 'Updating' : 'Installing'} ClikCode on ${machine.name} (${target}) ${commit ? `to this build's commit ${commit.slice(0, 8)}` : 'from GitHub main'}`);
-    const outcome = await host.withBusy(`${update ? 'updating' : 'installing'} ClikCode on ${machine.name}`, () => (update
-      ? updateRemoteMachine({ ...machine, sshTarget: target }, stepLines(host), commit ? { commit } : {})
-      : installOnMachine(target, stepLines(host))));
-    if (outcome.ok || !outcome.auth || asked) return { outcome, machine };
-    asked = true;
-    // Not a failure yet: why it is asking (and which user it refused), then
-    // the question, typed again.
-    const who = targetUser(target) ? '' : ` (as ${await defaultLoginUser(target)}, ssh's default)`;
-    say(host, chalk.yellow('!'), `${outcome.message}${who}`);
-    const retried = await askLoginUser(host, machine.name, target);
-    if (!retried) return { outcome, machine };
-    target = retried;
-    machine.sshTarget = target;
-    await updateMachine(machine.id, (record) => { record.sshTarget = target; });
-  }
+  const target = machine.sshTarget;
+  const verb = update ? 'Updating' : 'Installing';
+  // The job is the whole of it, its last line included: when it ends, all is said.
+  const running = runInstallJob(machine.id, update ? 'update' : 'install', async (progress) => {
+    try {
+      const outcome = await (update
+        ? updateRemoteMachine(machine, stepLines(host, progress), commit ? { commit } : {})
+        : installOnMachine(target, stepLines(host, progress)));
+      if (!outcome.ok) {
+        const who = outcome.auth && !targetUser(target) ? ` (as ${await defaultLoginUser(target)}, ssh's default)` : '';
+        const again = outcome.auth ? ` Choose ${machine.name} in /machine again to give the user to log in as.` : '';
+        say(host, chalk.red('✗'), `${verb} ClikCode on ${machine.name} · ${outcome.step}: ${outcome.message}${who}${again}`);
+        return { refusedLogin: Boolean(outcome.auth) };
+      }
+      const notice = await finished(outcome);
+      if (notice) say(host, chalk.green('✓'), notice);
+    } catch (error) {
+      say(host, chalk.red('✗'), `${verb} ClikCode on ${machine.name} stopped: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return {};
+  });
+  if (!running) return `ClikCode is already being ${update ? 'updated' : 'installed'} on ${machine.name}: /machine shows how far it is.`;
+  void running;
+  return `${verb} ClikCode on ${machine.name} (${target}) ${commit ? `to this build's commit ${commit.slice(0, 8)}` : 'from GitHub main'} in the background: ← for other chats meanwhile; /machine shows how far it is.`;
 }
 
 /** Which user to log in to `name` as: a plain question, typed, nothing
@@ -123,9 +137,9 @@ async function askLoginUser(host: RemoteHost, name: string, target: string): Pro
   }
 }
 
-/** What adding a machine came to: its id once its chats can be listed
- * (it is added, or was already, maybe under another name), and what to say. */
-interface AddedMachine { id?: string; notice?: string }
+/** What adding a machine came to: what to say (the install, if one was
+ * started, goes on in the background -- or the machine was already added). */
+interface AddedMachine { notice?: string }
 
 /** Adds a machine Tailscale found (tailscale.ts), wherever machines are
  * listed (/machine, the board's Machines): asks which user to log in
@@ -134,7 +148,7 @@ interface AddedMachine { id?: string; notice?: string }
  * with the user it was given. */
 export async function addDiscoveredMachine(host: RemoteHost, found: DiscoveredMachine): Promise<AddedMachine> {
   const existing = (await readMachines()).find((machine) => machine.tailscale?.nodeId === found.nodeId);
-  if (existing?.ready) return { id: existing.id };
+  if (existing?.ready) return { notice: `${existing.name} is already added: its chats are on the board.` };
   let target = existing?.sshTarget ?? validateSshTarget(found.dnsName ?? found.hostName);
   if (!targetUser(target)) {
     const typed = await askLoginUser(host, found.name, target);
@@ -163,26 +177,32 @@ async function installNew(host: RemoteHost, machine: RemoteMachine, recorded = f
   // Recorded first, so the user given for a refused login is remembered
   // even when a later step stops (it is listed as not finished).
   if (!recorded) await updateMachines((machines) => [...machines, machine]);
-  const { outcome } = await runInstall(host, machine, false);
-  if (!outcome.ok) {
-    say(host, chalk.red('✗'), `${outcome.step}: ${outcome.message}`);
-    return {};
+  // Its last install was refused the login: which user, before trying again.
+  if (loginWasRefused(machine.id)) {
+    const retried = await askLoginUser(host, machine.name, machine.sshTarget);
+    if (!retried) return {};
+    machine.sshTarget = retried;
+    await updateMachine(machine.id, (record) => { record.sshTarget = retried; });
   }
-  const { info } = outcome;
-  // The same ClikCode installation already added under another name or
-  // address is the same machine: one record of it.
-  const existing = info.installationId ? (await readMachines()).find((other) => other.id !== machine.id && other.installationId === info.installationId) : undefined;
-  if (existing) {
-    await forgetMachine(machine.id);
-    await updateMachine(existing.id, (record) => installedRecord(record, info, outcome.probe));
-    reconnectWindowMachine(existing.id);
-    return { id: existing.id, notice: `${machine.name} is ${existing.name}, already added: it is up to date now.` };
-  }
-  await updateMachine(machine.id, (record) => {
-    installedRecord(record, info, outcome.probe);
-    record.lastSeen = new Date().toISOString();
+  const notice = startInstall(host, machine, false, async (outcome) => {
+    if (!outcome.ok) return undefined;
+    const { info } = outcome;
+    // The same ClikCode installation already added under another name or
+    // address is the same machine: one record of it.
+    const existing = info.installationId ? (await readMachines()).find((other) => other.id !== machine.id && other.installationId === info.installationId) : undefined;
+    if (existing) {
+      await forgetMachine(machine.id);
+      await updateMachine(existing.id, (record) => installedRecord(record, info, outcome.probe));
+      reconnectWindowMachine(existing.id);
+      return `${machine.name} is ${existing.name}, already added: it is up to date now.`;
+    }
+    await updateMachine(machine.id, (record) => {
+      installedRecord(record, info, outcome.probe);
+      record.lastSeen = new Date().toISOString();
+    });
+    return `${machine.name} is added. Its chats are on the board (← on an empty prompt, ← again for machines); sign in to providers there from its own chats.`;
   });
-  return { id: machine.id, notice: `${machine.name} is added. Its chats are on the board (← on an empty prompt, ← again for machines); sign in to providers there from its own chats.` };
+  return { notice };
 }
 
 /** An added machine's options (Tab on its row in /machine). */
@@ -213,15 +233,12 @@ export async function machineAction(host: RemoteHost, machine: RemoteMachine, ac
       : `${machine.name} is updated to this build by itself when it differs; its chats switch over once they are quiet.` };
   }
   if (action === 'update') {
-    const { outcome } = await runInstall(host, machine, true);
-    if (!outcome.ok) {
-      say(host, chalk.red('✗'), `${outcome.step}: ${outcome.message}`);
-      return {};
-    }
-    const { info } = outcome;
-    // The window's connection there goes to the new build.
-    reconnectWindowMachine(machine.id);
-    return { notice: `ClikCode on ${machine.name} is updated${info.commit ? ` to ${info.commit.slice(0, 8)}` : ''}; its chats switch over once they are quiet.` };
+    return { notice: startInstall(host, machine, true, async (outcome) => {
+      if (!outcome.ok) return undefined;
+      // The window's connection there goes to the new build.
+      reconnectWindowMachine(machine.id);
+      return `ClikCode on ${machine.name} is updated${outcome.info.commit ? ` to ${outcome.info.commit.slice(0, 8)}` : ''}; its chats switch over once they are quiet.`;
+    }) };
   }
   if (action !== 'remove') return {};
   const how = await chooseOption(host.prompter, `Remove ${machine.name}`, [

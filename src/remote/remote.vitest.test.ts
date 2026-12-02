@@ -15,11 +15,12 @@ import { discoverMachines, readTailscaleStatus, type TailscaleStatus } from './t
 import { buildScript, installOnMachine, MACPORTS_NODE, nodeIsNewEnough, nodeSource, parseProbe, probeScript, sourceScript, uninstallFromMachine, type InstallStep, type Probe } from './install.js';
 import { closeWindowMachines, holdWindowMachines, needsUpdate, RemoteLink, RemoteMachines } from './connection.js';
 import { machinesPath, newMachineRecord, readMachines, updateMachines, type RemoteMachine } from './machines.js';
+import { installJobOf, installJobsSettled, installJobText } from './install-jobs.js';
 import { localMachineName, updateText } from './board-rows.js';
 import { autoUpdateDecision, AutoUpdates } from './updates.js';
 import { outdatedNotice } from './terminal-chat.js';
 import { localMoveEnd, moveTerminalChat } from './move-terminal.js';
-import { notYetAdded } from '../tui/pickers/remote.js';
+import { machineAction, notYetAdded, remoteHostOf } from '../tui/pickers/remote.js';
 import type { IdeConversation } from '../ide/protocol.js';
 import type { HarnessPrompter, PickerOption, PickerSettings } from '../harness/prompter.js';
 
@@ -624,36 +625,47 @@ describe('/machine keeps the machines (what /remote was)', () => {
     return (options: readonly PickerOption<unknown>[]) => { if (!first) return undefined; first = false; return answer(options); };
   };
 
-  it('adds a machine by address; a refused login asks once which user, and remembers it; the chat starts there', async () => {
+  it('adds a machine by address in the background; a refused login says so, and choosing it again asks which user and remembers it', async () => {
     await updateMachines(() => []);
     host(root, 'guarded', { users: ['carol'] });
     writeFileSync(join(root, 'ssh_config.json'), '{}');
     const fallback = await defaultLoginUser('guarded');
-    const { prompter, asked, lines } = scripted({
+    const first = scripted({
       'Move this chat to': (options) => options.find((option) => option.label.startsWith('Add by SSH address'))!.value,
-    }, ['guarded', 'carol']);
-    const next = await machineOpen(prompter);
-    // Asked again, typed: nothing offered. The user it refused is said.
-    expect(asked).toEqual(['SSH address (user@host, host, or a Host alias)', 'Log in to guarded as which user?']);
-    expect(lines.some((line) => line.startsWith('! ') && /refused the login/.test(line) && line.includes(`(as ${fallback}, ssh's default)`))).toBe(true);
-    expect(lines.filter((line) => line.startsWith('✓')).length).toBe(6);
-    expect(lines.at(-1)).toMatch(/guarded is added/);
+    }, ['guarded']);
+    // The list closes at once and the chat stays: the install goes on meanwhile.
+    expect(await machineOpen(first.prompter)).toBeUndefined();
+    expect(first.lines[0]).toMatch(/^Installing ClikCode on guarded \(guarded\) from GitHub main in the background/);
+    await installJobsSettled();
+    // Nothing is asked from the background: the refusal, the user it refused, and what to do.
+    expect(first.asked).toEqual(['SSH address (user@host, host, or a Host alias)']);
+    expect(first.lines.at(-1)).toMatch(/^✗ .*refused the login/);
+    expect(first.lines.join(' ')).toContain(`(as ${fallback}, ssh's default)`);
+    expect(first.lines.join(' ')).toMatch(/Choose guarded in \/machine again/);
+    const [refused] = await readMachines();
+    expect(refused!.ready).toBeFalsy();
+    // Chosen again: which user first, then the install.
+    const second = scripted({ 'Move this chat to': once(() => refused!.id) }, ['carol']);
+    expect(await machineOpen(second.prompter)).toBeUndefined();
+    await installJobsSettled();
+    expect(second.asked).toEqual(['Log in to guarded as which user?']);
+    expect(second.lines.filter((line) => line.startsWith('✓')).length).toBe(7);
+    expect(second.lines.at(-1)).toMatch(/guarded is added/);
     const [machine] = await readMachines();
     expect(machine).toMatchObject({ name: 'guarded', sshTarget: 'carol@guarded', ready: true, installed: { version: '1.0.0' } });
     expect(machine!.installationId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(next).toEqual({ remote: { machineId: machine!.id } });
   }, 120_000);
 
-  it('asks only once: a second refusal stops with what to do; the machine is listed as not finished, Tab finishes it', async () => {
+  it('a refused login leaves the machine listed as not finished, with what to do; Tab finishes it', async () => {
     await updateMachines(() => []);
     host(root, 'fortress', { users: ['nobody-you-know'] });
-    const { prompter, asked, lines, listed } = scripted({
+    const { prompter, asked, lines } = scripted({
       'Move this chat to': (options) => options.find((option) => option.label.startsWith('Add by SSH address'))!.value,
-    }, ['fortress', 'mallory']);
+    }, ['mallory@fortress']);
     expect(await machineOpen(prompter)).toBeUndefined();
-    expect(asked.length).toBe(2);
+    await installJobsSettled();
+    expect(asked.length).toBe(1);
     expect(lines.at(-1)).toMatch(/refused the login.*ssh-copy-id/);
-    // The user given is remembered for the machine.
     const [kept] = await readMachines();
     expect(kept).toMatchObject({ sshTarget: 'mallory@fortress' });
     expect(kept!.ready).toBeFalsy();
@@ -663,14 +675,30 @@ describe('/machine keeps the machines (what /remote was)', () => {
     const row = again.listed[0]!.find((option) => option.label === 'fortress')!;
     expect(stripAnsi(row.detail ?? '')).toContain('install not finished');
     expect(row.actions?.map((action) => action.label)).toEqual(['Finish installing', 'Updates: automatic · ask first instead', 'Remove…']);
-    expect(listed.length).toBe(1);
+  }, 120_000);
+
+  it('shows a running install on its row, and refuses a second one there', async () => {
+    await updateMachines(() => []);
+    host(root, 'slowbox', { users: ['dev'] });
+    const first = scripted({
+      'Move this chat to': (options) => options.find((option) => option.label.startsWith('Add by SSH address'))!.value,
+    }, ['dev@slowbox']);
+    await machineOpen(first.prompter);
+    const [machine] = await readMachines();
+    expect(installJobOf(machine!.id)).toMatchObject({ kind: 'install' });
+    expect(installJobText(installJobOf(machine!.id)!)).toMatch(/^installing ClikCode/);
+    const { notice } = await machineAction(remoteHostOf(first.prompter), machine!, 'install');
+    expect(notice).toMatch(/already being installed on slowbox/);
+    await installJobsSettled();
+    expect((await readMachines())[0]!.ready).toBe(true);
   }, 120_000);
 
   it('asks which user before adding a tailnet machine, typed with nothing suggested, and installs as that user', async () => {
     await updateMachines(() => []);
     host(root, 'imac.tail-fake.ts.net', { users: ['root'] });
     const { prompter, asked, lines } = scripted({ 'Move this chat to': () => 'tailscale:nNewMac' }, ['', 'bad user', 'root']);
-    const next = await machineOpen(prompter);
+    expect(await machineOpen(prompter)).toBeUndefined();
+    await installJobsSettled();
     // A plain question, up front; an empty or invalid name says why and is asked again.
     expect(asked).toEqual(Array(3).fill('Log in to imac as which user?'));
     expect(lines.slice(0, 2)).toEqual([
@@ -678,11 +706,10 @@ describe('/machine keeps the machines (what /remote was)', () => {
       '! "bad user" is not a user name. Type another, or Esc to add nothing.',
     ]);
     expect(lines.some((line) => /refused/.test(line))).toBe(false);
-    expect(lines[2]).toMatch(/^Installing ClikCode on imac \(root@imac\.tail-fake\.ts\.net\)/);
+    expect(lines.some((line) => /^Installing ClikCode on imac \(root@imac\.tail-fake\.ts\.net\)/.test(line))).toBe(true);
     expect(lines.at(-1)).toMatch(/imac is added/);
     const [machine] = await readMachines();
     expect(machine).toMatchObject({ name: 'imac', sshTarget: 'root@imac.tail-fake.ts.net', ready: true, tailscale: { nodeId: 'nNewMac', dnsName: 'imac.tail-fake.ts.net' } });
-    expect(next).toEqual({ remote: { machineId: machine!.id } });
   }, 120_000);
 
   it('adds nothing when the user question is dismissed', async () => {
@@ -771,17 +798,18 @@ describe('/machine and the tailnet', () => {
     ]);
   });
 
-  it('adds one chosen there -- which user, then the install -- and the chat starts on it', async () => {
+  it('adds one chosen there -- which user, then the install in the background', async () => {
     await updateMachines(() => []);
     host(root, 'devbox.tail-fake.ts.net', { users: ['dev'] });
     const seen = { rows: [] as readonly PickerOption<unknown>[], lines: [] as string[], asked: [] as string[] };
     const next = await moveTerminalChat(picker({ 'Move this chat to': () => 'tailscale:nBox' }, seen, ['dev']), { local: 'x' }, 'x', false, localMoveEnd());
+    expect(next).toBeUndefined();
+    await installJobsSettled();
     expect(seen.asked).toEqual(['Log in to devbox as which user? › ']);
     const [machine] = await readMachines();
     expect(machine).toMatchObject({ name: 'devbox', sshTarget: 'dev@devbox.tail-fake.ts.net', ready: true });
-    expect(next).toEqual({ remote: { machineId: machine!.id } });
-    expect(seen.lines.filter((line) => line.startsWith('✓')).length).toBe(6);
-    expect(seen.lines.at(-1)).toMatch(/^devbox is added/);
+    expect(seen.lines.filter((line) => line.startsWith('✓')).length).toBe(7);
+    expect(seen.lines.at(-1)).toMatch(/^✓ devbox is added/);
   }, 120_000);
 
   it('opens the list at once and adds the tailnet rows when Tailscale answers, rather than waiting for it', async () => {
