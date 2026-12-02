@@ -3,6 +3,7 @@
  * it arrives), and tables. */
 
 import chalk from 'chalk';
+import { pathToFileURL } from 'node:url';
 import { Lexer, marked, type Token, type Tokens } from 'marked';
 import type { MessageBlock } from '../../harness/prompter.js';
 import { HYPERLINK_CLOSE, closeOpenHyperlink, hyperlinkOpen, linksOn } from './hyperlinks.js';
@@ -40,10 +41,13 @@ const renderInlineTokens = (tokens: Token[], hyperlinks: boolean): string => {
     if (token.type === 'link') {
       const href = String(token.href ?? '');
       const label = render(token.tokens ?? [], [...styles, chalk.underline]);
-      if (hyperlinks && SAFE_LINK.test(href)) {
+      const file = href.startsWith('/') && !href.startsWith('//') && !/[\u0000-\u001f\u007f-\u009f]/.test(href) && !href.split('/').includes('..')
+        ? pathToFileURL(href.replace(/(?::\d+){1,2}$/, '')).href : undefined;
+      if (hyperlinks && (SAFE_LINK.test(href) || file)) {
         // One open/close pair per word, like the styling: a link that wraps
         // must not leave the hyperlink open across the row break.
-        return styleWords(label, (word) => `${hyperlinkOpen(href)}${word}${HYPERLINK_CLOSE}`);
+        const shown = file && token.text !== href ? `${label} ${chalk.dim(`(${href})`)}` : label;
+        return styleWords(shown, (word) => `${hyperlinkOpen(file ?? href)}${word}${HYPERLINK_CLOSE}`);
       }
       // An autolink's text is its target; printing it twice helps nobody.
       return token.text === href || `mailto:${token.text}` === href ? label : `${label} ${chalk.dim(`(${href})`)}`;

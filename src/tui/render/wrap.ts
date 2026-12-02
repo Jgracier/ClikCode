@@ -1,5 +1,6 @@
 /** Breaking a line to a width, for prose and for code. */
 
+import { HYPERLINK_CLOSE } from './hyperlinks.js';
 import { expandTabs } from './text.js';
 import { displayTokens, terminalCellWidth, visibleSlice } from './width.js';
 
@@ -15,7 +16,7 @@ export function wrapCodeLine(value: string, width: number): string[] {
   // that "fit" could still run past the edge once the terminal advanced it.
   const { heads, rest } = breakToWidth(expandTabs(value), safeWidth);
   rows.push(...heads, rest);
-  return rows;
+  return linkedRows(rows);
 }
 
 /** `text` cut into rows of `width` cells while what is left is wider than
@@ -41,6 +42,20 @@ function breakToWidth(text: string, width: number): { heads: string[]; rest: str
   return { heads, rest: tokens.slice(at).join('') };
 }
 
+/** Each painted row owns its hyperlink. Preserve its target across hard
+ * breaks without changing the source offsets used by incremental wrapping. */
+function linkedRows(rows: string[]): string[] {
+  let active = '';
+  return rows.map((row) => {
+    if (!active && !row.includes('\u001b]8;')) return row;
+    const prefix = active;
+    for (const match of row.matchAll(/\u001b\]8;[^;]*;([^\u0007\u001b]*)(?:\u0007|\u001b\\)/g)) {
+      active = match[1] ? match[0] : '';
+    }
+    return `${prefix}${row}${active ? HYPERLINK_CLOSE : ''}`;
+  });
+}
+
 /** Greedy word-wrap that never splits a word across lines, measuring by
  * terminal cell width (so wide/CJK characters count correctly) rather than
  * raw string length. A single word longer than `width` on its own still has
@@ -48,7 +63,7 @@ function breakToWidth(text: string, width: number): { heads: string[]; rest: str
  * fallback, not the common case the plain character-slice loop this
  * replaced used unconditionally. */
 export function wrapWords(text: string, width: number): string[] {
-  return wrapFrom(text, width).lines;
+  return linkedRows(wrapFrom(text, width).lines);
 }
 
 /** wrapWords, and where in `text` its last line begins (-1: nowhere it
@@ -115,7 +130,7 @@ export function wrapWordsLive(text: string, width: number): string[] {
     const tail = wrapFrom(text.slice(previous.lastStart), width);
     liveWrap = { text, width, lines: [...previous.lines.slice(0, -1), ...tail.lines], lastStart: tail.lastStart < 0 ? -1 : previous.lastStart + tail.lastStart };
   } else liveWrap = { text, width, ...wrapFrom(text, width) };
-  return liveWrap.lines;
+  return linkedRows(liveWrap.lines);
 }
 
 /** A notice above the composer, on at most `rows` rows: wrapped at words, a

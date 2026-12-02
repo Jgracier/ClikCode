@@ -43,3 +43,22 @@ describe('a notice above the composer', () => {
     expect(noticeLines(`Transcript written to ${path}`, 30).join(' ')).toContain('transcript.md');
   });
 });
+
+
+describe('hard-wrapped hyperlink targets', () => {
+  it('keeps the full file target on every row, including streamed continuation rows', () => {
+    const path = '/home/justin-gracier/projects/demo-artifacts/sftp-previews/clikdeploy-text-preview-demo.mp4';
+    const open = `\u001b]8;;file://${path}\u001b\\`;
+    const close = '\u001b]8;;\u001b\\';
+    const text = `${open}${path}${close} after`;
+    const rows = wrapWords(text, 24);
+    for (const row of rows.slice(0, -1)) {
+      expect(row.startsWith(open)).toBe(true);
+      expect(row.endsWith(close)).toBe(true);
+    }
+    expect(rows.join('')).not.toContain('undefined');
+    expect(wrapWordsLive(text, 24)).toEqual(rows);
+    expect(wrapWordsLive(`${text} more words after`, 24)).toEqual(wrapWords(`${text} more words after`, 24));
+    expect(wrapCodeLine(`${open}${path}${close}`, 24).every((row) => row.startsWith(open) && row.endsWith(close))).toBe(true);
+  });
+});
