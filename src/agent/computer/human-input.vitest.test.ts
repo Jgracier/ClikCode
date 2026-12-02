@@ -11,6 +11,7 @@ describe('human input', () => {
     // Bent off the straight line somewhere in the middle, and moving forward overall.
     expect(Math.max(...path.map(point => Math.abs(point.y)))).toBeGreaterThan(3);
     expect(path[Math.floor(path.length / 2)]!.x).toBeGreaterThan(100);
+    expect(Math.max(...path.map(point => Math.abs(point.y)))).toBeLessThan(7);
   });
 
   it('does not wander for a move of a pixel', () => {
