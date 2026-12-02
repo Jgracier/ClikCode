@@ -42,7 +42,7 @@ export const storeSecretTool = defineTool<Args>({
         && await deleteNamedSecret(ctx.stateDir, args.secret).catch(() => false);
       const output = [...sent.map(delivery => `${delivery.ok ? 'SENT' : 'NOT SENT'} - ${delivery.label}: ${delivery.message}`),
         ...(handedOver ? ['ClikDeploy now keeps this setup key; the copy in ClikCode Secrets Manager was removed.'] : [])].join('\n');
-      return { output: scrubSecrets(output), ...(sent.every(delivery => delivery.ok) ? {} : { isError: true }) };
+      return { structuredContent: { kind: 'delivery', deliveries: sent }, output: scrubSecrets(output), ...(sent.every(delivery => delivery.ok) ? {} : { isError: true }) };
     } catch (error) { return { output: scrubSecrets(error instanceof Error ? error.message : String(error)), isError: true }; }
   },
 });

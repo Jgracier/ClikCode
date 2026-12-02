@@ -27,6 +27,16 @@ describe.skipIf(process.platform === 'win32')('typing into a background shell', 
     return /background shell (bash_\d+)/.exec(started.output)![1]!;
   };
 
+  it('notifies once when a background shell fails to spawn', async () => {
+    ctx.cwd = join(dir, 'missing-directory');
+    const id = await background('true');
+    await waitTool.run({ shell_ids: [id], seconds: 2 }, ctx);
+    // close follows error asynchronously; wait for the same completion path used by normal shells.
+    await new Promise(resolve => setImmediate(resolve));
+    expect(ctx.session.notifications.filter(note => note.shellId === id)).toHaveLength(1);
+    expect(ctx.session.shells.get(id)?.unread).toContain('failed to start');
+  });
+
   it('answers a prompt and returns the reply', async () => {
     const id = await background('read -r name; echo "hello $name"; read -r again; echo "bye $again"');
     const first = await bashInputTool.run({ id, text: 'world' }, ctx);

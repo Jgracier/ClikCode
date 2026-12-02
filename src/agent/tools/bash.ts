@@ -170,11 +170,12 @@ function registerBackgroundShell(child: BackgroundShell['child'], detached: bool
   // collects for the exit notice and bash_output.
   child.stdout!.setEncoding('utf8').on('data', onStdout ?? onData);
   child.stderr!.setEncoding('utf8').on('data', onData);
-  child.once('error', (error) => { onData(`\n[failed to start: ${error.message}]`); if (shell.status === 'running') shell.status = 'exited'; });
+  let startFailed = false;
+  child.once('error', (error) => { startFailed = true; onData(`\n[failed to start: ${error.message}]`); if (shell.status === 'running') shell.status = 'exited'; });
   child.once('close', (code, signal) => {
     // The model stopped it with kill_bash and already knows. Anything else --
     // it finished, it crashed, the worker's ceiling stopped it -- is news.
-    const tell = shell.status === 'running' || shell.killReason !== undefined;
+    const tell = startFailed || shell.status === 'running' || shell.killReason !== undefined;
     if (shell.status === 'running') shell.status = 'exited';
     shell.exitCode = code;
     shell.signal = signal;
