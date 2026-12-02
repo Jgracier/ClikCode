@@ -173,9 +173,6 @@ const MANAGE_ACTIONS = [
   { label: 'Fork', value: 'fork' },
   { label: 'Archive', value: 'archive' },
 ] as const;
-/** A machine just added: the board opens once on its chats. Otherwise it opens on this machine's list, which holds every machine's. */
-let openOnMachine: string | undefined;
-function takeOpenOnMachine(): string | undefined { const machine = openOnMachine; openOnMachine = undefined; return machine; }
 
 /** One list for finding a conversation and managing it.
  *
@@ -461,7 +458,7 @@ export async function interactiveSessionPicker(
           })),
         ],
         addable: (machineId) => machineId.startsWith('tailscale:'),
-        initialMachine: ((machine) => (machine && remote?.views().some((view) => view.machine.id === machine) ? machine : 'local'))(takeOpenOnMachine()),
+        initialMachine: 'local',
         listChanged: (redraw) => { listChanged = redraw; },
         ...(initial ? { initial } : {}),
         ...(hooks?.onSessionsSettled ? { onSessionsSettled: hooks.onSessionsSettled } : {}),
@@ -494,10 +491,10 @@ export async function interactiveSessionPicker(
   // Added, the board opens again on its chats; else back to the chat, with
   // what went wrong on it.
   if (addingMachine) {
+    // The install goes on in the background (tui/pickers/remote.ts): back
+    // to the chat, which says so, and the user goes on meanwhile.
     const added = await addDiscoveredMachine(remoteHostOf(rl), addingMachine);
-    if (!added.id) return undefined;
-    openOnMachine = added.id;
-    return interactiveSessionPicker(rl, currentId, boardCommands, hooks);
+    return added.notice ? { notice: added.notice } : undefined;
   }
   // Delete and archive always return to the list. If the open chat was the
   // one removed, the list's "current" is the fresh draft made above -- and

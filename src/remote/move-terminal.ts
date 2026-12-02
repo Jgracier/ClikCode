@@ -18,6 +18,7 @@ import { IDE_PROTOCOL } from '../ide/protocol-version.js';
 import { chooseOption } from '../tui/pickers/choose.js';
 import { localMachineName } from './board-rows.js';
 import { holdWindowMachines, type LinkChannel, type MachinesHold } from './connection.js';
+import { installJobChanges, installJobOf, installJobText } from './install-jobs.js';
 import { readMachines, type RemoteMachine } from './machines.js';
 import { discoverMachines, notYetAdded, readTailscaleStatus, type DiscoveredMachine } from './tailscale.js';
 import { TerminalBridge, type RemoteBridgeStarter, type RemoteChatSelection } from './terminal-chat.js';
@@ -71,11 +72,15 @@ function machineList(
     if (view.state === 'offline') return 'offline';
     return 'connecting';
   };
+  // A machine whose install ends in the background is read again: ready now.
+  let listed = machines;
+  const jobs = installJobChanges().map((change) => change.then(async () => { listed = await readMachines().catch(() => listed); }));
   const rows = (): Array<PickerOption<string> & { offline?: string }> => [
     { label: localMachineName(), detail: current === 'local' ? '· this chat is here' : '· this machine', value: 'local' },
-    ...machines.map((machine) => {
+    ...listed.map((machine) => {
       // Not finished installing: choosing it finishes, then the chat goes there.
-      const state = machine.ready ? stateOf(machine.id) : 'install not finished';
+      const job = installJobOf(machine.id);
+      const state = job ? installJobText(job) : machine.ready ? stateOf(machine.id) : 'install not finished';
       const offline = state === 'offline' ? state : undefined;
       return {
         label: machine.name,
@@ -100,7 +105,7 @@ function machineList(
       check();
     })),
   ] : [];
-  return { rows, refresh: [...refresh, tailnet.landed] };
+  return { rows, refresh: [...refresh, ...jobs, tailnet.landed] };
 }
 
 const TAILNET = 'On your tailnet';
@@ -149,13 +154,12 @@ async function pickMachine(prompter: HarnessPrompter, current: string, links: Ma
     const row = list.rows().find((item) => item.value === picked);
     if (row?.offline) throw new Error(`${row.label} is ${row.offline}: the chat stays here.`);
     if (picked === 'local') return { id: 'local' };
-    const added = async (adding: Promise<{ id?: string; notice?: string }>): Promise<{ id: string; machine: RemoteMachine } | undefined> => {
-      const done = await adding;
-      if (!done.id) return undefined;
-      const machine = (await readMachines()).find((item) => item.id === done.id && item.ready);
-      if (!machine) return undefined;
-      if (done.notice) host.line(done.notice);
-      return { id: machine.id, machine };
+    // Adding or finishing one installs it in the background: the chat stays
+    // here, and the user can go on meanwhile (tui/pickers/remote.ts).
+    const added = async (adding: Promise<{ notice?: string }>): Promise<undefined> => {
+      const { notice } = await adding;
+      if (notice) host.line(notice);
+      return undefined;
     };
     if (picked === ADDRESS) {
       const typed = await host.ask('SSH address (user@host, host, or a Host alias)');
@@ -166,7 +170,7 @@ async function pickMachine(prompter: HarnessPrompter, current: string, links: Ma
     if (found) return added(addDiscoveredMachine(host, found));
     const machine = machines.find((item) => item.id === picked);
     if (!machine) throw new Error('That machine is no longer added.');
-    if (!machine.ready) return added(machineAction(host, machine, 'install').then(() => ({ id: machine.id })));
+    if (!machine.ready) return added(machineAction(host, machine, 'install'));
     return { id: picked, machine };
   }
 }
