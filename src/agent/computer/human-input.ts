@@ -19,7 +19,7 @@ export function cursorPath(from: Point, to: Point, chance: Pick<Chance, 'random'
   const dx = to.x - from.x, dy = to.y - from.y;
   const distance = Math.hypot(dx, dy);
   if (distance < 2) return [to];
-  const bend = (random() - 0.5) * Math.min(distance * 0.5, 160);
+  const bend = (random() - 0.5) * Math.min(distance * 0.12, 24);
   const control = { x: from.x + dx / 2 - (dy / distance) * bend, y: from.y + dy / 2 + (dx / distance) * bend };
   const steps = Math.max(6, Math.min(28, Math.round(distance / 25 + random() * 6)));
   const points: Point[] = [];
