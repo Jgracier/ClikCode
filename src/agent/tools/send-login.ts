@@ -35,9 +35,14 @@ export async function sendLogin(args: SendLoginArgs, ctx: Pick<ToolContext, 'sta
     const wanted = args.label?.trim().toLowerCase();
     const all = await savedLoginsForSite(ctx.stateDir, url);
     const matching = all.filter(login => !wanted || login.label.toLowerCase().split(' · ').includes(wanted) || login.label.toLowerCase() === wanted);
-    const usable = matching.filter(login => !login.rejected);
-    if (!usable.length) throw new Error(matching.length ? `The saved login for ${site}${wanted ? ` (${args.label})` : ''} was refused by the site earlier; sign in again with the login action to fix it first.` : all.length ? `No saved login for ${site} matches "${args.label}". Saved: ${all.map(login => login.label).join('; ')}.` : `No login is saved for ${site}. A sign-up (fill on its form) or add_login saves one.`);
-    if (usable.length > 1) throw new Error(`${site} has ${usable.length} saved logins; say which with label: ${usable.map(login => login.label).join('; ')}.`);
+    const accepted = matching.filter(login => !login.rejected);
+    const usable = accepted.filter(login => login.usable);
+    if (!accepted.length) {
+      cause = matching.length ? 'login-rejected' : all.length ? 'login-account-missing' : 'login-missing';
+      throw new Error(matching.length ? `The saved login for ${site}${wanted ? ` (${args.label})` : ''} was refused by the site earlier; sign in again with the login action to fix it first.` : all.length ? `No saved login for ${site} matches "${args.label}". Saved: ${all.map(login => login.label).join('; ')}.` : `No login is saved for ${site}. A sign-up (fill on its form) or add_login saves one.`);
+    }
+    if (!usable.length) { cause = 'login-password-missing'; throw new Error(`The saved login for ${site} has no password (it signs in another way).`); }
+    if (usable.length > 1) { cause = 'login-ambiguous'; throw new Error(`${site} has ${usable.length} saved logins; say which with label: ${usable.map(login => login.label).join('; ')}.`); }
     const login = usable[0]!;
     const fields = await savedLoginFields(ctx.stateDir, url, login.id);
     const username = [fields.username, fields.email].find(value => value && value !== UNKNOWN_ACCOUNT)?.trim();

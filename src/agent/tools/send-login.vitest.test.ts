@@ -68,3 +68,12 @@ it('refuses with the real reason: no login, several logins, a refused login, an 
   expect(missing.structuredContent).toEqual({ kind: 'delivery', deliveries: [], cause: 'username-missing' });
   expect((await sendLogin({ site: 'two.example.com', label: 'b@example.com', to: 'nowhere' }, ctx())).output).toContain('no destination named "nowhere"');
 });
+
+it('types missing accounts and selects only password logins', async () => {
+  expect((await sendLogin({ site: 'absent.example', to: 'test-key' }, ctx())).structuredContent).toMatchObject({ cause: 'login-missing' });
+  await saveLoginFields(dir, 'https://mixed.example', { email: 'password@example.com', password: PASSWORD });
+  await saveLoginFields(dir, 'https://mixed.example', { email: 'provider@example.com' }, undefined, { method: 'google' });
+  expect((await sendLogin({ site: 'mixed.example', to: 'test-key' }, ctx())).isError).toBeUndefined();
+  expect((await sendLogin({ site: 'mixed.example', label: 'provider@example.com', to: 'test-key' }, ctx())).structuredContent).toMatchObject({ cause: 'login-password-missing' });
+  expect((await sendLogin({ site: 'mixed.example', label: 'unknown@example.com', to: 'test-key' }, ctx())).structuredContent).toMatchObject({ cause: 'login-account-missing' });
+});
