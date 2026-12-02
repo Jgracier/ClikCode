@@ -8,13 +8,14 @@ import { askHost, readHostJson } from './egress-host.js';
 import { SENSITIVE, sensitiveValues } from './sensitive-fields.js';
 import { hideKeyLikeText } from './secret-finder.js';
 import { showsSecret } from './secret-scrubber.js';
+import { showRecordedPointer } from './recorded-pointer.js';
 
 const exec = promisify(execFile);
 const KEY = /^[a-z0-9][a-z0-9._-]{0,119}$/i;
 const MAX_MS = 15 * 60_000;
 const DEMO_GUIDANCE = 'Demonstrate through the visible UI using ordinary clicks, typing and scrolling. Take one clear step at a time; let pages settle and leave important prompts and results readable before continuing. Scroll in small readable sections. Complete setup and debugging outside the take. Do not use JavaScript or API shortcuts to stand in for user actions, manufacture results, or hide failures. Existing pointer movement and typing are paced naturally; avoid unnecessary waits.';
 type Frame = { file: string; at: number };
-type Recording = { page: Page; pages: Set<Page>; dir: string; frames: Frame[]; started: number; timer?: NodeJS.Timeout; pending?: Promise<void>; withheld: number; bytes: number; stopping?: Promise<unknown>; error?: string };
+type Recording = { page: Page; pages: Set<Page>; pointers: Map<Page, Promise<() => Promise<void>>>; dir: string; frames: Frame[]; started: number; timer?: NodeJS.Timeout; pending?: Promise<void>; withheld: number; bytes: number; stopping?: Promise<unknown>; error?: string };
 const marker = (state: string, key: string): string => path.join(state, 'computer', 'video-recordings', `${key}.json`);
 
 /** Fail closed when a frame cannot be inspected. Password and payment inputs are masked in the pixels too. */
@@ -48,9 +49,19 @@ export class HostVideoRecordings {
   }
   private popup = (page: Page): void => {
     void page.opener().then(opener => {
-      for (const held of this.running.values()) if (opener && held.pages.has(opener) && !held.stopping) { held.pages.add(page); held.page = page; }
+      for (const held of this.running.values()) if (opener && held.pages.has(opener) && !held.stopping) this.attach(held, page);
     }).catch(() => undefined);
   };
+  private attach(held: Recording, page: Page): void {
+    for (const other of this.running.values()) if (other !== held && other.pages.has(page)) throw new Error('This page is already being recorded.');
+    held.pages.add(page);
+    held.page = page;
+    if (!held.pointers.has(page)) {
+      const pointer = showRecordedPointer(page);
+      held.pointers.set(page, pointer);
+      void pointer.catch(() => { if (!page.isClosed()) held.error = 'Could not display the recording pointer. Stop to save the video.'; });
+    }
+  }
   private async find(target: unknown): Promise<Page> {
     if (typeof target !== 'string' || !/^[a-zA-Z0-9-]+$/.test(target)) throw new Error('A local browser page is required.');
     for (const page of this.context.pages()) {
@@ -73,7 +84,7 @@ export class HostVideoRecordings {
     if (!KEY.test(key)) throw new Error('Invalid recording name.');
     const held = this.running.get(key);
     if (asked.videorec === 'status') return held ? { running: !held.stopping, frames: held.frames.length, withheld: held.withheld, startedAt: new Date(held.started).toISOString(), error: held.error } : { running: false };
-    if (asked.videorec === 'attach') { if (held && !held.stopping) { const page = await this.find(asked.target); held.pages.add(page); held.page = page; } return { ok: true }; }
+    if (asked.videorec === 'attach') { if (held && !held.stopping) this.attach(held, await this.find(asked.target)); return { ok: true }; }
     if (asked.videorec === 'stop') {
       if (!held) throw new Error('No video recording is running for this tab.');
       return held.stopping ??= this.finish(key, held, asked.out);
@@ -83,27 +94,31 @@ export class HostVideoRecordings {
     if (this.running.size >= 2) throw new Error('Stop an existing video first (at most two recordings).');
     await exec('ffmpeg', ['-version'], { timeout: 5000 });
     const page = await this.find(asked.target);
+    for (const recording of this.running.values()) if (recording.pages.has(page)) throw new Error('This page is already being recorded.');
     const root = path.join(this.state, 'computer', 'video-recordings');
     await fs.mkdir(root, { recursive: true, mode: 0o700 });
     const dir = await fs.mkdtemp(path.join(root, 'frames-'));
     try { await exec('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x202124:s=1280x720', '-frames:v', '1', '-threads', '1', path.join(dir, 'blank.jpg')], { timeout: 5000 }); }
     catch (error) { await fs.rm(dir, { recursive: true, force: true }); throw error; }
-    const recording: Recording = { page, pages: new Set([page]), dir, frames: [], started: Date.now(), withheld: 0, bytes: 0 };
+    const recording: Recording = { page, pages: new Set(), pointers: new Map(), dir, frames: [], started: Date.now(), withheld: 0, bytes: 0 };
     try { await fs.writeFile(marker(this.state, key), JSON.stringify({ hostPid: process.pid }), { mode: 0o600 }); }
     catch (error) { await fs.rm(dir, { recursive: true, force: true }); throw error; }
     this.running.set(key, recording);
+    this.attach(recording, page);
     this.schedule(recording);
     return { running: true, maxMinutes: 15, guidance: DEMO_GUIDANCE };
   }
   private schedule(held: Recording): void {
     if (held.stopping || held.error) return;
     if (Date.now() - held.started >= MAX_MS || held.bytes > 150 * 1024 * 1024) { held.error = 'Capture limit reached. Stop to save the video.'; return; }
+    const started = Date.now();
     held.pending = this.capture(held).catch(() => { held.error = 'Could not write video frames. Stop to save what was captured.'; }).finally(() => {
-      if (!held.stopping && !held.error) held.timer = setTimeout(() => this.schedule(held), 500);
+      if (!held.stopping && !held.error) held.timer = setTimeout(() => this.schedule(held), Math.max(0, 1000 / 15 - (Date.now() - started)));
     });
   }
   private async capture(held: Recording): Promise<void> {
     if (held.page.isClosed()) held.page = [...held.pages].reverse().find(page => !page.isClosed()) ?? held.page;
+    await held.pointers.get(held.page);
     const at = Date.now();
     const bytes = await safeVideoFrame(held.page);
     const name = `${String(held.frames.length).padStart(6, '0')}.jpg`;
@@ -117,6 +132,8 @@ export class HostVideoRecordings {
   private async finish(key: string, held: Recording, out: unknown): Promise<unknown> {
     clearTimeout(held.timer);
     await held.pending;
+    await Promise.all([...held.pointers.values()].map(async pointer => { const remove = await pointer.catch(() => undefined); await remove?.(); }));
+    held.pointers.clear();
     const ended = Date.now();
     const output = typeof out === 'string' && out.trim() ? path.resolve(out) : path.join(this.state, 'computer', 'videos', `${key}-${Date.now()}.mp4`);
     try {
@@ -124,7 +141,7 @@ export class HostVideoRecordings {
       if (path.extname(output).toLowerCase() !== '.mp4') throw new Error('Video output must end in .mp4.');
       await fs.writeFile(path.join(held.dir, 'timeline.txt'), videoTimeline(held.frames, ended), { mode: 0o600 });
       const encoded = path.join(held.dir, 'video.mp4');
-      await exec('ffmpeg', ['-nostdin', '-y', '-v', 'error', '-f', 'concat', '-safe', '1', '-i', path.join(held.dir, 'timeline.txt'), '-vf', 'scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1', '-r', '10', '-c:v', 'libx264', '-threads', '2', '-preset', 'fast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', encoded], { timeout: 120_000, maxBuffer: 16_384 });
+      await exec('ffmpeg', ['-nostdin', '-y', '-v', 'error', '-f', 'concat', '-safe', '1', '-i', path.join(held.dir, 'timeline.txt'), '-vf', 'scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1', '-r', '15', '-c:v', 'libx264', '-threads', '2', '-preset', 'fast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', encoded], { timeout: 120_000, maxBuffer: 16_384 });
       await fs.chmod(encoded, 0o600);
       await fs.mkdir(path.dirname(output), { recursive: true });
       // COPYFILE_EXCL: never overwrite a user's existing recording, including a symlink.
