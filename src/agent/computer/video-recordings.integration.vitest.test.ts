@@ -6,6 +6,8 @@ import { execFile } from 'node:child_process';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HostVideoRecordings, safeVideoFrame, videoTimeline } from './video-recordings.js';
+import { showRecordedPointer } from './recorded-pointer.js';
+import { glideTo } from './human-input.js';
 const exec = promisify(execFile);
 describe.skipIf(process.env['CLIKCODE_COMPUTER_SMOKE'] !== '1')('browser video in real Chrome', () => {
   let browser: Browser, context: BrowserContext, page: Page, dir: string;
@@ -33,6 +35,8 @@ describe.skipIf(process.env['CLIKCODE_COMPUTER_SMOKE'] !== '1')('browser video i
     const { targetInfo } = await session.send('Target.getTargetInfo'); await session.detach();
     const host = new HostVideoRecordings(dir, context);
     await host.handle({ videorec: 'start', key: 'demo', target: targetInfo.targetId });
+    await glideTo(page, { x: 250, y: 150 });
+    await page.mouse.click(250, 150);
     await page.waitForTimeout(700);
     await page.setContent('<input autocomplete="one-time-code" value="123456">');
     await page.waitForTimeout(700);
@@ -56,4 +60,22 @@ describe.skipIf(process.env['CLIKCODE_COMPUTER_SMOKE'] !== '1')('browser video i
     expect(await host.handle({ videorec: 'status', key: 'demo' })).toEqual({ running: false });
     expect(videoTimeline([{ file: '000001.jpg', at: 1000 }, { file: '000002.jpg', at: 2200 }], 3000)).toContain('duration 1.200');
   }, 30_000);
+  it('draws actual mouse movement into screenshots, survives navigation and removes itself on stop', async () => {
+    await page.goto('data:text/html,<body style="margin:0;background:white;height:100vh"></body>');
+    const clip = { x: 100, y: 100, width: 40, height: 40 };
+    const clean = await page.screenshot({ clip });
+    const remove = await showRecordedPointer(page);
+    await page.mouse.move(105, 105);
+    expect(await page.screenshot({ clip })).not.toEqual(clean);
+    await page.mouse.move(300, 300);
+    expect(await page.screenshot({ clip })).toEqual(clean);
+    await page.reload();
+    await page.mouse.move(105, 105);
+    expect(await page.screenshot({ clip })).not.toEqual(clean);
+    await remove();
+    expect(await page.screenshot({ clip })).toEqual(clean);
+    await page.reload();
+    await page.mouse.move(106, 106);
+    expect(await page.screenshot({ clip })).toEqual(clean);
+  });
 });
