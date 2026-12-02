@@ -245,7 +245,7 @@ export class RemoteChatMachine implements ChatMachine {
   readonly kind = 'remote' as const;
   readonly filesHere = false;
   /** Where each staged image went (the target it was uploaded through). */
-  private readonly images = new Map<string, string>();
+  private readonly images = new Map<string, { target: string; os?: string }>();
 
   constructor(private record: RemoteMachine) {}
 
@@ -293,23 +293,23 @@ export class RemoteChatMachine implements ChatMachine {
 
   async stageImage(name: string, bytes: Buffer): Promise<string> {
     const { sshTarget } = await this.current();
-    const path = await uploadRemoteImage(sshTarget, name, bytes);
-    this.images.set(path, sshTarget);
+    const path = await uploadRemoteImage(sshTarget, name, bytes, this.record.os);
+    this.images.set(path, { target: sshTarget, os: this.record.os });
     return path;
   }
 
   async releaseImage(path: string): Promise<void> {
-    const target = this.images.get(path);
-    if (!target) return;
+    const image = this.images.get(path);
+    if (!image) return;
     this.images.delete(path);
-    await removeRemoteImage(target, path);
+    await removeRemoteImage(image.target, path, image.os);
   }
 
   async runSignIn(event: SignInEvent): Promise<void> {
     const { sshTarget } = await this.current();
     await runInTerminal({
       name: `sign in to ${event.name} on ${sshTarget}`,
-      node: 'ssh', args: sshArgv(sshTarget, remoteTerminalScript(event.spec), ['-tt']), env: {},
+      node: 'ssh', args: sshArgv(sshTarget, remoteTerminalScript(event.spec, this.record.os), ['-tt']), env: {},
     });
   }
 
@@ -329,7 +329,7 @@ export class RemoteChatMachine implements ChatMachine {
   }
 
   dispose(): void {
-    for (const [path, target] of this.images) void removeRemoteImage(target, path).catch(() => undefined);
+    for (const [path, image] of this.images) void removeRemoteImage(image.target, path, image.os).catch(() => undefined);
     this.images.clear();
   }
 }
