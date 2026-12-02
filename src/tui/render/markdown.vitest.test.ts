@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderInlineMarkdown, renderInlineMarkdownLive } from './markdown.js';
 
 /** Each step of `text` growing, through the live renderer, against the
@@ -29,4 +29,28 @@ describe('renderInlineMarkdownLive', () => {
   it('keeps an autolink from hiding an emphasis delimiter', () => {
     streamsAlike('é  )__a@b.coé ![i](p)__***]``]&x_y and the rest');
   });
+});
+
+
+it('encodes absolute local markdown targets as file hyperlinks with their full path', async () => {
+  const tty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+  Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true });
+  vi.stubEnv('CLIKCODE_HYPERLINKS', '0');
+  vi.stubEnv('FORCE_HYPERLINK', '0');
+  vi.stubEnv('CLIKDEPLOY_CLIENT', 'mobile');
+  vi.stubEnv('TERM', 'xterm-256color');
+  vi.resetModules();
+  try {
+    const { renderInlineMarkdown: render } = await import('./markdown.js');
+    const path = '/home/me/demo artifacts/report #1.txt';
+    expect(render(`[report](<${path}>)`)).toContain('\u001b]8;;file:///home/me/demo%20artifacts/report%20%231.txt\u001b\\');
+    expect(render('[report](/home/me/report.txt:12:3)')).toContain('file:///home/me/report.txt');
+    expect(render('[report](/home/me/../secret)')).not.toContain('file://');
+    expect(render('[report](javascript:alert)')).not.toContain('\u001b]8;');
+  } finally {
+    if (tty) Object.defineProperty(process.stdout, 'isTTY', tty);
+    else Reflect.deleteProperty(process.stdout, 'isTTY');
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
 });

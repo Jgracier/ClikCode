@@ -13,6 +13,7 @@ export const hyperlinkOpen = (href: string): string => `\u001b]8;;${href}\u001b\
 function hyperlinksSupported(environment: NodeJS.ProcessEnv = process.env, isTty = Boolean(process.stdout.isTTY)): boolean {
   const flag = (value: string | undefined): boolean => value !== undefined && value !== '' && value !== '0' && value.toLowerCase() !== 'false';
   if (!isTty || (environment.TERM ?? '').toLowerCase() === 'dumb') return false;
+  if (environment.CLIKDEPLOY_CLIENT === 'mobile') return true;
   if (flag(environment.CLIKCODE_HYPERLINKS) || flag(environment.FORCE_HYPERLINK)) return true;
   if (environment.TMUX || environment.STY || /^(?:screen|tmux)/.test(environment.TERM ?? '')) return false;
   const program = (environment.TERM_PROGRAM ?? '').toLowerCase();
