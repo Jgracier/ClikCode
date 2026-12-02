@@ -18,25 +18,29 @@
  * direct spawn would, and gives the worker NUL for stdin and stdout and the
  * start log for stderr -- those handles and nothing else it holds (an
  * inherited pipe would keep whoever reads the helper's output waiting on the
- * worker). The helper is compiled once per version of it, by PowerShell, into
- * ClikCode's own folder; after that it is run directly: PowerShell alone
- * takes seconds to start on a slow machine (3.5 s measured), the helper
- * milliseconds.
+ * worker). The helper is compiled once per version of it, when ClikCode is
+ * installed or updated on the machine (ensureBreakawayHelper, run by the
+ * install's check), into ClikCode's own folder; starting a worker only runs
+ * it: PowerShell alone takes seconds to start on a slow machine (3.5 s
+ * measured), the helper milliseconds. Without the helper (a checkout that was
+ * never installed) the worker is started directly.
  *
  * The Linux counterpart is own-scope.ts userManagerLaunch: the same "a worker
  * started from SSH must not belong to the session" problem, solved by the
  * user's systemd manager starting it. */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The variables the helper reads its inputs from; it removes them before
  * the worker starts, so the worker's environment is exactly this process's. */
 const COMMAND_VARIABLE = 'CLIKCODE_BREAKAWAY_COMMAND';
 const STDERR_VARIABLE = 'CLIKCODE_BREAKAWAY_STDERR';
-/** For the first run only: where to compile the helper to, and its source. */
+const INPUT_VARIABLES = [COMMAND_VARIABLE, STDERR_VARIABLE];
+/** For the compile only: where to put the helper, and its source. */
 const HELPER_VARIABLE = 'CLIKCODE_BREAKAWAY_HELPER';
 const SOURCE_VARIABLE = 'CLIKCODE_BREAKAWAY_SOURCE';
-const INPUT_VARIABLES = [COMMAND_VARIABLE, STDERR_VARIABLE, HELPER_VARIABLE, SOURCE_VARIABLE];
 
 const BREAKAWAY_SOURCE = `using System;
 using System.ComponentModel;
@@ -133,21 +137,15 @@ public static class ClikCodeBreakaway {
 `;
 
 
-/** The first run: compiles the helper (to a file of its own, then renamed
- * into place, so two windows doing it at once never run half a file), then
- * runs it. Any failure exits non-zero, and the caller starts the worker
- * directly instead. */
+/** Compiles the helper to a file of its own, then renames it into place, so
+ * two windows doing it at once never run half a file. */
 const COMPILE_SCRIPT = [
   "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
-  `$helper = $env:${HELPER_VARIABLE}; $source = $env:${SOURCE_VARIABLE}`,
-  'if (-not (Test-Path -LiteralPath $helper)) {',
-  '  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $helper) | Out-Null',
-  '  $own = "$helper.$PID.exe"',
-  '  Add-Type -TypeDefinition $source -OutputAssembly $own -OutputType ConsoleApplication',
-  '  try { Move-Item -LiteralPath $own -Destination $helper -ErrorAction Stop } catch { Remove-Item -LiteralPath $own -ErrorAction SilentlyContinue }',
-  '}',
-  '& $helper',
-  'exit $LASTEXITCODE',
+  `$helper = $env:${HELPER_VARIABLE}`,
+  'New-Item -ItemType Directory -Force -Path (Split-Path -Parent $helper) | Out-Null',
+  '$own = "$helper.$PID.exe"',
+  `Add-Type -TypeDefinition $env:${SOURCE_VARIABLE} -OutputAssembly $own -OutputType ConsoleApplication`,
+  'try { Move-Item -LiteralPath $own -Destination $helper -ErrorAction Stop } catch { Remove-Item -LiteralPath $own -ErrorAction SilentlyContinue }',
 ].join('\n');
 
 /** One argument as Windows programs read their command line back
@@ -182,10 +180,23 @@ export function breakawayHelperPath(stateDirectory: string): string {
   return join(stateDirectory, 'bin', `breakaway-${version}.exe`);
 }
 
+/** Makes sure this version of the helper is in place, compiling it when it is
+ * not (a few seconds, once per version, by Windows' own PowerShell and .NET).
+ * Throws what the compile said when it fails. */
+export function ensureBreakawayHelper(stateDirectory: string): string {
+  const helper = breakawayHelperPath(stateDirectory);
+  if (existsSync(helper)) return helper;
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(COMPILE_SCRIPT, 'utf16le').toString('base64')], {
+    env: { ...process.env, [HELPER_VARIABLE]: helper, [SOURCE_VARIABLE]: BREAKAWAY_SOURCE },
+    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 120_000,
+  });
+  if (!existsSync(helper)) throw new Error(`the helper was not built at ${helper}`);
+  return helper;
+}
+
 /** How to start a worker so it outlives the SSH session it was started from:
- * through the helper (compiled first when it is not yet), with `argv` after
- * `execPath`. Undefined where that does not apply: off Windows, or not in an
- * SSH session. */
+ * the installed helper, with `argv` after `execPath`. Undefined where that
+ * does not apply: off Windows, not in an SSH session, or no helper installed. */
 export function breakawayLaunch(argv: readonly string[], context: {
   platform: NodeJS.Platform; env: NodeJS.ProcessEnv; execPath: string; stateDirectory: string;
   /** Where the worker's stderr goes (its startup failure is read from it); none: discarded. */
@@ -194,14 +205,12 @@ export function breakawayLaunch(argv: readonly string[], context: {
 }): { command: string; args: string[]; env: NodeJS.ProcessEnv } | undefined {
   if (context.platform !== 'win32' || !inSshSession(context.env)) return undefined;
   const helper = breakawayHelperPath(context.stateDirectory);
-  const env = { ...context.env, [COMMAND_VARIABLE]: windowsCommandLine(context.execPath, argv), [STDERR_VARIABLE]: context.stderrFile ?? '' };
-  if (context.exists(helper)) return { command: helper, args: [], env };
+  if (!context.exists(helper)) return undefined;
   return {
-    command: 'powershell.exe',
-    args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(COMPILE_SCRIPT, 'utf16le').toString('base64')],
-    env: { ...env, [HELPER_VARIABLE]: helper, [SOURCE_VARIABLE]: BREAKAWAY_SOURCE },
+    command: helper, args: [],
+    env: { ...context.env, [COMMAND_VARIABLE]: windowsCommandLine(context.execPath, argv), [STDERR_VARIABLE]: context.stderrFile ?? '' },
   };
 }
 
-/** For tests: the first run's script. */
-export const breakawayCompileScript = COMPILE_SCRIPT;
+/** For tests: the helper's C# source. */
+export const breakawayHelperSource = BREAKAWAY_SOURCE;

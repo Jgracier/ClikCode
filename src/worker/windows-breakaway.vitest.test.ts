@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { breakawayCompileScript, breakawayHelperPath, breakawayLaunch, inSshSession, windowsArgument, windowsCommandLine } from './windows-breakaway.js';
+import { breakawayHelperPath, breakawayHelperSource, breakawayLaunch, inSshSession, windowsArgument, windowsCommandLine } from './windows-breakaway.js';
 
 /** CommandLineToArgvW's reading of one argument (the rules the C runtime and Node on Windows use). */
 function readBack(quoted: string): string {
@@ -64,16 +64,15 @@ describe('breakawayLaunch', () => {
     });
   });
 
-  it('compiles the helper through PowerShell the first time, then runs it', () => {
-    const launch = breakawayLaunch(argv, { ...base, platform: 'win32', env, exists: () => false });
-    expect(launch?.command).toBe('powershell.exe');
-    expect(launch?.args.slice(0, -1)).toEqual(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand']);
-    expect(Buffer.from(launch!.args.at(-1)!, 'base64').toString('utf16le')).toBe(breakawayCompileScript);
-    expect(launch?.env).toMatchObject({ ...env, CLIKCODE_BREAKAWAY_HELPER: helper, CLIKCODE_BREAKAWAY_COMMAND: 'C:\\node\\node.exe C:\\c\\cli.js worker "a b"' });
-    const source = launch!.env.CLIKCODE_BREAKAWAY_SOURCE!;
+  it('starts nothing through a helper that is not installed', () => {
+    expect(breakawayLaunch(argv, { ...base, platform: 'win32', env, exists: () => false })).toBeUndefined();
+  });
+
+  it('has the helper remove every input before the worker starts', () => {
+    const source = breakawayHelperSource;
     expect(source).toContain('CREATE_BREAKAWAY_FROM_JOB');
-    // The helper removes every input before the worker starts.
-    for (const name of ['COMMAND', 'STDERR', 'HELPER', 'SOURCE']) expect(source).toMatch(new RegExp(`"CLIKCODE_BREAKAWAY_${name}"[^;]*\\) Environment\\.SetEnvironmentVariable\\(name, null\\)`));
+    for (const name of ['COMMAND', 'STDERR']) expect(source).toContain(`"CLIKCODE_BREAKAWAY_${name}"`);
+    expect(source).toMatch(/foreach \(string name in new string\[\] \{[^}]*\}\) Environment\.SetEnvironmentVariable\(name, null\)/);
   });
 
   it('keeps one compiled copy per version of its code', () => {

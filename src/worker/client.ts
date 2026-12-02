@@ -8,7 +8,7 @@ import { lifecycle, quiet, swallowed } from '../runtime/lifecycle-log.js';
 import { spawn } from 'node:child_process';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync } from 'node:fs';
 import { userManagerLaunch } from './own-scope.js';
-import { breakawayLaunch } from './windows-breakaway.js';
+import { breakawayLaunch, inSshSession } from './windows-breakaway.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { EventEmitter } from 'node:events';
 import { connect, type Socket } from 'node:net';
@@ -24,8 +24,6 @@ import { sleep } from '../runtime/sleep.js';
 
 const SPAWN_TIMEOUT_MS = 5_000;
 const HANDOFF_START_TIMEOUT_MS = 30_000;
-/** The longest a launcher (windows-breakaway.ts compiling its code once) may hold the worker's start. */
-const LAUNCHER_TIMEOUT_MS = 60_000;
 /** A worker this window started says when it is listening, over a pipe it
  * inherits (launchWorker), and a record written wakes the wait too
  * (watchWorkerRecord); this is only how often it is looked for besides --
@@ -57,9 +55,8 @@ function workerSpawnArgv(sessionId: string, extra: readonly string[] = []): stri
  * Windows, from an SSH session, a launcher starts it outside the session's
  * job, which would otherwise kill it when the connection closes
  * (windows-breakaway.ts). If either cannot be done, it is started directly,
- * as everywhere else. `launching` is true while such a launcher runs: the
- * worker's own start is timed from when it ends. */
-function launchWorker(sessionId: string, extra: readonly string[], signal: (exitCode?: number) => void): { close(): void; launching(): boolean } {
+ * as everywhere else. */
+function launchWorker(sessionId: string, extra: readonly string[], signal: (exitCode?: number) => void): { close(): void } {
   const argv = workerSpawnArgv(sessionId, extra);
   let started = false;
   let readiness: Readable | undefined;
@@ -99,23 +96,25 @@ function launchWorker(sessionId: string, extra: readonly string[], signal: (exit
   const breakaway = viaManager ? undefined : breakawayLaunch(argv, {
     platform: process.platform, env: process.env, execPath: process.execPath, stateDirectory: stateDirectory(), stderrFile: startLog, exists: existsSync,
   });
-  let launcherRunning = false;
-  const handle = { close: () => { readiness?.destroy(); }, launching: () => launcherRunning };
+  const handle = { close: () => { readiness?.destroy(); } };
   const via = viaManager ?? breakaway;
-  if (!via) { direct(); return handle; }
+  if (!via) {
+    // The one case where a worker is left in the SSH session's job: say so.
+    if (process.platform === 'win32' && inSshSession(process.env)) lifecycle('client.worker.no-breakaway-helper', { worker: sessionId });
+    direct();
+    return handle;
+  }
   lifecycle(viaManager ? 'client.worker.spawn-via-user-manager' : 'client.worker.spawn-breakaway', { worker: sessionId });
-  launcherRunning = true;
-  // Not detached on Windows: PowerShell started without a console (what
-  // detached means there) exits 0 at once having run nothing. The launcher
-  // lives only seconds; what it starts is outside the session either way.
+  // Not detached on Windows: a console program started without a console
+  // (what detached means there) can exit 0 at once having run nothing. The
+  // launcher lives milliseconds; what it starts is outside the session either way.
   const launcher = spawn(via.command, via.args, { env: via.env, stdio: 'ignore', detached: process.platform !== 'win32', windowsHide: true });
   const fallBack = (why: string): void => {
     if (breakaway) lifecycle('client.worker.breakaway-failed', { worker: sessionId, why });
     direct();
   };
-  launcher.on('error', (error) => { launcherRunning = false; fallBack(error.message); });
+  launcher.on('error', (error) => fallBack(error.message));
   launcher.on('exit', (code) => {
-    launcherRunning = false;
     if (code !== 0) fallBack(`exit ${code}`);
     // Started: the wait for its listening socket begins now.
     else signal();
@@ -146,7 +145,7 @@ async function spawnSessionWorker(sessionId: string, extra: readonly string[] = 
   const stopWatching = watchWorkerRecord(sessionId, () => signal());
   const launched = launchWorker(sessionId, extra, signal);
   try {
-    return await waitForSpawnedWorker(sessionId, () => failedWith, launched.launching, (ms) => new Promise<void>((resolveWait) => {
+    return await waitForSpawnedWorker(sessionId, () => failedWith, (ms) => new Promise<void>((resolveWait) => {
       const timer = setTimeout(resolveWait, ms);
       wake = () => { clearTimeout(timer); wake = undefined; resolveWait(); };
     }));
@@ -157,18 +156,15 @@ async function spawnSessionWorker(sessionId: string, extra: readonly string[] = 
 }
 
 async function waitForSpawnedWorker(
-  sessionId: string, failed: () => number | undefined, launching: () => boolean, waitForSign: (ms: number) => Promise<void>,
+  sessionId: string, failed: () => number | undefined, waitForSign: (ms: number) => Promise<void>,
 ): Promise<WorkerRuntimeRecord> {
   let deadline = Date.now() + SPAWN_TIMEOUT_MS;
-  const launcherDeadline = Date.now() + LAUNCHER_TIMEOUT_MS;
   let handoffAskedAt = 0;
   let holder: Awaited<ReturnType<typeof conversationHolder>>;
   let holderCheckedAt = 0;
   for (;;) {
     const record = await readWorkerRecord(sessionId);
     if (record && await recordIsLive(record)) { removeStartLog(sessionId); return record; }
-    // A launcher still starting it (a compile on a slow machine): the worker's own time starts when it is done.
-    if (launching() && Date.now() < launcherDeadline) deadline = Math.max(deadline, Date.now() + SPAWN_TIMEOUT_MS);
     if (Date.now() - holderCheckedAt >= 250) {
       holder = await conversationHolder(sessionId);
       holderCheckedAt = Date.now();

@@ -247,7 +247,7 @@ Must 'pnpm run install-local'
 Write-Output 'build=ok'`);
 }
 
-/** The installed launcher runs, and says its version and `remote-info`. */
+/** The installed launcher runs, says its version and `remote-info`, and has built the worker helper (`windows-helper`). */
 export function windowsVerifyScript(): PowerShellScript {
   return lines(String.raw`
 Use-OwnTools
@@ -257,6 +257,9 @@ $version = (& $launcher --version 2>&1 | ForEach-Object { [string]$_ }) -join ' 
 if ($LASTEXITCODE -ne 0) { Stop-Step 8 ('clikcode --version failed: ' + (One-Line $version)) }
 $info = (& $launcher remote-info 2>&1 | ForEach-Object { [string]$_ }) -join ' '
 if ($LASTEXITCODE -ne 0) { Stop-Step 8 ('clikcode remote-info failed: ' + (One-Line $info)) }
+# Windows OpenSSH kills what an SSH session started when it ends: the helper that starts session workers outside it is built here, once per version.
+$helper = (& $launcher windows-helper 2>&1 | ForEach-Object { [string]$_ }) -join ' '
+if ($LASTEXITCODE -ne 0) { Stop-Step 8 ('clikcode windows-helper failed: ' + (One-Line $helper)) }
 $ErrorActionPreference = $before
 Write-Output ('version=' + $version.Trim())
 Write-Output ('info=' + $info.Trim())`);
