@@ -10,7 +10,7 @@
  * to start with `-` anyway (shell.ts). */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { userInfo } from 'node:os';
-import { remoteShell, targetHost, targetUser, validateSshTarget } from './shell.js';
+import { encodedPowerShell, isPowerShell, remoteShell, targetHost, targetUser, validateSshTarget, type RemoteScript } from './shell.js';
 import { failureText } from '../harness/protocol/stderr-line.js';
 
 const SSH_OPTIONS: readonly string[] = [
@@ -52,12 +52,12 @@ export function sshFailureMessage(target: string, result: SshResult): string {
 }
 
 /** The argv for `script` on `target` (no shell involved locally). */
-export function sshArgv(target: string, script: string, extra: readonly string[] = []): string[] {
+export function sshArgv(target: string, script: RemoteScript, extra: readonly string[] = []): string[] {
   return [...SSH_OPTIONS, ...extra, '--', validateSshTarget(target), remoteShell(script)];
 }
 
 /** Starts `script` on `target` with its stdio piped (the board's bridge). */
-export function spawnSsh(target: string, script: string): ChildProcessWithoutNullStreams {
+export function spawnSsh(target: string, script: RemoteScript): ChildProcessWithoutNullStreams {
   return spawn('ssh', sshArgv(target, script, ['-T']), { stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
@@ -68,10 +68,29 @@ const EXIT_MARK = '__clikcode_exit=';
  * is left as it is). ssh's own exit status cannot be relied on: Tailscale SSH
  * to a Mac runs the command under /usr/bin/login, which exits 0 whatever the
  * command did -- every failed install step there read as done. */
-export function reportingExit(script: string): string {
+export function reportingExit(script: RemoteScript): string {
+  if (isPowerShell(script)) return encodedPowerShell(POWERSHELL_RUNNER);
   // Under sh too: the login shell may be one without `$?` (fish).
   return remoteShell(`${remoteShell(script)}; echo "${EXIT_MARK}$?" >&2`);
 }
+
+/** What a PowerShell script is run by. It arrives on stdin, not in the
+ * command line (cmd.exe stops at 8191 characters): read whole and run as a
+ * script block, so a long script is no different from a short one. A script
+ * ends a step with `throw 'clik-exit:N'` -- `exit` would end this runner
+ * before it said how the script ended -- and the runner says it on stderr
+ * as the sh form does. Output is UTF-8, as the other side's reader decodes it. */
+const POWERSHELL_RUNNER = [
+  "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$c=0",
+  "try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{}",
+  "try{",
+  "$r=New-Object IO.StreamReader([Console]::OpenStandardInput(),(New-Object Text.UTF8Encoding $false))",
+  "$s=$r.ReadToEnd()",
+  "& ([scriptblock]::Create($s))",
+  "}catch{$m=$_.Exception.Message;if($m -match '^clik-exit:(\\d+)$'){$c=[int]$matches[1]}else{[Console]::Error.WriteLine($m);$c=1}}",
+  `[Console]::Error.WriteLine('${EXIT_MARK}'+$c)`,
+  "exit $c",
+].join(';');
 
 /** The script's exit status from its stderr (the mark taken out), else ssh's:
  * 255 stays ssh's own failure; no mark after a 0 is a script that did not get
@@ -87,7 +106,7 @@ export function scriptResult(code: number, stdout: string, stderr: string): SshR
 /** Runs `script` on `target` and collects what it printed. Never throws for
  * a failed command: the caller reads `code` (255 is ssh's own failure), the
  * script's own exit status however the other side's ssh reports it. */
-export function runSsh(target: string, script: string, options: { timeoutMs?: number; onLine?: (line: string) => void } = {}): Promise<SshResult> {
+export function runSsh(target: string, script: RemoteScript, options: { timeoutMs?: number; onLine?: (line: string) => void } = {}): Promise<SshResult> {
   return new Promise((resolve) => {
     let child: ChildProcessWithoutNullStreams;
     try {
@@ -96,7 +115,9 @@ export function runSsh(target: string, script: string, options: { timeoutMs?: nu
       resolve({ code: 255, stdout: '', stderr: error instanceof Error ? error.message : String(error) });
       return;
     }
-    child.stdin.end();
+    // A PowerShell script is sent on stdin (see POWERSHELL_RUNNER); an sh one needs nothing.
+    child.stdin.on('error', () => {});
+    child.stdin.end(isPowerShell(script) ? script.powershell : undefined);
     let stdout = '';
     let stderr = '';
     let pending = '';
