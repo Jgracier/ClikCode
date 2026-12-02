@@ -200,7 +200,7 @@ export async function dispatchLine(host: SlashHost, id: string, line: string, op
   if (route.kind === 'harness') {
     // `/<harness> [request]`: the conversation moves there, and the request
     // runs there.
-    await moveToProvider(id, route.command);
+    await moveToProvider(id, route.command, { background: true });
     return route.args ? { prompt: route.args, echo: true } : {};
   }
   if (route.kind === 'manager') {

@@ -125,7 +125,7 @@ export async function refuseWhileTurnRuns(id: string): Promise<void> {
 export async function moveToProvider(
   id: string,
   harnessCommandName: string,
-  selection: { accountId?: string | null; model?: string | null; prompter?: HarnessPrompter } = {},
+  selection: { accountId?: string | null; model?: string | null; prompter?: HarnessPrompter; background?: boolean } = {},
 ): Promise<void> {
   const harness = localHarnessForCommand(harnessCommandName);
   if (!harness) throw new Error(`unknown local harness: ${harnessCommandName}`);
@@ -162,5 +162,7 @@ export async function moveToProvider(
     effort: defaults.effort, permissionMode: defaults.permissionMode,
   });
   await writeState(state);
-  await aiHarnessSelect(harnessCommandName, id, selection.prompter ? { prompter: selection.prompter } : {});
+  await aiHarnessSelect(harnessCommandName, id, {
+    ...(selection.prompter ? { prompter: selection.prompter } : {}), ...(selection.background ? { background: true } : {}),
+  });
 }

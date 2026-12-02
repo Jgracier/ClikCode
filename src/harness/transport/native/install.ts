@@ -118,6 +118,12 @@ async function missingBinaries(spec: InstallSpec): Promise<string[]> {
   return missing;
 }
 
+/** Whether choosing `spec` would download it: a binary is missing and the
+ * catalog says how to install it (one with no route fails at once instead). */
+export async function harnessNeedsInstall(spec: InstallSpec): Promise<boolean> {
+  return harnessInstallRoute(spec).kind !== 'none' && (await missingBinaries(spec)).length > 0;
+}
+
 /** Installs in flight in this process, so two turns asking at once share one. */
 const inFlight = new Map<string, Promise<boolean>>();
 

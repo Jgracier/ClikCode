@@ -75,6 +75,7 @@ export async function putOnAgentRoute(id: string, route: 'gateway' | 'clikcode-l
 export async function selectProviderConversation(config: Conf, rl: HarnessPrompter, id: string, selected: string, options: { offerLocal?: boolean } = {}): Promise<string> {
   if (selected === '__gateway__') return moveToAgentRoute(config, rl, id, 'gateway', options.offerLocal === true);
   if (selected === '__clikcode_local__') return moveToAgentRoute(config, rl, id, 'clikcode-local');
-  await moveToProvider(id, selected, { prompter: rl });
+  // A provider that has to be downloaded first is, in the background (commands/ai/harness.ts).
+  await moveToProvider(id, selected, { prompter: rl, background: true });
   return id;
 }
