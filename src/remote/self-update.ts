@@ -26,6 +26,7 @@ import { CLIKCODE_COMMIT, CLIKCODE_VERSION } from '../version.js';
 import { localMachineName } from './board-rows.js';
 import { localRunner, runManagedUpdate, stepper, UPDATE_STEPS, type InstallReporter, type ScriptRunner } from './install.js';
 import { failureText } from '../harness/protocol/stderr-line.js';
+import { powershell, type RemoteScript } from './shell.js';
 
 type InstallKind =
   | { kind: 'managed' }
@@ -34,7 +35,9 @@ type InstallKind =
 
 const exists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false);
 const real = (path: string): Promise<string> => realpath(path).catch(() => path);
-const inside = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}${sep}`);
+/** Windows paths differ only in case without being different places. */
+const fold = (path: string): string => (process.platform === 'win32' ? path.toLowerCase() : path);
+const inside = (path: string, folder: string): boolean => fold(path) === fold(folder) || fold(path).startsWith(`${fold(folder)}${sep}`);
 
 /** How the ClikCode whose entry is `entry` was installed. */
 export async function detectInstall(entry: string, home = homedir()): Promise<InstallKind> {
@@ -69,6 +72,8 @@ interface SelfUpdateOptions {
   /** Runs each step's script here (tests give their own). */
   run?: ScriptRunner;
   hostName?: string;
+  /** This machine is Windows (PowerShell scripts): this process's platform by default. */
+  windows?: boolean;
 }
 
 interface SelfUpdateResult {
@@ -104,6 +109,11 @@ export async function updateThisMachine(options: SelfUpdateOptions): Promise<Sel
   const where = options.hostName ?? localMachineName();
   const run = options.run ?? localRunner;
   const running = options.running ?? { version: CLIKCODE_VERSION, ...(CLIKCODE_COMMIT ? { commit: CLIKCODE_COMMIT } : {}) };
+  const windows = options.windows ?? process.platform === 'win32';
+  /** An npm command as this machine's shell runs it (npm is npm.cmd under PowerShell, which cannot run its .ps1 shim). */
+  const npm = (args: string): RemoteScript => (windows
+    ? powershell(`$ErrorActionPreference = 'Continue'; & npm.cmd ${args}; if ($LASTEXITCODE -ne 0) { throw ('clik-exit:' + $LASTEXITCODE) }`)
+    : `npm ${args}`);
   const install = await detectInstall(options.entry ?? process.argv[1] ?? '', options.home);
 
   if (install.kind === 'checkout') {
@@ -117,19 +127,19 @@ export async function updateThisMachine(options: SelfUpdateOptions): Promise<Sel
 
   if (install.kind === 'npm') {
     if (options.commit) throw new Error('This ClikCode is the npm package, which installs published versions, not commits. Run /update without a commit for the latest version.');
-    const view = await run('npm view clikcode version', { timeoutMs: 120_000 });
+    const view = await run(npm('view clikcode version'), { timeoutMs: 120_000 });
     const latest = view.stdout.trim().split('\n').pop()?.trim();
     if (view.code !== 0 || !latest) throw new Error(`Checking npm: \`npm view clikcode version\` failed: ${failureText(view.stderr) || `exit ${view.code}`}.`);
     options.line(`✓ 1/2 Checking npm · clikcode ${latest} is the latest`);
     if (latest === running.version) return { kind: 'npm', updated: false, text: `ClikCode ${running.version} on ${where} is already up to date.` };
-    const installed = await run('npm install -g clikcode@latest', { timeoutMs: 20 * 60_000 });
+    const installed = await run(npm('install -g clikcode@latest'), { timeoutMs: 20 * 60_000 });
     if (installed.code !== 0) throw new Error(`Installing clikcode@latest: \`npm install -g clikcode@latest\` failed: ${failureText(installed.stderr) || `exit ${installed.code}`}.`);
     options.line(`✓ 2/2 Installing clikcode@latest · ${install.packageRoot}`);
     return { kind: 'npm', updated: true, text: `ClikCode ${running.version} → ${latest} on ${where}; ${SWITCH}.` };
   }
 
   const progress = stepper(stepReporter(options.line), UPDATE_STEPS.length);
-  const outcome = await runManagedUpdate(run, where, progress, { ...(options.commit ? { commit: options.commit } : {}), running: running.commit ?? '' });
+  const outcome = await runManagedUpdate(run, where, progress, { ...(options.commit ? { commit: options.commit } : {}), running: running.commit ?? '', ...(windows ? { windows } : {}) });
   if (!outcome.ok) throw new Error(`${outcome.step}: ${outcome.message}`);
   if (outcome.upToDate) return { kind: 'managed', updated: false, text: `ClikCode ${short(outcome.to)} on ${where} is already up to date.` };
   const from = outcome.from ?? running.commit;
