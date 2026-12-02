@@ -200,10 +200,13 @@ describe('a vendor\'s own threshold, in its own terms', () => {
     expect(CODEX_COMPACT_PROMPT).toContain(COMPACT_INSTRUCTIONS);
   });
 
-  it('Claude Code: a PreCompact hook that echoes the state-only instructions, safe as it is in sh and cmd', () => {
+  it('Claude Code: a PreCompact hook that echoes the state-only instructions, quoted, in PowerShell on Windows', () => {
     expect(COMPACT_INSTRUCTIONS).toMatch(/^[A-Za-z ,.:]+$/);
     for (const word of ['goal', 'Decisions', 'rejected', 'Open threads', 'current step', 'identifier']) expect(COMPACT_INSTRUCTIONS).toContain(word);
-    expect(claudeCompactSettings()).toEqual({ hooks: { PreCompact: [{ hooks: [{ type: 'command', command: `echo ${COMPACT_INSTRUCTIONS}` }] }] } });
+    const command = `echo "${COMPACT_INSTRUCTIONS}"`;
+    expect(claudeCompactSettings('linux')).toEqual({ hooks: { PreCompact: [{ hooks: [{ type: 'command', command }] }] } });
+    expect(claudeCompactSettings('darwin')).toEqual(claudeCompactSettings('linux'));
+    expect(claudeCompactSettings('win32')).toEqual({ hooks: { PreCompact: [{ hooks: [{ type: 'command', command, shell: 'powershell' }] }] } });
   });
 
   it('tokens in a variable: Aider', () => {
