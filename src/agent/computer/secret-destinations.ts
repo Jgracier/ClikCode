@@ -247,12 +247,25 @@ export function vendorMfaAccountFor(siteUrl: string, accounts: readonly string[]
  * shapes it into what the connector's own spec declares (declaredCustomProps / customAuthBody), so no kind is refused before sending. */
 const ACCEPTS: Record<string, string[]> = { 'api-key': ['clikdeploy-connection'], basic: ['clikdeploy-connection-basic', 'clikdeploy-connection-basic-key'], custom: ['clikdeploy-connection'], jwt: ['clikdeploy-connection'], 'aws-sigv4': ['clikdeploy-connection'], oauth: ['clikdeploy-connection'] };
 
-/** One message listing the shapes a connector's declared auth accepts. */
 /** A connector's named credential fields, when its auth is custom, jwt, oauth1 or mtls (ClikDeploy's connect takes { props }). */
 export interface CustomProps { kind: string; props: Record<string, { required?: boolean; secret?: boolean; type?: string; label?: string }> }
+
+type StoredSpec = { auth?: { kind?: string; custom?: { props?: CustomProps['props'] }; signing?: { scheme?: string } } };
+/** The CLI can print a raw tool result or wrap it for JSON output; the API adds its own data envelope. */
+function storedSpec(text: string): StoredSpec | undefined {
+  type Reply = { status?: string; success?: boolean; spec?: StoredSpec; data?: Reply };
+  let reply = firstJsonObject<Reply>(text);
+  for (let depth = 0; reply && depth < 4; depth++, reply = reply.data) {
+    if (reply.status === 'error' || reply.status === 'failed' || reply.success === false) return undefined;
+    if (reply.spec?.auth) return reply.spec;
+  }
+  return undefined;
+}
+const isSecretProp = (field: CustomProps['props'][string]): boolean => field.secret === true || field.type === 'secret' || field.type === 'secret_text';
 export async function declaredCustomProps(integration: string, signal?: AbortSignal): Promise<CustomProps | undefined> {
   const stored = await runCli('clikdeploy', ['tools', 'run', 'connector_spec_get', '--args-json', JSON.stringify({ id: integration })], { signal, timeoutMs: 20_000, maxChars: 4_000_000 });
-  const auth = firstJsonObject<{ data?: { data?: { spec?: { auth?: { kind?: string; custom?: { props?: CustomProps['props'] } } } } } }>(stored.text)?.data?.data?.spec?.auth;
+  if (stored.missing || stored.code !== 0) return undefined;
+  const auth = storedSpec(stored.text)?.auth;
   if (!auth?.kind || !['custom', 'jwt', 'oauth1', 'mtls'].includes(auth.kind) || !auth.custom?.props || !Object.keys(auth.custom.props).length) return undefined;
   return { kind: auth.kind, props: auth.custom.props };
 }
@@ -261,9 +274,9 @@ export async function declaredCustomProps(integration: string, signal?: AbortSig
  * only one), the declared props given as values beside it; values that are not props stay base-URL values. */
 export function customAuthBody(custom: CustomProps, key: string, values: Record<string, string>, prop?: string): { props: Record<string, string>; rest: Record<string, string> } | { problem: string } {
   const names = Object.keys(custom.props);
-  const secrets = names.filter(n => custom.props[n]!.secret || custom.props[n]!.type === 'secret');
+  const secrets = names.filter(n => isSecretProp(custom.props[n]!));
   const target = prop ?? (secrets.length === 1 ? secrets[0] : names.length === 1 ? names[0] : undefined);
-  const describe = names.map(n => `${n}${custom.props[n]!.secret || custom.props[n]!.type === 'secret' ? ' (secret)' : ''}${custom.props[n]!.required ? '' : ' (optional)'}`).join(', ');
+  const describe = names.map(n => `${n}${isSecretProp(custom.props[n]!) ? ' (secret)' : ''}${custom.props[n]!.required ? '' : ' (optional)'}`).join(', ');
   if (!target || !names.includes(target)) return { problem: `declares ${custom.kind} auth with props ${describe}: say which one the captured key is with with.prop, and give the others as values ({"name": "text" or "secret:<saved name>"}).` };
   const props: Record<string, string> = { [target]: key };
   const rest: Record<string, string> = {};
@@ -294,7 +307,7 @@ export async function declaredAuthKind(integration: string, signal?: AbortSignal
   if (kind !== 'custom' || !integration.startsWith('amazonaws-')) return kind;
   // The public catalogue omits signing metadata: read the stored definition for this special shape.
   const stored = await runCli('clikdeploy', ['tools', 'run', 'connector_spec_get', '--args-json', JSON.stringify({ id: integration })], { signal, timeoutMs: 20_000, maxChars: 4_000_000 });
-  const spec = firstJsonObject<{ data?: { data?: { spec?: { auth?: { signing?: { scheme?: string } } } } } }>(stored.text)?.data?.data?.spec;
+  const spec = stored.code === 0 ? storedSpec(stored.text) : undefined;
   return spec?.auth?.signing?.scheme === 'aws-sigv4' ? 'aws-sigv4' : kind;
 }
 
