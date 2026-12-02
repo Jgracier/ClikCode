@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addDestination, declaredAuthKind, declaredConnectionValues, destinationProblem, loadDestinations, normalizeSendTo, removeDestination, sendToDestinations, slotsOf, type DeclaredValues } from './secret-destinations.js';
+import { addDestination, declaredCustomProps, declaredAuthKind, declaredConnectionValues, destinationProblem, loadDestinations, normalizeSendTo, removeDestination, sendToDestinations, slotsOf, type DeclaredValues } from './secret-destinations.js';
 import { forgetSecrets, registerSecret } from './secret-scrubber.js';
 import { forgetCliStdinSupport, versionAtLeast } from './cli-stdin-support.js';
 import { lockCredentialVault, saveNamedSecret } from './credential-vault.js';
@@ -556,6 +556,21 @@ describe('a custom-auth connector (named props)', () => {
     expect(customAuthBody(two, 'k', {})).toEqual({ problem: expect.stringContaining('with.prop') });
     expect(customAuthBody(two, 'k', { b: 'v' }, 'a')).toEqual({ props: { a: 'k', b: 'v' }, rest: {} });
   });
+});
+
+it.each([0, 1, 2])('reads named credential fields through %i tool-result envelopes', async (depth) => {
+  let reply: unknown = { spec: { auth: { kind: 'custom', custom: { props: { app_id: { required: true }, app_secret: { type: 'secret_text', required: true } } } } } };
+  for (let i = 0; i < depth; i++) reply = { status: 'success', data: reply };
+  await fake('clikdeploy', `printf '%s' '${JSON.stringify(reply)}'`);
+  const fields = await declaredCustomProps('acme');
+  expect(fields).toMatchObject({ kind: 'custom', props: { app_secret: { type: 'secret_text' } } });
+  const { customAuthBody } = await import('./secret-destinations.js');
+  expect(customAuthBody(fields!, VALUE, { app_id: 'client1' })).toEqual({ props: { app_secret: VALUE, app_id: 'client1' }, rest: {} });
+});
+
+it('does not read credential declarations from an error envelope', async () => {
+  await fake('clikdeploy', `printf '%s' '{"status":"error","data":{"data":{"spec":{"auth":{"kind":"custom","custom":{"props":{"key":{"type":"secret_text"}}}}}}}}'`);
+  expect(await declaredCustomProps('acme')).toBeUndefined();
 });
 
 it('clikdeploy-connection resends a custom-auth connector as its declared props when ClikDeploy asks for props', async () => {
