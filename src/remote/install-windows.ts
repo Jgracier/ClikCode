@@ -205,7 +205,7 @@ Write-Output ('commit=' + ((G rev-parse HEAD) -join ''))`);
 }
 
 /** The Windows form of buildScript: pnpm through corepack where package.json
- * pins it (npx otherwise), then the repository's own install-local, which
+ * pins it (npx.cmd otherwise: npx.ps1 drops the arguments it is given), then the repository's own install-local, which
  * on Windows writes ~\.local\bin\clikcode.cmd. */
 export function windowsBuildScript(pinned: boolean, pnpmFallback: string): PowerShellScript {
   return lines(`
@@ -220,7 +220,7 @@ function Pnpm {
   $before = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   try {
     if ($pm -and $hasCorepack) { $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = '0'; & corepack pnpm @args }
-    else { $version = if ($pm) { $pm } else { $fallback }; & npx --yes ('pnpm@' + $version) @args }
+    else { $version = if ($pm) { $pm } else { $fallback }; & npx.cmd --yes ('pnpm@' + $version) @args }
     $global:gcode = $LASTEXITCODE
   } finally { $ErrorActionPreference = $before }
 }
