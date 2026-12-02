@@ -15,10 +15,38 @@ export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-/** The argument ssh runs on the other side: `script` under `sh`, whatever
- * the user's login shell is (fish, zsh, ...). */
-export function remoteShell(script: string): string {
-  return `sh -c ${shellQuote(script)}`;
+/** A script for a Windows machine: PowerShell, not `sh`. Windows has no `sh`
+ * (and a Git Bash that happens to be installed is not something to build on). */
+export interface PowerShellScript { powershell: string }
+
+/** What ClikCode runs on another machine: a POSIX `sh` script (a string), or
+ * a PowerShell one (Windows). */
+export type RemoteScript = string | PowerShellScript;
+
+export const powershell = (text: string): PowerShellScript => ({ powershell: text });
+export const isPowerShell = (script: RemoteScript): script is PowerShellScript => typeof script !== 'string';
+
+/** `value` as one single-quoted PowerShell string: `'` doubled. Nothing in a
+ * single-quoted string expands. */
+export function psQuote(value: string): string {
+  if (value.includes('\0')) throw new Error('a shell word cannot contain a NUL byte');
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+/** Whether a machine's OS name (Tailscale's `windows`, a probe's `Windows`) is Windows. */
+export const isWindowsOs = (os: string | undefined): boolean => /^windows/i.test(os?.trim() ?? '');
+
+/** `powershell -EncodedCommand`: the script as base64 UTF-16LE, one word of
+ * [A-Za-z0-9+/=] that neither cmd.exe nor PowerShell (whichever the machine's
+ * ssh server hands the command line to) can read as anything else. */
+export function encodedPowerShell(text: string): string {
+  return `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand ${Buffer.from(text, 'utf16le').toString('base64')}`;
+}
+
+/** The argument ssh runs on the other side: a string under `sh`, whatever
+ * the user's login shell is (fish, zsh, ...); a PowerShell script encoded. */
+export function remoteShell(script: RemoteScript): string {
+  return isPowerShell(script) ? encodedPowerShell(script.powershell) : `sh -c ${shellQuote(script)}`;
 }
 
 /** What ssh accepts as a destination here: `host`, `user@host`, or an
