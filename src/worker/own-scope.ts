@@ -120,8 +120,12 @@ export function sliceArgs(ramBytes: number): string[] {
   return [
     '--user', 'call', 'org.freedesktop.systemd1', '/org/freedesktop/systemd1',
     'org.freedesktop.systemd1.Manager', 'StartTransientUnit', 'ssa(sv)a(sa(sv))',
-    AGENT_SLICE, 'fail', '3',
+    AGENT_SLICE, 'fail', '5',
     'Description', 's', 'ClikCode agent work',
+    // Relative weights preserve idle capacity while yielding to interactive
+    // work under contention. A host-provided slice file still wins.
+    'CPUWeight', 't', '50',
+    'IOWeight', 't', '50',
     'MemoryMax', 't', bytes(AGENT_MEMORY_SHARES.max),
     'MemorySwapMax', 't', bytes(AGENT_MEMORY_SHARES.swap),
     '0',

@@ -48,7 +48,9 @@ describe('own scope', () => {
     expect(args).not.toContain('MemoryHigh');
     expect(prop('MemoryMax')).toEqual(['MemoryMax', 't', '800']);
     expect(prop('MemorySwapMax')).toEqual(['MemorySwapMax', 't', '100']);
-    expect(args[args.indexOf(AGENT_SLICE) + 2]).toBe('3');
+    expect(prop('CPUWeight')).toEqual(['CPUWeight', 't', '50']);
+    expect(prop('IOWeight')).toEqual(['IOWeight', 't', '50']);
+    expect(args[args.indexOf(AGENT_SLICE) + 2]).toBe('5');
   });
 
   it('keeps the worker when one process in its scope is killed at the ceiling', () => {

@@ -15,8 +15,9 @@ import { formatToolRow } from '../../harness/protocol/tools.js';
 import { sandboxCommand, sandboxDenialHint, sandboxMissingNotice } from '../sandbox.js';
 import { describeShellChanges, shellChangesSince, snapshotBeforeShell, type ShellChanges, type ShellSnapshot } from '../shell-changes.js';
 import { sleep } from '../../runtime/sleep.js';
+import { admitResourceWorkload, ResourceBusyError } from '../../worker/resource-admission.js';
 
-interface BashArgs { command: string; timeout_ms?: number; run_in_background?: boolean; description?: string; sandbox?: boolean }
+interface BashArgs { command: string; timeout_ms?: number; run_in_background?: boolean; description?: string; sandbox?: boolean; resource_recovery?: boolean }
 
 const BASH_DEFAULT_TIMEOUT_MS = 120_000;
 const BASH_MAX_TIMEOUT_MS = 600_000;
@@ -207,6 +208,7 @@ export const bashTool = defineTool<BashArgs>({
       timeout_ms: { type: 'integer', minimum: 1000, maximum: BASH_MAX_TIMEOUT_MS },
       run_in_background: { type: 'boolean' },
       sandbox: { type: 'boolean', description: 'false runs this one command outside the workspace sandbox. Omit it otherwise.' },
+      resource_recovery: { type: 'boolean', description: 'Only for resource recovery: stop your own workload or remove your own unused temporary output. Allows cleanup during resource backpressure; never use for builds, tests, downloads or starting new workloads.' },
     },
   },
   label: (args) => formatToolRow('bash', args.command, 'run'),
@@ -216,6 +218,18 @@ export const bashTool = defineTool<BashArgs>({
     const tier = classifyCommand(args.command, scopeOf(ctx));
     if (tier.tier === 'deny') return { output: `Refused: ${tier.reason}. This command is never run.`, isError: true };
     if (ctx.signal?.aborted) throw turnCancelledError();
+    // Read-only diagnostics remain available when launches are deferred.
+    if (tier.tier !== 'safe' && !args.resource_recovery) {
+      try { await admitResourceWorkload('command'); }
+      catch (error) {
+        if (error instanceof ResourceBusyError) return {
+          output: error.message, isError: true,
+          structuredContent: { code: error.code, retryAfterMs: error.retryAfterMs, resource: error.resource, started: false },
+        };
+        throw error;
+      }
+      if (ctx.signal?.aborted) throw turnCancelledError();
+    }
     if (args.run_in_background) return startBackground(args, ctx);
 
     const timeoutMs = Math.min(Math.max(args.timeout_ms ?? BASH_DEFAULT_TIMEOUT_MS, 1), BASH_MAX_TIMEOUT_MS);

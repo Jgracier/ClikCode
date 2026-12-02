@@ -47,7 +47,11 @@ export function divideScope(scopeDir: string, pid: number = process.pid): boolea
   try {
     mkdirSync(join(scopeDir, AGENT_GROUP), { recursive: true });
     writeFileSync(join(scopeDir, AGENT_GROUP, 'cgroup.procs'), String(pid));
-    writeFileSync(join(scopeDir, 'cgroup.subtree_control'), '+memory +pids');
+    // Enable only controllers actually delegated by the parent. Requiring a
+    // missing optional controller would disable all command accounting.
+    const available = readFileSync(join(scopeDir, 'cgroup.controllers'), 'utf8').trim().split(/\s+/);
+    const controllers = ['memory', 'pids', 'cpu', 'io'].filter(controller => available.includes(controller));
+    if (controllers.length) writeFileSync(join(scopeDir, 'cgroup.subtree_control'), controllers.map(controller => `+${controller}`).join(' '));
     return true;
   } catch { return false; }
 }
