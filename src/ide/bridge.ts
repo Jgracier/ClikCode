@@ -44,6 +44,7 @@ import { encodeTerminalSpec, type IdeEvent, type IdeFeature, type IdeRequest, ty
 import { IDE_PROTOCOL } from './protocol-version.js';
 import { sessionEvent } from './session-event.js';
 import { SessionDeltaSender } from './session-delta.js';
+import { messagesPage } from './messages-page.js';
 import { wireCalls, wireMessage, wireTurn } from './session-wire.js';
 import { loadChatLog } from '../session/store/chat-log.js';
 import { searchScreen } from './bridge-slash-host.js';
@@ -65,7 +66,7 @@ const USAGE_REFRESH_MS = 15_000;
  * re-reads the account every refresh), so they never count as something
  * happening when the bridge waits to be quiet (bridge-retire.ts). One still
  * being answered holds it all the same. */
-const READ_ONLY_REQUESTS: ReadonlySet<IdeRequest['type']> = new Set(['query', 'visible', 'watch-conversations', 'activity-details']);
+const READ_ONLY_REQUESTS: ReadonlySet<IdeRequest['type']> = new Set(['query', 'visible', 'watch-conversations', 'activity-details', 'messages-page']);
 /** What the bridge sends by itself, on its own timers and watches: not activity either. */
 const HOUSEKEEPING_EVENTS: ReadonlySet<IdeEvent['type']> = new Set(['usage', 'conversations-changed', 'result']);
 
@@ -211,6 +212,14 @@ export class IdeBridge {
         return;
       case 'upload-abort':
         this.answerUpload(request.requestId, request.uploadId, async () => { await this.uploads.abort(request.uploadId); return {}; });
+        return;
+      case 'messages-page':
+        this.track((async () => {
+          try {
+            const { session } = await this.current(this.requireSession());
+            this.channel.send({ type: 'result', requestId: request.requestId, ok: true, data: messagesPage(session.messages ?? [], request.before, request.limit) });
+          } catch (error) { this.channel.send({ type: 'result', requestId: request.requestId, ok: false, error: messageOf(error) }); }
+        })(), false);
         return;
       case 'activity-details':
         this.track((async () => {

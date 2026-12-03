@@ -59,6 +59,9 @@ export type IdeRequest =
   | { type: 'upload-chunk'; requestId: string; uploadId: string; offset: number; data: string }
   | { type: 'upload-finish'; requestId: string; uploadId: string }
   | { type: 'upload-abort'; requestId: string; uploadId: string }
+  /** A page of the open chat's messages, newest first from `before` (an index into the chat; default its end): the chat's earlier
+   * history for a viewer that opened only its tail. Answers `result` with `{ from, total, messages: [{ role, content, automatic? }] }`. */
+  | { type: 'messages-page'; requestId: string; before?: number; limit?: number }
   | { type: 'activity-details'; requestId: string; ids: string[]; messageIndex?: number; userIndex?: number }
   | { type: 'subagent'; requestId: string; parentId: string; action: 'read' | 'steer'; text?: string; agentId?: string }
   /** Show a conversation: `resume` an id, `continue` the workspace's latest,
