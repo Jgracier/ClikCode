@@ -46,4 +46,14 @@ describe('chunks of an earlier build kept beside a new install', () => {
       .toEqual([now - 24 * HOUR, now - 10 * 60_000]);
     expect(liveStarts(['x'], now, () => { throw new Error('no ps'); })).toBeUndefined();
   });
+
+  it('reads Windows too (seconds elapsed, any case), where once nothing was known and every chunk was kept', () => {
+    const listing = [
+      '86400 "C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\justi\\.local\\share\\clikcode\\release\\dist\\index.js" ide-bridge --stdio',
+      '600 C:\\WINDOWS\\system32\\cmd.exe /c C:\\Users\\justi\\.local\\bin\\clikcode.cmd update abc',
+      '7200 "C:\\Program Files\\nodejs\\node.exe" C:\\Users\\justi\\other.js',
+    ].join('\r\n');
+    expect(liveStarts(['C:\\Users\\justi\\.local\\bin\\clikcode.cmd', 'c:\\users\\justi\\.local\\share\\clikcode\\release'], now, () => listing, true))
+      .toEqual([now - 24 * HOUR, now - 10 * 60_000]);
+  });
 });
