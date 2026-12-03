@@ -12,7 +12,7 @@ describe('the headless agent command line', () => {
     const args = agentArgs({ ...base, useCodex: false, servers: {} });
     expect(args).not.toContain('--allowedTools');
     expect(args).toContain('--permission-mode');
-    expect(agentArgs({ ...base, useCodex: false, servers: { clikcode: { command: 'node' } } })).toEqual(expect.arrayContaining(['--allowedTools', 'mcp__clikcode']));
+    expect(agentArgs({ ...base, useCodex: false, servers: { clikcode: { command: 'node' } } })).toEqual(expect.arrayContaining(['--allowedTools', 'mcp__clikcode__*']));
   });
   it('never puts a Codex MCP server\'s environment on argv', () => {
     const args = agentArgs({ ...base, useCodex: true, servers: { tools: { command: 'node', args: ['x'], env: { API_KEY: 'sk-secret-value' } } } });
