@@ -35,11 +35,11 @@ const ABANDONED_SHELL_MS = ABANDONED_WORK_MS;
  * still running between turns (a process's exit gives no event to another
  * process's parent). */
 const VENDOR_WORK_RECHECK_MS = 30 * 1000;
-/** No turn for this long: the persistent vendor (Codex app-server, an ACP
- * agent) and the MCP servers it started are closed, even with a window
- * open -- they are most of a conversation's memory. The worker stays; the
- * next turn starts the vendor again and resumes its thread natively.
- */
+/** No turn for this long, and no window open on the chat: the persistent vendor (Codex app-server,
+ * an ACP agent) and the MCP servers it started are closed -- they are most of a conversation's
+ * memory. A chat still open in a window keeps its vendor, so the next message does not pay a cold
+ * start (spawn, MCP servers, thread load: 1-6 s); the over-cap rule below bounds how many are kept.
+ * The worker stays; the next turn starts the vendor again and resumes its thread natively. */
 const VENDOR_IDLE_CLOSE_MS = 15 * 60 * 1000;
 
 /** More live workers than this on the machine and the least recently used of
@@ -219,7 +219,7 @@ export function createIdleControl(ctx: WorkerContext) {
     const idleForMs = Date.now() - vendorUsedAt;
     const decision = vendorIdleDecision({
       transportOpen: hasPersistentTransport(sessionId), turnRunning: ctx.turnRunning || ctx.draining, backgroundTurn: ctx.vendorBackground.busy,
-      vendorWork: work || hasHeldVendorProcess(sessionId), pendingRequests: observer.pendingRequestCount,
+      vendorWork: work || hasHeldVendorProcess(sessionId), pendingRequests: observer.pendingRequestCount, attachedClients: observer.attachedCount,
       idleForMs, closeAfterMs: VENDOR_IDLE_CLOSE_MS,
     });
     // A turn's end arms it again; nothing to close leaves it unarmed.

@@ -32,7 +32,7 @@ describe('a stopping worker', () => {
 describe('a persistent vendor with no turn for a while', () => {
   const MINUTE = 60_000;
   const quiet: VendorIdleState = {
-    transportOpen: true, turnRunning: false, backgroundTurn: false, vendorWork: false, pendingRequests: 0,
+    transportOpen: true, turnRunning: false, backgroundTurn: false, vendorWork: false, pendingRequests: 0, attachedClients: 0,
     idleForMs: 15 * MINUTE, closeAfterMs: 15 * MINUTE,
   };
 
@@ -46,6 +46,7 @@ describe('a persistent vendor with no turn for a while', () => {
     expect(vendorIdleDecision({ ...quiet, backgroundTurn: true })).toBe('later');
     expect(vendorIdleDecision({ ...quiet, vendorWork: true })).toBe('later');
     expect(vendorIdleDecision({ ...quiet, pendingRequests: 1 })).toBe('later');
+    expect(vendorIdleDecision({ ...quiet, attachedClients: 1 })).toBe('later');
   });
 
   it('has nothing to do when no vendor is open', () => {

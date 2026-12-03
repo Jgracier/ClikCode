@@ -31,6 +31,8 @@ export interface VendorIdleState {
   vendorWork: boolean;
   /** Approvals and sign-ins waiting on the user. */
   pendingRequests: number;
+  /** Windows attached to the chat: its next message is expected, so the vendor stays warm. */
+  attachedClients: number;
   idleForMs: number;
   closeAfterMs: number;
 }
@@ -45,6 +47,6 @@ type VendorIdleDecision = 'close' | 'later' | 'none';
 export function vendorIdleDecision(input: VendorIdleState): VendorIdleDecision {
   if (!input.transportOpen || input.turnRunning) return 'none';
   if (input.idleForMs < input.closeAfterMs) return 'later';
-  if (input.backgroundTurn || input.vendorWork || input.pendingRequests > 0) return 'later';
+  if (input.backgroundTurn || input.vendorWork || input.pendingRequests > 0 || input.attachedClients > 0) return 'later';
   return 'close';
 }
