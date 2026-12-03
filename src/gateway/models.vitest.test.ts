@@ -255,6 +255,13 @@ describe('models by maker', () => {
     expect(gatewayMakerName({ id: 'm', maker: 'mistral' })).toBe('Mistral');
   });
 
+  it("lists the operator's private models first, in a group of their own", async () => {
+    const { gatewayModelsByMaker, gatewayMakerName } = await import('./models.js');
+    const models = [{ id: 'c', maker: 'anthropic' }, { id: 'p', maker: 'deepseek', tags: ['private'] }];
+    expect(gatewayModelsByMaker(models).map((model) => model.id)).toEqual(['p', 'c']);
+    expect(gatewayMakerName(models[1]!)).toBe('Private · only your account');
+  });
+
   it("lists the user's own models first, as theirs, with how they are", async () => {
     const { fromOpenAIModelList, gatewayMakerName, gatewayModelsByMaker, gatewayModelDetail } = await import('./models.js');
     const { models } = fromOpenAIModelList([
