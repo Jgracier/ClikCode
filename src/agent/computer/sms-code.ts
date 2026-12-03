@@ -3,6 +3,7 @@
  * database, read-only, for the incoming texts since the page asked; only the code and its sender come back, never
  * the message, and nothing else in the database is read. Turned on with `clikcode computer sms <user@host>`. */
 import { spawn } from 'node:child_process';
+import { SSH_PIPE } from '../../remote/ssh.js';
 import { objectOrEmpty, updateJsonFile } from '../../session/store/json-file.js';
 import { verificationCode } from './email-code.js';
 import { computerSettingsPath } from './settings.js';
@@ -102,7 +103,7 @@ export function smsProblem(stderr: string, target: string): string {
 export async function askMessages(target: string, sinceUnixSeconds: number, signal?: AbortSignal): Promise<{ rows: string } | { error: string }> {
   const remote = `sqlite3 -readonly "$HOME/Library/Messages/chat.db" '${messagesQuery(sinceUnixSeconds)}'`;
   return new Promise(resolve => {
-    const child = spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', target, remote], { stdio: ['ignore', 'pipe', 'pipe'], ...(signal ? { signal } : {}) });
+    const child = spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', target, remote], { stdio: ['ignore', SSH_PIPE, SSH_PIPE], ...(signal ? { signal } : {}) });
     let out = '', err = '';
     child.stdout.on('data', chunk => { out = (out + String(chunk)).slice(-200_000); });
     child.stderr.on('data', chunk => { err = (err + String(chunk)).slice(-4_000); });

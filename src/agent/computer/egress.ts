@@ -15,6 +15,7 @@ import { pidIsAlive } from '../../session/store/locks.js';
 import { sleep as sleepFor } from '../../runtime/sleep.js';
 import { sharedState } from './shared-state.js';
 import { egressList, HOME_EGRESS, type EgressEntry } from './settings.js';
+import { SSH_PIPE } from '../../remote/ssh.js';
 
 /** Which egress each browser context made for one leaves through (browser.ts sets it when it makes the context). */
 export const contextEgress = sharedState('browser-context-egress', () => new WeakMap<object, string>());
@@ -162,7 +163,7 @@ async function sweepStaleTunnels(stateDir: string): Promise<void> {
 function liveTunnelDeps(stateDir: string): TunnelDeps {
   const dir = tunnelDir(stateDir);
   return {
-    spawn: (command, args) => spawnChild(command, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }),
+    spawn: (command, args) => spawnChild(command, args, { stdio: ['ignore', 'ignore', SSH_PIPE], windowsHide: true }),
     freePort, portOpen: port => portOpen(port), sleep: sleepFor,
     onExit: run => { process.once('exit', run); },
     record: (child, port, target) => {

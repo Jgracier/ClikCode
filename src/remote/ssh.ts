@@ -24,6 +24,15 @@ const SSH_OPTIONS: readonly string[] = [
   '-o', 'ServerAliveCountMax=3',
 ];
 
+/** The stdio pipe ssh and scp are given: 'overlapped'. Windows OpenSSH (the
+ * inbox 9.5 and the GitHub 10.x builds alike) writing into Node's default
+ * child pipe never exits once it has written anything -- the command done,
+ * the channel closed, ssh.exe still running until something kills it. Every
+ * login check from a Windows machine sat out its timeout that way. An
+ * overlapped pipe it exits from at once; elsewhere it is the same as 'pipe'.
+ * Async spawn only: spawnSync aborts the process on an overlapped pipe. */
+export const SSH_PIPE = 'overlapped' as const;
+
 export interface SshResult { code: number; stdout: string; stderr: string }
 
 /** Why ssh itself failed (exit 255), from what it printed. */
@@ -58,7 +67,7 @@ export function sshArgv(target: string, script: RemoteScript, extra: readonly st
 
 /** Starts `script` on `target` with its stdio piped (the board's bridge). */
 export function spawnSsh(target: string, script: RemoteScript): ChildProcessWithoutNullStreams {
-  return spawn('ssh', sshArgv(target, script, ['-T']), { stdio: ['pipe', 'pipe', 'pipe'] });
+  return spawn('ssh', sshArgv(target, script, ['-T']), { stdio: [SSH_PIPE, SSH_PIPE, SSH_PIPE] }) as ChildProcessWithoutNullStreams;
 }
 
 /** Copies the local file `from` to `to` on `target` over scp (sftp). For bytes
@@ -67,7 +76,7 @@ export function spawnSsh(target: string, script: RemoteScript): ChildProcessWith
  * is taken literally by the far side; a Windows path may use `/`. */
 export function copyToMachine(target: string, from: string, to: string, timeoutMs = 120_000): Promise<SshResult> {
   return new Promise((resolve) => {
-    const child = spawn('scp', [...SSH_OPTIONS, '-q', '--', from, `${validateSshTarget(target)}:${to}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('scp', [...SSH_OPTIONS, '-q', '--', from, `${validateSshTarget(target)}:${to}`], { stdio: ['ignore', SSH_PIPE, SSH_PIPE] });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
@@ -128,7 +137,7 @@ export function runSsh(target: string, script: RemoteScript, options: { timeoutM
   return new Promise((resolve) => {
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn('ssh', [...SSH_OPTIONS, '-T', '--', validateSshTarget(target), reportingExit(script)], { stdio: ['pipe', 'pipe', 'pipe'] });
+      child = spawn('ssh', [...SSH_OPTIONS, '-T', '--', validateSshTarget(target), reportingExit(script)], { stdio: [SSH_PIPE, SSH_PIPE, SSH_PIPE] }) as ChildProcessWithoutNullStreams;
     } catch (error) {
       resolve({ code: 255, stdout: '', stderr: error instanceof Error ? error.message : String(error) });
       return;
@@ -174,7 +183,7 @@ export async function defaultLoginUser(target: string): Promise<string> {
     let out = '';
     let child;
     try {
-      child = spawn('ssh', ['-G', '--', validateSshTarget(targetHost(target))], { stdio: ['ignore', 'pipe', 'ignore'] });
+      child = spawn('ssh', ['-G', '--', validateSshTarget(targetHost(target))], { stdio: ['ignore', SSH_PIPE, 'ignore'] });
     } catch { resolve(undefined); return; }
     child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString('utf8'); });
     child.once('error', () => resolve(undefined));
