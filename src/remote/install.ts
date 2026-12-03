@@ -3,8 +3,8 @@
  * Nothing is copied from this machine -- no credentials, accounts or
  * settings. The other machine gets a fresh ClikCode of its own, built from
  * the public repository, and signs in from scratch in its own chats. This
- * machine needs nothing new; the other one needs only git (and gets a
- * user-local Node if it has none new enough). Nothing runs with sudo.
+ * machine needs nothing new; the other one needs nothing either: it gets a
+ * user-local Node, and git, if it has none new enough. Nothing runs with sudo.
  *
  *   1. probe     what the machine is: OS (and macOS version), git, Node,
  *                $HOME; a macOS too old for any Node ClikCode can run on
@@ -15,7 +15,8 @@
  *                on macOS 10.15 MacPorts' build, its archives pinned by
  *                SHA-256 (MACPORTS_NODE); then run, or the step stops with
  *                what it said
- *   3. git       required; missing, the install stops with how to get it
+ *   3. git       the machine's own; missing, a user-local one from the pinned
+ *                micromamba (runtime/toolbox.ts, toolboxGitScript)
  *   4. source    a shallow clone of main into ~/.local/share/clikcode/src,
  *                or a fetch and hard reset of the one already there to main
  *                or a chosen commit -- that directory is ClikCode's own
@@ -31,6 +32,7 @@ import { WIRE_GZIP_ENV } from '../ide/wire-gzip.js';
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { POWERSHELL_RUNNER, runSsh, scriptResult, sshFailure, sshFailureMessage, type SshResult } from './ssh.js';
+import { MICROMAMBA, MICROMAMBA_RELEASE, MICROMAMBA_URL } from '../runtime/toolbox.js';
 import { isPowerShell, isWindowsOs, shellQuote, type RemoteScript } from './shell.js';
 import {
   MINGIT, WINDOWS_MIN_BUILD, windowsBridgeScript, windowsTerminalScript, windowsBuildScript, windowsGitInstallScript, windowsNodeInstallScript,
@@ -77,6 +79,8 @@ const PNPM_FALLBACK = '10';
 /** Where everything ClikCode Remote installs lives on the other machine,
  * relative to its $HOME (shell expressions, never user input). */
 const SHARE = '"$HOME/.local/share/clikcode"';
+/** ClikCode's own toolbox there (runtime/toolbox.ts: stateDirectory()/tools/box). */
+const TOOLBOX_BIN = '"$HOME/.clikcode/tools/box/bin"';
 const BIN_LINK = '"$HOME/.local/bin/clikcode"';
 const OWN_NODE_BIN = '"$HOME/.local/share/clikcode/node/bin"';
 
@@ -146,7 +150,8 @@ export function probeScript(): string {
     `printf 'arch=%s\\n' "$(uname -m 2>/dev/null)"`,
     `printf 'home=%s\\n' "$HOME"`,
     `if [ "$(uname -s 2>/dev/null)" = Darwin ]; then printf 'macos=%s\\n' "$(sw_vers -productVersion 2>/dev/null)"; fi`,
-    `printf 'git=%s\\n' "$(command -v git 2>/dev/null)"`,
+    // A git counts only when it works: on a Mac without the developer tools, /usr/bin/git is a stub that opens Apple's installer.
+    `g="$(command -v git 2>/dev/null || true)"; if [ "$(uname -s 2>/dev/null)" = Darwin ] && [ "$g" = /usr/bin/git ] && ! xcode-select -p >/dev/null 2>&1; then g=; fi; printf 'git=%s\\n' "$g"`,
     // A Node counts only when it runs: `node -v` failing (a build for a newer
     // macOS, a missing library) is what it said, on one line.
     `oneline() { printf '%s' "$1" | tr '\\n\\r' '  ' | cut -c1-400; }`,
@@ -382,7 +387,7 @@ export function sourceScript(url = repoUrl(), commit?: string): string {
 }
 
 /** The PATH every later step runs with: ClikCode's own Node first, when it installed one. */
-const withOwnNode = `PATH=${OWN_NODE_BIN}:"$PATH"; export PATH`;
+const withOwnNode = `PATH=${OWN_NODE_BIN}:"$PATH":${TOOLBOX_BIN}; export PATH`;
 
 /** pnpm through corepack where package.json pins it, else npx; then the
  * repository's own install-local. `pinned`: the clone is at a chosen commit
@@ -529,8 +534,9 @@ export async function installOnMachine(target: string, reporter: InstallReporter
       if (!git.ok) return fail('git', git.message);
       reporter.done('git', git.detail);
     } else if (!probe.git) {
-      const remedy = probe.os === 'Darwin' ? 'run `xcode-select --install` there' : "install it with the machine's package manager (for example `sudo apt install git`)";
-      return fail('git', `${target} has no git. ClikCode never uses sudo: ${remedy}, then choose the machine again.`);
+      const git = await toolboxGitStep(target, probe);
+      if (!git.ok) return fail('git', git.message);
+      reporter.done('git', git.detail);
     }
     else reporter.done('git', probe.git);
   }
@@ -587,6 +593,42 @@ async function gitStep(target: string, probe: Probe): Promise<{ ok: true; detail
     return { ok: false, message: `Installing git (MinGit ${MINGIT[arch].file}) on ${target} failed: ${stepError(result)}. Install Git for Windows there, then choose the machine again.` };
   }
   return { ok: true, detail: `${keyValues(result.stdout).get('gitVersion') || 'git'} (MinGit, SHA-256 pinned) into ~\\.local\\share\\clikcode\\git` };
+}
+
+/** Linux and macOS: a machine with no git (and no sudo to install one) gets
+ * ClikCode's toolbox git -- the pinned micromamba (runtime/toolbox.ts), which
+ * installs conda-forge's git into ~/.clikcode/tools/box. Downloaded and checked
+ * with the Node just installed, so a machine with neither curl nor wget works. */
+export function toolboxGitScript(pin: { asset: string; sha256: string }, release: string, base: string): string {
+  const url = `${base}/${release}/${pin.asset}`;
+  return [
+    'set -eu',
+    `PATH=${OWN_NODE_BIN}:"$PATH"; export PATH`,
+    'tools="$HOME/.clikcode/tools"; mkdir -p "$tools"',
+    `oneline() { printf '%s' "$1" | tr '\\n\\r' '  ' | cut -c1-500; }`,
+    `node -e ${shellQuote(`const fs=require('fs'),c=require('crypto');fetch(process.argv[1],{redirect:'follow'}).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.arrayBuffer()}).then(b=>{const d=Buffer.from(b);const h=c.createHash('sha256').update(d).digest('hex');if(h!==process.argv[2])throw new Error('SHA-256 '+h+' is not the pinned '+process.argv[2]);fs.writeFileSync(process.argv[3],d,{mode:0o755})}).catch(e=>{console.error(e.message);process.exit(1)})`)} ${shellQuote(url)} ${shellQuote(pin.sha256)} "$tools/micromamba.new" 2> "$tools/fetch.err" || { echo "step-error=fetch micromamba: $(oneline "$(cat "$tools/fetch.err")")"; exit 4; }`,
+    'mv "$tools/micromamba.new" "$tools/micromamba"',
+    // A machine with no system CA bundle gets Node's own roots.
+    'ca=; for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do [ -f "$f" ] && ca=$f && break; done',
+    `if [ -z "$ca" ]; then ca="$tools/ca-bundle.pem"; node -e "require('fs').writeFileSync(process.argv[1], require('tls').rootCertificates.join('\\n')+'\\n')" "$ca"; export MAMBA_SSL_VERIFY="$ca" SSL_CERT_FILE="$ca"; fi`,
+    'MAMBA_ROOT_PREFIX="$tools/mamba-root"; export MAMBA_ROOT_PREFIX',
+    'verb=create; [ -d "$tools/box/conda-meta" ] && verb=install',
+    '"$tools/micromamba" "$verb" -y -q -p "$tools/box" -c conda-forge --override-channels git > "$tools/micromamba.log" 2>&1 || { echo "step-error=micromamba $verb git: $(tail -n 4 "$tools/micromamba.log" | tr \'\\n\' \' \' | cut -c1-500)"; exit 5; }',
+    'echo "gitVersion=$("$tools/box/bin/git" --version)"',
+  ].join('\n');
+}
+
+async function toolboxGitStep(target: string, probe: Probe): Promise<{ ok: true; detail: string } | { ok: false; message: string }> {
+  const platform = nodePlatform(probe);
+  const pin = platform && MICROMAMBA[`${platform.os}-${platform.arch}`];
+  if (!pin) return { ok: false, message: `${target} has no git, and ClikCode has no git build for ${probe.os} ${probe.arch}. Install git there, then choose the machine again.` };
+  const result = await runSsh(target, toolboxGitScript(pin, MICROMAMBA_RELEASE, process.env.CLIKCODE_REMOTE_MICROMAMBA_URL?.trim() || MICROMAMBA_URL), { timeoutMs: STEP_TIMEOUT_MS });
+  if (result.code !== 0) {
+    if (sshFailure(result)) return { ok: false, message: sshFailureMessage(target, result) };
+    const remedy = probe.os === 'Darwin' ? 'run `xcode-select --install` there' : "install it with the machine's package manager";
+    return { ok: false, message: `Installing git on ${target} failed: ${stepError(result)}. ClikCode never uses sudo: ${remedy}, then choose the machine again.` };
+  }
+  return { ok: true, detail: `${keyValues(result.stdout).get('gitVersion') || 'git'} (conda-forge, from the SHA-256 pinned micromamba) into ~/.clikcode/tools/box` };
 }
 
 // ---- the managed clone's update: one implementation, run over SSH or here --

@@ -373,16 +373,20 @@ describe('installing on a machine', () => {
     } finally { process.env.CLIKCODE_REMOTE_MACPORTS_PINS = JSON.stringify(fakeWorld.macportsPins); }
   });
 
-  it('stops with the remedy when git is missing, and never uses sudo', async () => {
-    host(root, 'nogit', { hide: ['git'] });
-    const outcome = await installOnMachine('nogit', steps().reporter);
-    expect(outcome).toMatchObject({ ok: false, step: 'git' });
-    if (!outcome.ok) expect(outcome.message).toMatch(/has no git.*package manager/);
-    host(root, 'nogit-mac', { hide: ['git'], uname: { s: 'Darwin', m: 'arm64' } });
-    const mac = await installOnMachine('nogit-mac', steps().reporter);
-    if (!mac.ok) expect(mac.message).toMatch(/xcode-select --install/);
-    const scripts = readFileSync(join(root, 'ssh.log'), 'utf8');
-    expect(scripts).not.toMatch(/\bsudo\b(?! apt install git)/);
+  it('gives a machine without git the toolbox git, and says the remedy when that cannot be fetched; never uses sudo', async () => {
+    // Nothing listens there, so no real download is attempted.
+    process.env.CLIKCODE_REMOTE_MICROMAMBA_URL = 'http://127.0.0.1:9';
+    try {
+      host(root, 'nogit', { hide: ['git'] });
+      const outcome = await installOnMachine('nogit', steps().reporter);
+      expect(outcome).toMatchObject({ ok: false, step: 'git' });
+      if (!outcome.ok) expect(outcome.message).toMatch(/Installing git on nogit failed: .*fetch micromamba.*package manager/);
+      host(root, 'nogit-mac', { hide: ['git'], uname: { s: 'Darwin', m: 'arm64' } });
+      const mac = await installOnMachine('nogit-mac', steps().reporter);
+      if (!mac.ok) expect(mac.message).toMatch(/xcode-select --install/);
+      const scripts = readFileSync(join(root, 'ssh.log'), 'utf8');
+      expect(scripts).not.toMatch(/\bsudo\b(?! apt install git)/);
+    } finally { delete process.env.CLIKCODE_REMOTE_MICROMAMBA_URL; }
   });
 
   it('says a machine with no sh and no PowerShell did not run the check, and an offline machine is unreachable', async () => {
