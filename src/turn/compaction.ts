@@ -1,6 +1,6 @@
 /** ClikCode's one compaction: when and how a conversation is compacted, for every harness.
  *
- * One threshold per harness and model (globalSettings.compactAt: `auto`, the default, tuned per
+ * One threshold per harness and model (globalSettings.compactAt: `auto`, opt-in, tuned per
  * model by turn/context-tune.ts; a number for every model; or `off`; `/compact auto|off|<tokens>`
  * sets it). The same number caps what a handoff to another provider may carry (handoffTokens).
  *
@@ -112,12 +112,12 @@ export function parseCompactAt(word: string): number | undefined {
   return Math.round(Number(match[1]) * (unit === 'm' ? 1_000_000 : unit === 'k' ? 1_000 : 1));
 }
 
-/** The context setting: `auto` (absent, the default: tuned per model, turn/context-tune.ts),
- * `off` (the vendor compacts by its own default), or a number of tokens for every model. */
+/** The context setting: `off` (absent, the default: the vendor compacts by its own default), `auto` (asked for with
+ * `/compact auto`: tuned per model, turn/context-tune.ts), or a number of tokens for every model. */
 export function compactSetting(settings: { compactAt?: unknown } | undefined): 'auto' | 'off' | number {
   const set = settings?.compactAt;
-  if (set === 'off') return 'off';
-  return typeof set === 'number' && Number.isFinite(set) && set >= MIN_COMPACT_AT_TOKENS ? set : 'auto';
+  if (set === 'auto') return 'auto';
+  return typeof set === 'number' && Number.isFinite(set) && set >= MIN_COMPACT_AT_TOKENS ? set : 'off';
 }
 
 /** A fixed threshold the user set, else the default -- where no harness and model are at hand

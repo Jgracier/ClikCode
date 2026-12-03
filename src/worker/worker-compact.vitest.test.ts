@@ -66,9 +66,9 @@ function build() {
 }
 
 const account = (provider: string) => ({ id: 'a1', provider, label: provider, authKind: 'oauth', models: [], status: 'ready' });
-const stateWith = (session: HarnessSession, compactAt?: number): HarnessState => ({
+const stateWith = (session: HarnessSession, compactAt: number | 'auto' = 'auto'): HarnessState => ({
   sessions: [session], accounts: [account(session.nativeHarness!)], invocations: [], providerSettings: {},
-  globalSettings: { effort: 'medium', permissionMode: 'ask', ...(compactAt ? { compactAt } : {}) },
+  globalSettings: { effort: 'medium', permissionMode: 'ask', compactAt },
 } as unknown as HarnessState);
 
 describe('compacting by itself', () => {

@@ -34,7 +34,7 @@ describe('the threshold', () => {
   it('is named in the /compact description', () => {
     noteCompactAt({ compactAt: 250_000 });
     expect(compactDescription()).toContain('(now 250k)');
-    noteCompactAt({});
+    noteCompactAt({ compactAt: 'auto' });
     expect(compactDescription()).toContain('(now auto)');
     noteCompactAt({ compactAt: 'off' });
     expect(compactDescription()).toContain('(now off)');

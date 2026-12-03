@@ -28,8 +28,8 @@ async function setCompactThreshold(word: string): Promise<string> {
   if (tokens === undefined && mode !== 'auto' && mode !== 'off') throw new Error('usage: /compact [auto | off | tokens, such as 150k]');
   if (tokens !== undefined && tokens < MIN_COMPACT_AT_TOKENS) throw new Error(`The threshold must be at least ${tokenLabel(MIN_COMPACT_AT_TOKENS)} tokens.`);
   const state = await readState({ transcripts: [] });
-  if (mode === 'auto') delete state.globalSettings.compactAt;
-  else state.globalSettings.compactAt = tokens ?? 'off';
+  if (mode === 'off') delete state.globalSettings.compactAt;
+  else state.globalSettings.compactAt = tokens ?? 'auto';
   await writeState(state);
   noteCompactAt(state.globalSettings);
   if (mode === 'auto') return 'Compacts where auto-tune has each model (starting at 100k; /usage all shows the levels).';
