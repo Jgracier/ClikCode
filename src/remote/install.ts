@@ -353,6 +353,8 @@ function macportsInstallScript(source: Extract<NodeSource, { kind: 'macports' }>
 export function sourceScript(url = repoUrl(), commit?: string): string {
   return [
     'set -eu',
+    // The toolbox git (installed by the step before) is the only git on a machine that has none.
+    `PATH="$PATH":${TOOLBOX_BIN}; export PATH`,
     `src=${SHARE}/src`,
     `url=${shellQuote(url)}`,
     `want=${shellQuote(commit ?? '')}`,
