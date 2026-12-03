@@ -3,6 +3,8 @@
  * built-in tools, no session kept. It runs until it ends, until it stalls (no tool activity for `stallMs`, or three times that while a call is pending), or until the
  * ceiling `maxMs`; an agent that keeps working is never cut off early. A vendor that refuses the account for usage before any tool call
  * is stored as that account's refusal (as a chat turn stores it) and the run moves to the next account, each tried once. */
+import { createInterface } from 'node:readline';
+import { ClaudeOutput } from './claude-output.js';
 import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { scrubSecrets } from '../computer/secret-scrubber.js';
 import { ACTIVITY_ENV, MAX_CALLS_ENV, readActivity } from './activity.js';
@@ -63,7 +65,7 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       }
       const config = join(dir, 'mcp.json');
       // The servers' environments (API keys a caller's MCP server needs) stay in files only this user can read, never on argv.
-      await writeFile(config, JSON.stringify({ mcpServers: servers }), { mode: 0o600 });
+      await writeFile(config, JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(servers).map(([name, entry]) => [name, { ...entry, alwaysLoad: true }])) }), { mode: 0o600 });
       const final = join(dir, 'final.txt');
       let launch = servers;
       if (useCodex) {
@@ -78,18 +80,34 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       const args = agentArgs({ useCodex, ...(model ? { model } : {}), servers: launch, dir, config, final, prompt: options.prompt });
       // A signed-in native account, never a key, token, gateway URL or cloud switch inherited from the parent.
       const env = subscriptionCliEnvironment(account.nativeProfile!);
+      if (!useCodex) {
+        // These local tools are required, so wait for schemas instead of starting a
+        // browser task with only the connector server (or no tools at all).
+        env.MCP_CONNECTION_NONBLOCKING = '0';
+        env.MCP_CONNECT_TIMEOUT_MS = '30000';
+      }
       if (options.signal?.aborted) return { text: '', calls: 0, timedOut: false, error: 'The agent run was stopped.' };
       const child = spawn(useCodex ? 'codex' : 'claude', args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
       let text = '', diagnostics = '';
-      child.stdout!.on('data', c => { text = (text + String(c)).slice(-20_000); });
+      const output = useCodex ? undefined : new ClaudeOutput(Object.keys(servers));
+      const unavailable = new AbortController();
+      const lines = output ? createInterface({ input: child.stdout! }) : undefined;
+      lines?.on('line', line => {
+        output!.accept(line);
+        if (output!.error) unavailable.abort();
+      });
+      if (useCodex) child.stdout!.on('data', c => { text = (text + String(c)).slice(-20_000); });
       child.stderr!.on('data', c => { diagnostics = (diagnostics + String(c)).slice(-4_000); });
-      const { code, timedOut, stalled, stopped } = await superviseAgent(child, { activity, maxMs: options.maxMs, stallMs: options.stallMs, ...(options.signal ? { signal: options.signal } : {}) });
+      const { code, timedOut, stalled, stopped } = await superviseAgent(child, { activity, maxMs: options.maxMs, stallMs: options.stallMs, signal: options.signal ? AbortSignal.any([options.signal, unavailable.signal]) : unavailable.signal });
+      lines?.close();
+      if (output) text = output.text;
+      if (output?.error) return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut: false, error: `the agent could not run: ${output.error}`, harness: route.harness, account: account.label };
       if (stopped) return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut: false, error: 'The agent run was stopped.', harness: route.harness, account: account.label };
       if (useCodex) text = await readFile(final, 'utf8').catch(() => '');
       const calls = (await readActivity(activity)).started;
-      if (code !== 0 && !timedOut && calls === 0) {
+      if ((code !== 0 || output?.resultError) && !timedOut && calls === 0) {
         // With no tool call made, what the vendor printed is its own refusal, not the agent's prose.
-        const said = `${diagnostics}\n${text}`;
+        const said = `${diagnostics}\n${output?.diagnostics ?? ''}\n${text}`;
         if (classifyAccountFailure(new Error(said), { stderrText: said }) === 'quota-exhausted') {
           await storeQuotaRefusal(account.id, new Error(said)).catch(quiet('agent/headless/run'));
           lifecycle('headless.agent.usage-refused', { harness: route.harness, accountId: account.id });
@@ -98,7 +116,7 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       }
       return {
         text: scrubSecrets(text), calls, timedOut, ...(stalled ? { stalled } : {}),
-        ...(code !== 0 && !timedOut ? { error: `the agent could not run: ${useCodex ? 'Codex' : 'Claude Code'} (${account.label}) exited ${code}` } : {}),
+        ...(output?.resultError && !timedOut ? { error: `the agent could not run: ${output.resultError}` } : output?.startupError() && !timedOut ? { error: `the agent could not run: ${output.startupError()}` } : code !== 0 && !timedOut ? { error: `the agent could not run: ${useCodex ? 'Codex' : 'Claude Code'} (${account.label}) exited ${code}` } : {}),
         harness: route.harness, account: account.label, ...(model ? { model } : {}), ...(route.movedFrom ? { movedFrom: route.movedFrom } : {}),
       };
     } finally { await rm(dir, { recursive: true, force: true }).catch(quiet('agent/headless/run')); }
@@ -118,8 +136,8 @@ export function agentArgs(input: { useCodex: boolean; model?: string; servers: R
         '-c', `mcp_servers.${name}.required=true`, '-c', `mcp_servers.${name}.default_tools_approval_mode="approve"`]),
       '-o', final, prompt];
   }
-  return ['-p', prompt, ...(model ? ['--model', model] : []), '--output-format', 'text', '--mcp-config', config, '--strict-mcp-config', '--tools', '',
-    ...(names.length ? ['--allowedTools', ...names.map(name => `mcp__${name}`)] : []), '--permission-mode', 'dontAsk', '--no-session-persistence'];
+  return ['-p', prompt, ...(model ? ['--model', model] : []), '--output-format', 'stream-json', '--verbose', '--mcp-config', config, '--strict-mcp-config', '--tools', '',
+    ...(names.length ? ['--allowedTools', ...names.map(name => `mcp__${name}__*`)] : []), '--permission-mode', 'dontAsk', '--no-session-persistence'];
 }
 
 /** A Codex MCP server is started through this: it reads the server's environment from a 0600 file and runs the server with it,
