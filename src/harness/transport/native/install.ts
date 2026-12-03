@@ -42,6 +42,7 @@ import { resolveBinaryPath } from './binary.js';
 import { addToProcessPath, expandInstallDir, managedNpmPrefix, npmPrefixBinDir } from './install-locations.js';
 import { harnessInstallRoute, manualInstallCommand, type HarnessInstallRoute, type InstallSpec } from './install-route.js';
 import { pidIsAlive } from '../../../session/store/locks.js';
+import { ensureCaBundle, provisionTools, toolboxBinDir, toolWorks, type ToolName } from '../../../runtime/toolbox.js';
 import { sleep } from '../../../runtime/sleep.js';
 
 /** Who is shown an install happening. `start` when it begins (or begins
@@ -390,8 +391,38 @@ async function firstOnPath(names: readonly string[]): Promise<string | undefined
   return undefined;
 }
 
+/** macOS: whether the Xcode command line tools (which /usr/bin/git needs) are installed. */
+async function developerToolsInstalled(): Promise<boolean> {
+  return (await runInstallCommand('xcode-select', ['-p'], { timeoutMs: 15_000 }).catch(() => undefined))?.code === 0;
+}
+
+/** Make sure the command-line tools an installer script calls are here:
+ * the machine's own, or else ClikCode's toolbox copy (runtime/toolbox.ts).
+ * POSIX only. A machine with no system CA certificates gets Node's, so the
+ * script's curl can reach https. */
+export async function ensureInstallerTools(needs: readonly ToolName[] = []): Promise<void> {
+  if (process.platform === 'win32') return;
+  const ca = await ensureCaBundle();
+  if (ca && !process.env.SSL_CERT_FILE) process.env.SSL_CERT_FILE = ca;
+  const missing = async (): Promise<ToolName[]> => {
+    const lacking: ToolName[] = [];
+    for (const name of needs) if (!await toolWorks(name, { resolve: resolveBinaryPath, developerTools: developerToolsInstalled })) lacking.push(name);
+    return lacking;
+  };
+  if (!(await missing()).length) return;
+  await withInstallLock('toolbox', async () => {
+    const lacking = await missing();
+    if (lacking.length) await provisionTools(lacking, { run: (command, args, env) => runInstallCommand(command, args, { env, timeoutMs: 10 * 60_000 }) });
+  });
+  // macOS's git stub would otherwise win and open the Xcode installer.
+  const stub = process.platform === 'darwin' && !await developerToolsInstalled();
+  if (stub) process.env.PATH = `${toolboxBinDir()}:${process.env.PATH ?? ''}`;
+  else addToProcessPath([toolboxBinDir()]);
+}
+
 async function runInstallerScript(step: Extract<AiHarnessInstallStep, { kind: 'script' }>): Promise<void> {
   const windows = process.platform === 'win32';
+  await ensureInstallerTools(step.needs);
   const directory = await mkdtemp(join(tmpdir(), 'clikcode-install-'));
   try {
     const script = join(directory, windows ? 'install.ps1' : 'install.sh');
@@ -429,6 +460,7 @@ async function installUvTool(step: Extract<AiHarnessInstallStep, { kind: 'uv-too
   if (!await resolveBinaryPath('uv')) {
     await runInstallerScript({
       kind: 'script',
+      needs: ['curl'],
       url: process.platform === 'win32' ? UV_INSTALLER.windows : UV_INSTALLER.posix,
       // ClikCode finds ~/.local/bin itself; the user's shell profile is left alone.
       env: { UV_NO_MODIFY_PATH: '1' },

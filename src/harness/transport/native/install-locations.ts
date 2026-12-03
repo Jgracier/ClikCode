@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AiHarnessInstallStep, AiHarnessInstaller } from '../../definition.js';
 import { stateDirectory } from '../../../session/store/paths.js';
+import { toolboxBinDir } from '../../../runtime/toolbox.js';
 
 /** The npm prefix ClikCode installs into when the global one is not
  * writable: under ClikCode's own state directory, so it needs no sudo and
@@ -63,6 +64,11 @@ export function harnessInstallDirs(
       if (expanded) dirs.add(expanded);
     }
   }
+  // The toolbox's curl/unzip/git (runtime/toolbox.ts) and, on Windows, the git
+  // ClikCode's own install put beside it, which a vendor installer such as
+  // Hermes's calls.
+  if (platform === 'win32') dirs.add(join(options.home ?? homedir(), '.local', 'share', 'clikcode', 'git', 'cmd'));
+  else dirs.add(toolboxBinDir());
   dirs.add(npmPrefixBinDir(managedNpmPrefix(), platform));
   return [...dirs];
 }
