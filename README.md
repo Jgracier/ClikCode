@@ -276,8 +276,10 @@ a time in your chat:
    `SHASUMS256.txt`. The new Node is then run: if it does not, the install
    stops here with what it said. An earlier install's Node that no longer
    runs is replaced, never reused;
-3. git: required — without it the install stops and says how to get it
-   (`xcode-select --install` on macOS, the package manager on Linux);
+3. git: the machine's own; without one (or on a Mac without the developer
+   tools, where `/usr/bin/git` is only a stub) a user-local git from conda-forge
+   into `~/.clikcode/tools/box`, installed by a SHA-256 pinned micromamba that
+   the new Node downloads (no sudo, and no curl or wget needed);
 4. a shallow clone into `~/.local/share/clikcode/src` (or a fetch and hard
    reset of that clone: the directory is ClikCode's own);
 5. `pnpm install --frozen-lockfile` and `pnpm run install-local`, which links

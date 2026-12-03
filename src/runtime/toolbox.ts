@@ -27,8 +27,8 @@ import { lifecycle } from './lifecycle-log.js';
 
 export type ToolName = 'curl' | 'unzip' | 'git' | 'bzip2';
 
-const MICROMAMBA_RELEASE = '2.10.0-0';
-const MICROMAMBA_URL = 'https://github.com/mamba-org/micromamba-releases/releases/download';
+export const MICROMAMBA_RELEASE = '2.10.0-0';
+export const MICROMAMBA_URL = 'https://github.com/mamba-org/micromamba-releases/releases/download';
 
 /** micromamba 2.10.0-0, by `<platform>-<arch>` (the release's published digests). */
 export const MICROMAMBA: Readonly<Record<string, { asset: string; sha256: string }>> = {
