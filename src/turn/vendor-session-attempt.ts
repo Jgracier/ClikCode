@@ -34,6 +34,9 @@ export async function runVendorSessionAttempt(input: {
   session: HarnessSession;
   transport: Extract<HarnessTurnTransport, 'acp' | 'codex-app-server'>;
   turnText: string;
+  /** Recall is still adding to the request: the vendor is started up to its prompt meanwhile, then `finalText()` is sent (vendor-turn.ts). */
+  textReady?: Promise<void>;
+  finalText?: () => string;
   model: string | null;
   environment: Record<string, string>;
   /** The thread config that sets the vendor's own compaction threshold (compaction-run.ts). */
@@ -47,8 +50,9 @@ export async function runVendorSessionAttempt(input: {
   onSessionId: (id: string) => Promise<void>;
   runCli: () => Promise<NativeTurnResult>;
 }): Promise<NativeTurnResult> {
-  const { harness, account, session, transport, turnText, model, environment, compactConfig, images, signal, run, checkpoint, sharedObserver, effort, onSessionId, runCli } = input;
+  const { harness, account, session, transport, model, environment, compactConfig, images, signal, run, checkpoint, sharedObserver, effort, onSessionId, runCli } = input;
   const prompter = run.prompter;
+  let turnText = input.turnText;
   let result: NativeTurnResult;
   // ACP and the app-server own session identity: never hand them an id
   // ClikCode minted for a CLI attempt that the vendor never confirmed.
@@ -63,9 +67,18 @@ export async function runVendorSessionAttempt(input: {
   const persistent = run.persistentTransports
     ? persistentTransportFor(session.id, transport, vendorChildKey(harness, account, environment, session.workspace))
     : undefined;
+  // Started up to the prompt (the way a warm-up does, prepareVendorAhead) while the request is still being added to, then the
+  // request as it stands. A failed start is left for the turn itself to meet and report.
+  const settleText = async (prepare: () => Promise<unknown>): Promise<void> => {
+    if (!input.textReady) return;
+    if (persistent) await prepare().catch(quiet('turn/vendor-prepare'));
+    await input.textReady;
+    if (input.finalText) turnText = input.finalText();
+  };
   try {
     if (transport === 'codex-app-server') {
       const launch = codexLaunchInput({ harness, account, session, model, effort, environment, compactConfig, live: run.liveSettings });
+      await settleText(() => (persistent!.session as CodexSession).runTurn({ ...launch.input, prompt: '', prepareOnly: true, signal, onSessionId }));
       // The user's own option going unapplied is theirs to know -- once per
       // chat and set of options, not as a note on every turn.
       const ignored = launch.unmapped.join(', ');
@@ -81,8 +94,10 @@ export async function runVendorSessionAttempt(input: {
       };
       result = persistent ? await (persistent.session as CodexSession).runTurn(codexInput) : await runCodexAppServerTurn(codexInput);
     } else {
+      const acpLaunch = acpLaunchInput({ harness, account, session, model, effort, environment, checkpoint, prompter, live: run.liveSettings });
+      await settleText(() => (persistent!.session as AcpSession).runTurn({ ...acpLaunch, prompt: '', prepareOnly: true, signal, onSessionId }));
       const acpInput: AcpTurnInput = {
-        ...acpLaunchInput({ harness, account, session, model, effort, environment, checkpoint, prompter, live: run.liveSettings }),
+        ...acpLaunch,
         prompt: turnText, signal, images, onSessionId,
         ...sharedObserver,
         onSteerReady,

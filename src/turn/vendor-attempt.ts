@@ -74,6 +74,7 @@ export async function runAttempt(ctx: VendorTurnContext, observer: VendorObserve
   const wroteBefore = Boolean(session.pendingTurn?.outputStarted);
   observer.resetAttempt();
   const runStructuredCliTurn = async (): Promise<NativeTurnResult> => {
+    await ctx.textReady;
     if (ctx.images.length && !ctx.cliCarriesImages) {
       throw new Error(`Image attachments are not available for ${harness.displayName} over its CLI. Clear them with /attachments clear.`);
     }
@@ -91,7 +92,7 @@ export async function runAttempt(ctx: VendorTurnContext, observer: VendorObserve
       result = await runStructuredCliTurn();
     } else {
       result = await runVendorSessionAttempt({
-        harness, account: ctx.account, session, transport, turnText: withWorkspaceNote(harness, ctx.turnText, session.workspace), model: ctx.model, environment, compactConfig,
+        harness, account: ctx.account, session, transport, turnText: withWorkspaceNote(harness, ctx.turnText, session.workspace), textReady: ctx.textReady, finalText: () => withWorkspaceNote(harness, ctx.turnText, session.workspace), model: ctx.model, environment, compactConfig,
         images: ctx.images, signal: ctx.signal, run: ctx.run, checkpoint,
         sharedObserver: observer.sharedObserver, effort: turnEffort(ctx), onSessionId: observer.onSessionId,
         runCli: runStructuredCliTurn,
