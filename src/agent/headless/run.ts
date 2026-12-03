@@ -1,6 +1,6 @@
 /** `clikcode agent run`: one headless agent turn on the user's own subscription (Claude Code or Codex, the chat route of agentRoute),
  * with only the MCP tools it is given: ClikCode's computer tools in one tab (computer-mcp.ts) and any MCP servers the caller adds. No
- * built-in tools, no session kept. It runs until it ends, until it stalls (no tool call for `stallMs` and none in flight), or until the
+ * built-in tools, no session kept. It runs until it ends, until it stalls (no tool activity for `stallMs`, or three times that while a call is pending), or until the
  * ceiling `maxMs`; an agent that keeps working is never cut off early. A vendor that refuses the account for usage before any tool call
  * is stored as that account's refusal (as a chat turn stores it) and the run moves to the next account, each tried once. */
 import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
@@ -139,7 +139,7 @@ child.on('exit', (code, signal) => process.exit(code ?? 128 + (constants.signals
 /** How long a stopped agent and its tool servers get between SIGTERM and SIGKILL: enough for `clikcode computer mcp` to close its tab. */
 export const AGENT_STOP_GRACE_MS = 10_000;
 
-/** Watches a running agent until it exits: the ceiling `maxMs`, the stall rule (no tool call for `stallMs` and none in flight), and
+/** Watches a running agent until it exits: the ceiling `maxMs`, the stall rule (no tool activity for `stallMs`, with three times that allowance for pending calls), and
  * the caller's `signal` (Ctrl-C) each stop it by SIGTERM to its whole process group -- the vendor CLI and the MCP servers it started
  * -- then SIGKILL after `graceMs`. Once it exits, whatever is left in its group gets the same treatment, and ClikCode exiting kills
  * it. Never answers before the agent's own process has exited. */
@@ -151,12 +151,13 @@ export async function superviseAgent(child: ChildProcess, options: { activity: s
   const timer = setTimeout(() => { timedOut = true; stop(); }, options.maxMs);
   const onAbort = (): void => { stopped = true; stop(); };
   if (options.signal?.aborted) onAbort(); else options.signal?.addEventListener('abort', onAbort, { once: true });
-  // Working is a tool call now and then, or one in flight: each moves the stall deadline. Only an agent that stopped calling is cut off.
+  // Only actual starts and completions move the deadline. A pending call gets extra time for captcha or mailbox work,
+  // but cannot refresh its own deadline forever: a wedged MCP call otherwise occupies a slot until the whole run expires.
   let seen = 0, lastCall = Date.now();
   const watch = setInterval(() => {
     void readActivity(options.activity).then(now => {
-      if (now.started + now.finished > seen || now.inFlight) { seen = now.started + now.finished; lastCall = Date.now(); }
-      else if (Date.now() - lastCall > options.stallMs && !timedOut && !stopped) { timedOut = true; stalled = true; stop(); }
+      if (now.started + now.finished > seen) { seen = now.started + now.finished; lastCall = Date.now(); }
+      else if (Date.now() - lastCall > options.stallMs * (now.inFlight ? 3 : 1) && !timedOut && !stopped) { timedOut = true; stalled = true; stop(); }
     });
   }, options.pollMs ?? 5_000);
   try {
