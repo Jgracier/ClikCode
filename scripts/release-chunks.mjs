@@ -36,15 +36,26 @@ export function elapsedMs(text) {
   return ((Number(days) * 24 + hours) * 60 + minutes) * 60_000 + seconds * 1000;
 }
 
+/** Each process as `<elapsed> <command line>`, a line each: `ps` where there is one. */
+const psListing = () => execFileSync('ps', ['-axww', '-o', 'etime=,args='], { encoding: 'utf8' });
+
+/** The same on Windows, which has no `ps`: elapsed in whole seconds (elapsedMs reads a bare count as
+ * seconds). Without it nothing could be known there, and every chunk of every build was kept. */
+const windowsListing = () => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  "$now = Get-Date; Get-CimInstance Win32_Process | Where-Object CommandLine | ForEach-Object { '{0} {1}' -f [int64]($now - $_.CreationDate).TotalSeconds, ($_.CommandLine -replace '[\\r\\n]', ' ') }"],
+{ encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+
 /** When each running process whose command line names one of `paths` (the installed launcher, the
- * release folder) started; undefined where `ps` cannot say. */
-export function liveStarts(paths, now = Date.now(), ps = () => execFileSync('ps', ['-axww', '-o', 'etime=,args='], { encoding: 'utf8' })) {
-  let listing;
-  try { listing = ps(); } catch { return undefined; }
+ * release folder) started; undefined where that cannot be said. Windows paths match in any case. */
+export function liveStarts(paths, now = Date.now(), listing = process.platform === 'win32' ? windowsListing : psListing, windows = process.platform === 'win32') {
+  let text;
+  try { text = listing(); } catch { return undefined; }
+  const fold = (value) => (windows ? value.toLowerCase() : value);
+  const wanted = paths.map(fold);
   const starts = [];
-  for (const line of listing.split('\n')) {
+  for (const line of text.split(/\r?\n/)) {
     const match = /^\s*(\S+)\s+(.*)$/.exec(line);
-    if (match && paths.some((path) => match[2].includes(path))) starts.push(now - elapsedMs(match[1]));
+    if (match && wanted.some((path) => fold(match[2]).includes(path))) starts.push(now - elapsedMs(match[1]));
   }
   return starts;
 }
