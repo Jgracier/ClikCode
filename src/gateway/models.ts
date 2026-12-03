@@ -66,18 +66,21 @@ const MAKER_NAMES: Readonly<Record<string, string>> = {
 
 /** The group of the user's own models in a list: first, above every maker. */
 const OWN_MODELS_GROUP = 'Your models';
+/** The operator's private endpoint's models: the Gateway tags them `private` for the super admin alone. */
+const PRIVATE_MODELS_GROUP = 'Private · only your account';
 
 /** Where a model sits in a list of models: the user's own, its maker's name, or "Other". */
 export function gatewayMakerName(model: GatewayModel): string {
+  if (model.tags?.includes('private')) return PRIVATE_MODELS_GROUP;
   if (model.own) return OWN_MODELS_GROUP;
   const maker = model.maker;
   if (!maker) return 'Other';
   return MAKER_NAMES[maker] ?? maker.replace(/(^|[-_ ])(\w)/g, (_m, space: string, letter: string) => `${space ? ' ' : ''}${letter.toUpperCase()}`);
 }
 
-/** The models ordered by maker (the user's own first, then A to Z, Other last), each group in the list's own order. */
+/** The models ordered by maker (the private ones first, then the user's own, then A to Z, Other last), each group in the list's own order. */
 export function gatewayModelsByMaker(models: readonly GatewayModel[]): GatewayModel[] {
-  const key = (model: GatewayModel): string => (model.own ? '' : model.maker ? gatewayMakerName(model).toLowerCase() : '\uffff');
+  const key = (model: GatewayModel): string => (model.tags?.includes('private') ? '\u0000' : model.own ? '' : model.maker ? gatewayMakerName(model).toLowerCase() : '\uffff');
   return [...models].sort((left, right) => key(left).localeCompare(key(right)));
 }
 
@@ -156,6 +159,7 @@ export function gatewayModelDetail(model: GatewayModel): string {
   // A phone row has room for little: the tag and the price. What a model can do (images, reasoning,
   // speed) is not what picks it, so it is left off rather than cut off.
   return [
+    model.tags?.includes('private') ? 'private' : '',
     model.tags?.includes('abliterated') ? 'abliterated' : '',
     model.tags?.includes('uncensored') ? 'uncensored' : '',
     model.price ? gatewayPriceLabel(model.price, false) : '',
