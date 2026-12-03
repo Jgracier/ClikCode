@@ -64,6 +64,19 @@ describe.skipIf(process.platform === 'win32')('supervising a headless agent', ()
     expect(await superviseAgent(again, { activity, maxMs: 60_000, stallMs: 60_000, signal: AbortSignal.abort(), graceMs: 300, pollMs: 50 })).toMatchObject({ stopped: true });
     expect(Date.now() - started).toBeLessThan(3_000);
   });
+  it('stops calls that remain in flight without activity before the overall ceiling', async () => {
+    const { activity } = await setup();
+    await writeFile(activity, '+.+.++');
+    const child = spawn('sh', ['-c', 'sleep 30'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    expect(await superviseAgent(child, { activity, maxMs: 2_000, stallMs: 100, graceMs: 300, pollMs: 25 })).toMatchObject({ timedOut: true, stalled: true });
+  });
+  it('allows a call to outlast the idle limit when it completes within the pending-call allowance', async () => {
+    const { activity } = await setup();
+    await writeFile(activity, '+');
+    // A real tool process completes after the idle limit and then ends normally.
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => { require("node:fs").appendFileSync(process.argv[1], "."); }, 1300)', activity], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    expect(await superviseAgent(child, { activity, maxMs: 10_000, stallMs: 1_000, graceMs: 300, pollMs: 25 })).toMatchObject({ timedOut: false, stalled: false, code: 0 });
+  });
   it('cuts off an agent that stopped calling tools', async () => {
     const { activity } = await setup();
     const child = spawn('sh', ['-c', 'sleep 30'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });

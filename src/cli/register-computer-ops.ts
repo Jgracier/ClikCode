@@ -16,7 +16,7 @@ export function registerComputerAbilities(program: Command, computer: Command): 
     .option('--mcp-config <file>', 'More MCP servers: JSON {"mcpServers": {name: {command, args, env}}}; all their tools are allowed. Each gets CLIKCODE_AGENT_ACTIVITY and CLIKCODE_AGENT_MAX_CALLS to share the call budget')
     .option('--max-calls <n>', 'Tool calls the agent may make in all (default 60)')
     .option('--max-minutes <n>', 'Ceiling on the run (default 20)')
-    .option('--stall-minutes <n>', 'Stop an agent that makes no tool call for this long with none in flight (default 5)')
+    .option('--stall-minutes <n>', 'Stop after this many minutes without tool activity; pending calls get three times this allowance (default 5)')
     .option('--session <chat>', 'Run on this chat\'s harness and account (default CLIKCODE_SESSION_ID, else the most recent Claude Code or Codex chat)')
     .option('--model <name>', 'Under Claude Code, instead of the agentModel setting')
     .action(async (flags: import('../commands/computer-ops.js').AgentRunFlags) => (await import('../commands/computer-ops.js')).agentRun(flags));
