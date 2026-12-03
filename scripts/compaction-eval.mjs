@@ -36,7 +36,9 @@ const thresholds = option('--thresholds', '150,120,100,90,80,70,60,50').split(',
 const samples = Number(option('--samples', '1'));
 const MODEL = option('--model', 'haiku');
 /** Haiku's files keep their first names; another model's answers, chains and warm turns are its own. */
-const TAG = MODEL === 'haiku' ? '' : `-${MODEL}`;
+/** --hook off: Claude Code summarizes with its own instructions, not ClikCode's state-only PreCompact hook. */
+const HOOK = option('--hook', 'on');
+const TAG = (MODEL === 'haiku' ? '' : `-${MODEL}`) + (HOOK === 'off' ? '-nohook' : '');
 const tagged = (name) => name.replace(/\.json$/, `${TAG}.json`);
 const CONDITIONS = option('--conditions', 'compact,recall,hindsight').split(',');
 /** The conversation stretch: about this many tokens in context with the system prompt. */
@@ -175,7 +177,7 @@ if (!existsSync(join(home, 'local-model-supervisor.cjs'))) symlinkSync(join(root
 const clik = await import(pathToFileURL(bundle).href);
 const harness = clik.AI_LOCAL_HARNESSES.find((item) => item.command === 'claude');
 const writer = clik.NATIVE_SESSION_STORES.claude.writer;
-const settingsJson = JSON.stringify(clik.claudeCompactSettings());
+const settingsJson = HOOK === 'off' ? '{}' : JSON.stringify(clik.claudeCompactSettings());
 // Computer use off in this store: the conversation tools alone, as a chat with computer use off has.
 mkdirSync(dirname(clik.computerSettingsPath(clik.stateDirectory())), { recursive: true });
 writeFileSync(clik.computerSettingsPath(clik.stateDirectory()), JSON.stringify({ enabled: false }));
