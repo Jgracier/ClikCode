@@ -58,7 +58,9 @@ describe('context auto-tune', () => {
   });
 
   it('reads the setting: auto is the tuned level, a number is itself, off is the vendor\'s', async () => {
-    expect(contextThreshold({}, 'claude', 'm', bounds)).toBe(120_000);
+    const auto = { compactAt: 'auto' as const };
+    expect(contextThreshold(auto, 'claude', 'm', bounds)).toBe(120_000);
+    expect(contextThreshold({}, 'claude', 'm', bounds)).toBeUndefined();
     expect(contextThreshold({ compactAt: 150_000 }, 'claude', 'm', bounds)).toBe(150_000);
     expect(contextThreshold({ compactAt: 'off' }, 'claude', 'm', bounds)).toBeUndefined();
     for (let turn = 0; turn < TUNE_MIN_TURNS; turn += 1) {
@@ -66,8 +68,8 @@ describe('context auto-tune', () => {
       await noteTurnSignals('claude', 'm', counts(1), true, bounds, true);
     }
     expect(tunedLevel('claude', 'm', bounds)).toBe(105_000);
-    expect(contextThreshold({}, 'claude', 'm', bounds)).toBe(105_000);
-    expect(contextThreshold({}, 'claude', 'other', bounds)).toBe(120_000);
+    expect(contextThreshold(auto, 'claude', 'm', bounds)).toBe(105_000);
+    expect(contextThreshold(auto, 'claude', 'other', bounds)).toBe(120_000);
     expect(tunedModels().find((item) => item.model === 'm')!.tune.log.at(-1)!.why).toMatch(/^down/);
   });
 });
@@ -77,7 +79,7 @@ describe('the auto-tune report', () => {
     const { contextTuneText } = await import('../tui/slash/usage-report.js');
     expect(contextTuneText({ globalSettings: { compactAt: 'off' } } as never)).toContain('off -- each vendor compacts');
     await noteTurnSignals('codex', 'gpt', counts(1, { reReads: 1 }), false, bounds, true);
-    const text = contextTuneText({ globalSettings: {} } as never);
+    const text = contextTuneText({ globalSettings: { compactAt: 'auto' } } as never);
     expect(text).toContain('Context auto-tune (/compact auto)');
     expect(text).toContain('codex · gpt · 120k');
     expect(text).toContain('whole context: loss 1.00/turn, search 0.00/turn over 1 turns');

@@ -1,8 +1,8 @@
 /** Context auto-tune: where ClikCode compacts each model, learnt per harness and model from what
  * its turns show (turn/context-signals.ts), kept in ~/.clikcode/cache/context-tune.json.
  *
- * The setting (globalSettings.compactAt, `/compact auto|off|<tokens>`): `auto` (the default) uses
- * the level here; a number is that number for every model; `off` leaves compaction to the vendor.
+ * The setting (globalSettings.compactAt, `/compact auto|off|<tokens>`): `auto` (opt-in) uses
+ * the level here; a number is that number for every model; `off` (the default) leaves compaction to the vendor.
  *
  * A model starts at DEFAULT_COMPACT_AT_TOKENS (or 60% of its window, if lower). Its turns are
  * counted in two groups: those whose context ClikCode had cut below what the vendor's default

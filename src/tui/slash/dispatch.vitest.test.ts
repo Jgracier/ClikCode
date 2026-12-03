@@ -86,9 +86,9 @@ describe('one dispatch for every client', () => {
     expect((await readState({ transcripts: [] })).globalSettings.compactAt).toBe(120_000);
     await expect(dispatchLine(recordingHost(), 's1', '/compact soon')).rejects.toThrow('usage: /compact [auto | off | tokens, such as 150k]');
     expect(await dispatchLine(recordingHost(), 's1', '/compact off')).toEqual({ notice: "Compaction is left to each vendor's own default." });
-    expect((await readState({ transcripts: [] })).globalSettings.compactAt).toBe('off');
-    expect((await dispatchLine(recordingHost(), 's1', '/compact auto')).notice).toContain('auto-tune');
     expect((await readState({ transcripts: [] })).globalSettings.compactAt).toBeUndefined();
+    expect((await dispatchLine(recordingHost(), 's1', '/compact auto')).notice).toContain('auto-tune');
+    expect((await readState({ transcripts: [] })).globalSettings.compactAt).toBe('auto');
   });
 
   it('puts /capabilities in the host\'s panel', async () => {
