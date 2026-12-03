@@ -123,7 +123,8 @@ export function createShutdown(ctx: WorkerContext) {
     observer.onBackgroundWork = undefined;
     await ctx.recordWrite;
     await removeWorkerRecord(sessionId, token).catch(quiet('worker/worker-shutdown'));
-    if (await hold.held()) await unlink(socketPath).catch(quiet('worker/worker-shutdown'));
+    // A Windows named pipe is no file: it goes when the server closes, and unlinking one fails EBUSY.
+    if (process.platform !== 'win32' && await hold.held()) await unlink(socketPath).catch(quiet('worker/worker-shutdown'));
     await hold.release().catch(quiet('worker/worker-shutdown'));
     // A turn parked for the reset is owed: stopped by nobody's choice (a
     // newer build, the 24-hour ceiling), a successor -- on whatever build is

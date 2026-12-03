@@ -61,12 +61,30 @@ export async function atomicWriteFile(path: string, data: string | Uint8Array, o
     } finally {
       await handle.close();
     }
-    await rename(temporary, path);
+    await replaceWith(temporary, path);
     renamed = true;
   } finally {
     if (!renamed) await unlink(temporary).catch(quiet('session/store/files'));
   }
   if (durable) await syncDirectory(directory);
+}
+
+/** How long a Windows rename waits out a reader holding the target open. */
+const REPLACE_TRIES_MS = [10, 30, 60, 120, 250, 500];
+
+/** Renames `temporary` over `path`. On Windows a rename onto a file another
+ * process has open (another window reading it, an antivirus scan) fails with
+ * EPERM/EACCES/EBUSY for as long as that handle lives -- milliseconds -- and
+ * the write was lost. It is tried again for about a second. */
+export async function replaceWith(temporary: string, path: string, platform: NodeJS.Platform = process.platform, rename_ = rename): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try { await rename_(temporary, path); return; } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const busy = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
+      if (platform !== 'win32' || !busy || attempt >= REPLACE_TRIES_MS.length) throw error;
+      await new Promise((resolve) => { setTimeout(resolve, REPLACE_TRIES_MS[attempt]); });
+    }
+  }
 }
 
 /** Windows cannot open a directory to sync it, and does not need to. */
