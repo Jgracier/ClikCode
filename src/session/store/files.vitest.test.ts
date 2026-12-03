@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { chmod, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { atomicWriteFile } from './files.js';
+import { atomicWriteFile, replaceWith } from './files.js';
 
 const posix = process.platform !== 'win32';
 let root: string | undefined;
@@ -38,5 +38,25 @@ describe('atomicWriteFile', () => {
     expect(await modeOf(join(dir, 'run.sh'))).toBe(0o755);
     expect((await modeOf(join(dir, 'notes.md'))) & 0o600).toBe(0o600);
     expect((await readdir(dir)).sort()).toEqual(['notes.md', 'run.sh']);
+  });
+});
+
+describe('replacing a file another process holds open (Windows)', () => {
+  const busy = (code: string): Error => Object.assign(new Error(code), { code });
+
+  it('tries again while the target is held, and lands', async () => {
+    let calls = 0;
+    await replaceWith('a.tmp', 'a', 'win32', async () => { calls += 1; if (calls < 3) throw busy('EPERM'); });
+    expect(calls).toBe(3);
+  });
+
+  it('gives up after about a second, and never retries elsewhere or on another error', async () => {
+    let calls = 0;
+    await expect(replaceWith('a.tmp', 'a', 'win32', async () => { calls += 1; throw busy('EBUSY'); })).rejects.toMatchObject({ code: 'EBUSY' });
+    expect(calls).toBe(7);
+    calls = 0;
+    await expect(replaceWith('a.tmp', 'a', 'linux', async () => { calls += 1; throw busy('EPERM'); })).rejects.toMatchObject({ code: 'EPERM' });
+    await expect(replaceWith('a.tmp', 'a', 'win32', async () => { calls += 1; throw busy('ENOENT'); })).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(calls).toBe(2);
   });
 });
