@@ -22,7 +22,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, lstatSync, readlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
+import { dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chunksToCarry, liveStarts } from './release-chunks.mjs';
 
@@ -149,6 +149,19 @@ if (windows) {
     mkdirSync(dirname(bin), { recursive: true });
     if (lstatSync(bin, { throwIfNoEntry: false })) unlinkSync(bin);
     symlinkSync(target, bin);
+  }
+  // The launcher's shebang is `#!/usr/bin/env node`. When the Node that built this release is ClikCode's own (installed under
+  // share/node because the machine had none usable), a shell that finds `clikcode` on PATH (an ssh session) finds no `node`:
+  // so that Node is linked beside the launcher, where `clikcode` already is. A `node` there that is not ours is left alone.
+  const ownNode = join(share, 'node') + sep;
+  if (process.execPath.startsWith(ownNode)) {
+    const nodeLink = join(dirname(bin), 'node');
+    const have = lstatSync(nodeLink, { throwIfNoEntry: false });
+    const ours = have?.isSymbolicLink() && readlinkSync(nodeLink).startsWith(ownNode);
+    if (!have || ours) {
+      if (have && readlinkSync(nodeLink) !== process.execPath) unlinkSync(nodeLink);
+      if (!lstatSync(nodeLink, { throwIfNoEntry: false })) symlinkSync(process.execPath, nodeLink);
+    }
   }
 }
 console.log(`installed ${git('rev-parse', '--short', 'HEAD')} -> ${target}`);
