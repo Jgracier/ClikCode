@@ -292,12 +292,19 @@ export interface AiHarnessTurnDefinition {
  * `uv-tool`: `uv tool install <package>`, where the vendor documents that as
  * its install and ships no script for this OS.
  *
+ * `needs`: command-line tools the script calls and does not provide (found
+ * by running it on a bare machine). ClikCode supplies any the machine lacks
+ * before it runs the script (runtime/toolbox.ts); POSIX only, as the Windows
+ * scripts are PowerShell.
+ *
  * `binDirs`: where it puts the executable. Searched after PATH, because these
  * installers add their directory to a shell profile that an already-running
  * ClikCode never reads. `~` is the home directory; `${NAME}` an environment
  * variable (LOCALAPPDATA, ProgramFiles). */
+export type AiInstallerTool = 'curl' | 'unzip' | 'git' | 'bzip2';
+
 export type AiHarnessInstallStep =
-  | { kind: 'script'; url: string; args?: readonly string[]; env?: Readonly<Record<string, string>>; binDirs: readonly string[] }
+  | { kind: 'script'; url: string; args?: readonly string[]; env?: Readonly<Record<string, string>>; needs?: readonly AiInstallerTool[]; binDirs: readonly string[] }
   | { kind: 'uv-tool'; package: string; python?: string; with?: readonly string[]; binDirs: readonly string[] };
 
 /** How to install a vendor CLI that is not an npm package. */
@@ -919,13 +926,13 @@ const HARNESS_INSTALLERS = {
   // Symlinks `cursor-agent` (and `agent`) into ~/.local/bin; on Windows it
   // copies cursor-agent.cmd into %LOCALAPPDATA%\cursor-agent.
   cursor: {
-    posix: { kind: 'script', url: 'https://cursor.com/install', binDirs: [LOCAL_BIN] },
+    posix: { kind: 'script', needs: ['curl'], url: 'https://cursor.com/install', binDirs: [LOCAL_BIN] },
     windows: { kind: 'script', url: 'https://cursor.com/install?win32=true', binDirs: ['${LOCALAPPDATA}/cursor-agent'] },
     docs: 'https://cursor.com/docs/cli/installation',
   },
   // aider.chat's scripts install uv, then `uv tool install aider-chat`.
   aider: {
-    posix: { kind: 'script', url: 'https://aider.chat/install.sh', binDirs: [LOCAL_BIN] },
+    posix: { kind: 'script', needs: ['curl'], url: 'https://aider.chat/install.sh', binDirs: [LOCAL_BIN] },
     windows: { kind: 'script', url: 'https://aider.chat/install.ps1', binDirs: [LOCAL_BIN] },
     docs: 'https://aider.chat/docs/install.html',
   },
@@ -933,7 +940,7 @@ const HARNESS_INSTALLERS = {
   // not forked (same repository, homepage goose-docs.ai). CONFIGURE=false is
   // the scripts' documented switch for not starting `goose configure`.
   goose: {
-    posix: { kind: 'script', url: 'https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh', env: { CONFIGURE: 'false' }, binDirs: [LOCAL_BIN] },
+    posix: { kind: 'script', needs: ['curl', 'bzip2'], url: 'https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh', env: { CONFIGURE: 'false' }, binDirs: [LOCAL_BIN] },
     windows: { kind: 'script', url: 'https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1', env: { CONFIGURE: 'false' }, binDirs: [LOCAL_BIN] },
     docs: 'https://goose-docs.ai/docs/getting-started/installation',
   },
@@ -941,20 +948,20 @@ const HARNESS_INSTALLERS = {
   // not listed), else ~/.local/bin. There is no Windows script; the
   // documented install there is uv's.
   openhands: {
-    posix: { kind: 'script', url: 'https://install.openhands.dev/install.sh', binDirs: [LOCAL_BIN] },
+    posix: { kind: 'script', needs: ['curl'], url: 'https://install.openhands.dev/install.sh', binDirs: [LOCAL_BIN] },
     windows: { kind: 'uv-tool', package: 'openhands', python: '3.12', binDirs: [LOCAL_BIN] },
     docs: 'https://docs.openhands.dev/openhands/usage/cli/installation',
   },
   // Installs uv if needed, then mistral-vibe (which ships `vibe` and `vibe-acp`).
   vibe: {
-    posix: { kind: 'script', url: 'https://mistral.ai/vibe/install.sh', binDirs: [LOCAL_BIN] },
+    posix: { kind: 'script', needs: ['curl'], url: 'https://mistral.ai/vibe/install.sh', binDirs: [LOCAL_BIN] },
     windows: { kind: 'uv-tool', package: 'mistral-vibe', binDirs: [LOCAL_BIN] },
     docs: 'https://docs.mistral.ai/vibe/code/cli/install-setup',
   },
   // --non-interactive / -NonInteractive: the scripts' own switch for skipping
   // the stages that ask (API keys, settings) -- ClikCode signs in separately.
   hermes: {
-    posix: { kind: 'script', url: 'https://hermes-agent.nousresearch.com/install.sh', args: ['--non-interactive'], binDirs: [LOCAL_BIN] },
+    posix: { kind: 'script', needs: ['curl', 'git'], url: 'https://hermes-agent.nousresearch.com/install.sh', args: ['--non-interactive'], binDirs: [LOCAL_BIN] },
     windows: { kind: 'script', url: 'https://hermes-agent.nousresearch.com/install.ps1', args: ['-NonInteractive'], binDirs: ['${LOCALAPPDATA}/hermes/bin'] },
     docs: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation',
   },
@@ -962,35 +969,35 @@ const HARNESS_INSTALLERS = {
   // Kiro CLI app into /Applications, whose bundle carries the binary; on
   // Windows an MSI into Program Files.
   kiro: {
-    posix: { kind: 'script', url: 'https://cli.kiro.dev/install', binDirs: [LOCAL_BIN, '/Applications/Kiro CLI.app/Contents/MacOS'] },
+    posix: { kind: 'script', needs: ['curl', 'unzip'], url: 'https://cli.kiro.dev/install', binDirs: [LOCAL_BIN, '/Applications/Kiro CLI.app/Contents/MacOS'] },
     windows: { kind: 'script', url: 'https://cli.kiro.dev/install.ps1', binDirs: ['${ProgramFiles}/Kiro-Cli', '${ProgramFiles}/Kiro-Cli/bin'] },
     docs: 'https://kiro.dev/docs/cli/installation/',
   },
   // A native Go binary -- no Node, no npm -- at ~/.local/bin/agy.
   antigravity: {
-    posix: { kind: 'script', url: 'https://antigravity.google/cli/install.sh', binDirs: [LOCAL_BIN] },
+    posix: { kind: 'script', needs: ['curl'], url: 'https://antigravity.google/cli/install.sh', binDirs: [LOCAL_BIN] },
     windows: { kind: 'script', url: 'https://antigravity.google/cli/install.ps1', binDirs: ['${LOCALAPPDATA}/agy/bin'] },
     docs: 'https://antigravity.google/docs/cli/install/',
   },
   // The ACP adapter is a separate Python extra, so installing only
   // deepagents-code would leave `dcode --acp` unusable.
   dcode: {
-    posix: { kind: 'uv-tool', package: 'deepagents-code', with: ['deepagents-acp'], binDirs: [LOCAL_BIN] },
-    windows: { kind: 'uv-tool', package: 'deepagents-code', with: ['deepagents-acp'], binDirs: [LOCAL_BIN] },
+    posix: { kind: 'uv-tool', package: 'deepagents-code', python: '3.12', with: ['deepagents-acp'], binDirs: [LOCAL_BIN] },
+    windows: { kind: 'uv-tool', package: 'deepagents-code', python: '3.12', with: ['deepagents-acp'], binDirs: [LOCAL_BIN] },
     docs: 'https://github.com/langchain-ai/deepagents/blob/main/libs/acp/README.md',
   },
   devin: {
-    posix: { kind: 'script', url: 'https://cli.devin.ai/install.sh', binDirs: [LOCAL_BIN] },
+    posix: { kind: 'script', needs: ['curl'], url: 'https://cli.devin.ai/install.sh', binDirs: [LOCAL_BIN] },
     windows: { kind: 'script', url: 'https://static.devin.ai/cli/setup.ps1', binDirs: ['${LOCALAPPDATA}/devin/cli/bin'] },
     docs: 'https://docs.devin.ai/cli',
   },
   junie: {
-    posix: { kind: 'script', url: 'https://junie.jetbrains.com/install.sh', binDirs: [LOCAL_BIN] },
+    posix: { kind: 'script', needs: ['curl', 'unzip'], url: 'https://junie.jetbrains.com/install.sh', binDirs: [LOCAL_BIN] },
     windows: { kind: 'script', url: 'https://junie.jetbrains.com/install.ps1', binDirs: [LOCAL_BIN] },
     docs: 'https://junie.jetbrains.com/docs/junie-cli.html',
   },
   mcode: {
-    posix: { kind: 'script', url: 'https://filecdn.minimax.chat/public/install.sh', binDirs: ['~/.minimax-code/bin'] },
+    posix: { kind: 'script', needs: ['curl'], url: 'https://filecdn.minimax.chat/public/install.sh', binDirs: ['~/.minimax-code/bin'] },
     windows: { kind: 'script', url: 'https://filecdn.minimax.chat/public/install.ps1', binDirs: ['~/.minimax-code'] },
     docs: 'https://github.com/MiniMax-AI/minimax-code',
   },
