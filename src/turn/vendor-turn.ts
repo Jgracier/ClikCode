@@ -185,9 +185,17 @@ export async function sendVendorTurn(input: AccountTurnInput): Promise<'switch' 
     if (!ctx.run.compaction) ctx.turnText = await withCompactionNote(ctx.session, ctx.turnText, hasHindsight);
     // What the context no longer holds of the conversation and the request clearly points at, after the
     // request so the thread's cached prefix stays (search/recall.ts). Time-boxed; most turns add nothing.
-    if (!ctx.run.compaction) ctx.turnText = await (await import('../search/recall.js')).withRecall({ sessionId: ctx.session.id, query: ctx.text, boundary: recallBoundary(ctx.session), hasHindsight }, ctx.turnText);
-    // Moved off a spent account before the first attempt: the agent is told which, and how much the new one has.
-    noteAccountSwitch(ctx);
+    // It runs beside the vendor's start (vendor-attempt.ts waits for it just before the prompt goes) rather than before it.
+    if (!ctx.run.compaction) {
+      const base = ctx.turnText;
+      ctx.textReady = (async () => {
+        const text = await (await import('../search/recall.js')).withRecall({ sessionId: ctx.session.id, query: ctx.text, boundary: recallBoundary(ctx.session), hasHindsight }, base);
+        // A recovery that retold the request meanwhile owns the text now.
+        if (ctx.turnText === base) ctx.turnText = text;
+        // Moved off a spent account before the first attempt: the agent is told which, and how much the new one has.
+        if (ctx.turnText === text) noteAccountSwitch(ctx);
+      })().catch(quiet('turn/recall'));
+    } else noteAccountSwitch(ctx);
     const observer = createVendorObserver(ctx);
     for (;;) {
       if (await followLiveSettings(ctx, seen) === 'switch') return 'switch';

@@ -50,6 +50,8 @@ export interface VendorTurnContext {
   account: AiHarnessAccount;
   model: string | null;
   turnText: string;
+  /** Recall's addition to `turnText` is still being found (vendor-turn.ts): the attempt starts its vendor meanwhile and waits for this just before the prompt goes. Never rejects. */
+  textReady?: Promise<void>;
   /** The original request with attachments, before any handoff framing.
    * Fresh-thread recovery must never retell a prepared transfer as a request. */
   readonly askedText: string;

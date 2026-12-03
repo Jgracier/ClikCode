@@ -95,8 +95,8 @@ describe('warming a chat that moved here', () => {
     expect(saved.moveNote).toBe('This conversation moved from a to b.');
     expect(saved.messages).toHaveLength(2);
     // The child the turn will look up (vendor-attempt.ts prepareAttempt): same account, environment -- the
-    // compaction threshold among it -- and folder.
-    const key = vendorChildKey(claude, mine, { ...turnEnvironment(claude, mine, 'auto'), CLAUDE_CODE_AUTO_COMPACT_WINDOW: '158000' }, '/home/me');
+    // compaction threshold among it when the user asked for one (the vendor's own default otherwise) -- and folder.
+    const key = vendorChildKey(claude, mine, turnEnvironment(claude, mine, 'auto'), '/home/me');
     expect(seen.prepared).toEqual([{ transport: expect.stringMatching(/^(acp|codex-app-server)$/), key, nativeSessionId: 'written-thread', model: 'opus', effort: 'high' }]);
   });
 
