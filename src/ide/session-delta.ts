@@ -109,8 +109,14 @@ export class SessionDeltaSender {
     return dressedSession;
   }
 
+  /** Only the last `n` messages of the next whole event are sent (an `open` that asked for a `tail`): the event says
+   * `messagesFrom` for the rest, as for a client that kept them, so a viewer that wants a chat's end does not take all
+   * of a 45 MB conversation over a remote link. Later events are what follows, as for any client. */
+  private tailOf: number | undefined;
+  tail(n: number): void { this.tailOf = Number.isInteger(n) && n > 0 ? n : undefined; }
+
   /** The client holds nothing (an `open`): the next event is whole. */
-  reset(): void { this.held = undefined; }
+  reset(): void { this.held = undefined; this.tailOf = undefined; }
 
   /** The client says it holds the start of this chat (an `open`'s `held`):
    * the next event is checked against it, and is only what follows when it
@@ -139,6 +145,11 @@ export class SessionDeltaSender {
       sessionId: session.id, count: messages.length,
       first: fingerprint(messages[0]), last: fingerprint(messages[messages.length - 1]),
     };
+    if (!appended && this.tailOf !== undefined) {
+      const start = Math.max(0, messages.length - this.tailOf);
+      this.tailOf = undefined;
+      return withSession(event, { ...session, messages: this.shaped(messages, start) }, start || undefined);
+    }
     if (!appended) return withSession(event, { ...session, messages: this.shaped(messages, 0) }, undefined);
     return withSession(event, { ...session, messages: this.shaped(messages, held.count) }, held.count);
   }

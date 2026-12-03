@@ -253,6 +253,7 @@ export class IdeBridge {
         this.features = new Set(request.features ?? []);
         // Opened (again): the conversation is sent whole -- or only what follows what the client kept of it.
         this.delta.reset();
+        if (request.tail !== undefined && this.features.has('session-delta')) this.delta.tail(request.tail);
         this.enqueue(async () => {
           try {
             // The client's copy is the start of the chat only if its log was not rewritten since (a new generation).

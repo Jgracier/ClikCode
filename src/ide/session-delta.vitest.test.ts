@@ -235,3 +235,43 @@ describe('a running turn sent to a viewer', () => {
     expect(new SessionDeltaSender(wireMessage, { pendingTurn: wireTurn, liveActivities: wireCalls }).slim(session(chat(said(2)))).type).toBe('session');
   });
 });
+
+describe('a tail-only open', () => {
+  it('sends the last messages of the chat first, then only what follows', () => {
+    const sender = new SessionDeltaSender();
+    sender.tail(5);
+    const first = sender.slim(session(chat(said(1000))));
+    expect(from(first)).toBe(995);
+    expect(carried(first).messages).toEqual(said(5, 995));
+    expect(JSON.stringify(first).length).toBeLessThan(JSON.stringify(session(chat(said(1000)))).length / 100);
+    const turn = sender.slim(snapshot(chat(said(1002))));
+    expect(from(turn)).toBe(1000);
+    expect(carried(turn).messages).toEqual(said(2, 1000));
+  });
+
+  it('is the whole chat when it is shorter than the tail, and is spent by one event', () => {
+    const sender = new SessionDeltaSender();
+    sender.tail(50);
+    const first = sender.slim(session(chat(said(10))));
+    expect(from(first)).toBeUndefined();
+    expect(carried(first).messages).toHaveLength(10);
+    sender.reset();
+    sender.tail(3);
+    sender.reset();
+    expect(from(sender.slim(session(chat(said(10)))))).toBeUndefined();
+  });
+
+  it('the bridge honours it only for a client that named session-delta', () => {
+    const sent: IdeEvent[] = [];
+    const bridge = new IdeBridge({} as Conf, { send: (event) => sent.push(event) });
+    const inner = bridge as unknown as { channel: { send(event: IdeEvent): void } };
+    bridge.handle({ type: 'open', requestId: 'r', mode: 'resume', sessionId: 'missing', features: ['session-delta'], tail: 5 } as never);
+    inner.channel.send(session(chat(said(100))));
+    expect(from(sent.at(-1)!)).toBe(95);
+    bridge.handle({ type: 'open', requestId: 'r2', mode: 'resume', sessionId: 'missing', tail: 5 } as never);
+    inner.channel.send(session(chat(said(100))));
+    expect(from(sent.at(-1)!)).toBeUndefined();
+    expect(carried(sent.at(-1)!).messages).toHaveLength(100);
+    void bridge.shutdown();
+  });
+});

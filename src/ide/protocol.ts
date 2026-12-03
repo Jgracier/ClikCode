@@ -69,6 +69,9 @@ export type IdeRequest =
   | { type: 'open'; requestId: string; workspace?: string; mode: 'new' | 'continue' | 'resume'; sessionId?: string; features?: readonly IdeFeature[];
     /** What the client kept of this chat from last time (`session-delta`): the reply is only what follows it, when it is the start of the chat. */
     held?: import('./session-delta.js').HeldChat;
+    /** With `session-delta`: send only the last `tail` messages of the chat (`messagesFrom` says where they start), not all of it.
+     * For a viewer that shows a chat's end; an older bridge ignores it and sends the whole chat. */
+    tail?: number;
     /** Revision 13: the ClikDeploy key this chat's ClikDeploy tools run as, instead of the machine's sign-in
      * (agent/mcp/chat-clikdeploy-key.ts): the ClikDeploy canvas running its agent on this machine's
      * subscription hands in its turn's key. An older bridge ignores it. */
