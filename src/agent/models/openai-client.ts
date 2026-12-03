@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { estimateRequestTokens, outputRoom } from '../context-view.js';
 /** ModelClient for any OpenAI-compatible server (llama.cpp's llama-server,
  * vLLM, OpenAI itself, most hosted providers):
@@ -294,6 +295,8 @@ export class OpenAIModelClient implements ModelClient {
 
   /** The window the server said it serves, from an earlier step. */
   private servedWindow: number | undefined;
+  /** Per-message hashes of the previous request, to log where this request's prompt first differs from it. */
+  private lastPrompt: { tools: string; messages: string[] } | undefined;
 
   private get label(): string { return this.options.label ?? 'The model server'; }
 
@@ -312,6 +315,28 @@ export class OpenAIModelClient implements ModelClient {
     return this.options.describeError?.({ ...details, message }) ?? message;
   }
 
+  /** Where this request's prompt first differs from the previous one on this client. A server prefix cache only reuses
+   * what comes before the first difference, so a change early in the prompt is why a long prompt answers slowly. Hashes
+   * only: no prompt text is logged. */
+  private promptDiff(messages: unknown[], tools: unknown): { messages: number; toolsChanged?: boolean; divergeAt?: number; divergeChars?: number; totalChars: number } {
+    const hash = (value: unknown) => createHash('sha1').update(JSON.stringify(value) ?? '').digest('hex').slice(0, 10);
+    const sizes = messages.map((m) => JSON.stringify(m)?.length ?? 0);
+    const current = { tools: hash(tools), messages: messages.map(hash) };
+    const previous = this.lastPrompt;
+    this.lastPrompt = current;
+    const totalChars = sizes.reduce((a, b) => a + b, 0);
+    if (!previous) return { messages: messages.length, totalChars };
+    const toolsChanged = previous.tools !== current.tools;
+    let at = 0;
+    while (at < previous.messages.length && at < current.messages.length && previous.messages[at] === current.messages[at]) at += 1;
+    const sameAsBefore = at === previous.messages.length;
+    return {
+      messages: messages.length, totalChars, toolsChanged,
+      // Absent when the new prompt only extends the old one: the cache can reuse all of it.
+      ...(sameAsBefore ? {} : { divergeAt: at, divergeChars: sizes.slice(0, at).reduce((a, b) => a + b, 0) }),
+    };
+  }
+
   private endpoint(): string {
     const base = this.options.baseUrl.replace(/\/+$/, '');
     return `${base.endsWith('/v1') ? base : `${base}/v1`}/chat/completions`;
@@ -323,6 +348,7 @@ export class OpenAIModelClient implements ModelClient {
     const messages = toChatMessages(request.system, request.items, this.acceptsImages, options.model);
     const tools = toolsBody(request.tools, request.toolChoice);
     const maxTokens = this.maxTokens(request);
+    const promptDiff = this.promptDiff(messages, tools);
     let response: Response;
     const requestedAt = Date.now();
     try {
@@ -351,7 +377,7 @@ export class OpenAIModelClient implements ModelClient {
       lifecycle('model.request', { label: this.label, model: options.model, ms: Date.now() - requestedAt, outcome: 'unreachable' });
       throw new ModelClientError(`Could not reach ${this.label} at ${options.baseUrl}: ${error instanceof Error ? error.message : String(error)}`, { kind: 'other' });
     }
-    lifecycle('model.request', { label: this.label, model: options.model, status: response.status, ms: Date.now() - requestedAt });
+    lifecycle('model.request', { label: this.label, model: options.model, status: response.status, ms: Date.now() - requestedAt, ...promptDiff });
     if (!response.ok) throw await this.httpError(response);
     // A server that names each request (the Gateway, OpenAI) has that name
     // put on every error, so a failure can be looked up where it happened.
