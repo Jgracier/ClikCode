@@ -9,7 +9,7 @@ import { captchaRoutes, subscriptionVoters } from './captcha-subscription.js';
 const models = { claude: ['claude-haiku-5-5', 'claude-sonnet-5-5'], codex: ['gpt-6-luna', 'gpt-6.1-terra'] };
 let state: HarnessState;
 vi.mock('../../session/state/read.js', () => ({ readState: async () => state }));
-vi.mock('./settings.js', () => ({ computerTunableList: async (_dir: string, key: string) => key === 'captchaClaudeModels' ? models.claude : models.codex }));
+vi.mock('../../harness/accounts/model-catalog.js', () => ({ nativeModelCatalog: async (h: { command: string }) => ({ models: models[h.command as keyof typeof models] }) }));
 let dir = '';
 const priorPath = process.env.PATH;
 const priorSession = process.env.CLIKCODE_SESSION_ID;
@@ -36,14 +36,14 @@ if (args.includes('-o')) fs.writeFileSync(args[args.indexOf('-o') + 1], answer);
 });
 afterEach(async () => { process.env.PATH = priorPath; if (priorSession === undefined) delete process.env.CLIKCODE_SESSION_ID; else process.env.CLIKCODE_SESSION_ID = priorSession; await rm(dir, { recursive: true, force: true }); });
 
-it('binds Luna/Terra to the initiating Codex chat even when Claude is newer', () => {
-  expect(captchaRoutes(state, models, 'chat-codex').map(r => [r.harness, r.account.id, r.model, r.sessionId])).toEqual(models.codex.map(model => ['codex', 'codex', model, 'chat-codex']));
-  expect(captchaRoutes(state, models, 'chat-claude').map(r => r.model)).toEqual(models.claude);
+it('binds the available budget models to the initiating chat even when another is newer', async () => {
+  expect((await captchaRoutes(state, 'chat-codex')).map(r => [r.harness, r.account.id, r.model, r.sessionId])).toEqual(models.codex.map(model => ['codex', 'codex', model, 'chat-codex']));
+  expect((await captchaRoutes(state, 'chat-claude')).map(r => r.model)).toEqual(models.claude);
 });
-it('does not fall to another vendor or a different conversation when the bound subscription cannot run', () => {
+it('does not fall to another vendor or a different conversation when the bound subscription cannot run', async () => {
   state.accounts[0]!.status = 'needs_login';
-  expect(() => captchaRoutes(state, models, 'chat-codex')).toThrow(/no other signed-in codex/);
-  expect(() => captchaRoutes(state, models, 'missing')).toThrow(/no other chat/);
+  await expect(captchaRoutes(state, 'chat-codex')).rejects.toThrow(/no other signed-in codex/);
+  await expect(captchaRoutes(state, 'missing')).rejects.toThrow(/no other chat/);
 });
 const request = (signal?: AbortSignal) => ({ system: 'Reply yes or no.', items: [{ type: 'text', role: 'user', text: 'Is this red?', images: [{ mimeType: 'image/png', data: 'eA==' }] }], tools: [], onTextDelta: () => undefined, ...(signal ? { signal } : {}) }) as unknown as Parameters<ModelClient['step']>[0];
 it('batches a grid into two native model turns while keeping every vote independent', async () => {

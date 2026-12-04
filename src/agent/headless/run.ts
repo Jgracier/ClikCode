@@ -1,4 +1,4 @@
-/** `clikcode agent run`: one headless agent turn on the user's own subscription (Claude Code or Codex, the chat route of agentRoute),
+/** `clikcode agent run`: one headless agent turn on the user's own subscription (the initiating chat's harness),
  * with only the MCP tools it is given: ClikCode's computer tools in one tab (computer-mcp.ts) and any MCP servers the caller adds. No
  * built-in tools, no session kept. It runs until it ends, until it stalls (no tool activity for `stallMs`, or three times that while a call is pending), or until the
  * ceiling `maxMs`; an agent that keeps working is never cut off early. A vendor that refuses the account for usage before any tool call
@@ -8,7 +8,8 @@ import { ClaudeOutput } from './claude-output.js';
 import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { scrubSecrets } from '../computer/secret-scrubber.js';
 import { ACTIVITY_ENV, MAX_CALLS_ENV, readActivity } from './activity.js';
-import { agentRoute } from './route.js';
+import { helperRoutes } from './models.js';
+import { catalogTurn } from './catalog-turn.js';
 import type { ChildProcess } from 'node:child_process';
 import { killOnExit, stopTree } from '../computer/run-cli.js';
 
@@ -18,8 +19,8 @@ export interface HeadlessAgentOptions {
   /** ClikCode's computer tools in this tab; absent: no computer tools. */ computer?: { tab: string; egress?: string; blockUrls?: string[]; blockMessage?: string };
   /** Other MCP servers, by name; all their tools are allowed. */ servers?: Record<string, McpServerEntry>;
   maxCalls: number; maxMs: number; stallMs: number;
-  /** Bind the route to this chat (else the most recent chat on Claude Code or Codex). */ sessionId?: string;
-  /** Overrides the agentModel setting under Claude Code. */ model?: string;
+  /** Bind the route to this chat (else the most recent local chat). */ sessionId?: string;
+  /** An explicitly selected model, validated against the account catalog. */ model?: string;
   /** Stops the run (Ctrl-C): the agent and its tool servers are stopped as on a timeout, the temporary directory removed. */ signal?: AbortSignal;
   stateDir: string;
 }
@@ -34,19 +35,16 @@ const clikcodeEntry = (): string => process.argv[1]!;
 export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<HeadlessAgentResult> {
   const [{ mkdtemp, writeFile, readFile, rm }, { tmpdir }, { join }, { spawn }] = await Promise.all([import('node:fs/promises'), import('node:os'), import('node:path'), import('node:child_process')]);
   const { readState } = await import('../../session/state/read.js');
-  const { computerTunable } = await import('../computer/settings.js');
   const { subscriptionCliEnvironment } = await import('../../harness/transport/profile-environment.js');
   const { classifyAccountFailure } = await import('../../turn/failover.js');
   const { storeQuotaRefusal } = await import('../../turn/account-outcome.js');
-  const claudeModel = options.model ?? await computerTunable(options.stateDir, 'agentModel');
-  const codexModel = await computerTunable(options.stateDir, 'agentCodexModel');
   let sessionId = options.sessionId;
   const attempted = new Map<string, number>();
   for (;;) {
-    const preferred = process.env.CLIKCODE_AGENT_PREFERRED_HARNESS;
-    const preferredHarness = preferred === 'claude' || preferred === 'codex' ? preferred : undefined;
-    const route = agentRoute(await readState({ transcripts: [] }), { sessionId, attempted, claudeModel, codexModel, ...(preferredHarness ? { preferredHarness } : {}) });
-    if ('error' in route) return { text: '', calls: 0, timedOut: false, error: route.error };
+    let route;
+    try { [route] = await helperRoutes(await readState({ transcripts: [] }), { sessionId, attempted, model: options.model }); }
+    catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error) }; }
+    if (!route) return { text: '', calls: 0, timedOut: false, error: 'No helper route available.' };
     sessionId = route.sessionId;
     const { account, model } = route;
     attempted.set(account.id, Date.now());
@@ -65,6 +63,28 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       for (const [name, entry] of Object.entries(options.servers ?? {})) {
         if (name === 'clikcode' && options.computer) throw new Error('The MCP server name "clikcode" is ClikCode\'s own computer tools.');
         servers[name] = { ...entry, env: { ...(entry.env ?? {}), ...shared } };
+      }
+      if (route.harness !== 'claude' && route.harness !== 'codex') {
+        const { isolatedHelperEnvironment } = await import('./environment.js');
+        const controller = new AbortController();
+        let timedOut = false, stalled = false, seen = 0, last = Date.now();
+        const timer = setTimeout(() => { timedOut = true; controller.abort(); }, options.maxMs);
+        const watch = setInterval(() => { void readActivity(activity).then(now => {
+          if (now.started + now.finished > seen) { seen = now.started + now.finished; last = Date.now(); }
+          else if (Date.now() - last > options.stallMs * (now.inFlight ? 3 : 1)) { timedOut = true; stalled = true; controller.abort(); }
+        }); }, 1000);
+        try {
+          const environment = await isolatedHelperEnvironment(route.harness, account, dir);
+          const text = await catalogTurn({ harness: route.harness, model, prompt: options.prompt, dir, environment, servers,
+            signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal });
+          return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut, stalled, harness: route.harness, account: account.label, model };
+        } catch (error) {
+          if (!timedOut && (await readActivity(activity)).started === 0 && classifyAccountFailure(error) === 'quota-exhausted') {
+            await storeQuotaRefusal(account.id, error).catch(quiet('agent/headless/run'));
+            continue;
+          }
+          return { text: '', calls: (await readActivity(activity)).started, timedOut, stalled, error: timedOut ? undefined : String(error), harness: route.harness, account: account.label, model };
+        } finally { clearTimeout(timer); clearInterval(watch); }
       }
       const config = join(dir, 'mcp.json');
       // The servers' environments (API keys a caller's MCP server needs) stay in files only this user can read, never on argv.

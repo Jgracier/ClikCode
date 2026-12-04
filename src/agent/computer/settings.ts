@@ -186,10 +186,6 @@ export async function removeEgress(stateDir: string, name: string): Promise<bool
 
 /** The values a user may tune, with their defaults and what each does. Shown by `clikcode computer settings`. */
 export const COMPUTER_TUNABLES = {
-  agentModel: { default: 'claude-sonnet-5-5', about: 'Claude model for helper agents on the initiating chat subscription.' },
-  agentCodexModel: { default: 'gpt-6.1-terra', about: 'Codex model for helper agents on the initiating chat subscription.' },
-  captchaClaudeModels: { default: 'claude-haiku-5-5,claude-sonnet-5-5', list: true, about: 'Independent picture voters on the initiating Claude chat subscription.' },
-  captchaCodexModels: { default: 'gpt-6-luna,gpt-6.1-terra', list: true, about: 'Independent picture voters on the initiating Codex chat subscription.' },
   captchaVoteLog: { default: false, about: 'Print each captcha voter\'s answer to stderr while solving (for diagnosing the solver).' },
   keygrabLog: { default: false, about: 'Print each keygrab step to stderr (for diagnosing a key capture).' },
 } as const;
@@ -204,12 +200,6 @@ export async function computerTunable<K extends ComputerTunable>(stateDir: strin
   } catch { return fallback; }
 }
 
-/** A list tunable (comma-separated model names), as a list; the default's list when unset. */
-export async function computerTunableList(stateDir: string, name: ComputerTunable): Promise<string[]> {
-  const value = await computerTunable(stateDir, name);
-  return typeof value === 'string' ? value.split(',').map(part => part.trim()).filter(Boolean) : [];
-}
-
 /** Sets one tunable from its text form (on/off/true/false for a switch); `default` removes it. Returns the value now in force. */
 export async function setComputerTunable(stateDir: string, name: string, text: string): Promise<string | boolean> {
   if (!(name in COMPUTER_TUNABLES)) throw new Error(`No setting "${name}". Settings: ${Object.keys(COMPUTER_TUNABLES).join(', ')}.`);
@@ -220,12 +210,8 @@ export async function setComputerTunable(stateDir: string, name: string, text: s
   else if (typeof fallback === 'boolean') {
     if (!/^(on|off|true|false)$/i.test(text)) throw new Error(`${name} is on or off.`);
     value = /^(on|true)$/i.test(text);
-  } else {
-    const list = 'list' in COMPUTER_TUNABLES[key];
-    if (list ? !text.split(',').every(part => /^[A-Za-z0-9._:/-]{1,120}$/.test(part.trim())) : !/^[A-Za-z0-9._:/-]{1,120}$/.test(text)) throw new Error(list ? `${name} is a comma-separated list of model names such as ${fallback}.` : `${name} is a model name such as ${fallback}.`);
-    if (list) text = text.split(',').map(part => part.trim()).join(',');
-    value = text;
-  }
+  } else throw new Error(`${name} is on or off.`);
+
   await updateJsonFile(computerSettingsPath(stateDir), objectOrEmpty, current => {
     const tunables = { ...((current.tunables as Record<string, unknown> | undefined) ?? {}) };
     if (value === undefined) delete tunables[key]; else tunables[key] = value;
