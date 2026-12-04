@@ -9,7 +9,7 @@ vi.mock('./credential-vault.js', async original => {
   const actual = await original<typeof import('./credential-vault.js')>();
   return { ...actual, readNamedSecret: vi.fn(actual.readNamedSecret) };
 });
-import { MARKETING, senderMatch, disconnectEmail, EMAIL_CLIENT_SECRET, emailConnected, emailStatus, startConsent, waitForEmail, type GoogleEndpoints } from './email-api.js';
+import { MARKETING, senderMatch, disconnectEmail, emailHealth, EMAIL_TOKEN_SECRET, EMAIL_CLIENT_SECRET, emailConnected, emailStatus, startConsent, waitForEmail, type GoogleEndpoints } from './email-api.js';
 import { saveNamedSecret } from './credential-vault.js';
 import { verificationCode } from '../tools/computer-web.js';
 import { saveProfile } from './profiles.js';
@@ -20,6 +20,8 @@ let endpoints: GoogleEndpoints;
 let refreshes = 0;
 let pageSize = 100;
 let stallListing = false;
+let profileStatus = 200;
+let messageLists = 0;
 let readDelayMs = 0;
 let refuseReads = 0;
 let messages: { id: string; internalDate: string; from: string; subject: string; html: string }[] = [];
@@ -30,6 +32,8 @@ beforeEach(async () => {
   refreshes = 0;
   pageSize = 100;
   stallListing = false;
+  profileStatus = 200;
+  messageLists = 0;
   readDelayMs = 0;
   refuseReads = 0;
   messages = [];
@@ -47,9 +51,10 @@ beforeEach(async () => {
       });
       return;
     }
-    if (url.pathname === '/gmail/profile') return json({ emailAddress: 'me@example.com' });
+    if (url.pathname === '/gmail/profile') return json({ emailAddress: 'me@example.com' }, profileStatus);
     if (url.pathname === '/gmail-other/profile') return json({ emailAddress: 'other@example.com' });
     if (url.pathname === '/gmail/messages') {
+      messageLists++;
       if (stallListing) return;
       const q = url.searchParams.get('q') ?? '';
       const matching = messages.filter(m => !q.includes('from:(') || q.includes(m.from));
@@ -289,5 +294,27 @@ describe('marketing mail', () => {
   it('is told from code mail by whole words: wholesale, resale and a view-in-browser footer are not marketing', () => {
     for (const real of ['Your Acme Wholesale verification code', 'Confirm your resale account', 'Your code is 123456. View this email in your browser.']) expect(MARKETING.test(real), real).toBe(false);
     for (const ad of ['Black Friday sale: 40% off', 'Our November newsletter', 'Promotional offer inside']) expect(MARKETING.test(ad), ad).toBe(true);
+  });
+});
+
+
+describe('mailbox health', () => {
+  it('checks the actual mailbox API without listing or consuming any messages', async () => {
+    await connect();
+    expect(await emailHealth(dir, { endpoints })).toEqual({ readable: true, email: 'me@example.com' });
+    expect(messageLists).toBe(0);
+  });
+  it('refuses missing consent, rejected API access and a different mailbox identity', async () => {
+    expect(await emailHealth(dir, { endpoints })).toMatchObject({ readable: false, reason: expect.stringContaining('No mailbox') });
+    await connect();
+    profileStatus = 403;
+    expect(await emailHealth(dir, { endpoints })).toMatchObject({ readable: false, reason: expect.stringContaining('HTTP 403') });
+    expect(await emailHealth(dir, { endpoints: { ...endpoints, gmail: `${endpoints.gmail}-other` } })).toMatchObject({ readable: false, reason: expect.stringContaining('identity') });
+  });
+  it('does not mistake a saved but revoked consent for a readable mailbox', async () => {
+    await saveNamedSecret(dir, EMAIL_TOKEN_SECRET, JSON.stringify({ email: 'me@example.com', refreshToken: 'revoked', connectedAt: new Date().toISOString() }));
+    const health = await emailHealth(dir, { endpoints });
+    expect(health).toMatchObject({ readable: false, reason: expect.stringContaining('no longer accepts') });
+    expect(JSON.stringify(health)).not.toContain('revoked');
   });
 });

@@ -477,7 +477,7 @@ export async function computerQueue(options: { status?: string; reason?: string;
 }
 
 /** `clikcode computer email connect|status|disconnect [--address a@b]`: the mailboxes the browser tool reads emailed codes and links from. */
-export async function computerEmail(action: 'connect' | 'status' | 'disconnect', options: { address?: string } = {}): Promise<void> {
+export async function computerEmail(action: 'connect' | 'status' | 'disconnect', options: { address?: string; check?: boolean } = {}): Promise<void> {
   const dir = stateDirectory();
   const { emailStatus, disconnectEmail } = await import('../agent/computer/email-api.js');
   const address = options.address?.trim() || undefined;
@@ -496,8 +496,10 @@ export async function computerEmail(action: 'connect' | 'status' | 'disconnect',
     return isJsonDefaultMode() ? emitResult({ email: { connected: true, address: done.email } }) : void process.stdout.write(`Mailbox connected${done.email ? `: ${done.email}` : ''}.\n`);
   }
   const status = await emailStatus(dir);
-  if (isJsonDefaultMode()) return emitResult({ email: status });
+  const health = options.check ? await (await import('../agent/computer/email-api.js')).emailHealth(dir, { address }) : undefined;
+  if (isJsonDefaultMode()) return emitResult({ email: { ...status, ...(health ? { health } : {}) } });
   process.stdout.write(status.connected ? `${status.mailboxes.map(m => `Mailbox connected: ${m.email}${m.default ? ' (default)' : ''} (since ${m.connectedAt.slice(0, 10)}).`).join('\n')}\n` : 'No mailbox connected. Run `clikcode computer email connect`.\n');
+  if (health) process.stdout.write(health.readable ? 'Mailbox API readable.\n' : `Mailbox API unavailable: ${health.reason}\n`);
 }
 
 /** `clikcode computer oauth-connect <connector>`: connects a ClikDeploy connector by pressing through the vendor's consent in the ClikCode browser. */
