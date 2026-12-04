@@ -958,6 +958,16 @@ describe('keygrab and a checkbox-style human check', () => {
     expect(await run(framed)).toMatchObject({ ok: false, stop: { kind: 'captcha' } });
   });
 
+  it('stops once for a solver dependency outage without inventing a human captcha step', async () => {
+    const site = fakeSite({ 'https://vendor.example/': { text: 'Verify to continue', captchaFrame: true } });
+    let tries = 0;
+    site.port.humanCheck = async () => { tries++; return { outcome: 'still-there', seen: 'no eligible voters', failure: 'solver-unavailable' }; };
+    const result = await run(site);
+    expect(result).toMatchObject({ ok: false, stop: { kind: 'unknown', failure: 'tool-unavailable', message: expect.stringContaining('no eligible voters') } });
+    if (!result.ok) expect(result.stop.human).toBeUndefined();
+    expect(tries).toBe(1);
+  });
+
   it('ends as a captcha for a person when the check does not clear, without hammering it', async () => {
     const site = fakeSite({ 'https://vendor.example/': { text: 'Verify to continue to your account', captchaFrame: true } });
     let tries = 0;

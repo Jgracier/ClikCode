@@ -11,6 +11,11 @@ type Decision = { kind: 'found'; value: string } | { kind: 'none' } | { kind: 'a
 /** The longest opaque token taken as a key (a personal access token can be a signed JWT of 1,000 characters or more). */
 export const MAX_KEY_LENGTH = 8000;
 
+/** A redacted display value must never become a saved or delivered credential. */
+export function maskedSecret(value: string): boolean {
+  return /[*•●]{4,}|…|\.{3,}/u.test(value) || /^\s*\[?(?:redacted|hidden|masked)(?:[ _-](?:key|secret|token))?\]?\s*$/i.test(value);
+}
+
 /** Field names that mean "this is the credential", not just any token (a CSRF token is not). */
 const STRONG_KEY = /api.?key|secret|access.?token|private.?key|auth.?token|bearer|credential/i;
 const PREFIXED = /^(?:[a-z]{2,12}(?:_[a-z]+)*_[A-Za-z0-9]{12,}|sk-|ghp_|github_pat_|AKIA|AIza|AQ\.|xox[abp]-|eyJ)/;

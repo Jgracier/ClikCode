@@ -27,8 +27,8 @@ let stateDir = '';
 /** A 1,117-character signed token, like the personal access tokens CloudConvert and TidyCal show. */
 const seg = (n: number, seed: number): string => Array.from({ length: n }, (_, i) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[(i * 7 + seed * 13 + (i * i) % 11) % 62]).join('');
 const LONG = `eyJ${seg(60, 1)}.${seg(1000, 2)}.${seg(50, 3)}`;
-const page = (body: string): string => `<!doctype html><title>Keys</title><body>${body}</body>`;
-const create = (id: string, handler: string): string => `<button id="${id}" style="width:200px;height:50px" onclick="${handler}">Create key</button><div id="out"></div>`;
+const page = (body: string): string => `<!doctype html><meta charset="utf-8"><title>Keys</title><body>${body}</body>`;
+const create = (id: string, handler: string): string => `<button id="${id}" style="width:200px;height:50px" onclick="${handler.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">Create key</button><div id="out"></div>`;
 
 beforeAll(async () => {
   if (!enabled) return;
@@ -42,13 +42,13 @@ beforeAll(async () => {
     // The key comes back from the site's request and is shown, with a CSRF token only in the response.
     if (path === '/from-response') return send(page(create('go', "fetch('/api/keys',{method:'POST'}).then(r=>r.json()).then(j=>{document.getElementById('out').innerHTML='<p>Copy your key, it will not be shown again.</p><code>'+j.api_key+'</code>'})")));
     // Revealed on the page by script alone, with no request.
-    if (path === '/reveal') return send(page(create('go', `document.getElementById('out').innerHTML='<input readonly value=&quot;${KEY}&quot;>'`)));
+    if (path === '/reveal') return send(page(create('go', `document.getElementById('out').innerHTML='<input readonly value="${KEY}">'`)));
     // Two equally likely candidates.
     if (path === '/two') return send(page(create('go', `document.getElementById('out').innerHTML='<code>${KEY}</code> <code>${OTHER}</code>'`)));
     // Nothing key-like appears; the only help is the site's Copy button.
     if (path === '/copy-only') return send(page(`<button id="copy" style="width:200px;height:50px" onclick="navigator.clipboard.writeText('${KEY}')">Copy</button>`));
     // An access key id and a secret key, each with its own Copy button, the id first.
-    if (path === '/pair') return send(page(create('go', "document.getElementById('out').innerHTML=`<div><span>Access Key ID:</span><code>ABCDEFGHIJKLMNOPQRSTUV</code><button onclick=&quot;navigator.clipboard.writeText('ABCDEFGHIJKLMNOPQRSTUV')&quot;>Copy</button></div><div><span>Secret Key:</span><code>••••••••</code><button onclick=&quot;navigator.clipboard.writeText('"+KEY+"')&quot;>Copy</button></div>`")));
+    if (path === '/pair') return send(page(create('go', `document.getElementById('out').innerHTML=\`<div><span>Access Key ID:</span><code>ABCDEFGHIJKLMNOPQRSTUV</code><button onclick="navigator.clipboard.writeText('ABCDEFGHIJKLMNOPQRSTUV')">Copy</button></div><div><span>Secret Key:</span><code>••••••••</code><button onclick="navigator.clipboard.writeText('${KEY}')">Copy</button></div>\``)));
     // A dialog like Google AI Studio's: the key beside a resource name and Copy buttons.
     if (path === '/dialog') return send(page(create('go', `document.getElementById('out').innerHTML='<p>API Key ${GOOGLE_STYLE}</p><button>Copy key to clipboard</button><p>Project name projects/831963658327</p><p>Project number 831963658327</p>'`)));
     // The key is never in the page text: only the site's own Copy button knows it. A "Copy cURL" button must not be pressed.
@@ -147,9 +147,15 @@ it.skipIf(!enabled)('presses the page\'s own Copy button by itself and ignores o
   await other.goto(`${base}/plain`);
   await other.evaluate(() => navigator.clipboard.writeText('unrelated-token-0000-1111'));
   await tab.bringToFront();
+  await tab.evaluate(() => {
+    const state = globalThis as unknown as { clipboardReads: number };
+    state.clipboardReads = 0;
+    navigator.clipboard.readText = async () => { state.clipboardReads++; return 'unrelated-token-0000-1111'; };
+  }, undefined, undefined, false);
   const result = await captureSecret({ stateDir, page: tab, name: 'copied', ask: neverAsked });
   expect(result).toMatchObject({ length: KEY.length, found: true });
   expect(await readNamedSecret(stateDir, 'copied')).toBe(KEY);
+  expect(await tab.evaluate(() => (globalThis as unknown as { clipboardReads: number }).clipboardReads, undefined, undefined, false)).toBe(0);
 }, 60_000);
 
 it.skipIf(!enabled)('takes a pasted key', async () => {
@@ -256,7 +262,7 @@ describe_('forwarding the captured key', () => {
     await mkdir(bin, { recursive: true });
     const log = join(work, 'forward.log');
     await writeFile(log, '');
-    await writeFile(join(bin, 'clikdeploy'), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${log}"\n${script}\n`);
+    await writeFile(join(bin, 'clikdeploy'), `#!/bin/sh\nif [ "$1" = --version ]; then echo 1.0.36; exit 0; fi\nprintf '%s\\n' "$@" >> "${log}"\ncat >> "${log}"\n${script}\n`);
     await chmod(join(bin, 'clikdeploy'), 0o755);
     process.env.PATH = `${bin}:${process.env.PATH}`;
     return { log };

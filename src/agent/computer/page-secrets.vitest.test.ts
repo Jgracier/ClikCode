@@ -95,3 +95,11 @@ it('capture_secret takes the key from a table cell by its label, and by the plac
   expect(resolveSecretRef(ref)).toBeDefined();
   await expect(captureSecret({ stateDir, page, name: 'pd/x', check: check as never, ask: () => { throw new Error('asked'); }, readKnown: async () => { throw new LoginError('Not saved: unknown placeholder'); } })).rejects.toThrow('unknown placeholder');
 }, 60_000);
+
+it('refuses a masked field value before storing or delivering it', async ctx => {
+  if (!browser) return ctx.skip();
+  const page = await ready();
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-page-secrets-'));
+  await expect(captureSecret({ stateDir, page, name: 'masked/key', ask: () => { throw new Error('asked'); }, readKnown: async () => ({ value: 'sbc_' + '*'.repeat(38), from: 'field' }) })).rejects.toThrow('masked placeholder');
+  await expect(readNamedSecret(stateDir, 'masked/key')).rejects.toThrow();
+});

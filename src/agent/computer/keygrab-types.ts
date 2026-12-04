@@ -7,6 +7,7 @@ export interface HumanStep { kind: HumanKind; url?: string; instructions?: strin
 /** Where a browser run stopped, as data. */
 export interface StopInfo {
   kind: 'captcha' | 'mfa' | 'payment' | 'password' | 'unrecognized-client' | 'choice' | 'unknown';
+  failure?: 'tool-unavailable';
   /** The recovery agent could not start; retry the work rather than reporting a wall. */ agentUnavailable?: boolean;
   message: string; url: string; pageText: string; controls: string[]; screenshot?: string;
   /** Set when the browser work already knows this is a wall only a person clears (keygrab does). */ human?: HumanStep;
