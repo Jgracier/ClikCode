@@ -4,8 +4,7 @@ import { delimiter, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 vi.mock('../../session/state/read.js', () => ({ readState: async () => ({}) }));
-vi.mock('../computer/settings.js', () => ({ computerTunable: async () => 'test-model' }));
-vi.mock('./route.js', () => ({ agentRoute: () => ({ sessionId: 'source-chat', harness: 'claude', account: { id: 'fixture', label: 'fixture', nativeProfile: '/unused' }, model: 'test-model' }) }));
+vi.mock('./models.js', () => ({ helperRoutes: async () => [{ sessionId: 'source-chat', harness: 'claude', account: { id: 'fixture', label: 'fixture', nativeProfile: '/unused' }, model: 'test-model' }] }));
 vi.mock('../../harness/transport/profile-environment.js', () => ({ subscriptionCliEnvironment: () => ({ ...process.env }) }));
 import { runHeadlessAgent } from './run.js';
 

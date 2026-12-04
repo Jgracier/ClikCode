@@ -2,6 +2,8 @@
  * questions share one model turn; only two native processes run at once. */
 import type { ImageInput, ModelClient } from '../model-client.js';
 import { agentRoute } from '../headless/route.js';
+import { helperRoutes } from '../headless/models.js';
+import { catalogTurn } from '../headless/catalog-turn.js';
 import type { HarnessState } from '../../session/model.js';
 import type { Voter } from './captcha-model.js';
 import { stopTree, killOnExit } from './run-cli.js';
@@ -12,18 +14,9 @@ type Step = ModelClient['step'];
 type Request = Parameters<Step>[0];
 type Route = Exclude<ReturnType<typeof agentRoute>, { error: string }>;
 
-/** Resolve both models against one initiating conversation; another active
- * window or an available account of another vendor cannot take these votes. */
-export function captchaRoutes(state: Pick<HarnessState, 'sessions' | 'accounts'>, models: { claude: readonly string[]; codex: readonly string[] }, sessionId?: string): Route[] {
-  const first = agentRoute(state, { sessionId, claudeModel: models.claude[0] ?? '', codexModel: models.codex[0] });
-  if ('error' in first) throw new Error(first.error);
-  const names = first.harness === 'claude' ? models.claude : models.codex;
-  if (new Set(names).size < 2 || names.some(name => !name.trim())) throw new Error('Picture voting needs two distinct models on the initiating chat subscription.');
-  return [...new Set(names)].map(model => {
-    const route = agentRoute(state, { sessionId: first.sessionId, claudeModel: model, codexModel: model });
-    if ('error' in route) throw new Error(route.error);
-    return route;
-  });
+/** Independent model routes from the initiating harness's current catalog. */
+export async function captchaRoutes(state: Pick<HarnessState, 'sessions' | 'accounts'>, sessionId?: string): Promise<Route[]> {
+  return helperRoutes(state, { sessionId, count: 2 });
 }
 
 let running = 0;
@@ -78,9 +71,16 @@ async function answerBatch(route: Route, pending: Pending[]): Promise<void> {
         const config = join(dir, 'mcp.json'), final = join(dir, 'final.txt');
         await writeFile(config, JSON.stringify({ mcpServers: {} }));
         const prompt = `Answer every picture question independently. Read each question's picture files. Return JSON only: {"answers":[{"id":0,"answer":"..."}]}. Each answer is a string containing exactly the format that question asks for.\n${JSON.stringify(questions)}`;
+        let text = '';
+        if (route.harness !== 'claude' && route.harness !== 'codex') {
+          const { isolatedHelperEnvironment } = await import('../headless/environment.js');
+          text = await catalogTurn({ harness: route.harness, model: route.model!, prompt, dir,
+            environment: await isolatedHelperEnvironment(route.harness, route.account, dir), images: files,
+            signal: AbortSignal.any([stopped.signal, AbortSignal.timeout(TURN_MS)]) });
+        } else {
         const child = spawn(route.harness, subscriptionArgs(route.harness, prompt, files, dir, config, final, route.model!), { cwd: dir, env: subscriptionCliEnvironment(route.account.nativeProfile!), stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
         const forget = killOnExit(child);
-        let text = '';
+
         child.stdout!.on('data', chunk => { text = (text + String(chunk)).slice(-32_000); });
         child.stderr!.resume();
         const kill = (): void => stopTree(child);
@@ -91,6 +91,7 @@ async function answerBatch(route: Route, pending: Pending[]): Promise<void> {
         clearTimeout(timer); forget(); stopped.signal.removeEventListener('abort', kill);
         if (route.harness === 'codex') text = await readFile(final, 'utf8').catch(() => '');
         if (code !== 0) throw new Error(`The ${route.harness} picture voter did not answer (exit ${code}).`);
+        }
         const parsed = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')) as { answers?: Array<{ id: number; answer: string }> };
         if (!Array.isArray(parsed.answers)) throw new Error('The picture voter did not return its answers.');
         const answers = new Map<number, string>();
@@ -110,10 +111,8 @@ async function answerBatch(route: Route, pending: Pending[]): Promise<void> {
 }
 
 export async function subscriptionVoters(): Promise<Voter[]> {
-  const [{ readState }, { computerTunableList }, { stateDirectory }] = await Promise.all([import('../../session/state/read.js'), import('./settings.js'), import('../../session/store/paths.js')]);
-  const dir = stateDirectory();
-  const models = { claude: await computerTunableList(dir, 'captchaClaudeModels'), codex: await computerTunableList(dir, 'captchaCodexModels') };
-  const routes = captchaRoutes(await readState({ transcripts: [] }), models, process.env.CLIKCODE_SESSION_ID ?? process.env.CLIKCODE_CONNECTOR_SESSION_ID);
+  const { readState } = await import('../../session/state/read.js');
+  const routes = await captchaRoutes(await readState({ transcripts: [] }), process.env.CLIKCODE_SESSION_ID ?? process.env.CLIKCODE_CONNECTOR_SESSION_ID);
   return routes.map(nativePictureVoter);
 }
 

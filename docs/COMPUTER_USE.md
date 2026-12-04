@@ -46,8 +46,12 @@ checks never appear. When one does, four things happen in order:
    solving service, except no third party is involved: nothing leaves this machine but the
    puzzle's pixels, and the tab keeps its cookies and signed-in profile. `clikcode computer
    captcha off` turns it off; what it cannot read or answer falls through to 3.
-   Picture votes follow the initiating chat: Haiku and Sonnet on Claude, Luna and Terra
-   on Codex. They use that native subscription, with no Gateway or metered model fallback.
+   Helper models follow the initiating chat's harness and signed-in account. The current
+   account catalog supplies model ids: vendor-marked free models and smaller tiers come
+   first; unknown tiers keep vendor order. Picture votes require two distinct available
+   models. There is no Gateway or unrelated API fallback. Other harnesses use their
+   catalog-declared ACP or CLI transport; a harness without per-turn MCP cannot run a
+   connector tool task and reports that capability gap.
    Native chat models do not provide audio transcription; the solver keeps the visual challenge.
 3. **The managed browser, if you turned it on.** `clikcode computer browser-use auto`
    keeps the local browser for everything and lets a tab move to Browser Use Cloud only

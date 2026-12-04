@@ -7,7 +7,7 @@ const many = (value: string, all: string[] = []): string[] => [...all, value];
 
 export function registerComputerAbilities(program: Command, computer: Command): void {
   const agent = program.command('agent').description('Headless agents on your own subscription');
-  agent.command('run').description('Run one headless agent turn on the account and harness of your chat (Claude Code or Codex; moves to another signed-in account of the same vendor on a usage limit), with only the MCP tools given: ClikCode\'s browser tools in one tab (--tab) and any servers in --mcp-config. Prints JSON {text, calls, timedOut, stalled, error, harness, account, model}')
+  agent.command('run').description('Run one headless agent turn on the account and harness of your chat (uses catalog-selected budget models; moves to another signed-in account of the same vendor on a usage limit), with only the MCP tools given: ClikCode\'s browser tools in one tab (--tab) and any servers in --mcp-config. Prints JSON {text, calls, timedOut, stalled, error, harness, account, model}')
     .requiredOption('--prompt-file <file>', 'The prompt (- for standard input)')
     .option('--tab <name>', 'Give the agent browser_use and account_use, pinned to this tab')
     .option('--egress <name>', 'With --tab: the way out its pages leave through (computer egress list)')
@@ -17,8 +17,8 @@ export function registerComputerAbilities(program: Command, computer: Command): 
     .option('--max-calls <n>', 'Tool calls the agent may make in all (default 60)')
     .option('--max-minutes <n>', 'Ceiling on the run (default 20)')
     .option('--stall-minutes <n>', 'Stop after this many minutes without tool activity; pending calls get three times this allowance (default 5)')
-    .option('--session <chat>', 'Run on this chat\'s harness and account (default CLIKCODE_SESSION_ID, else the most recent Claude Code or Codex chat)')
-    .option('--model <name>', 'Under Claude Code, instead of the agentModel setting')
+    .option('--session <chat>', 'Run on this chat\'s harness and account (default CLIKCODE_SESSION_ID, else the most recent local chat)')
+    .option('--model <name>', 'Use this model from the initiating account catalog instead of the budget selection')
     .action(async (flags: import('../commands/computer-ops.js').AgentRunFlags) => (await import('../commands/computer-ops.js')).agentRun(flags));
 
   computer.command('mcp').description('Serve browser_use and account_use over MCP (stdio), pinned to one tab, under a call budget')
