@@ -150,17 +150,20 @@ if (windows) {
     if (lstatSync(bin, { throwIfNoEntry: false })) unlinkSync(bin);
     symlinkSync(target, bin);
   }
-  // The launcher's shebang is `#!/usr/bin/env node`. When the Node that built this release is ClikCode's own (installed under
-  // share/node because the machine had none usable), a shell that finds `clikcode` on PATH (an ssh session) finds no `node`:
-  // so that Node is linked beside the launcher, where `clikcode` already is. A `node` there that is not ours is left alone.
+  // The launcher's shebang is `#!/usr/bin/env node`, and installing a harness runs `npm`. When the Node that built this release is
+  // ClikCode's own (installed under share/node because the machine had none usable), a shell that finds `clikcode` on PATH (an ssh
+  // session) finds neither: so node, npm and npx are linked beside the launcher, where `clikcode` already is. A link there that is
+  // not ours is left alone.
   const ownNode = join(share, 'node') + sep;
   if (process.execPath.startsWith(ownNode)) {
-    const nodeLink = join(dirname(bin), 'node');
-    const have = lstatSync(nodeLink, { throwIfNoEntry: false });
-    const ours = have?.isSymbolicLink() && readlinkSync(nodeLink).startsWith(ownNode);
-    if (!have || ours) {
-      if (have && readlinkSync(nodeLink) !== process.execPath) unlinkSync(nodeLink);
-      if (!lstatSync(nodeLink, { throwIfNoEntry: false })) symlinkSync(process.execPath, nodeLink);
+    for (const name of ['node', 'npm', 'npx']) {
+      const source = join(dirname(process.execPath), name);
+      const link = join(dirname(bin), name);
+      const have = lstatSync(link, { throwIfNoEntry: false });
+      const ours = have?.isSymbolicLink() && readlinkSync(link).startsWith(ownNode);
+      if (have && !ours) continue;
+      if (have) unlinkSync(link);
+      symlinkSync(source, link);
     }
   }
 }

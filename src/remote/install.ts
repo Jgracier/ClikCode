@@ -455,8 +455,8 @@ function uninstallScript(data: boolean): string {
     'rm -rf "$d/src" "$d/release" "$d/node"',
     `link=${BIN_LINK}`,
     'if [ -L "$link" ]; then case "$(readlink "$link")" in "$d"/*) rm -f "$link";; esac; fi',
-    // The Node ClikCode linked beside it (install-local.mjs), only if that link is ours.
-    'nl="$HOME/.local/bin/node"; if [ -L "$nl" ]; then case "$(readlink "$nl")" in "$d"/*) rm -f "$nl";; esac; fi',
+    // The node, npm and npx ClikCode linked beside it (install-local.mjs), only where the link is ours.
+    'for n in node npm npx; do nl="$HOME/.local/bin/$n"; if [ -L "$nl" ]; then case "$(readlink "$nl")" in "$d"/*) rm -f "$nl";; esac; fi; done',
     ...(data ? ['rm -rf "$HOME/.clikcode"'] : []),
     'rmdir "$d" 2>/dev/null || true',
     'echo uninstall=ok',
