@@ -6,7 +6,7 @@ import type { AiHarnessAccount } from '../../harness/definition.js';
 import { isolatedHelperEnvironment } from './environment.js';
 vi.mock('../../runtime/lazy-bridge.js', () => ({
   allLocalHarnesses: () => [{ authEnv: ['UNRELATED_API_KEY'] }],
-  localHarnessForCommand: () => ({ authFiles: [{ path: '${HOME}/auth.json' }] }),
+  localHarnessForCommand: (command: string) => ({ signInOptional: command === 'free-fixture', authFiles: [{ path: '${HOME}/auth.json' }] }),
 }));
 it('links only authentication, redirects history, and removes unrelated API credentials', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'helper-profile-'));
@@ -30,5 +30,12 @@ it('refuses missing credentials instead of using a shared login', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'helper-profile-'));
   try {
     await expect(isolatedHelperEnvironment('fixture', { nativeProfile: { env: 'HOME', path: join(dir, 'missing') } } as AiHarnessAccount, dir)).rejects.toThrow(/no declared authentication files/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+it('supports a harness whose catalog explicitly permits signed-out free models', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'helper-profile-'));
+  try {
+    const env = await isolatedHelperEnvironment('free-fixture', { nativeProfile: { env: 'HOME', path: join(dir, 'missing') } } as AiHarnessAccount, dir);
+    expect(env.HOME).toBe(join(dir, 'home'));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

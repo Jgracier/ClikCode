@@ -34,6 +34,6 @@ export async function isolatedHelperEnvironment(command: string, account: AiHarn
       linked++;
     }
   }
-  if (!linked) throw new Error(`${command} has no declared authentication files available for an isolated helper.`);
+  if (!linked && !harness.signInOptional) throw new Error(`${command} has no declared authentication files available for an isolated helper.`);
   return Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
 }

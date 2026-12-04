@@ -23,7 +23,7 @@ export function budgetModels(harness: AiLocalHarnessDefinition, account: AiHarne
     if (/\b(opus|astra|pro|ultra|max|large)\b/i.test(label)) return 4;
     return 3;
   };
-  return [...new Set(catalog.models)].filter(id => id.trim() && !accountRefusesModel(account, id)
+  return [...new Set(catalog.models)].filter(id => id.trim() && !accountRefusesModel(account, id, now)
     && (!planIsFree(account.plan) || !free.size || free.has(id))
     && accountCanTakeTurn(account, now, quotaScopeForModel(account, id)))
     .sort((a, b) => rank(a) - rank(b));
