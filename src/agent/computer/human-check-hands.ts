@@ -23,7 +23,12 @@ export interface Asks {
 }
 
 export function subscriptionAsks(signal?: AbortSignal, more: Pick<AskOptions, 'meter' | 'order'> = {}): Asks {
-  const options: AskOptions = { ...more, ...(signal ? { signal } : {}) };
+  // One roster per solve: discovering it for every square scattered one grid
+  // across many native processes instead of coalescing its questions.
+  let voters: Promise<import('./captcha-model.js').Voter[]> | undefined;
+  const options: AskOptions = { ...more, ...(signal ? { signal } : {}), seats: {
+    subscription: () => voters ??= import('./captcha-subscription.js').then(m => m.subscriptionVoters()),
+  } };
   const model = () => import('./captcha-model.js');
   return {
     tile: question => model().then(m => m.askTileMatch(question, options)),

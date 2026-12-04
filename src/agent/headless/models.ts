@@ -10,10 +10,10 @@ import { freePlanModels, planIsFree } from '../../harness/accounts/free-plan.js'
 import { localHarnessForCommand } from '../../runtime/lazy-bridge.js';
 import { agentRoute } from './route.js';
 
-/** Free models first, then the small/fast tiers vendors name in their own
- * catalog. These are tier hints, not a list of allowed models or versions.
- * Unknown tiers retain vendor order; we cannot claim prices it never states. */
-export function budgetModels(harness: AiLocalHarnessDefinition, account: AiHarnessAccount, catalog: ModelCatalogResult, now = Date.now()): string[] {
+/** Free models first, then published input + output prices with equal token weighting.
+ * Unpriced models use vendor tier hints; unknown tiers retain vendor order.
+ * Explicitly unsupported capabilities are excluded; absent metadata remains unknown. */
+export function budgetModels(harness: AiLocalHarnessDefinition, account: AiHarnessAccount, catalog: ModelCatalogResult, now = Date.now(), purpose?: 'vision' | 'tools'): string[] {
   const free = freePlanModels(harness, account, catalog);
   const rank = (id: string): number => {
     if (free.has(id)) return 0;
@@ -23,19 +23,28 @@ export function budgetModels(harness: AiLocalHarnessDefinition, account: AiHarne
     if (/\b(opus|astra|pro|ultra|max|large)\b/i.test(label)) return 4;
     return 3;
   };
-  return [...new Set(catalog.models)].filter(id => id.trim() && !accountRefusesModel(account, id, now)
+  return [...new Set(catalog.models)].filter(id => id.trim() && !(purpose === 'vision' && catalog.modelInfo?.[id]?.images === false)
+    && !(purpose === 'tools' && catalog.modelInfo?.[id]?.tools === false) && !accountRefusesModel(account, id, now)
     && (!planIsFree(account.plan) || !free.size || free.has(id))
     && accountCanTakeTurn(account, now, quotaScopeForModel(account, id)))
-    .sort((a, b) => rank(a) - rank(b));
+    .sort((a, b) => {
+      if (free.has(a) !== free.has(b)) return free.has(a) ? -1 : 1;
+      const ac = catalog.modelInfo?.[a]?.cost, bc = catalog.modelInfo?.[b]?.cost;
+      if (!free.has(a)) {
+        if (!!ac !== !!bc) return ac ? -1 : 1;
+        if (ac && bc) return ac.input + ac.output - bc.input - bc.output || rank(a) - rank(b);
+      }
+      return rank(a) - rank(b);
+    });
 }
 
-export async function helperRoutes(state: Pick<HarnessState, 'sessions' | 'accounts'>, options: { sessionId?: string; attempted?: ReadonlyMap<string, number>; model?: string; count?: number } = {}) {
+export async function helperRoutes(state: Pick<HarnessState, 'sessions' | 'accounts'>, options: { sessionId?: string; attempted?: ReadonlyMap<string, number>; model?: string; count?: number; purpose?: 'vision' | 'tools' } = {}) {
   const first = agentRoute(state, { sessionId: options.sessionId, attempted: options.attempted, model: '' });
   if ('error' in first) throw new Error(first.error);
   const harness = localHarnessForCommand(first.harness);
   if (!harness) throw new Error(`No harness definition for ${first.harness}.`);
   const catalog = await nativeModelCatalog(harness, first.account);
-  const models = budgetModels(harness, first.account, catalog);
+  const models = budgetModels(harness, first.account, catalog, Date.now(), options.purpose);
   if (options.model) {
     if (!models.includes(options.model)) throw new Error(`The ${first.harness} account does not offer the helper model ${options.model}.`);
     models.splice(0, models.length, options.model);

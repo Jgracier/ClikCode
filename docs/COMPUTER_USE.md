@@ -47,8 +47,10 @@ checks never appear. When one does, four things happen in order:
    puzzle's pixels, and the tab keeps its cookies and signed-in profile. `clikcode computer
    captcha off` turns it off; what it cannot read or answer falls through to 3.
    Helper models follow the initiating chat's harness and signed-in account. The current
-   account catalog supplies model ids: vendor-marked free models and smaller tiers come
-   first; unknown tiers keep vendor order. Picture votes require two distinct available
+   account catalog supplies model ids: vendor-marked free models come first, followed
+   by models with published prices ordered by input plus output cost. Unpriced models
+   use tier hints; unknown tiers keep vendor order. Explicitly unsupported image or tool
+   capabilities are excluded. Picture votes share one roster per solve and require two distinct available
    models. There is no Gateway or unrelated API fallback. Other harnesses use their
    catalog-declared ACP or CLI transport; a harness without per-turn MCP cannot run a
    connector tool task and reports that capability gap.

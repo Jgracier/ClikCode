@@ -1,5 +1,5 @@
 /** CAPTCHA picture questions run on the initiating chat's native subscription:
- * Haiku/Sonnet under Claude, Luna/Terra under Codex. No Gateway quota or API key.
+ * Models come from its harness catalog. No Gateway quota or API key.
  *
  * One shape throughout: a small roster of models is asked the same question at once, each answer is parsed, and an
  * answer counts only when voters agree. Waiting stops as soon as enough of them do, so the slowest model never
@@ -11,10 +11,9 @@ import type { ImageInput, ModelClient } from '../model-client.js';
 
 export type Roster = 'tile' | 'click' | 'order' | 'text';
 const VOTERS = 3;
-/** How long one voter may take over one answer. A vision answer comes in seconds; a free model that is queued or thinking at length
- * held a whole vote for two minutes on the hCaptcha demo (2026-11-23), and a vote with no agreement waits for every voter. One past
- * this is treated as one that failed: benched, and its seat handed to the next model. */
-export const VOTE_MS = 40_000;
+/** Allow the native batch's 90-second deadline to expire before the outer vote.
+ * A timed-out request yields its seat without disabling the model for later puzzles. */
+export const VOTE_MS = 100_000;
 /** A grid square's yes/no starts with this many voters: two that agree decide it, exactly as two of three did, so the third is
  * asked only when they differ, one fails, or they are slow (HEDGE_MS). Grids are nearly all of a run's asks. */
 const LEAD_VOTERS = 2;
@@ -59,11 +58,12 @@ export interface AskOptions { signal?: AbortSignal; /** How long the leading vot
 /** Room for a model whose reasoning cannot be turned off to still reach its one word; unused otherwise. */
 const TILE_MAX_TOKENS = 1_500;
 
-export interface Voter { name: string; client: ModelClient }
+export interface Voter { name: string; key?: string; client: ModelClient }
 
 /** Models that just failed (out of credit, overloaded) sit out for five minutes, so a vote is not held up -- or
  * left one voter short -- by a model that cannot answer right now. */
 const benched = new Map<string, number>();
+const benchReasons = new Map<string, string>();
 const BENCH_MS = 5 * 60_000;
 /** A model declining the task in words (some decline anything that names a captcha) rather than answering it. */
 const REFUSAL = /\bI(?:'m| am)? (?:cannot|can't|can not|won't|will not|am unable|am not able|unable|not able)\b|\bprohibited\b|\b(?:against|violates?) (?:my|the|our) (?:guidelines|polic(?:y|ies)|rules)\b/i;
@@ -71,7 +71,7 @@ const REFUSAL = /\bI(?:'m| am)? (?:cannot|can't|can not|won't|will not|am unable
 export const isBenched = (name: string, now = Date.now()): boolean => (benched.get(name) ?? 0) > now;
 
 /** Reset transient solver failures; native routes are read from the chat each time. */
-export function resetCaptchaVoters(): void { benched.clear(); }
+export function resetCaptchaVoters(): void { benched.clear(); benchReasons.clear(); }
 
 export async function votersFor(roster: Roster, options: AskOptions): Promise<Voter[]> {
   if (options.voters) return options.voters();
@@ -80,7 +80,9 @@ export async function votersFor(roster: Roster, options: AskOptions): Promise<Vo
   const voters = await native();
   const now = (options.now ?? Date.now)();
   const measured = options.order?.[roster] ?? [];
-  return voters.filter(voter => !isBenched(voter.name, now)).sort((a, b) => {
+  const available = voters.filter(voter => !isBenched(voter.key ?? voter.name, now));
+  if (voters.length && !available.length) throw new Error(`Picture voters temporarily unavailable: ${voters.map(v => `${v.name}: ${benchReasons.get(v.key ?? v.name) ?? 'recent failure'}`).join('; ')}`);
+  return available.sort((a, b) => {
     const rank = (name: string) => { const at = measured.indexOf(name); return at < 0 ? measured.length : at; };
     return rank(a.name) - rank(b.name);
   });
@@ -138,13 +140,14 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
   const ask = async (voter: Voter, seat: number): Promise<T | undefined> => {
     names[seat] = voter.name;
     if (meter) { meter.asks++; meter.models[voter.name || 'test'] = (meter.models[voter.name || 'test'] ?? 0) + 1; }
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(options.voteMs ?? VOTE_MS)]);
     try {
       const result = await voter.client.step({
         system: question.system,
         items: [{ type: 'text', role: 'user', text: question.text, images: question.images }],
         tools: [], toolChoice: 'none', maxOutputTokens: question.maxOutputTokens ?? 800,
         // The vote's own signal (settled, or the run stopped), and this voter's own time limit: past it, it counts as having failed.
-        signal: AbortSignal.any([signal, AbortSignal.timeout(options.voteMs ?? VOTE_MS)]),
+        signal: requestSignal,
         onTextDelta: () => undefined,
       });
       if (await voteLogOn()) console.error(`vote ${question.roster} ${voter.name}: ${JSON.stringify(result.text.slice(0, 160))}`);
@@ -153,7 +156,10 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
       if (answer !== undefined) return answer;
       // No usable answer: a refusal, or prose with no answer in it. That voter is not counted; the next model in the roster is asked in
       // its place (a vote of two that must match exactly is a far weaker check than three). A model that refused sits out for a while.
-      if (REFUSAL.test(result.text) && voter.name) benched.set(voter.name, (options.now ?? Date.now)() + BENCH_MS);
+      if (REFUSAL.test(result.text) && voter.name) {
+        benched.set(voter.key ?? voter.name, (options.now ?? Date.now)() + BENCH_MS);
+        benchReasons.set(voter.key ?? voter.name, 'the model declined the picture question');
+      }
       const spare = spares.shift();
       return spare ? ask(spare, seat) : undefined;
     } catch (error) {
@@ -162,7 +168,12 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
       if (await voteLogOn()) console.error(`vote ${question.roster} ${voter.name} failed: ${message.slice(0, 160)}`);
       quiet('agent/computer/captcha-model')(message);
       // A voter that cannot answer sits out for a while and the next model in the roster votes in its place.
-      if (voter.name) benched.set(voter.name, (options.now ?? Date.now)() + BENCH_MS);
+      // A request deadline says nothing about whether this account/model is
+      // available for the next grid. Never disable every voter for it.
+      if (voter.name && !requestSignal.aborted && !(error instanceof Error && /^(?:AbortError|TimeoutError)$/.test(error.name))) {
+        benched.set(voter.key ?? voter.name, (options.now ?? Date.now)() + BENCH_MS);
+        benchReasons.set(voter.key ?? voter.name, message.slice(0, 240));
+      }
       const spare = spares.shift();
       return spare ? ask(spare, seat) : undefined;
     }

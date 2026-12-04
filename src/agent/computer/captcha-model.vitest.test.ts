@@ -340,14 +340,14 @@ describe('who sits in a native vote', () => {
     expect(meter.unavailable).toContain('bound chat is missing');
   });
 
-  it('a voter that takes too long counts as failed: benched, and its seat handed to a spare', async () => {
+  it('a request timeout uses a spare without disabling the model for later grids', async () => {
     const { askTileMatch, isBenched } = await import('./captcha-model.js');
     const fake = (text: string): ModelClient => ({ step: async () => ({ text }) } as unknown as ModelClient);
     const stuck: ModelClient = { step: (request: { signal: AbortSignal }) => new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })) } as unknown as ModelClient;
     const question = { image: { mimeType: 'image/jpeg', data: 'eA==' }, instruction: 'Select all squares with buses', target: 'buses', size: 3 };
     const voters = async () => [{ name: 'tile-stuck', client: stuck }, { name: 'tile-yes-1', client: fake('yes') }, { name: 'tile-no', client: fake('no') }, { name: 'tile-yes-2', client: fake('yes') }];
     expect(await askTileMatch(question, { voters, voteMs: 50 })).toBe(true);
-    expect(isBenched('tile-stuck')).toBe(true);
+    expect(isBenched('tile-stuck')).toBe(false);
   });
 
   it('a strict tile vote can say yes once two voters are seated', async () => {
@@ -402,6 +402,17 @@ describe('what a vote costs', () => {
     expect(meter.asks).toBe(3);
     expect(asked).toEqual(['native-failed', 'b', 'spare']);
     expect(isBenched('native-failed', Date.now() + 60_000)).toBe(true);
+  });
+  it('keeps a native failure account-specific and preserves its cause', async () => {
+    const { askTileMatch, votersFor, resetCaptchaVoters } = await import('./captcha-model.js');
+    resetCaptchaVoters();
+    const failed = { ...voter('same-model', new Error('native login expired')), key: 'account-a:model' };
+    const partner = { ...voter('partner', 'yes'), key: 'account-a:partner' };
+    await askTileMatch(question, { seats: { subscription: async () => [failed, partner] } });
+    const otherAccount = { ...voter('same-model', 'yes'), key: 'account-b:model' };
+    expect(await votersFor('tile', { seats: { subscription: async () => [otherAccount] } })).toEqual([otherAccount]);
+    await expect(votersFor('tile', { seats: { subscription: async () => [failed] } })).rejects.toThrow(/native login expired/);
+    resetCaptchaVoters();
   });
 
   it('stops asking once question after question goes without two answers', async () => {

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { AiLocalHarnessDefinition, ModelCatalogConnect } from '../definition.js';
+import type { AiLocalHarnessDefinition, ModelCatalogConnect, ModelCatalogResult } from '../definition.js';
 import { stripAnsi } from '../../tui/render/width.js';
 
 /** Providers OpenCode (and its fork Kilo) can sign in to but has not.
@@ -49,17 +49,25 @@ export async function discoverOpencodeConnect(
  * zero input and output price (OpenCode Zen's free models carry no flag;
  * `big-pickle` has no `-free` in its id either). Checked 2026-10-06 against
  * a real paid refusal and a free answer on each. */
-export function opencodeVerboseModels(raw: string): { models: string[]; free: string[] } {
+export function opencodeVerboseModels(raw: string): Pick<ModelCatalogResult, 'models' | 'free' | 'modelInfo'> {
   const models: string[] = [];
   const free: string[] = [];
+  const modelInfo: NonNullable<ModelCatalogResult['modelInfo']> = {};
   const blocks = stripAnsi(raw).split(/^([^\s{}"]+\/\S+)[ \t]*$/m);
   for (let index = 1; index < blocks.length; index += 2) {
     const id = blocks[index]!;
     models.push(id);
-    let meta: { isFree?: unknown; cost?: { input?: unknown; output?: unknown } };
+    let meta: { isFree?: unknown; cost?: { input?: unknown; output?: unknown }; modalities?: { input?: unknown }; capabilities?: { input?: { image?: unknown }; toolcall?: unknown } };
     try { meta = JSON.parse(blocks[index + 1] ?? '') as typeof meta; } catch { continue; }
     const isFree = typeof meta.isFree === 'boolean' ? meta.isFree : meta.cost?.input === 0 && meta.cost?.output === 0;
     if (isFree) free.push(id);
+    const info: NonNullable<ModelCatalogResult['modelInfo']>[string] = {};
+    if (Array.isArray(meta.modalities?.input)) info.images = meta.modalities.input.includes('image');
+    if (typeof meta.capabilities?.input?.image === 'boolean') info.images = meta.capabilities.input.image;
+    if (typeof meta.capabilities?.toolcall === 'boolean') info.tools = meta.capabilities.toolcall;
+    const { input, output } = meta.cost ?? {};
+    if (typeof input === 'number' && typeof output === 'number' && Number.isFinite(input) && Number.isFinite(output) && input >= 0 && output >= 0) info.cost = { input, output };
+    if (Object.keys(info).length) (modelInfo as Record<string, typeof info>)[id] = info;
   }
-  return { models, free };
+  return { models, free, ...(Object.keys(modelInfo).length ? { modelInfo } : {}) };
 }

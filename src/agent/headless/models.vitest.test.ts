@@ -12,6 +12,15 @@ it('uses discovered models, free metadata, and tier labels across providers', ()
 it('keeps vendor order when cost is unknown and never invents a model', () => {
   expect(budgetModels(harness, account, { models: ['opaque-2', 'opaque-1', 'opaque-2', ''] })).toEqual(['opaque-2', 'opaque-1']);
 });
+it('uses published prices before tier-name hints and excludes incapable models', () => {
+  const catalog = { models: ['named-mini', 'opaque-cheap', 'opaque-expensive', 'text-only'], modelInfo: {
+    'opaque-cheap': { images: true, tools: true, cost: { input: 0.1, output: 0.2 } },
+    'opaque-expensive': { images: true, tools: true, cost: { input: 10, output: 20 } },
+    'text-only': { images: false, tools: false, cost: { input: 0, output: 0 } },
+  } };
+  expect(budgetModels(harness, account, catalog, Date.now(), 'vision')).toEqual(['opaque-cheap', 'opaque-expensive', 'named-mini']);
+  expect(budgetModels(harness, account, catalog, Date.now(), 'tools')).not.toContain('text-only');
+});
 it('excludes models the account refused and those outside its free plan', () => {
   expect(budgetModels(harness, { ...account, refusedModels: { small: new Date().toISOString() }, plan: { name: 'Free', models: ['small', 'opaque'] } }, { models: ['small', 'opaque', 'pro'] })).toEqual(['opaque']);
 });
