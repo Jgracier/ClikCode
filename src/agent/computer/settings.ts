@@ -92,7 +92,7 @@ export async function setUnattended(stateDir: string, on: boolean): Promise<void
 }
 
 /** On unless the user turned it off (`clikcode computer captcha off`): when a human check asks a puzzle, ClikCode
- * solves it itself -- a picture of the challenge goes to the account's own Gateway vision model and its answer is
+ * solves it itself -- a picture of the challenge goes to the initiating chat's subscription models and its answer is
  * played back into the page at a visitor's pace. This is built-in captcha solving, the same capability other
  * agents get from an external solving service; nothing leaves this machine but the puzzle's pixels. */
 export async function captchaSolvingAllowed(stateDir: string): Promise<boolean> {
@@ -186,15 +186,10 @@ export async function removeEgress(stateDir: string, name: string): Promise<bool
 
 /** The values a user may tune, with their defaults and what each does. Shown by `clikcode computer settings`. */
 export const COMPUTER_TUNABLES = {
-  agentModel: { default: 'claude-sonnet-5-5', about: 'The model a headless agent (`clikcode agent run`) runs on under Claude Code. Codex runs on the chat\'s own model.' },
-  captchaVoterModel: { default: 'claude-haiku-5-5', about: 'The model the captcha voter on your Claude subscription uses for a hard picture question.' },
-  captchaCodexVoterModel: { default: '', about: 'The model the captcha voter on your Codex subscription uses (unset: the Codex account\'s own default).' },
-  captchaTileVoters: { default: 'gpt-6-luna,gpt-5.6-luna,gpt-6.1-terra,gpt-6-sol,gpt-5.6-terra,gpt-5.6-sol,gpt-5.3-codex', list: true, about: 'Captcha voters for picture-grid squares, best first (comma-separated; only subscription or free models are ever seated).' },
-  captchaClickVoters: { default: 'gpt-6-sol,gpt-6.1-terra,gpt-6-luna,gpt-5.6-sol,gpt-5.6-terra,gpt-5.6-luna', list: true, about: 'Captcha voters for where-to-click questions, best first.' },
-  captchaOrderVoters: { default: 'gpt-6-sol,gpt-6.1-terra,gpt-5.6-sol,gpt-6-luna,gpt-5.6-terra,gpt-5.6-luna', list: true, about: 'Captcha voters for matching, ordering and picking questions, best first.' },
-  captchaTextVoters: { default: 'gpt-6-luna,gpt-5.6-luna,gpt-6.1-terra,gpt-6-sol,gpt-5.6-terra', list: true, about: 'Captcha voters for reading distorted text, best first.' },
-  captchaTranscribeModels: { default: 'whisper-large-v3,whisper-large-v3-turbo,gpt-4o-mini-transcribe,whisper-1,gpt-4o-transcribe', list: true, about: 'Speech-to-text models for audio captchas, best first (subscription or free ones are asked first; the others may bill a fraction of a cent a clip).' },
-  captchaSubscription: { default: true, about: 'Let a hard captcha question be answered on your signed-in Claude or Codex subscription (off: Gateway voters only).' },
+  agentModel: { default: 'claude-sonnet-5-5', about: 'Claude model for helper agents on the initiating chat subscription.' },
+  agentCodexModel: { default: 'gpt-6.1-terra', about: 'Codex model for helper agents on the initiating chat subscription.' },
+  captchaClaudeModels: { default: 'claude-haiku-5-5,claude-sonnet-5-5', list: true, about: 'Independent picture voters on the initiating Claude chat subscription.' },
+  captchaCodexModels: { default: 'gpt-6-luna,gpt-6.1-terra', list: true, about: 'Independent picture voters on the initiating Codex chat subscription.' },
   captchaVoteLog: { default: false, about: 'Print each captcha voter\'s answer to stderr while solving (for diagnosing the solver).' },
   keygrabLog: { default: false, about: 'Print each keygrab step to stderr (for diagnosing a key capture).' },
 } as const;

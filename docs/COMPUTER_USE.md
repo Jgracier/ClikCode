@@ -39,13 +39,16 @@ checks never appear. When one does, four things happen in order:
    the single press any visitor makes (`browser_use` action `human_check`; the connector
    runner does it by itself).
 2. **Captcha solving (the default).** When the check asks a puzzle, ClikCode solves it
-   itself: a picture of the challenge goes to your own Gateway vision model, and its answer
+   itself: a picture of the challenge goes to your chat subscription models, and its answer
    is clicked back into the page at a visitor's pace — jittered cursor paths, uneven pauses,
-   no two trails alike — so the interaction reads as a person and nothing is flagged.
+   no two trails alike.
    This is built-in captcha solving, the same capability other agents get from an external
    solving service, except no third party is involved: nothing leaves this machine but the
    puzzle's pixels, and the tab keeps its cookies and signed-in profile. `clikcode computer
    captcha off` turns it off; what it cannot read or answer falls through to 3.
+   Picture votes follow the initiating chat: Haiku and Sonnet on Claude, Luna and Terra
+   on Codex. They use that native subscription, with no Gateway or metered model fallback.
+   Native chat models do not provide audio transcription; the solver keeps the visual challenge.
 3. **The managed browser, if you turned it on.** `clikcode computer browser-use auto`
    keeps the local browser for everything and lets a tab move to Browser Use Cloud only
    when a page blocks it (`browser_use` action `cloud`; the connector runner does it once

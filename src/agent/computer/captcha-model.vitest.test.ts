@@ -156,45 +156,10 @@ describe('reading text and spoken digits', () => {
   });
 });
 
-describe('listening to an audio challenge', () => {
-  it('sends the clip to the Gateway and falls to the next model when one fails', async () => {
-    const { askTranscript, cleanTranscript } = await import('./captcha-model.js');
-    const asked: string[] = [];
-    const fetchImpl = (async (_url: unknown, init: { body: FormData }) => {
-      const model = String(init.body.get('model')); asked.push(model);
-      return asked.length === 1 ? new Response('{"error":{}}', { status: 500 }) : new Response(JSON.stringify({ text: ' Their, plan was: simple.' }), { status: 200 });
-    }) as unknown as typeof fetch;
-    const listing = async () => ({ models: [], speech: [{ id: 'whisper-large-v3', access: 'free' }, { id: 'whisper-1', access: 'subscription' }] });
-    const heard = await askTranscript(Buffer.from('mp3-bytes'), 'audio/mpeg', { fetchImpl, listing, connection: { baseUrl: 'http://gateway.test', apiKey: 'k' } });
-    expect(asked).toEqual(['whisper-large-v3', 'whisper-1']);
-    expect(cleanTranscript(heard!)).toBe('their plan was simple');
-  });
-
-  it('asks subscription or free speech models first, then the other listed ones, never an unlisted one, on the subscriptions lane, and keeps its own time limit under a caller signal', async () => {
-    const { askTranscript, transcribeOrder } = await import('./captcha-model.js');
-    expect(transcribeOrder(['whisper-large-v3', 'whisper-1', 'gpt-4o-transcribe'], [{ id: 'whisper-1', access: 'paid' }, { id: 'gpt-4o-transcribe' }, { id: 'whisper-large-v3', access: 'free' }])).toEqual(['whisper-large-v3', 'whisper-1', 'gpt-4o-transcribe']);
-    expect(transcribeOrder(['whisper-large-v3', 'whisper-1'], [{ id: 'gpt-4o-transcribe' }])).toEqual([]);
-    expect(transcribeOrder(['whisper-large-v3', 'whisper-1'], [{ id: 'openai/whisper-1' }, { id: 'whisper-large-v3' }])).toEqual(['whisper-large-v3', 'openai/whisper-1']);
-    const seen: Array<{ model: string; headers: Record<string, string>; signal: AbortSignal }> = [];
-    const fetchImpl = (async (_url: unknown, init: { body: FormData; headers: Record<string, string>; signal: AbortSignal }) => {
-      seen.push({ model: String(init.body.get('model')), headers: init.headers, signal: init.signal });
-      return new Response(JSON.stringify({ text: 'seven' }), { status: 200 });
-    }) as unknown as typeof fetch;
-    const caller = new AbortController();
-    const connection = { baseUrl: 'http://gateway.test', apiKey: 'k' };
-    // None of the wanted models listed: nothing is sent at all.
-    expect(await askTranscript(Buffer.from('x'), 'audio/mpeg', { fetchImpl, connection, listing: async () => ({ models: [], speech: [{ id: 'tts-1' }] }) })).toBeUndefined();
-    expect(seen).toEqual([]);
-    // Only a metered one listed: it is asked.
-    expect(await askTranscript(Buffer.from('x'), 'audio/mpeg', { fetchImpl, connection, listing: async () => ({ models: [], speech: [{ id: 'whisper-1', access: 'paid' }] }) })).toBe('seven');
-    seen.length = 0;
-    expect(await askTranscript(Buffer.from('x'), 'audio/mpeg', { fetchImpl, connection, signal: caller.signal, listing: async () => ({ models: [], speech: [{ id: 'whisper-1', access: 'subscription' }] }) })).toBe('seven');
-    expect(seen[0]!.model).toBe('whisper-1');
-    expect(seen[0]!.headers['x-clikcode-subscriptions']).toBe('on');
-    // The signal handed to fetch is not the caller's own: it is combined with the ask's time limit.
-    expect(seen[0]!.signal).not.toBe(caller.signal);
-    caller.abort();
-    expect(seen[0]!.signal.aborted).toBe(true);
+describe('audio under a native chat subscription', () => {
+  it('does not send unsupported audio to a different or metered provider', async () => {
+    const { subscriptionAsks } = await import('./human-check-hands.js');
+    expect(subscriptionAsks().transcribe).toBeUndefined();
   });
 });
 
@@ -322,13 +287,13 @@ describe('what a vote costs and who sided with the answer', () => {
 
   it('runs the subscription voter headless, with no tools but reading the pictures and no session kept', async () => {
     const { subscriptionArgs } = await import('./captcha-subscription.js');
-    const claude = subscriptionArgs('claude', 'Q', ['/t/picture-1.png'], '/t', '/t/mcp.json', '/t/final.txt');
+    const claude = subscriptionArgs('claude', 'Q', ['/t/picture-1.png'], '/t', '/t/mcp.json', '/t/final.txt', 'claude-haiku-5-5');
     expect(claude).toEqual(expect.arrayContaining(['-p', 'Q', '--strict-mcp-config', '--no-session-persistence', '--permission-mode', 'dontAsk']));
     expect(claude[claude.indexOf('--tools') + 1]).toBe('Read');
-    const codex = subscriptionArgs('codex', 'Q', ['/t/picture-1.png'], '/t', '/t/mcp.json', '/t/final.txt');
+    const codex = subscriptionArgs('codex', 'Q', ['/t/picture-1.png'], '/t', '/t/mcp.json', '/t/final.txt', 'gpt-6-luna');
     expect(codex).toEqual(expect.arrayContaining(['exec', '--ephemeral', '--ignore-user-config', '-i', '/t/picture-1.png', '-o', '/t/final.txt']));
     expect(codex.at(-1)).toBe('Q');
-    expect(codex).not.toContain('-m');
+    expect(codex).toEqual(expect.arrayContaining(['-m', 'gpt-6-luna']));
     // Codex takes its own model setting; a Claude model name never reaches it.
     expect(subscriptionArgs('codex', 'Q', [], '/t', '/t/mcp.json', '/t/final.txt', 'gpt-6-sol').slice(0, 3)).toEqual(['exec', '-m', 'gpt-6-sol']);
     expect(subscriptionArgs('claude', 'Q', [], '/t', '/t/mcp.json', '/t/final.txt', 'claude-sonnet-5-5')).toEqual(expect.arrayContaining(['--model', 'claude-sonnet-5-5']));
@@ -359,73 +324,20 @@ describe('a yes/no answer', () => {
   });
 });
 
-describe('filling the seats', () => {
-  it('excludes free models whose only free source is forbidden, and never seats their paid alternative', async () => {
-    const { modelCanVote } = await import('./captcha-model.js');
-    expect(modelCanVote({ id: 'free-headline', vision: true, access: 'free', sources: [{ id: 'openrouter', access: 'free' }, { id: 'scaleway', access: 'paid' }] })).toBe(false);
-    expect(modelCanVote({ id: 'subscribed', vision: true, access: 'subscription', sources: [{ id: 'internal-oauth', access: 'subscription' }] })).toBe(true);
+describe('who sits in a native vote', () => {
+  it('uses subscription voters for tile questions as well as harder picture questions', async () => {
+    const { votersFor, resetCaptchaVoters } = await import('./captcha-model.js');
+    resetCaptchaVoters();
+    const client = { step: async () => ({ text: 'yes' }) } as unknown as ModelClient;
+    const seats = { subscription: async () => [{ name: 'codex:gpt-6-luna', client }, { name: 'codex:gpt-6.1-terra', client }] };
+    for (const roster of ['tile', 'click', 'order', 'text'] as const) expect((await votersFor(roster, { seats })).map(v => v.name)).toEqual(['codex:gpt-6-luna', 'codex:gpt-6.1-terra']);
   });
-
-  it('reports an empty voting pool immediately without sending model requests', async () => {
-    const { askTileMatch, askingStopped, newMeter } = await import('./captcha-model.js');
+  it('reports a missing native route as our dependency problem without asking any model', async () => {
+    const { askTileMatch, newMeter } = await import('./captcha-model.js');
     const meter = newMeter();
-    await askTileMatch({ image: { mimeType: 'image/png', data: 'eA==' }, instruction: 'Select buses', target: 'bus', size: 64 }, { meter, voters: async () => [] });
+    await askTileMatch({ image: { mimeType: 'image/jpeg', data: 'eA==' }, instruction: 'buses', target: 'buses', size: 3 }, { meter, seats: { subscription: async () => { throw new Error('bound chat is missing'); } } });
     expect(meter.asks).toBe(0);
-    expect(askingStopped(meter)).toMatch(/no eligible.*voters/);
-  });
-  const fake = (text: string): ModelClient => ({ step: async () => ({ text }) } as unknown as ModelClient);
-  const own = { name: 'subscription-claude', client: fake('{"pick": 1}') };
-  const listing = async () => ({ models: [{ id: 'gpt-6-sol', vision: true, access: 'subscription' }, { id: 'gpt-6.1-terra', vision: true, access: 'free' }, { id: 'gpt-5.6-sol', vision: true, access: 'paid' }] });
-  const seats = (overrides: Record<string, unknown> = {}) => ({ listing, roster: async () => ['gpt-6-sol', 'gpt-6.1-terra', 'gpt-5.6-sol'], client: async () => fake(''), subscription: async () => own, ...overrides });
-
-  it('seats the subscription voter third on a hard question, and keeps it when the Gateway listing fails', async () => {
-    const { votersFor, resetCaptchaVoters } = await import('./captcha-model.js');
-    resetCaptchaVoters();
-    expect((await votersFor('order', { seats: seats() })).map(voter => voter.name)).toEqual(['gpt-6-sol', 'gpt-6.1-terra', 'subscription-claude']);
-    resetCaptchaVoters();
-    const down = await votersFor('click', { seats: seats({ listing: async () => { throw new Error('gateway down'); } }) });
-    expect(down.map(voter => voter.name)).toEqual(['subscription-claude']);
-  });
-
-  it('benches the subscription voter like any other once it fails', async () => {
-    const { votersFor, resetCaptchaVoters, askPick } = await import('./captcha-model.js');
-    resetCaptchaVoters();
-    const failing = { name: 'subscription-claude', client: { step: async () => { throw new Error('out of usage'); } } as unknown as ModelClient };
-    await askPick([{ mimeType: 'image/png', data: 'eA==' }, { mimeType: 'image/png', data: 'eA==' }], 'pick', { voters: async () => [failing] });
-    expect((await votersFor('order', { seats: seats() })).map(voter => voter.name)).not.toContain('subscription-claude');
-    resetCaptchaVoters();
-  });
-
-  it('reads the roster from the setting, and caches the listing', async () => {
-    const { votersFor, resetCaptchaVoters } = await import('./captcha-model.js');
-    resetCaptchaVoters();
-    let listed = 0;
-    const counted = async () => { listed++; return listing(); };
-    expect((await votersFor('tile', { seats: seats({ listing: counted, roster: async () => ['gpt-6.1-terra'] }) })).map(voter => voter.name)).toEqual(['gpt-6.1-terra', 'gpt-6-sol']);
-    await votersFor('tile', { seats: seats({ listing: counted }) });
-    expect(listed).toBe(1);
-    resetCaptchaVoters();
-  });
-});
-
-describe('who sits in a vote', () => {
-  it('seats only the subscription models a roster names, best first, and never a paid stand-in', async () => {
-    const { seatOrder, STAND_INS } = await import('./captcha-model.js');
-    expect(STAND_INS).toEqual([]);
-    // What a subscription serves on the Gateway (the caller passes only subscription and free vision models).
-    const vision = ['gpt-5.6-luna', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-5.6-terra', 'qwen4-max'];
-    // The roster's own models first, in its order; the other listed vision models only after them.
-    expect(seatOrder('tile', vision).map(seat => seat.id)).toEqual(['gpt-5.6-luna', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-5.6-terra', 'qwen4-max']);
-    expect(seatOrder('click', vision).map(seat => seat.id).slice(0, 2)).toEqual(['gpt-6-sol', 'gpt-6.1-terra']);
-    // A paid model in the list is never seated (it is not in any roster and there are no stand-ins).
-    expect(seatOrder('tile', vision, ['gpt-4.1-mini']).map(seat => seat.id)).not.toContain('gpt-4.1-mini');
-  });
-
-  it('fills a vote the roster cannot seat with the other listed vision models, measured ones first: never one voter alone', async () => {
-    const { seatOrder } = await import('./captcha-model.js');
-    // 2026-11-22/23: no roster model was listed and a single fallback voter could never agree with itself.
-    const free = ['deepseek-v4.1-flash', 'gemma-4-31b', 'qwen3.8-27b', 'nemotron-3.5-super-vl'];
-    expect(seatOrder('tile', free, ['qwen3.8-27b', 'gpt-4.1-mini']).map(seat => seat.id)).toEqual(['qwen3.8-27b', 'deepseek-v4.1-flash', 'gemma-4-31b', 'nemotron-3.5-super-vl']);
+    expect(meter.unavailable).toContain('bound chat is missing');
   });
 
   it('a voter that takes too long counts as failed: benched, and its seat handed to a spare', async () => {
@@ -481,34 +393,15 @@ describe('what a vote costs', () => {
     expect(asked).toEqual(['a', 'b', 'c']);
   });
 
-  it('benches a model only an ignored provider serves, without counting the refusal as an ask', async () => {
+  it('benches a failed native model and lets the remaining voters finish', async () => {
     const { askTileMatch, newMeter, isBenched } = await import('./captcha-model.js');
     const meter = newMeter();
-    const gone = voter('only-openrouter', new Error('No provider for model particle-1 is left after ignore=[openrouter]; it is served by [openrouter].'));
+    const gone = voter('native-failed', new Error('the native CLI exited'));
     expect(await askTileMatch(question, { meter, voters: async () => [gone, voter('b', 'yes'), voter('c', 'no'), voter('spare', 'yes')] })).toBe(true);
     // The spare takes its seat and agrees with b: two asks, and the third voter is never asked.
-    expect(meter.asks).toBe(2);
-    expect(asked).toEqual(['only-openrouter', 'b', 'spare']);
-    expect(isBenched('only-openrouter', Date.now() + 60 * 60_000)).toBe(true);
-  });
-
-  it('remembers across runs a model the Gateway does not serve, and never asks it again', async () => {
-    const { askTileMatch, votersFor, resetCaptchaVoters } = await import('./captcha-model.js');
-    const { mkdtemp } = await import('node:fs/promises');
-    const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
-    const home = process.env.CLIKCODE_HOME;
-    process.env.CLIKCODE_HOME = await mkdtemp(join(tmpdir(), 'captcha-unserved-'));
-    try {
-      const gone = voter('particle-1', new Error('No provider for model particle-1 is left after ignore=[openrouter]; it is served by [openrouter].'));
-      expect(await askTileMatch(question, { voters: async () => [gone, voter('b', 'yes'), voter('spare', 'yes')] })).toBe(true);
-      expect(asked).toEqual(['particle-1', 'b', 'spare']);
-      // A new process: memory is empty, the listing still names the model.
-      resetCaptchaVoters();
-      const seats = { listing: async () => ({ models: [{ id: 'particle-1', vision: true, access: 'free' }, { id: 'gemma-4-26b-a4b', vision: true, access: 'free' }] }), roster: async () => ['particle-1', 'gemma-4-26b-a4b'], client: async (id: string) => voter(id, 'yes').client };
-      const seated = (await votersFor('tile', { seats })).map(v => v.name);
-      expect(seated).toEqual(['gemma-4-26b-a4b']);
-    } finally { if (home === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = home; }
+    expect(meter.asks).toBe(3);
+    expect(asked).toEqual(['native-failed', 'b', 'spare']);
+    expect(isBenched('native-failed', Date.now() + 60_000)).toBe(true);
   });
 
   it('stops asking once question after question goes without two answers', async () => {
