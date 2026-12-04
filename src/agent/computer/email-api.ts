@@ -201,6 +201,22 @@ async function accessToken(stateDir: string, endpoints: GoogleEndpoints, address
   return body.access_token;
 }
 
+/** Verify the selected mailbox through the same consent and API that read codes.
+ * Profile metadata is sufficient; no message is read or consumed. */
+export async function emailHealth(stateDir: string, options: { address?: string; endpoints?: GoogleEndpoints; signal?: AbortSignal } = {}): Promise<{ readable: boolean; email?: string; reason?: string }> {
+  try {
+    const email = await pickMailbox(stateDir, { address: options.address });
+    const endpoints = options.endpoints ?? GOOGLE;
+    const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
+    const token = await accessToken(stateDir, endpoints, email, signal);
+    const response = await gmailGet(`${endpoints.gmail}/profile`, { authorization: `Bearer ${token}` }, signal);
+    if (!response.ok) return { readable: false, email, reason: `Gmail profile check failed (HTTP ${response.status}).` };
+    const profile = await response.json() as { emailAddress?: string };
+    if (typeof profile.emailAddress !== 'string' || norm(profile.emailAddress) !== norm(email)) return { readable: false, email, reason: 'Gmail did not confirm the selected mailbox identity.' };
+    return { readable: true, email };
+  } catch (error) { return { readable: false, reason: error instanceof Error ? error.message : String(error) }; }
+}
+
 interface FoundEmail { id: string; from: string; subject: string; text: string; links: string[]; /** The same links with their text, for choosing among them. */ anchors?: MailAnchor[]; receivedAt: number; /** The mailbox it was found in. */ mailbox?: string }
 interface MailAnchor { href: string; text: string; button?: boolean; image?: boolean }
 type Part = { mimeType?: string; body?: { data?: string }; parts?: Part[] };
