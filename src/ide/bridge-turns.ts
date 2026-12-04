@@ -52,8 +52,8 @@ export class BridgeTurns {
 
   /** Takes the files a `send` names from this bridge's uploads into the
    * conversation. Images are queued for the turn, so the model is shown them;
-   * every other file is kept with the conversation and named in the message,
-   * so the agent can open it with its own tools. Returns the message to send. */
+   * every file is kept with the conversation and named in the message by its path,
+   * so the person sees what went and the agent can open it with its own tools. Returns the message to send. */
   private async attach(paths: readonly string[], line: string): Promise<string> {
     if (paths.length > 10) throw new Error('A message can carry up to 10 attachments.');
     const staged = paths.map((path) => this.uploads.claim(path));
@@ -63,16 +63,18 @@ export class BridgeTurns {
       const state = await readState({ transcripts: [sessionId] });
       const session = state.sessions.find((item) => item.id === sessionId);
       if (!session) throw new Error('The ClikCode conversation is no longer available.');
+      // Every file is named in the message by the path it was kept at, as a path dragged into the terminal is: the
+      // person sees what went, and the agent can open it. An image is also queued, so the model is shown it.
       const files: string[] = [];
       for (const upload of staged) {
         const kept = await retainUpload(upload!.path, upload!.name, sessionId);
         if (upload!.image) await queueAttachment(session, kept);
-        else files.push(kept);
+        files.push(upload!.image ? `Attached image: ${kept}` : `Attached file: ${kept}`);
       }
       session.updatedAt = new Date().toISOString();
       await writeState(state);
-      if (files.length) return [line, ...files.map((file) => `Attached file: ${file}`)].filter(Boolean).join('\n');
-      return line || (staged.length === 1 ? 'Look at the attached image.' : 'Look at the attached images.');
+      const words = line || (staged.every((upload) => upload!.image) ? (staged.length === 1 ? 'Look at the attached image.' : 'Look at the attached images.') : '');
+      return [words, ...files].filter(Boolean).join('\n');
     } finally {
       for (const upload of staged) if (upload) await rm(upload.directory, { recursive: true, force: true }).catch(quiet('ide/bridge'));
     }
