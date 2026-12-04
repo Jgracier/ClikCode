@@ -51,7 +51,7 @@ function bridge() {
 }
 
 describe('a message that names uploaded files', () => {
-  it('queues an image for the model and leaves the words as typed', async () => {
+  it('queues an image for the model and names where it was kept, after the words as typed', async () => {
     const path = await upload('upload-0001', 'shot.png', 'png bytes');
     const { turns, toWorker, reported } = bridge();
     await turns.send('what is this?', 'm1', 'steer', [path]);
@@ -61,7 +61,7 @@ describe('a message that names uploaded files', () => {
     expect(await readFile(kept[0]!, 'utf8')).toBe('png bytes');
     expect(existsSync(path)).toBe(false);
     // Steered into the running turn its text would arrive without the image: it is queued behind it instead.
-    expect(toWorker).toEqual([{ type: 'steer', text: 'what is this?', id: 'm1', mode: 'queue' }]);
+    expect(toWorker).toEqual([{ type: 'steer', text: `what is this?\nAttached image: ${kept[0]}`, id: 'm1', mode: 'queue' }]);
   });
 
   it('keeps any other file with the conversation and tells the agent where it is', async () => {
@@ -80,7 +80,7 @@ describe('a message that names uploaded files', () => {
   it('gives an image sent with no words something to be asked', async () => {
     const { turns, toWorker } = bridge();
     await turns.send('', undefined, undefined, [await upload('upload-0001', 'a.png', 'x')]);
-    expect(toWorker[0]!.text).toBe('Look at the attached image.');
+    expect(String(toWorker[0]!.text)).toMatch(/^Look at the attached image\.\nAttached image: .*\/a\.png$/);
   });
 
   it('refuses a path this bridge did not stage, and sends nothing', async () => {
