@@ -54,6 +54,31 @@ const IGNORED_PROVIDERS = ['openrouter'] as const;
 /** The Gateway's refusal for a model only an ignored provider serves. It costs nothing and will not change soon. */
 const UNSERVED = /No provider for model|no_provider_matches/i;
 const UNSERVED_BENCH_MS = 24 * 60 * 60_000;
+/** Models the Gateway refused as unserved (name -> when to ask again). Kept on disk: every solver run is its own process, and each
+ * one that began with an empty memory asked every such model on every grid square again (143 refused asks per model in a day). */
+const unserved = new Map<string, number>();
+let unservedLoaded = false;
+const unservedFile = async (): Promise<string> => (await import('node:path')).join((await import('../../session/store/paths.js')).stateDirectory(), 'cache', 'captcha-unserved.json');
+async function loadUnserved(now: number): Promise<void> {
+  if (unservedLoaded) return;
+  unservedLoaded = true;
+  try {
+    const saved = JSON.parse(await (await import('node:fs/promises')).readFile(await unservedFile(), 'utf8')) as Record<string, number>;
+    for (const [name, until] of Object.entries(saved)) if (typeof until === 'number' && until > now && (unserved.get(name) ?? 0) < until) unserved.set(name, until);
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error)); }
+}
+async function saveUnserved(now: number): Promise<void> {
+  try {
+    const { mkdir, writeFile, rename } = await import('node:fs/promises');
+    const { dirname } = await import('node:path');
+    const file = await unservedFile();
+    await mkdir(dirname(file), { recursive: true });
+    const live = Object.fromEntries([...unserved].filter(([, until]) => until > now));
+    await writeFile(`${file}.${process.pid}`, JSON.stringify(live));
+    await rename(`${file}.${process.pid}`, file);
+  } catch (error) { quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error)); }
+}
+const isUnserved = (name: string, now: number): boolean => (unserved.get(name) ?? 0) > now;
 /** The most asks one run may make. Of 193 cleared reCAPTCHA runs (2026-11-14 to 26, three voters a square) the largest took 409
  * asks, about 300 with two; failed ones ran to 649. */
 export const MAX_ASKS = 300;
@@ -190,7 +215,7 @@ async function visionModels(options: AskOptions, now: number): Promise<string[]>
 }
 
 /** Forget the cached listing and clients (tests; a new Gateway sign-in). */
-export function resetCaptchaVoters(): void { cachedVision = undefined; clients.clear(); benched.clear(); }
+export function resetCaptchaVoters(): void { cachedVision = undefined; clients.clear(); benched.clear(); unserved.clear(); unservedLoaded = false; }
 
 export async function votersFor(roster: Roster, options: AskOptions): Promise<Voter[]> {
   if (options.voters) return options.voters();
@@ -198,7 +223,9 @@ export async function votersFor(roster: Roster, options: AskOptions): Promise<Vo
   const now = options.now ?? Date.now;
   const vision = await visionModels(options, now());
   const listed = await (options.seats?.roster ?? rosterSetting)(roster);
-  const preferred = seatOrder(roster, vision, options.order?.[roster] ?? [], listed);
+  await loadUnserved(now());
+  // A model the Gateway has said it does not serve (only an ignored provider does) is not asked at all, not even as a spare.
+  const preferred = seatOrder(roster, vision, options.order?.[roster] ?? [], listed).filter(model => !isUnserved(model.name, now()));
   const fit = preferred.filter(model => !isBenched(model.name, now()));
   const ordered = [...fit, ...preferred.filter(model => !fit.includes(model))];
   const clientOf = options.seats?.client ?? ((id: string) => gatewayClient(id, now(), roster === 'tile'));
@@ -263,6 +290,8 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
   if (sample) meter!.samples.push(sample);
   const ask = async (voter: Voter, seat: number): Promise<T | undefined> => {
     names[seat] = voter.name;
+    // Told unserved by an earlier ask of this same wave: the next model sits in without a request.
+    if (voter.name && isUnserved(voter.name, (options.now ?? Date.now)())) { const spare = spares.shift(); return spare ? ask(spare, seat) : undefined; }
     if (meter) { meter.asks++; meter.models[voter.name || 'test'] = (meter.models[voter.name || 'test'] ?? 0) + 1; }
     try {
       const result = await voter.client.step({
@@ -285,13 +314,15 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
     } catch (error) {
       if (signal.aborted) return undefined;
       const message = error instanceof Error ? error.message : String(error);
-      const unserved = UNSERVED.test(message);
+      const refused = UNSERVED.test(message);
       // Refused before any model ran: not an ask.
-      if (unserved && meter) { meter.asks--; meter.models[voter.name || 'test']!--; }
+      if (refused && meter) { meter.asks--; meter.models[voter.name || 'test']!--; }
       if (await voteLogOn()) console.error(`vote ${question.roster} ${voter.name} failed: ${message.slice(0, 160)}`);
       quiet('agent/computer/captcha-model')(message);
       // A voter that cannot answer sits out for a while and the next model in the roster votes in its place.
-      if (voter.name) benched.set(voter.name, (options.now ?? Date.now)() + (unserved ? UNSERVED_BENCH_MS : BENCH_MS));
+      const at = (options.now ?? Date.now)();
+      if (voter.name && refused) { unserved.set(voter.name, at + UNSERVED_BENCH_MS); await saveUnserved(at); }
+      if (voter.name) benched.set(voter.name, at + (refused ? UNSERVED_BENCH_MS : BENCH_MS));
       const spare = spares.shift();
       return spare ? ask(spare, seat) : undefined;
     }
