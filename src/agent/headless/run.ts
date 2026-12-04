@@ -42,7 +42,7 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
   const attempted = new Map<string, number>();
   for (;;) {
     let route;
-    try { [route] = await helperRoutes(await readState({ transcripts: [] }), { sessionId, attempted, model: options.model }); }
+    try { [route] = await helperRoutes(await readState({ transcripts: [] }), { sessionId, attempted, model: options.model, purpose: options.computer || Object.keys(options.servers ?? {}).length ? 'tools' : undefined }); }
     catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error) }; }
     if (!route) return { text: '', calls: 0, timedOut: false, error: 'No helper route available.' };
     sessionId = route.sessionId;

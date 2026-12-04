@@ -214,6 +214,7 @@ async function catalogFingerprint(harness: AiLocalHarnessDefinition, account?: A
   // changing either vendor binary. Cached CLI IDs must not then be offered to
   // an ACP session (Cursor's IDs, for example, have a different shape).
   const discoveryContract = JSON.stringify({
+    modelMetadataVersion: 2,
     transport: harness.transport,
     acp: harness.acp && { binary: harness.acp.binary, argv: harness.acp.argv, listsModels: harness.acp.listsModels },
     modelDiscoveryArgv: harness.modelDiscoveryArgv,
@@ -529,6 +530,7 @@ interface DiscoveryState {
   free?: string[];
   effortValues?: string[];
   windows?: Record<string, number>;
+  modelInfo?: ModelCatalogResult['modelInfo'];
 }
 interface DiscoveryContext {
   harness: AiLocalHarnessDefinition;
@@ -563,14 +565,17 @@ const VENDOR_MODEL_DISCOVERY: Readonly<Record<NonNullable<AiLocalHarnessDefiniti
       // The running app-server's own `model/list`: the cache file is only the fallback below.
       liveListed.models.forEach((model) => d.models.add(model));
       d.labels = { ...d.labels, ...liveListed.labels };
-    } else {
-      try {
-        const cache = JSON.parse(await readFile(join(profileRoot, 'models_cache.json'), 'utf8')) as { models?: Array<{ slug?: unknown; visibility?: unknown }> };
-        for (const model of cache.models ?? []) {
-          if (typeof model.slug === 'string' && model.slug.trim() && model.visibility !== 'hide') d.models.add(model.slug.trim());
-        }
-      } catch (error) { /* The cache is optional and vendor-owned. */ swallowed('harness/accounts/model-catalog', error); }
     }
+    try {
+      const cache = JSON.parse(await readFile(join(profileRoot, 'models_cache.json'), 'utf8')) as { models?: Array<{ slug?: unknown; visibility?: unknown; input_modalities?: unknown }> };
+      const info: Record<string, { images?: boolean }> = {};
+      for (const model of cache.models ?? []) {
+        if (typeof model.slug !== 'string' || !model.slug.trim() || model.visibility === 'hide') continue;
+        if (!liveListed?.models.length) d.models.add(model.slug.trim());
+        if (Array.isArray(model.input_modalities)) info[model.slug.trim()] = { images: model.input_modalities.includes('image') };
+      }
+      if (Object.keys(info).length) d.modelInfo = info;
+    } catch (error) { /* The cache is optional and vendor-owned. */ swallowed('harness/accounts/model-catalog', error); }
   },
   'claude-table': async ({ harness, profileRoot, state: d }) => {
     if (!profileRoot) return;
@@ -701,6 +706,7 @@ const PRINTED_MODEL_LIST: Readonly<Record<NonNullable<AiLocalHarnessDefinition['
     const verbose = opencodeVerboseModels(printed);
     verbose.models.forEach((model) => d.models.add(model));
     d.free = verbose.free;
+    d.modelInfo = verbose.modelInfo;
     // The model the vendor itself is set to (`model` in ~/.config/opencode/opencode.json), while it still offers it. Not read, a chat
     // started on whichever model sorts first (OpenCode's free `big-pickle`, on an account whose Go plan it never used).
     if (profileRoot) {
@@ -799,6 +805,7 @@ async function nativeModelCatalogUncached(
     ...(d.connect?.length ? { connect: d.connect } : {}),
     ...(d.effortValues?.length ? { effortValues: d.effortValues } : {}),
     ...(d.windows ? { windows: d.windows } : {}),
+    ...(d.modelInfo ? { modelInfo: d.modelInfo } : {}),
   };
 }
 

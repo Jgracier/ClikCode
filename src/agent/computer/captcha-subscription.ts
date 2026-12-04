@@ -16,7 +16,7 @@ type Route = Exclude<ReturnType<typeof agentRoute>, { error: string }>;
 
 /** Independent model routes from the initiating harness's current catalog. */
 export async function captchaRoutes(state: Pick<HarnessState, 'sessions' | 'accounts'>, sessionId?: string): Promise<Route[]> {
-  return helperRoutes(state, { sessionId, count: 2 });
+  return helperRoutes(state, { sessionId, count: 2, purpose: 'vision' });
 }
 
 let running = 0;
@@ -82,15 +82,22 @@ async function answerBatch(route: Route, pending: Pending[]): Promise<void> {
         const forget = killOnExit(child);
 
         child.stdout!.on('data', chunk => { text = (text + String(chunk)).slice(-32_000); });
-        child.stderr!.resume();
+        let diagnostic = '';
+        child.stderr!.on('data', chunk => { diagnostic = (diagnostic + String(chunk)).slice(-2000); });
         const kill = (): void => stopTree(child);
-        const timer = setTimeout(kill, TURN_MS);
+        let timedOut = false;
+        const timer = setTimeout(() => { timedOut = true; kill(); }, TURN_MS);
         stopped.signal.addEventListener('abort', kill, { once: true });
         if (stopped.signal.aborted) kill();
         const code = await new Promise<number | null>(resolve => { child.once('close', resolve); child.once('error', () => resolve(-1)); });
         clearTimeout(timer); forget(); stopped.signal.removeEventListener('abort', kill);
+        stopped.signal.throwIfAborted();
+        if (timedOut) throw new DOMException(`The ${route.harness} picture turn exceeded ${TURN_MS / 1000}s.`, 'TimeoutError');
         if (route.harness === 'codex') text = await readFile(final, 'utf8').catch(() => '');
-        if (code !== 0) throw new Error(`The ${route.harness} picture voter did not answer (exit ${code}).`);
+        if (code !== 0) {
+          const { scrubSecrets } = await import('./secret-scrubber.js');
+          throw new Error(`The ${route.harness} picture voter did not answer (exit ${code}): ${scrubSecrets(diagnostic).slice(-500)}`);
+        }
         }
         const parsed = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')) as { answers?: Array<{ id: number; answer: string }> };
         if (!Array.isArray(parsed.answers)) throw new Error('The picture voter did not return its answers.');
@@ -118,7 +125,7 @@ export async function subscriptionVoters(): Promise<Voter[]> {
 
 /** A model client for an already selected native chat route. */
 export function nativePictureVoter(route: Route): Voter {
-  return { name: `${route.harness}:${route.model}`, client: { step: ((request: Request) => new Promise((resolve, reject) => {
+  return { name: `${route.harness}:${route.model}`, key: `${route.harness}:${route.account.id}:${route.model}`, client: { step: ((request: Request) => new Promise((resolve, reject) => {
     const key = `${route.sessionId}:${route.account.id}:${route.model}`;
     let batch = batches.get(key);
     if (!batch) {

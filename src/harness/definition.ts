@@ -149,6 +149,8 @@ export type ModelCatalogResult = {
   /** Each model's context window, where the vendor states it beside the list
    * (`modelWindowArgv`): what a share of the window in use is out of. */
   windows?: Readonly<Record<string, number>>;
+  /** Facts published beside a model; absent means unknown, never unsupported. */
+  modelInfo?: Readonly<Record<string, { images?: boolean; tools?: boolean; cost?: { input: number; output: number } }>>;
 };
 
 export type NativeUsageProbe = (environment: Readonly<Record<string, string>>) => Promise<string | undefined>;

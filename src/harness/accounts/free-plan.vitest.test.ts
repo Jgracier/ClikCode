@@ -54,6 +54,12 @@ describe('`models --verbose` (OpenCode, Kilo)', () => {
     expect(opencodeVerboseModels(printed)).toEqual({
       models: ['kilo/kilo-auto/free', 'kilo/kilo-auto/balanced', 'opencode/big-pickle', 'opencode/gpt-6', 'anthropic/claude-x'],
       free: ['kilo/kilo-auto/free', 'opencode/big-pickle'],
+      modelInfo: {
+        'kilo/kilo-auto/free': { cost: { input: 0, output: 0 } },
+        'kilo/kilo-auto/balanced': { cost: { input: 0, output: 0 } },
+        'opencode/big-pickle': { cost: { input: 0, output: 0 } },
+        'opencode/gpt-6': { cost: { input: 1.25, output: 10 } },
+      },
     });
   });
 });
