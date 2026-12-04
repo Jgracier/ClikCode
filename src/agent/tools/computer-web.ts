@@ -615,6 +615,10 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
         const inCloud = tabIsInCloud(ctx.stateDir, args.tab);
         const solve = !inCloud && await captchaSolvingAllowed(ctx.stateDir);
         const checked = await passHumanCheck(page, { stateDir: ctx.stateDir, solve, ...(ctx.signal ? { signal: ctx.signal } : {}) });
+        if (checked.failure === 'solver-unavailable') return {
+          structuredContent: { kind: 'human-check', ...checked }, isError: true,
+          output: `The human-check solver is unavailable: ${checked.seen ?? 'the voting models could not answer'}. Defer this task until the solver is available; this result does not establish a vendor CAPTCHA failure.`,
+        };
         const next = 'Use handoff so the user can finish it.';
         return { output: checked.outcome === 'cleared' && checked.widget === 'text' ? 'The characters in the captcha picture were read and typed into its field. Send the form; if the site says the code was wrong, run human_check again on the new picture.'
           : checked.outcome === 'cleared' ? 'The human check was passed. Observe the page and carry on.'

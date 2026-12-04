@@ -57,7 +57,7 @@ export interface KeygrabPort {
   /** Gets past a human check as a visitor would: the one press on an "I'm not a robot" box, then (when captcha
    * solving is on) the answer to the puzzle, slider, hold button or code picture, worked out by the account's own
    * models and played at a visitor's pace in this tab. */
-  humanCheck?(): Promise<{ outcome: 'cleared' | 'puzzle' | 'still-there' | 'none'; /** Why a check that did not clear stopped (the solver's own words). */ seen?: string }>;
+  humanCheck?(): Promise<{ outcome: 'cleared' | 'puzzle' | 'still-there' | 'none'; /** Why a check that did not clear stopped (the solver's own words). */ seen?: string; failure?: 'solver-unavailable' }>;
   screenshot(): Promise<string | undefined>;
   profileEmail(): Promise<string | undefined>;
 }
@@ -388,7 +388,12 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
       const tries = checkedAt.get(here) ?? 0;
       if (tries >= 2 || checks >= 6) break;
       checkedAt.set(here, tries + 1); checks++;
-      const { outcome, seen } = await act('get past the human check', () => port.humanCheck!());
+      const { outcome, seen, failure } = await act('get past the human check', () => port.humanCheck!());
+      if (failure === 'solver-unavailable') {
+        const halted = await stop('unknown', `Human-check solver unavailable: ${seen ?? 'voting models could not answer'}`, undefined, v);
+        halted.stop.failure = 'tool-unavailable';
+        throw halted;
+      }
       say(`human check: ${outcome}${seen ? ` (${seen})` : ''}`);
       // The solver, which knows every widget it can answer, found none on the page: what looked like a check was only its words
       // (a "security question" box, a page that mentions captchas). Those words no longer stop this page.

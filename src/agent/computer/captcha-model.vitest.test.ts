@@ -360,6 +360,19 @@ describe('a yes/no answer', () => {
 });
 
 describe('filling the seats', () => {
+  it('excludes free models whose only free source is forbidden, and never seats their paid alternative', async () => {
+    const { modelCanVote } = await import('./captcha-model.js');
+    expect(modelCanVote({ id: 'free-headline', vision: true, access: 'free', sources: [{ id: 'openrouter', access: 'free' }, { id: 'scaleway', access: 'paid' }] })).toBe(false);
+    expect(modelCanVote({ id: 'subscribed', vision: true, access: 'subscription', sources: [{ id: 'internal-oauth', access: 'subscription' }] })).toBe(true);
+  });
+
+  it('reports an empty voting pool immediately without sending model requests', async () => {
+    const { askTileMatch, askingStopped, newMeter } = await import('./captcha-model.js');
+    const meter = newMeter();
+    await askTileMatch({ image: { mimeType: 'image/png', data: 'eA==' }, instruction: 'Select buses', target: 'bus', size: 64 }, { meter, voters: async () => [] });
+    expect(meter.asks).toBe(0);
+    expect(askingStopped(meter)).toMatch(/no eligible.*voters/);
+  });
   const fake = (text: string): ModelClient => ({ step: async () => ({ text }) } as unknown as ModelClient);
   const own = { name: 'subscription-claude', client: fake('{"pick": 1}') };
   const listing = async () => ({ models: [{ id: 'gpt-6-sol', vision: true, access: 'subscription' }, { id: 'gpt-6.1-terra', vision: true, access: 'free' }, { id: 'gpt-5.6-sol', vision: true, access: 'paid' }] });

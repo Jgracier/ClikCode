@@ -70,6 +70,7 @@ export interface AskMeter {
   asks: number;
   /** Questions in a row that fewer than two voters answered (DEAD_QUESTIONS). */
   dead: number;
+  unavailable?: string;
   models: Record<string, number>;
   votes: Array<{ roster: Roster; model: string; withWinner: boolean }>;
   samples: Array<{ roster: Roster; text: string; images: ImageInput[]; answers: Record<string, string> }>;
@@ -78,6 +79,7 @@ export const newMeter = (): AskMeter => ({ asks: 0, dead: 0, models: {}, votes: 
 /** Why a run should put no more questions to the voters, or undefined while it should go on. */
 export function askingStopped(meter: AskMeter | undefined): string | undefined {
   if (!meter) return undefined;
+  if (meter.unavailable) return meter.unavailable;
   if (meter.dead >= DEAD_QUESTIONS) return `the voting models are not answering (${meter.dead} questions in a row without two answers)`;
   return meter.asks >= MAX_ASKS ? `the run reached its limit of ${MAX_ASKS} model asks` : undefined;
 }
@@ -89,8 +91,13 @@ export interface AskOptions { signal?: AbortSignal; /** How long the leading vot
   seats?: { listing?: () => Promise<GatewayListing>; roster?: (roster: Roster) => Promise<readonly string[]>; client?: (id: string) => Promise<ModelClient>; subscription?: () => Promise<Voter | undefined> } }
 
 /** What a captcha ask may use from the Gateway's model list: only what a subscription or the free tier serves. */
-interface GatewayListing { models: Array<{ id: string; vision?: boolean; access?: string }>; speech?: Array<{ id: string; access?: string }> }
+interface GatewayListing { models: Array<{ id: string; vision?: boolean; access?: string; sources?: Array<{ id: string; access: string }> }>; speech?: Array<{ id: string; access?: string }> }
 const subsidized = (model: { access?: string }): boolean => model.access === 'subscription' || model.access === 'free';
+/** Provider exclusions apply to discovery as well as requests. A free headline
+ * tier is not usable when its only permitted source would charge paid usage. */
+export function modelCanVote(model: GatewayListing['models'][number]): boolean {
+  return model.vision === true && subsidized(model) && (model.sources === undefined || model.sources.some(source => subsidized(source) && !IGNORED_PROVIDERS.some(id => id === source.id)));
+}
 
 /** A grid square's yes/no is asked with reasoning off. Measured on 48 hand-labelled squares (2026-11-26, gemma-4-26b,
  * nemotron-3.5-super-vl, hy4-flash): every square answered, 46 to 47 right, 2 output tokens and half the time. With reasoning on
@@ -174,7 +181,7 @@ async function visionModels(options: AskOptions, now: number): Promise<string[]>
   try {
     // Only what a subscription (or the free tier) serves: a paid model is never seated, whatever a roster names.
     const listing = await (options.seats?.listing ?? gatewayListing)();
-    cachedVision = { ids: listing.models.filter(model => model.vision === true && subsidized(model)).map(model => model.id), at: now };
+    cachedVision = { ids: listing.models.filter(modelCanVote).map(model => model.id), at: now };
     return cachedVision.ids;
   } catch (error) {
     quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error));
@@ -240,7 +247,10 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
   let all: Voter[];
   try { all = await votersFor(question.roster, options); }
   catch (error) { quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error)); return undefined; }
-  if (!all.length) { if (options.meter) options.meter.dead++; return undefined; }
+  if (!all.length) {
+    if (options.meter) { options.meter.dead = DEAD_QUESTIONS; options.meter.unavailable = 'no eligible subscription/free vision voters are available under the configured provider policy'; }
+    return undefined;
+  }
   // Fakes handed in by a test all vote; otherwise three vote and the rest are spares.
   const voting = options.modelClientsOf ? all : all.slice(0, VOTERS);
   const spares = options.modelClientsOf ? [] : all.slice(VOTERS);

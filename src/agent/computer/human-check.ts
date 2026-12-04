@@ -12,7 +12,7 @@ import type { Frame, Page } from 'playwright-core';
 import { awsWafState } from './human-check-awswaf.js';
 import { sleep as realSleep } from '../../runtime/sleep.js';
 import { glideMouse, holdMs } from './human-input.js';
-import { askingStopped, newMeter, type AskOptions } from './captcha-model.js';
+import { askingStopped, DEAD_QUESTIONS, newMeter, type AskOptions } from './captcha-model.js';
 import { arkoseAudio, playArkose } from './human-check-arkose.js';
 import { GEETEST_STATE, geetestStep } from './human-check-geetest.js';
 import { gridRound, readLayout, solveRecaptchaAudio } from './human-check-grid.js';
@@ -30,6 +30,8 @@ export interface HumanCheckResult {
   widget?: HumanCheckWidget;
   /** For a check that looked answered but is still in the way: what the page showed. */
   seen?: string;
+  /** Our voter dependency failed; this is not a check for a person to solve. */
+  failure?: 'solver-unavailable';
 }
 
 const CHECKBOX: Array<[HumanCheckWidget, RegExp]> = [
@@ -569,7 +571,7 @@ async function answerShownCheck(page: Page, deps: SolveDeps & { budget: Budget }
   /** How the run ends; a run that did not clear says why (traced, and kept in the tally's `seen`), so no failure is silent. */
   const ended = (outcome: HumanCheckResult['outcome'], why?: string): HumanCheckResult => {
     if (why && outcome !== 'cleared') deps.trace?.(`stopping: ${why}`);
-    return { outcome, ...(widget ? { widget } : {}), ...(why && outcome !== 'cleared' ? { seen: why } : {}) };
+    return { outcome, ...(widget ? { widget } : {}), ...(why && outcome !== 'cleared' ? { seen: why } : {}), ...(outcome === 'still-there' && asking.meter && asking.meter.dead >= DEAD_QUESTIONS ? { failure: 'solver-unavailable' as const } : {}) };
   };
   const inPage: InPageMemo = { tries: 0, held: false, holds: 0, textTyped: false, acted: false };
   const viewport: ViewportMemo = {};

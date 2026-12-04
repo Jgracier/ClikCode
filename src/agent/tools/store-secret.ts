@@ -6,6 +6,7 @@ import { defineTool } from '../tool-contract.js';
 import { deleteNamedSecret, readNamedSecret } from '../computer/credential-vault.js';
 import { declaredAuthKind, declaredConnectionValues, destinationProblem, normalizeSendTo, sendToDestinations, VENDOR_MFA_DESTINATION, type Destination } from '../computer/secret-destinations.js';
 import { registerSecret, scrubSecrets } from '../computer/secret-scrubber.js';
+import { maskedSecret } from '../computer/secret-finder.js';
 
 type Args = { secret: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; connectionValues?: Record<string, string> | string; send_to?: Destination[] | Destination | string };
 
@@ -35,6 +36,11 @@ export const storeSecretTool = defineTool<Args>({
       const problem = await destinationProblem(ctx.stateDir, plan, (id) => declaredConnectionValues(id, ctx.signal), (id) => declaredAuthKind(id, ctx.signal));
       if (problem) throw new Error(problem);
       const value = await readNamedSecret(ctx.stateDir, args.secret);
+      if (maskedSecret(value)) return {
+        structuredContent: { kind: 'delivery', deliveries: [], cause: 'credential-masked' },
+        output: 'Not sent: the saved credential is a masked placeholder. Reveal or regenerate the credential and capture its full value.',
+        isError: true,
+      };
       registerSecret(value);
       const sent = await sendToDestinations(ctx.stateDir, plan, value, ctx.signal);
       // An authenticator seed has one home: once ClikDeploy holds it, the copy kept here for the hand-over is removed.
@@ -43,6 +49,6 @@ export const storeSecretTool = defineTool<Args>({
       const output = [...sent.map(delivery => `${delivery.ok ? 'SENT' : 'NOT SENT'} - ${delivery.label}: ${delivery.message}`),
         ...(handedOver ? ['ClikDeploy now keeps this setup key; the copy in ClikCode Secrets Manager was removed.'] : [])].join('\n');
       return { structuredContent: { kind: 'delivery', deliveries: sent }, output: scrubSecrets(output), ...(sent.every(delivery => delivery.ok) ? {} : { isError: true }) };
-    } catch (error) { return { output: scrubSecrets(error instanceof Error ? error.message : String(error)), isError: true }; }
+    } catch (error) { return { structuredContent: { kind: 'delivery', deliveries: [], cause: 'delivery-request-failed' }, output: scrubSecrets(error instanceof Error ? error.message : String(error)), isError: true }; }
   },
 });

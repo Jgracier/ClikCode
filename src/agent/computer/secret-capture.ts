@@ -8,11 +8,11 @@
 import { quiet } from '../../runtime/lifecycle-log.js';
 import type { Page } from 'playwright-core';
 import { namedSecretInfo, readNamedSecret, saveNamedSecret } from './credential-vault.js';
-import { copyWithSiteButton, listenForCopies, copiedSince, plausibleCopy, readClipboard } from './clipboard-watch.js';
+import { copyWithSiteButton, listenForCopies, copiedSince } from './clipboard-watch.js';
 import { secretParts, watchDownload } from './download-capture.js';
 import { LoginError } from './login-error.js';
 import { checkKey, type KeyCheck } from './key-check.js';
-import { armFinder, compactToken, keyShaped } from './secret-finder.js';
+import { armFinder, compactToken, keyShaped, maskedSecret } from './secret-finder.js';
 import { sendToDestinations, type Delivery, type Destination } from './secret-destinations.js';
 import { registerSecret } from './secret-scrubber.js';
 
@@ -49,7 +49,6 @@ export async function captureSecret(input: {
   const finder = await armFinder(input.page, input.existing ?? !input.trigger);
   const download = watchDownload(input.page);
   await listenForCopies(input.page);
-  const clipboardBefore = input.trigger ? (await readClipboard(input.page))?.trim() : undefined;
   try {
     let value: string | undefined;
     let ambiguous = false;
@@ -69,12 +68,6 @@ export async function captureSecret(input: {
       if (value) { via = 'a file the site handed over'; break; }
       value = await copiedSince(input.page);
       if (value) { via = 'the Copy button that was pressed'; break; }
-      // A button that copies by a route the page hook cannot see still leaves the key on the clipboard,
-      // and a clipboard that changed across the click is the click's doing.
-      if (clicked) {
-        const copied = plausibleCopy(await readClipboard(input.page));
-        if (copied && copied !== clipboardBefore) { value = copied; via = 'the clipboard after the click'; break; }
-      }
       const decision = await finder.look();
       // After a Create, the site's own Copy button is the exact answer. Without a click
       // (a key already on the page) the page's own text is trusted first, because a
@@ -99,6 +92,9 @@ export async function captureSecret(input: {
     if (!value) {
       throw new LoginError(`Not saved: ${ambiguous ? 'more than one possible key is on the page' : 'the key could not be read from the page'}. Do not ask the user. Try another way: press the control that shows it ("Show", "Reveal", an eye icon) and capture that, target the Copy button or the text itself, or rotate/refresh the secret and capture straight away.`);
     }
+    // A page's display mask is not the secret behind it, even when it came from
+    // a labelled field or the site's Copy button. All capture routes meet here.
+    if (maskedSecret(value)) throw new LoginError('Not saved: the page supplied a masked placeholder. Reveal or regenerate the credential and capture its full value.');
     if (!found) via = 'pasted by the user';
     registerSecret(value);
     for (const part of secretParts(value)) registerSecret(part);

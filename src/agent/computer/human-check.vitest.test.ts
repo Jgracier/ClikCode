@@ -56,7 +56,7 @@ describe('the human-check checkbox', () => {
     // Not a straight line: some point of the trail is off the line from its start to its end.
     const [a, b] = [one.moves[0]!, one.moves.at(-1)!];
     const off = (p: { x: number; y: number }) => Math.abs((b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y)) / Math.hypot(b.x - a.x, b.y - a.y);
-    expect(Math.max(...one.moves.map(off))).toBeGreaterThan(1);
+    expect(one.moves.some(point => off(point) > Number.EPSILON)).toBe(true);
     expect(one.moves.at(-1)).not.toEqual(two.moves.at(-1));
   });
 

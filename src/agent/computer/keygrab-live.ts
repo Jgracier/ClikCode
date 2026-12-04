@@ -198,8 +198,7 @@ export async function liveKeygrabPort(options: LiveKeygrabOptions): Promise<Keyg
     humanCheck: async () => {
       const { captchaSolvingAllowed } = await import('./settings.js');
       const { passHumanCheck } = await import('./human-check.js');
-      const { outcome, seen } = await passHumanCheck(await page(), { stateDir: options.stateDir, solve: await captchaSolvingAllowed(options.stateDir), ...(options.signal ? { signal: options.signal } : {}) });
-      return { outcome, ...(seen ? { seen } : {}) };
+      return passHumanCheck(await page(), { stateDir: options.stateDir, solve: await captchaSolvingAllowed(options.stateDir), ...(options.signal ? { signal: options.signal } : {}) });
     },
     screenshot: async () => {
       try { const p = await page(); if (p.isClosed()) return undefined; const path = join(await shots(), `${options.id}.png`); await p.screenshot({ path, timeout: 10_000 }); return path; } catch { return undefined; }

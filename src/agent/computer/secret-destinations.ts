@@ -500,7 +500,7 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
       if (extra.values && Object.keys(extra.values).length) body = { ...body, baseUrlVariables: extra.values };
       const json = JSON.stringify(body);
       const support = await cliStdinSupport(program!, signal);
-      if (support !== 'yes') { out.push({ label, ok: false, message: `NOT connected: ${noStdinMessage(program!, support)}` }); continue; }
+      if (support !== 'yes') { out.push({ label, ok: false, cause: 'tool-unavailable', message: `NOT connected: ${noStdinMessage(program!, support)}` }); continue; }
       args[dash + 1] = '-'; stdin = json;
     } else if (stdin !== undefined && extra.values && Object.keys(extra.values).length) {
       out.push({ label, ok: false, message: `NOT connected: the destination "${d.to}" has no --args-json to carry the values.` }); continue;
@@ -510,7 +510,7 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
     // never goes inline on argv (every process on the computer can read that): an older or unanswering CLI is a failed delivery.
     if (stdin !== undefined && dash >= 0 && args[dash + 1] === '-') {
       const support = await cliStdinSupport(program!, signal);
-      if (support !== 'yes') { out.push({ label, ok: false, message: `NOT delivered: ${noStdinMessage(program!, support)}` }); continue; }
+      if (support !== 'yes') { out.push({ label, ok: false, cause: 'tool-unavailable', message: `NOT delivered: ${noStdinMessage(program!, support)}` }); continue; }
     }
     let result = await runCli(program!, args, { ...(stdin !== undefined ? { stdin } : {}), signal, timeoutMs: 90_000 });
     // An empty or non-JSON reply (a 502 while the proxy restarts) is retried once; the CLI cannot say more than its own words.
@@ -518,7 +518,7 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
       await sleep(options.retryDelayMs ?? SEND_RETRY_DELAY_MS);
       result = await runCli(program!, args, { ...(stdin !== undefined ? { stdin } : {}), signal, timeoutMs: 90_000 });
     }
-    if (result.missing) { out.push({ label, ok: false, message: `The ${program} command is not installed on this computer.` }); continue; }
+    if (result.missing) { out.push({ label, ok: false, cause: 'tool-unavailable', message: `The ${program} command is not installed on this computer.` }); continue; }
     // Custom, JWT, OAuth1 and mTLS connectors take their credential as named props (auth.custom.props), and ClikDeploy says so
     // ("Provide { props: … }"). Then, and only then, the declared props are read: the captured key fills its secret prop, declared
     // props given as values (plain, or secret:<saved name>) join it, and the call is made once more. Sent as { apiKey } these were

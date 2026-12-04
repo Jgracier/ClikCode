@@ -46,11 +46,30 @@ it('says NOT SENT with the reason when a destination fails', async () => {
   expect(result.output).toContain('NOT SENT - clikdeploy-secret (SALAD_API_KEY): step-up required');
 });
 
+it('rejects a legacy saved mask before sending anything to a destination', async () => {
+  const masked = 'sk_' + '*'.repeat(32);
+  await saveNamedSecret(dir, 'salad/api-key', masked, { url: 'https://salad.com' });
+  await fake('clikdeploy', `cat > "${dir}/sent"; echo '{"status":"success"}'`);
+  const result = await storeSecretTool.run(SALAD, ctx());
+  expect(result.isError).toBe(true);
+  expect(result.structuredContent).toEqual({ kind: 'delivery', deliveries: [], cause: 'credential-masked' });
+  expect(result.output).not.toContain(masked);
+  await expect(readFile(join(dir, 'sent'))).rejects.toThrow();
+});
+
+it('keeps request errors in the delivery contract so they are not mistaken for transport outages', async () => {
+  const result = await storeSecretTool.run({ secret: 'salad/api-key' } as never, ctx());
+  expect(result.isError).toBe(true);
+  expect(result.structuredContent).toEqual({ kind: 'delivery', deliveries: [], cause: 'delivery-request-failed' });
+});
+
 it('refuses an unknown destination, an unknown secret and a missing program, each with its real reason', async () => {
   expect((await storeSecretTool.run({ secret: 'salad/api-key', send_to: [{ to: 'nowhere' }] } as never, ctx())).output).toContain('no destination named "nowhere"');
   expect((await storeSecretTool.run({ ...(SALAD as object), secret: 'nope' } as never, ctx())).output).toContain('No secret named');
   process.env.PATH = bin;
-  expect((await storeSecretTool.run(SALAD, ctx())).output).toContain('not installed');
+  const missing = await storeSecretTool.run(SALAD, ctx());
+  expect(missing.output).toContain('not installed');
+  expect(missing.structuredContent).toMatchObject({ kind: 'delivery', deliveries: [{ ok: false, cause: 'tool-unavailable' }] });
 });
 
 it('takes the one-destination call in its simplest shape, and a list, an object or a bare name', async () => {
