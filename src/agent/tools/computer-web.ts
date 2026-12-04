@@ -776,6 +776,8 @@ const SHARED_TEXT: Record<ToolKind, Record<string, string>> = {
   },
   account: {
     action: 'What to do. help lists every action with an example.',
+    address: 'Email reads: connected mailbox (default: page or saved login, then profile). email_connect: Google account to add.',
+    site: 'Mail/SMS reads: vendor HTTP(S) URL, independent of the current tab.',
     target: 'capture_secret: the final Create button ([ref=…] or its visible text). Or "backup codes" / "qr code" (two-factor set-up). oauth_connect: the connector id (slack, github). auth_code: the field the code goes in. secrets, accounts: words to filter by (accounts with method: the site\'s address).',
     seconds: 'read_email_code, open_email_link: how long to wait for the email to arrive (default 90).',
     steps: 'recipe save: the steps that worked, e.g. [{do:"click", target:"Create key"}]. Never typed values.',
