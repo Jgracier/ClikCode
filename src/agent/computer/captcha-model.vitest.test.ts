@@ -492,6 +492,25 @@ describe('what a vote costs', () => {
     expect(isBenched('only-openrouter', Date.now() + 60 * 60_000)).toBe(true);
   });
 
+  it('remembers across runs a model the Gateway does not serve, and never asks it again', async () => {
+    const { askTileMatch, votersFor, resetCaptchaVoters } = await import('./captcha-model.js');
+    const { mkdtemp } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const home = process.env.CLIKCODE_HOME;
+    process.env.CLIKCODE_HOME = await mkdtemp(join(tmpdir(), 'captcha-unserved-'));
+    try {
+      const gone = voter('particle-1', new Error('No provider for model particle-1 is left after ignore=[openrouter]; it is served by [openrouter].'));
+      expect(await askTileMatch(question, { voters: async () => [gone, voter('b', 'yes'), voter('spare', 'yes')] })).toBe(true);
+      expect(asked).toEqual(['particle-1', 'b', 'spare']);
+      // A new process: memory is empty, the listing still names the model.
+      resetCaptchaVoters();
+      const seats = { listing: async () => ({ models: [{ id: 'particle-1', vision: true, access: 'free' }, { id: 'gemma-4-26b-a4b', vision: true, access: 'free' }] }), roster: async () => ['particle-1', 'gemma-4-26b-a4b'], client: async (id: string) => voter(id, 'yes').client };
+      const seated = (await votersFor('tile', { seats })).map(v => v.name);
+      expect(seated).toEqual(['gemma-4-26b-a4b']);
+    } finally { if (home === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = home; }
+  });
+
   it('stops asking once question after question goes without two answers', async () => {
     const { askTileMatch, askingStopped, newMeter, DEAD_QUESTIONS } = await import('./captcha-model.js');
     const meter = newMeter();
