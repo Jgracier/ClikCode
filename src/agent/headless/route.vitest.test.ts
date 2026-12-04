@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as routing from '../../turn/account-routing.js';
-import { agentRoute, headlessAccount } from './route.js';
+import { agentRoute } from './route.js';
 
 vi.mock('../../turn/account-routing.js', async original => {
   const actual = await original<typeof import('../../turn/account-routing.js')>();
@@ -8,19 +8,6 @@ vi.mock('../../turn/account-routing.js', async original => {
 });
 
 const M = 'claude-sonnet-5-5';
-
-describe('the account a short headless turn runs on', () => {
-  const account = (provider: string, env: string, quotaState: 'available' | 'exhausted' = 'available'): import('../../harness/definition.js').AiHarnessAccount => ({ id: provider, provider, label: provider, authKind: 'vendor-cli', credentialRef: provider, status: 'ready', quotaState, ...(quotaState === 'exhausted' ? { quotaExhaustedAt: new Date().toISOString(), quotaRetryAt: new Date(Date.now() + 3_600_000).toISOString() } : {}), models: [], nativeProfile: { env, path: `/profiles/${provider}` } });
-  it('uses the saved Codex profile when Claude is spent', () => {
-    const codex = account('openai', 'CODEX_HOME');
-    expect(headlessAccount([account('anthropic', 'CLAUDE_CONFIG_DIR', 'exhausted'), codex])?.id).toBe('openai');
-  });
-  it('does not treat an API key or a signed-out profile as a native fallback', () => {
-    const signedOut = { ...account('openai', 'CODEX_HOME'), status: 'needs_login' as const };
-    const api = { ...account('anthropic', 'CLAUDE_CONFIG_DIR'), authKind: 'api-key' as const };
-    expect(headlessAccount([signedOut, api])).toBeUndefined();
-  });
-});
 
 describe('the route a headless agent runs on', () => {
   const account = (id: string, provider: string, env: string, quotaState: 'available' | 'exhausted' = 'available'): import('../../harness/definition.js').AiHarnessAccount => ({ id, provider, label: `${id}@example.com`, authKind: 'vendor-cli', credentialRef: id, status: 'ready', quotaState, ...(quotaState === 'exhausted' ? { quotaExhaustedAt: new Date().toISOString(), quotaRetryAt: new Date(Date.now() + 3_600_000).toISOString() } : {}), nativeProfile: { env, path: `/tmp/${id}` } } as never);
@@ -30,6 +17,10 @@ describe('the route a headless agent runs on', () => {
   it('uses the initiating conversation even when another window has newer activity', () => {
     const sessions = [chat('2026-11-18T10:00:00Z', 'codex', 'codex-b', 'gpt-test'), chat('2026-11-18T12:00:00Z', 'claude', 'claude-a', 'opus')];
     expect(agentRoute({ accounts, sessions }, { sessionId: '2026-11-18T10:00:00Z', claudeModel: M })).toMatchObject({ harness: 'codex', model: 'gpt-test', account: { id: 'codex-b' } });
+  });
+  it('runs Codex helper work on Terra while preserving the initiating account and session', () => {
+    const sessions = [chat('2026-11-18T10:00:00Z', 'codex', 'codex-b', 'gpt-6.1-sol')];
+    expect(agentRoute({ accounts, sessions }, { sessionId: '2026-11-18T10:00:00Z', claudeModel: M, codexModel: 'gpt-6.1-terra' })).toMatchObject({ harness: 'codex', model: 'gpt-6.1-terra', account: { id: 'codex-b' }, sessionId: '2026-11-18T10:00:00Z' });
   });
   it('does not substitute a different conversation when the bound one is missing', () => {
     expect(agentRoute({ accounts, sessions: [chat('2026-11-18T12:00:00Z', 'claude', 'claude-a')] }, { sessionId: 'missing', claudeModel: M })).toEqual({ error: expect.stringContaining('no other chat will be used') });

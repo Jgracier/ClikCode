@@ -9,7 +9,7 @@ import { glideMouse } from './human-input.js';
 export type Box = { x: number; y: number; width: number; height: number };
 export type Point = { x: number; y: number };
 
-/** The questions a solver may put to the models. The defaults go to the account's Gateway (captcha-model.ts);
+/** The questions a solver may put to the models. The defaults use the initiating chat subscription (captcha-model.ts);
  * tests supply their own. */
 export interface Asks {
   tile(question: TileQuestion): Promise<boolean | undefined>;
@@ -19,10 +19,10 @@ export interface Asks {
   drags(image: ImageInput, instruction: string): Promise<NumberedDrag[] | undefined>;
   pick(images: ImageInput[], instruction: string): Promise<number | undefined>;
   text(image: ImageInput): Promise<string | undefined>;
-  transcribe(audio: Buffer, mimeType: string): Promise<string | undefined>;
+  transcribe?(audio: Buffer, mimeType: string): Promise<string | undefined>;
 }
 
-export function gatewayAsks(signal?: AbortSignal, more: Pick<AskOptions, 'meter' | 'order'> = {}): Asks {
+export function subscriptionAsks(signal?: AbortSignal, more: Pick<AskOptions, 'meter' | 'order'> = {}): Asks {
   const options: AskOptions = { ...more, ...(signal ? { signal } : {}) };
   const model = () => import('./captcha-model.js');
   return {
@@ -33,7 +33,6 @@ export function gatewayAsks(signal?: AbortSignal, more: Pick<AskOptions, 'meter'
     drags: (image, instruction) => model().then(m => m.askDrags(image, instruction, options)),
     pick: (images, instruction) => model().then(m => m.askPick(images, instruction, options)),
     text: image => model().then(m => m.askCaptchaText(image, options)),
-    transcribe: (audio, mimeType) => model().then(m => m.askTranscript(audio, mimeType, options)),
   };
 }
 

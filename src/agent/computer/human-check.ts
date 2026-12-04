@@ -16,7 +16,7 @@ import { askingStopped, DEAD_QUESTIONS, newMeter, type AskOptions } from './capt
 import { arkoseAudio, playArkose } from './human-check-arkose.js';
 import { GEETEST_STATE, geetestStep } from './human-check-geetest.js';
 import { gridRound, readLayout, solveRecaptchaAudio } from './human-check-grid.js';
-import { boxOf, clearMarks, fitPuzzle, frameShot, gatewayAsks, restoreViewport, spot, visitorClick, within, type Asks, type Box, type Hands, type ViewportMemo } from './human-check-hands.js';
+import { boxOf, clearMarks, fitPuzzle, frameShot, subscriptionAsks, restoreViewport, spot, visitorClick, within, type Asks, type Box, type Hands, type ViewportMemo } from './human-check-hands.js';
 import { hcaptchaRound, type HcaptchaMemo } from './human-check-hcaptcha.js';
 import { HOLD_BUTTON, KNOWN_BOX, POW_STATE, SLIDER, TEXT_CAPTCHA, markGone, solveChallengeBox, solvePressHold, solveSlider, solveTextCaptcha, waitProofOfWork } from './human-check-inpage.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
@@ -386,7 +386,7 @@ export function budgetOf(ms: number, sleep: (ms: number) => Promise<void> = real
 
 export interface SolveDeps {
   sleep?: (ms: number) => Promise<void>;
-  /** The model asks; each one left out goes to the account's Gateway (captcha-model.ts). */
+  /** The model asks; each one left out uses the initiating chat subscription (captcha-model.ts). */
   asks?: Partial<Asks>;
   /** ClikCode's state directory. With it the run is added to the tally (captcha-log.ts), a site that has just
    * refused three answers is left alone for a while, and challenge kinds that never clear are skipped. */
@@ -566,7 +566,7 @@ async function answerShownCheck(page: Page, deps: SolveDeps & { budget: Budget }
   const { budget } = deps;
   const sleep = budget.sleep;
   const random = deps.random ?? Math.random;
-  const hands: Hands = { page, random, sleep, asks: { ...gatewayAsks(budget.signal, asking), ...deps.asks }, ...(deps.trace ? { trace: deps.trace } : {}) };
+  const hands: Hands = { page, random, sleep, asks: { ...subscriptionAsks(budget.signal, asking), ...deps.asks }, ...(deps.trace ? { trace: deps.trace } : {}) };
   let widget: HumanCheckWidget | undefined;
   /** How the run ends; a run that did not clear says why (traced, and kept in the tally's `seen`), so no failure is silent. */
   const ended = (outcome: HumanCheckResult['outcome'], why?: string): HumanCheckResult => {
@@ -654,7 +654,7 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
       const why = stopped();
       if (why) return giveUp(why);
       // After two rounds the pictures could not be answered, the spoken challenge is tried instead.
-      const played = arkoseStuck >= 2 && await arkoseAudio(hands, found.frame, found.box) ? 'played' : await playArkose(hands, found.frame, found.box);
+      const played = hands.asks.transcribe && arkoseStuck >= 2 && await arkoseAudio(hands, found.frame, found.box) ? 'played' : await playArkose(hands, found.frame, found.box);
       if (played === 'stuck') { if (++arkoseStuck >= 4) return ended('still-there', 'the Arkose game was stuck four times'); await sleep(2_000); }
       else await sleep(2_500);
       // The game shows its next round or goes away by itself: there is no separate confirm to press here. Gone is not won: only
@@ -668,8 +668,9 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
     // Google most often answers with "Try again later" (automated queries), which ends the widget for the session; measured 2026-11-19/20 audio rescued 7 of 47 runs while the pictures alone cleared 35, so the pictures get more rounds.
     // With the pictures stopped (captcha-model askingStopped) the spoken clip, which asks no voter, is still tried.
     const spent = stopped();
-    if (found.widget === 'recaptcha' && (recaptchaAudioTurn(audio, pictureRounds, budget.left()) || (spent !== undefined && audio !== 'refused'))) {
-      const heard = await solveRecaptchaAudio(page, found.frame, found.box, hands.asks.transcribe, random, sleep, deps.trace);
+    const transcribe = hands.asks.transcribe;
+    if (transcribe && found.widget === 'recaptcha' && (recaptchaAudioTurn(audio, pictureRounds, budget.left()) || (spent !== undefined && audio !== 'refused'))) {
+      const heard = await solveRecaptchaAudio(page, found.frame, found.box, transcribe, random, sleep, deps.trace);
       if (heard === 'refused') { audio = 'refused'; await sleep(1_000); continue; }
       audio = 'on';
       for (let waited = 0; waited < 8_000; waited += 500) { await sleep(500); if (await humanCheckAnswered(page)) return ended('cleared'); if (!await findPuzzle(page)) break; }

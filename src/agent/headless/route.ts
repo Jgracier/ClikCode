@@ -6,13 +6,6 @@ import { accountCanTakeTurn } from '../../harness/accounts/usage-reading.js';
 import { quotaScopeForModel } from '../../harness/accounts/quota-scope.js';
 import { matchesVendorTurn, nextUsableFailoverAccount } from '../../turn/account-routing.js';
 
-/** A saved, usable native Claude or Codex profile (Claude first): what a short single-purpose turn (a captcha vote) runs on. */
-export function headlessAccount(accounts: readonly AiHarnessAccount[]): AiHarnessAccount | undefined {
-  const usable = accounts.filter((account) => accountCanTakeTurn(account) && account.authKind === 'vendor-cli');
-  return usable.find((account) => account.provider === 'anthropic' && account.nativeProfile?.env === 'CLAUDE_CONFIG_DIR')
-    ?? usable.find((account) => account.provider === 'openai' && account.nativeProfile?.env === 'CODEX_HOME');
-}
-
 /** The harnesses a headless agent can run on, by the command that runs them. */
 export const HEADLESS_HARNESSES = { claude: 'claude', codex: 'codex' } as const;
 export type HeadlessHarness = keyof typeof HEADLESS_HARNESSES;
@@ -21,8 +14,8 @@ export type HeadlessHarness = keyof typeof HEADLESS_HARNESSES;
  * subscription doing the same kind of work. When that account has no usage left the route moves the way a chat turn does
  * (nextUsableFailoverAccount: another signed-in account of the same vendor, most room first). `sessionId` binds the route to one chat;
  * `attempted`: accounts this run already tried, and when. `claudeModel`: the model under Claude Code (the computer setting agentModel);
- * Codex runs on the chat's own model. An error says why no account can run it. */
-export function agentRoute(state: { sessions: readonly HarnessSession[]; accounts: readonly AiHarnessAccount[] }, options: { now?: number; sessionId?: string; attempted?: ReadonlyMap<string, number>; preferredHarness?: HeadlessHarness; claudeModel: string }): { harness: HeadlessHarness; account: AiHarnessAccount; model?: string; movedFrom?: string } | { error: string } {
+ * `codexModel` selects its helper model; without it Codex keeps the chat model. An error says why no account can run it. */
+export function agentRoute(state: { sessions: readonly HarnessSession[]; accounts: readonly AiHarnessAccount[] }, options: { now?: number; sessionId?: string; attempted?: ReadonlyMap<string, number>; preferredHarness?: HeadlessHarness; claudeModel: string; codexModel?: string }): { sessionId: string; harness: HeadlessHarness; account: AiHarnessAccount; model?: string; movedFrom?: string } | { error: string } {
   const now = options.now ?? Date.now();
   const attempted = options.attempted ?? new Map<string, number>();
   const { sessionId } = options;
@@ -47,13 +40,13 @@ export function agentRoute(state: { sessions: readonly HarnessSession[]; account
     const account = state.accounts.find(item => item.id === candidateChat.accountId);
     if (!account?.nativeProfile || account.authKind !== 'vendor-cli') { lastFailure = `The ${harness} account is not signed in through a native subscription profile.`; continue; }
     // On Claude Code the model is the setting, not the chat's: a chat on the largest model would spend the subscription on browser steps.
-    const picked = harness === 'claude' ? options.claudeModel : candidateChat.model;
+    const picked = harness === 'claude' ? options.claudeModel : options.codexModel ?? candidateChat.model;
     const model = picked ? { model: picked } : {};
     // Check the exact model's quota, then use ClikCode's same-vendor subscription failover before trying another harness.
-    if (accountCanTakeTurn(account, now, quotaScopeForModel(account, picked ?? undefined)) && !attempted.has(account.id)) return { harness, account, ...model };
+    if (accountCanTakeTurn(account, now, quotaScopeForModel(account, picked ?? undefined)) && !attempted.has(account.id)) return { sessionId: candidateChat.id, harness, account, ...model };
     const next = nextUsableFailoverAccount(state as unknown as HarnessState, account,
       candidate => matchesVendorTurn(candidate) && candidate.authKind === 'vendor-cli' && candidate.nativeProfile !== undefined, new Map([...attempted, [account.id, now]]), now, picked ?? undefined);
-    if (next) return { harness, account: next, ...model, movedFrom: account.label };
+    if (next) return { sessionId: candidateChat.id, harness, account: next, ...model, movedFrom: account.label };
     lastFailure = `The ${harness} account (${account.label}) has no usage left now, and no other signed-in ${harness} account can take ${picked ?? 'the work'}.`;
     if (sessionId) return { error: `The current chat's ${harness} account (${account.label}) has no usage left now, and no other signed-in ${harness} account can take the work.` };
   }

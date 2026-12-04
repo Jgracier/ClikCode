@@ -93,6 +93,7 @@ export async function playArkose(hands: Hands, frame: Frame, box: Box): Promise<
  * Arkose's published markup; its keys are bound to their owners' sites, so this has only met a mock.) */
 export async function arkoseAudio(hands: Hands, frame: Frame, box: Box): Promise<boolean> {
   const { page, random, sleep, trace, asks } = hands;
+  if (!asks.transcribe) return false;
   const READ = `(() => {
     const seen = e => { const r = e.getBoundingClientRect(); return r.width > 6 && r.height > 6 && getComputedStyle(e).visibility !== 'hidden'; };
     const r = e => { if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; };

@@ -610,7 +610,7 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
         const page = await computerPage(ctx.stateDir, args.tab);
         humanChecked.add(humanCheckKey(args.tab ? `${ctx.stateDir}#${args.tab}` : ctx.stateDir, page.url()));
         // One press, then (when solving is on) the answer itself, in this signed-in tab: pictures of the challenge go
-        // to the account's own Gateway models and their answer is played back at a visitor's pace -- built-in captcha
+        // to the initiating chat's subscription models and their answer is played back at a visitor's pace -- built-in captcha
         // solving, no external service. A tab in the managed cloud browser is only pressed.
         const inCloud = tabIsInCloud(ctx.stateDir, args.tab);
         const solve = !inCloud && await captchaSolvingAllowed(ctx.stateDir);

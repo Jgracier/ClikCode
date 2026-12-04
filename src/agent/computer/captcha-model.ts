@@ -1,84 +1,24 @@
-/** The questions the captcha solver puts to models. Every one goes to the account's own ClikDeploy Gateway (the
- * same connection `gateway login` made): pictures to its vision models, sound to its speech-to-text. No outside
- * solving service and no extra key; nothing but the puzzle's pixels or audio leaves this machine.
+/** CAPTCHA picture questions run on the initiating chat's native subscription:
+ * Haiku/Sonnet under Claude, Luna/Terra under Codex. No Gateway quota or API key.
  *
  * One shape throughout: a small roster of models is asked the same question at once, each answer is parsed, and an
  * answer counts only when voters agree. Waiting stops as soon as enough of them do, so the slowest model never
  * holds a puzzle up. */
 import { quiet } from '../../runtime/lifecycle-log.js';
-import { listedModel, listedModels } from '../../gateway/model-names.js';
 import type { ImageInput, ModelClient } from '../model-client.js';
-import { COMPUTER_TUNABLES } from './settings.js';
 
 // ── who is asked ────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The kinds of question, each with the models that answered it best when measured on live challenges
- * (2026-11-14, hand-checked answers), best first. The first three the account's Gateway lists are asked; the
- * rest stand in when one of them cannot answer (a provider out of credit or overloaded). These are the defaults
- * of the captcha{Tile,Click,Order,Text}Voters settings (`clikcode computer settings`), which is what a vote reads. */
-const defaultList = (name: keyof typeof COMPUTER_TUNABLES): readonly string[] => String(COMPUTER_TUNABLES[name].default).split(',');
-export const ROSTERS = {
-  /** Is the outlined square part of the target? (reCAPTCHA grids, GeeTest example matching): many quick asks, the fast models first. */
-  tile: defaultList('captchaTileVoters'),
-  /** Where should one click? (hCaptcha riddles, unknown challenge boxes) */
-  click: defaultList('captchaClickVoters'),
-  /** Matching, ordering and choosing among options (GeeTest icons, hCaptcha drags, Arkose picks). */
-  order: defaultList('captchaOrderVoters'),
-  /** Reading distorted characters. */
-  text: defaultList('captchaTextVoters'),
-};
-export type Roster = keyof typeof ROSTERS;
-const ROSTER_SETTING = { tile: 'captchaTileVoters', click: 'captchaClickVoters', order: 'captchaOrderVoters', text: 'captchaTextVoters' } as const;
-
-/** A roster as the settings name it now (the measured default when unset or unreadable). */
-async function rosterSetting(roster: Roster): Promise<readonly string[]> {
-  try {
-    const [{ computerTunableList }, { stateDirectory }] = await Promise.all([import('./settings.js'), import('../../session/store/paths.js')]);
-    const listed = await computerTunableList(stateDirectory(), ROSTER_SETTING[roster]);
-    return listed.length ? listed : ROSTERS[roster];
-  } catch (error) { quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error)); return ROSTERS[roster]; }
-}
+export type Roster = 'tile' | 'click' | 'order' | 'text';
 const VOTERS = 3;
 /** How long one voter may take over one answer. A vision answer comes in seconds; a free model that is queued or thinking at length
  * held a whole vote for two minutes on the hCaptcha demo (2026-11-23), and a vote with no agreement waits for every voter. One past
  * this is treated as one that failed: benched, and its seat handed to the next model. */
 export const VOTE_MS = 40_000;
-const VISION_TTL_MS = 60_000;
 /** A grid square's yes/no starts with this many voters: two that agree decide it, exactly as two of three did, so the third is
  * asked only when they differ, one fails, or they are slow (HEDGE_MS). Grids are nearly all of a run's asks. */
 const LEAD_VOTERS = 2;
 export const HEDGE_MS = 8_000;
-/** Providers captcha votes are never served by: their free daily allowance is for agents and chat, which one captcha run drained
- * (OpenRouter's free-models-per-day was used up by votes on 2026-11-26). */
-const IGNORED_PROVIDERS = ['openrouter'] as const;
-/** The Gateway's refusal for a model only an ignored provider serves. It costs nothing and will not change soon. */
-const UNSERVED = /No provider for model|no_provider_matches/i;
-const UNSERVED_BENCH_MS = 24 * 60 * 60_000;
-/** Models the Gateway refused as unserved (name -> when to ask again). Kept on disk: every solver run is its own process, and each
- * one that began with an empty memory asked every such model on every grid square again (143 refused asks per model in a day). */
-const unserved = new Map<string, number>();
-let unservedLoaded = false;
-const unservedFile = async (): Promise<string> => (await import('node:path')).join((await import('../../session/store/paths.js')).stateDirectory(), 'cache', 'captcha-unserved.json');
-async function loadUnserved(now: number): Promise<void> {
-  if (unservedLoaded) return;
-  unservedLoaded = true;
-  try {
-    const saved = JSON.parse(await (await import('node:fs/promises')).readFile(await unservedFile(), 'utf8')) as Record<string, number>;
-    for (const [name, until] of Object.entries(saved)) if (typeof until === 'number' && until > now && (unserved.get(name) ?? 0) < until) unserved.set(name, until);
-  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error)); }
-}
-async function saveUnserved(now: number): Promise<void> {
-  try {
-    const { mkdir, writeFile, rename } = await import('node:fs/promises');
-    const { dirname } = await import('node:path');
-    const file = await unservedFile();
-    await mkdir(dirname(file), { recursive: true });
-    const live = Object.fromEntries([...unserved].filter(([, until]) => until > now));
-    await writeFile(`${file}.${process.pid}`, JSON.stringify(live));
-    await rename(`${file}.${process.pid}`, file);
-  } catch (error) { quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error)); }
-}
-const isUnserved = (name: string, now: number): boolean => (unserved.get(name) ?? 0) > now;
 /** The most asks one run may make. Of 193 cleared reCAPTCHA runs (2026-11-14 to 26, three voters a square) the largest took 409
  * asks, about 300 with two; failed ones ran to 649. */
 export const MAX_ASKS = 300;
@@ -86,8 +26,6 @@ export const MAX_ASKS = 300;
  * further ask can produce an agreed answer. */
 export const DEAD_QUESTIONS = 8;
 
-/** The account's vision models, cached for a minute (the Gateway list itself is cached about as long). */
-let cachedVision: { ids: string[]; at: number } | undefined;
 
 /** What one solver run asked of the models: how many asks went to which model, how each voter sided with the
  * answer that was given, and the hard questions themselves (for the tally and the stored answer set). */
@@ -112,47 +50,14 @@ export function askingStopped(meter: AskMeter | undefined): string | undefined {
 /** `order`: the roster's models in the order measured on this machine (captcha-log.ts voterOrder), when known.
  * `meter`: where to count the asks. The rest are seams for tests: fake voters, a fixed clock, a signal. */
 export interface AskOptions { signal?: AbortSignal; /** How long the leading voters have before the third is asked too (HEDGE_MS; a seam for tests). */ hedgeMs?: number; /** One voter's time limit per answer (VOTE_MS; a seam for tests). */ voteMs?: number; modelClientsOf?: () => Promise<ModelClient[]>; /** Named voters, best first, in place of the roster (a seam for tests of who sits in and who stands in). */ voters?: () => Promise<Voter[]>; now?: () => number; meter?: AskMeter; order?: Partial<Record<Roster, readonly string[]>>;
-  /** Seams for tests of how the seats are filled: the Gateway listing, a roster, a Gateway client, the subscription voter. */
-  seats?: { listing?: () => Promise<GatewayListing>; roster?: (roster: Roster) => Promise<readonly string[]>; client?: (id: string) => Promise<ModelClient>; subscription?: () => Promise<Voter | undefined> } }
+  /** Native subscription voters (a test seam). */
+  seats?: { subscription?: () => Promise<Voter[]> } }
 
-/** What a captcha ask may use from the Gateway's model list: only what a subscription or the free tier serves. */
-interface GatewayListing { models: Array<{ id: string; vision?: boolean; access?: string; sources?: Array<{ id: string; access: string }> }>; speech?: Array<{ id: string; access?: string }> }
-const subsidized = (model: { access?: string }): boolean => model.access === 'subscription' || model.access === 'free';
-/** Provider exclusions apply to discovery as well as requests. A free headline
- * tier is not usable when its only permitted source would charge paid usage. */
-export function modelCanVote(model: GatewayListing['models'][number]): boolean {
-  return model.vision === true && subsidized(model) && (model.sources === undefined || model.sources.some(source => subsidized(source) && !IGNORED_PROVIDERS.some(id => id === source.id)));
-}
-
-/** A grid square's yes/no is asked with reasoning off. Measured on 48 hand-labelled squares (2026-11-26, gemma-4-26b,
+/** A grid square's yes/no is asked with a short answer. Measured on 48 hand-labelled squares (2026-11-26, gemma-4-26b,
  * nemotron-3.5-super-vl, hy4-flash): every square answered, 46 to 47 right, 2 output tokens and half the time. With reasoning on
  * under the old 300-token cap, two of those models gave no answer to a quarter of them (30% of all votes in production ran to the cap). */
-const TILE_BODY = { reasoning_effort: 'none' } as const;
 /** Room for a model whose reasoning cannot be turned off to still reach its one word; unused otherwise. */
 const TILE_MAX_TOKENS = 1_500;
-
-/** The questions worth a subscription voter: one or two pictures, an answer that takes thought. */
-const HARD: ReadonlySet<Roster> = new Set<Roster>(['click', 'order']);
-
-/** One client per model and kind of question (`quick`: reasoning off), made once a minute at most (each read the saved connection from disk). */
-const clients = new Map<string, { at: number; client: Promise<ModelClient> }>();
-function gatewayClient(model: string, now: number, quick: boolean): Promise<ModelClient> {
-  const key = quick ? `${model} quick` : model;
-  const kept = clients.get(key);
-  if (kept && now - kept.at <= VISION_TTL_MS) return kept.client;
-  const client = makeGatewayClient(model, quick);
-  clients.set(key, { at: now, client });
-  client.catch(() => clients.delete(key));
-  return client;
-}
-async function makeGatewayClient(model: string, quick: boolean): Promise<ModelClient> {
-  const { gatewayConnection, gatewayModelClient } = await import('../models/for-session.js');
-  const Conf = (await import('conf')).default;
-  const { baseUrl, apiKey } = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
-  // Each voter is named explicitly: `auto` can land on a text-only provider that refuses the picture.
-  // On the subscriptions lane: captcha votes are internal work and never spend paid (unsubsidized) Gateway usage.
-  return gatewayModelClient({ baseUrl, apiKey, vision: true, model, subscriptions: true, options: { provider: { ignore: [...IGNORED_PROVIDERS] }, ...(quick ? TILE_BODY : {}) } });
-}
 
 export interface Voter { name: string; client: ModelClient }
 
@@ -165,82 +70,20 @@ const REFUSAL = /\bI(?:'m| am)? (?:cannot|can't|can not|won't|will not|am unable
 /** Whether a model is sitting out right now (it failed or declined lately). */
 export const isBenched = (name: string, now = Date.now()): boolean => (benched.get(name) ?? 0) > now;
 
-/** No paid stand-ins: a voter is only ever a model the Gateway serves from a subscription (or its free tier). The paid stand-ins of
- * 2026-11-20 (gpt-4.1-mini, gpt-4o, gemini-2.5-flash, ...) spent unsubsidized usage; the owner's rule is that internal work never does. */
-export const STAND_INS = [] as readonly string[];
-
-/** Who may sit in a roster's vote, best first, as the Gateway lists them now: models measured on this machine first (in their measured
- * order), then the roster's own order, then the stand-ins, then every other subscription or free vision model the Gateway lists (those
- * measured on this machine first). A roster name stands for whatever the Gateway lists under it now (src/gateway/model-names.ts): its
- * list renames families, and a name matched exactly silently dropped every Claude voter from the rosters on 2026-11-17. The voter keeps
- * the wanted name (for scores and benching); the client asks for the listed one.
- *
- * The other listed models fill the seats the roster cannot. A vote needs two voters agreeing, so a roster the Gateway serves none (or one)
- * of must not leave a single voter: on 2026-11-22/23 no roster model was listed, the one fallback voter (qwen4-max) could never agree with
- * itself, every grid square read "no", and 32 of 43 picture runs ended still-there after up to 528 asks. */
-export function seatOrder(roster: Roster, vision: readonly string[], measured: readonly string[] = [], listed: readonly string[] = ROSTERS[roster]): Array<{ name: string; id: string }> {
-  const named = [...measured.filter(name => listed.includes(name)), ...listed.filter(name => !measured.includes(name)), ...STAND_INS.filter(name => !listed.includes(name))];
-  const wanted = [...named, ...measured.filter(name => !named.includes(name)), ...vision.filter(id => !named.includes(id) && !measured.includes(id))];
-  const seen = new Set<string>();
-  const out: Array<{ name: string; id: string }> = [];
-  for (const name of wanted) {
-    const id = listedModel(name, vision);
-    if (id && !seen.has(id)) { seen.add(id); out.push({ name, id }); }
-  }
-  return out;
-}
-
-/** The voters for a kind of question, best first: the roster's models the account has, then its other subscription and free vision
- * models (those not sitting out first). The first three vote; the rest stand in for one that fails. */
-async function gatewayListing(): Promise<GatewayListing> {
-  const { gatewayModels } = await import('../../gateway/models.js');
-  // The lane the votes are asked on (gatewayClient: subscriptions: true): listed on the picker's switch instead, every roster model read
-  // as paid while the user had subscriptions off for chats, no roster voter was ever seated, and grids fell to one free voter.
-  return gatewayModels({ subscriptions: true });
-}
-
-/** The subscription and free vision models the Gateway lists, a minute's memory. A listing that fails keeps the
- * last one (or none): it must not take the user's own subscription voter down with it. */
-async function visionModels(options: AskOptions, now: number): Promise<string[]> {
-  if (cachedVision && now - cachedVision.at <= VISION_TTL_MS) return cachedVision.ids;
-  try {
-    // Only what a subscription (or the free tier) serves: a paid model is never seated, whatever a roster names.
-    const listing = await (options.seats?.listing ?? gatewayListing)();
-    cachedVision = { ids: listing.models.filter(modelCanVote).map(model => model.id), at: now };
-    return cachedVision.ids;
-  } catch (error) {
-    quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error));
-    return cachedVision?.ids ?? [];
-  }
-}
-
-/** Forget the cached listing and clients (tests; a new Gateway sign-in). */
-export function resetCaptchaVoters(): void { cachedVision = undefined; clients.clear(); benched.clear(); unserved.clear(); unservedLoaded = false; }
+/** Reset transient solver failures; native routes are read from the chat each time. */
+export function resetCaptchaVoters(): void { benched.clear(); }
 
 export async function votersFor(roster: Roster, options: AskOptions): Promise<Voter[]> {
   if (options.voters) return options.voters();
   if (options.modelClientsOf) return (await options.modelClientsOf()).map(client => ({ name: '', client }));
-  const now = options.now ?? Date.now;
-  const vision = await visionModels(options, now());
-  const listed = await (options.seats?.roster ?? rosterSetting)(roster);
-  await loadUnserved(now());
-  // A model the Gateway has said it does not serve (only an ignored provider does) is not asked at all, not even as a spare.
-  const preferred = seatOrder(roster, vision, options.order?.[roster] ?? [], listed).filter(model => !isUnserved(model.name, now()));
-  const fit = preferred.filter(model => !isBenched(model.name, now()));
-  const ordered = [...fit, ...preferred.filter(model => !fit.includes(model))];
-  const clientOf = options.seats?.client ?? ((id: string) => gatewayClient(id, now(), roster === 'tile'));
-  const gateway = (await Promise.all(ordered.map(async model => {
-    try { return { name: model.name, client: await clientOf(model.id) }; }
-    catch (error) { quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error)); return undefined; }
-  }))).filter((voter): voter is Voter => !!voter);
-  // The user's own subscription votes third on a hard question (two Gateway voters agreeing still ends the vote
-  // before it is waited for) and stands in last on reading text; it never takes the many yes/no asks of a grid.
-  if (roster === 'tile') return gateway;
-  const subscription = options.seats?.subscription ?? (async () => (await import('./captcha-subscription.js')).subscriptionVoter(now));
-  const own = await subscription().catch(quiet('agent/computer/captcha-model'));
-  // A subscription voter that failed or declined lately sits out like any other (the bench is by name).
-  if (!own || isBenched(own.name, now())) return gateway;
-  return HARD.has(roster) ? [...gateway.slice(0, VOTERS - 1), own, ...gateway.slice(VOTERS - 1)] : [...gateway, own];
+  const native = options.seats?.subscription ?? (async () => (await import('./captcha-subscription.js')).subscriptionVoters());
+  const voters = await native();
+  const now = (options.now ?? Date.now)();
+  const measured = options.order?.[roster] ?? [];
+  return voters.filter(voter => !isBenched(voter.name, now)).sort((a, b) => {
+    const rank = (name: string) => { const at = measured.indexOf(name); return at < 0 ? measured.length : at; };
+    return rank(a.name) - rank(b.name);
+  });
 }
 
 // ── asking and agreeing ─────────────────────────────────────────────────────────────────────────────────────────
@@ -273,9 +116,13 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
   if (askingStopped(options.meter)) return undefined;
   let all: Voter[];
   try { all = await votersFor(question.roster, options); }
-  catch (error) { quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error)); return undefined; }
+  catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (options.meter) { options.meter.dead = DEAD_QUESTIONS; options.meter.unavailable = reason; }
+    quiet('agent/computer/captcha-model')(reason); return undefined;
+  }
   if (!all.length) {
-    if (options.meter) { options.meter.dead = DEAD_QUESTIONS; options.meter.unavailable = 'no eligible subscription/free vision voters are available under the configured provider policy'; }
+    if (options.meter) { options.meter.dead = DEAD_QUESTIONS; options.meter.unavailable = 'the initiating chat has no available native subscription vision voters'; }
     return undefined;
   }
   // Fakes handed in by a test all vote; otherwise three vote and the rest are spares.
@@ -290,8 +137,6 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
   if (sample) meter!.samples.push(sample);
   const ask = async (voter: Voter, seat: number): Promise<T | undefined> => {
     names[seat] = voter.name;
-    // Told unserved by an earlier ask of this same wave: the next model sits in without a request.
-    if (voter.name && isUnserved(voter.name, (options.now ?? Date.now)())) { const spare = spares.shift(); return spare ? ask(spare, seat) : undefined; }
     if (meter) { meter.asks++; meter.models[voter.name || 'test'] = (meter.models[voter.name || 'test'] ?? 0) + 1; }
     try {
       const result = await voter.client.step({
@@ -314,15 +159,10 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
     } catch (error) {
       if (signal.aborted) return undefined;
       const message = error instanceof Error ? error.message : String(error);
-      const refused = UNSERVED.test(message);
-      // Refused before any model ran: not an ask.
-      if (refused && meter) { meter.asks--; meter.models[voter.name || 'test']!--; }
       if (await voteLogOn()) console.error(`vote ${question.roster} ${voter.name} failed: ${message.slice(0, 160)}`);
       quiet('agent/computer/captcha-model')(message);
       // A voter that cannot answer sits out for a while and the next model in the roster votes in its place.
-      const at = (options.now ?? Date.now)();
-      if (voter.name && refused) { unserved.set(voter.name, at + UNSERVED_BENCH_MS); await saveUnserved(at); }
-      if (voter.name) benched.set(voter.name, at + (refused ? UNSERVED_BENCH_MS : BENCH_MS));
+      if (voter.name) benched.set(voter.name, (options.now ?? Date.now)() + BENCH_MS);
       const spare = spares.shift();
       return spare ? ask(spare, seat) : undefined;
     }
@@ -627,73 +467,6 @@ export async function askCaptchaText(image: ImageInput, options: AskOptions = {}
 }
 
 // ── listening ───────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** Speech-to-text models, best first for short noisy clips of spoken words or digits: the default of the
- * captchaTranscribeModels setting. The audio challenge is the one place a metered model is used on purpose: a clip
- * costs a fraction of a cent, and without it a picture puzzle the voters cannot clear ends the sign-up. Models the
- * Gateway serves by subscription or the free tier are asked first; the other listed ones follow in the setting's order. */
-export const TRANSCRIBE_MODELS = defaultList('captchaTranscribeModels');
-const TRANSCRIBE_MS = 45_000;
-
-/** The transcription models to try: the wanted ones the Gateway lists, those it serves at no per-call cost first, then
- * the rest in the setting's order. A model the Gateway does not list is never asked. */
-export function transcribeOrder(wanted: readonly string[], speech: GatewayListing['speech']): string[] {
-  const listed = speech ?? [];
-  const resolved = listedModels(wanted, listed.map(model => model.id));
-  const free = new Set(listed.filter(subsidized).map(model => model.id));
-  return [...resolved.filter(id => free.has(id)), ...resolved.filter(id => !free.has(id))];
-}
-
-export interface TranscriptOptions { signal?: AbortSignal; fetchImpl?: typeof fetch; connection?: { baseUrl: string; apiKey: string }; listing?: () => Promise<GatewayListing>; models?: readonly string[] }
-
-/** The words spoken in an audio challenge clip, through the account's own Gateway (`/v1/audio/transcriptions`), on the
- * subscriptions lane like the vision asks. The first model that answers with text wins; none of the wanted models
- * listed means no ask at all. `fetchImpl`, `connection`, `listing` and `models` are the test seams. Never throws. */
-export async function askTranscript(audio: Buffer, mimeType: string, options: TranscriptOptions = {}): Promise<string | undefined> {
-  let connection = options.connection;
-  let models: string[];
-  try {
-    if (!connection) {
-      const { gatewayConnection } = await import('../models/for-session.js');
-      const Conf = (await import('conf')).default;
-      connection = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
-    }
-    const wanted = options.models ?? await transcribeSetting();
-    models = transcribeOrder(wanted, (await (options.listing ?? gatewayListing)()).speech);
-  } catch (error) {
-    quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error));
-    return undefined;
-  }
-  if (!models.length) { quiet('agent/computer/captcha-model')('none of the captchaTranscribeModels is listed by the Gateway: the audio challenge is not asked'); return undefined; }
-  const { subscriptionsHeader } = await import('../../gateway/subscriptions.js');
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const name = /wav/i.test(mimeType) ? 'clip.wav' : /ogg/i.test(mimeType) ? 'clip.ogg' : 'clip.mp3';
-  for (const model of models) {
-    if (options.signal?.aborted) return undefined;
-    try {
-      const form = new FormData();
-      form.append('model', model);
-      form.append('language', 'en');
-      form.append('file', new Blob([new Uint8Array(audio)], { type: mimeType }), name);
-      // The caller's signal and this ask's own time limit, both: a caller's signal must not lift the limit.
-      const timeout = AbortSignal.timeout(TRANSCRIBE_MS);
-      const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-      const response = await fetchImpl(`${connection.baseUrl}/v1/audio/transcriptions`, { method: 'POST', headers: { authorization: `Bearer ${connection.apiKey}`, ...subscriptionsHeader(true) }, body: form, signal });
-      if (!response.ok) continue;
-      const text = String(((await response.json()) as { text?: unknown }).text ?? '').trim();
-      if (text) return text;
-    } catch (error) {
-      quiet('agent/computer/captcha-model')(error instanceof Error ? error.message : String(error));
-    }
-  }
-  return undefined;
-}
-
-async function transcribeSetting(): Promise<readonly string[]> {
-  const [{ computerTunableList }, { stateDirectory }] = await Promise.all([import('./settings.js'), import('../../session/store/paths.js')]);
-  const listed = await computerTunableList(stateDirectory(), 'captchaTranscribeModels');
-  return listed.length ? listed : TRANSCRIBE_MODELS;
-}
 
 /** What gets typed for an audio challenge: lower case, no punctuation, single spaces. */
 export function cleanTranscript(text: string): string {

@@ -39,21 +39,24 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
   const { classifyAccountFailure } = await import('../../turn/failover.js');
   const { storeQuotaRefusal } = await import('../../turn/account-outcome.js');
   const claudeModel = options.model ?? await computerTunable(options.stateDir, 'agentModel');
+  const codexModel = await computerTunable(options.stateDir, 'agentCodexModel');
+  let sessionId = options.sessionId;
   const attempted = new Map<string, number>();
   for (;;) {
     const preferred = process.env.CLIKCODE_AGENT_PREFERRED_HARNESS;
     const preferredHarness = preferred === 'claude' || preferred === 'codex' ? preferred : undefined;
-    const route = agentRoute(await readState({ transcripts: [] }), { sessionId: options.sessionId, attempted, claudeModel, ...(preferredHarness ? { preferredHarness } : {}) });
+    const route = agentRoute(await readState({ transcripts: [] }), { sessionId, attempted, claudeModel, codexModel, ...(preferredHarness ? { preferredHarness } : {}) });
     if ('error' in route) return { text: '', calls: 0, timedOut: false, error: route.error };
+    sessionId = route.sessionId;
     const { account, model } = route;
     attempted.set(account.id, Date.now());
-    lifecycle('headless.agent.route', { harness: route.harness, accountId: account.id, model, session: options.sessionId, ...(route.movedFrom ? { movedFrom: route.movedFrom } : {}) });
+    lifecycle('headless.agent.route', { harness: route.harness, accountId: account.id, model, session: sessionId, ...(route.movedFrom ? { movedFrom: route.movedFrom } : {}) });
     const useCodex = route.harness === 'codex';
     const dir = await mkdtemp(join(tmpdir(), 'clikcode-agent-'));
     const activity = join(dir, 'activity');
     await writeFile(activity, '');
     try {
-      const shared = { [ACTIVITY_ENV]: activity, [MAX_CALLS_ENV]: String(options.maxCalls) };
+      const shared = { CLIKCODE_SESSION_ID: sessionId, [ACTIVITY_ENV]: activity, [MAX_CALLS_ENV]: String(options.maxCalls) };
       const servers: Record<string, McpServerEntry> = {};
       if (options.computer) {
         const c = options.computer;
