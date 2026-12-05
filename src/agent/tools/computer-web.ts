@@ -110,6 +110,14 @@ export async function locate(page: Page, target: string | undefined): Promise<Lo
   // The page first, then each frame in it (a sign-up form or sign-in button inside an iframe, same-origin or not).
   const scopes: Array<Page | Frame> = [page, ...page.frames().filter(frame => frame !== page.mainFrame() && frame.url() && frame.url() !== 'about:blank')];
   for (const scope of scopes) {
+    // The snapshot uses accessible names, which include CSS-generated label
+    // text (such as a required '*'). getByLabel reads only the DOM label text.
+    for (const role of ['textbox', 'spinbutton', 'combobox'] as const) {
+      const field = scope.getByRole(role, { name: wanted, exact: true }).locator('visible=true');
+      const count = await field.count().catch(() => 0);
+      if (count > 1) throw new Error(`${count} ${role} fields are named "${wanted}". Use a reference from observe to choose one.`);
+      if (count === 1) return field;
+    }
     // A field's label names the field, so the field is found before the label's text.
     // An option or menu item of an open list beats the same words shown in the closed control that opened it.
     for (const candidate of [scope.getByLabel(wanted, { exact: true }), scope.getByPlaceholder(wanted, { exact: true }), scope.getByRole('option', { name: wanted, exact: true }), scope.getByRole('menuitem', { name: wanted, exact: true }), scope.getByText(wanted, { exact: true }), scope.getByTitle(wanted, { exact: true })]) {

@@ -422,10 +422,9 @@ it('basic auth with the key as the username and a blank password, and one error 
   expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8'))).toEqual({ integrationId: 'bugherd', username: VALUE, password: '' });
   await sendToDestinations(dir, [{ to: 'clikdeploy-connection-basic-key', with: { integration: 'bugherd', password: 'x' } }], VALUE);
   expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8')).password).toBe('x');
-  // A key sent to a basic connector as an api key: one error naming what fits.
-  const wrong = await destinationProblem(dir, [{ to: 'clikdeploy-connection', with: { integration: 'bugherd' } }], undefined, async () => 'basic');
-  expect(wrong).toContain('clikdeploy-connection-basic-key');
-  expect(wrong).toContain('clikdeploy-connection-basic"');
+  // Basic.keyAs belongs to the connect route, so a coarse auth-kind lookup
+  // must not reject one-key auth before that route validates the credential.
+  expect(await destinationProblem(dir, [{ to: 'clikdeploy-connection', with: { integration: 'bugherd' } }], undefined, async () => 'basic')).toBeUndefined();
   // The server's own vague answer is replaced by the same list.
   await fakeConnect(pretty({ status: 'error', message: 'Provide { username, password }' }), shown(null));
   await fake('clikdeploy', `case "$1" in tools) cat "${dir}/connect.out"; exit 1;; integrations) printf '%s' '{"status":"success","data":{"auth":{"kind":"basic"}}}';; esac`);
