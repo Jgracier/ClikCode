@@ -22,6 +22,17 @@ const html = (body: string): string => `data:text/html,${encodeURIComponent(body
 const refOf = (view: string, role: string, name: string): string => new RegExp(`${role} "${name}"[^\\n]*\\[ref=(\\w+)\\]`).exec(view)![1]!;
 const ctx = (): never => ({ stateDir, signal: undefined }) as never;
 
+it.skipIf(!enabled)('fills a field by the accessible name shown with a CSS required marker', async () => {
+  const page = await browser!.newPage();
+  try {
+    await page.goto(html('<style>label::after{content:"*"}</style><label for=code>5 digit code</label><input id=code required>'));
+    const view = (await observeComputerPage(page, false)).output;
+    expect(view).toContain('textbox "5 digit code*"');
+    await (await locate(page, '5 digit code*')).fill('12345');
+    expect(await page.locator('#code').inputValue()).toBe('12345');
+  } finally { await page.close(); }
+}, 60_000);
+
 it.skipIf(!enabled)('still resolves a reference after a menu covered its element, and after the page redrew it', async () => {
   const page = await browser!.newPage();
   // The way a modal is built: while it is open the page behind it is marked aria-hidden, and a read gives nothing there a reference.
