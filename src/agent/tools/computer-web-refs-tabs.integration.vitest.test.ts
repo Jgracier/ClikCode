@@ -7,16 +7,28 @@ import { chromium, type Browser } from 'playwright-core';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { adoptPage, arrivedPages, ownedPages } from '../computer/browser.js';
 import { locate, observeComputerPage, runSteps } from './computer-web.js';
+import { useSourceBrowserHost } from '../computer/test-host-build.js';
 
 const enabled = process.env.CLIKCODE_COMPUTER_SMOKE === '1';
 let browser: Browser | undefined;
 let stateDir = '';
+let hostEntry: string | undefined;
+const previousHostEntry = process.env.CLIKCODE_BROWSER_HOST_ENTRY;
 beforeAll(async () => {
   if (!enabled) return;
+  hostEntry = await useSourceBrowserHost();
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   stateDir = await mkdtemp(join(tmpdir(), 'clikcode-refs-tabs-'));
 }, 60_000);
-afterAll(async () => { await browser?.close(); if (stateDir) await rm(stateDir, { recursive: true, force: true }); });
+afterAll(async () => {
+  await browser?.close();
+  if (stateDir) await rm(stateDir, { recursive: true, force: true });
+  if (hostEntry) {
+    await rm(hostEntry, { force: true });
+    if (previousHostEntry === undefined) delete process.env.CLIKCODE_BROWSER_HOST_ENTRY;
+    else process.env.CLIKCODE_BROWSER_HOST_ENTRY = previousHostEntry;
+  }
+});
 
 const html = (body: string): string => `data:text/html,${encodeURIComponent(body)}`;
 const refOf = (view: string, role: string, name: string): string => new RegExp(`${role} "${name}"[^\\n]*\\[ref=(\\w+)\\]`).exec(view)![1]!;
@@ -125,8 +137,10 @@ it.skipIf(!enabled)('tells the next call about a tab that opened late, does not 
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('No local HTTP port');
     const run = (args: Record<string, unknown>) => computerWebTool.run(args, { stateDir: own, acceptsImages: false } as never);
-    await run({ action: 'open', url: `http://127.0.0.1:${address.port}/` });
+    const opened = await run({ action: 'open', url: `http://127.0.0.1:${address.port}/` });
+    expect(opened.isError, opened.output).toBeFalsy();
     const clicked = await run({ action: 'click', target: 'Link my account' });
+    expect(clicked.isError, clicked.output).toBeFalsy();
     expect(clicked.output).not.toContain('new tab');
     await new Promise(resolve => setTimeout(resolve, 3_400));
     // The click was meant for the first page; the late tab is in front now, so it is not made there.
