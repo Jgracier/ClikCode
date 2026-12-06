@@ -10,7 +10,7 @@ import { loginFields, loginScope, savedLoginValues, uniqueLabels, type LoginFiel
 /** Paths that mean a sign-in or verification step. */
 const AUTH_PATH = /(?:^|\/)(?:login|signin|sign-in|auth|oauth|authenticate|challenge|verify|verification|mfa|otp|2fa|2sv|two-factor|sso|saml)(?:\/|$)/i;
 
-type LoginOutcome = 'signed_in' | 'session_reused' | 'verification_needed' | 'unverified' | 'saved_login_rejected';
+type LoginOutcome = 'signed_in' | 'session_reused' | 'verification_needed' | 'email_verification_needed' | 'unverified' | 'saved_login_rejected';
 const NEW_ACCOUNT = 'Use a different account';
 const STEP_POLLS = 60;
 const MAX_POLLS = 240;
@@ -26,9 +26,15 @@ export function loginOutcomeMessage(outcome: LoginOutcome): string {
     case 'signed_in': return 'Browser advanced beyond sign-in. ClikCode Secrets Manager is ready for this site.';
     case 'session_reused': return 'Browser advanced without asking for a password. An existing session may have been reused; no new login was saved.';
     case 'verification_needed': return 'Verification is still pending, so the new login was not saved. Approve it on your phone or finish it in the open browser, or use handoff to finish it from another device.';
+    case 'email_verification_needed': return 'The site requires email confirmation. Use open_email_link for this site to follow its verification email, then sign in again. The saved password has not been marked rejected.';
     case 'saved_login_rejected': return 'The site did not accept the saved password. Run login again and choose "Use a different account" to enter an updated one.';
     default: return 'Sign-in could not be verified. The new login was not saved.';
   }
+}
+
+/** A visible confirmation requirement is not evidence that a password is wrong. */
+export function emailVerificationPending(text: string): boolean {
+  return /(?:check|sent).{0,40}(?:e-?mail|inbox).{0,80}(?:verify|confirm|activat)|(?:verify|confirm).{0,20}(?:your|the) e-?mail|e-?mail.{0,35}(?:not (?:yet |been )?(?:verified|confirmed)|unverified)/i.test(text.replace(/\s+/g, ' '));
 }
 
 function checkedOrigin(url: string): string {
@@ -183,7 +189,11 @@ export async function loginComputerPage(input: {
   // The saved password went to the site (and no newly typed one). If the site then shows a sign-in form again, on
   // whatever host its login page lives on (login.x.com, x.auth0.com), the saved password was refused.
   let sentSaved = false;
-  const refused = async (): Promise<LoginOutcome> => { if (id) await setLoginRejected(input.stateDir, startUrl, id, true); return 'saved_login_rejected'; };
+  const refused = async (): Promise<LoginOutcome> => {
+    if (emailVerificationPending(await pageWords(input.page) ?? '')) return 'email_verification_needed';
+    if (id) await setLoginRejected(input.stateDir, startUrl, id, true);
+    return 'saved_login_rejected';
+  };
   let codeAttempts = 0;
   let usedAuthenticator = false;
   let announcedVerification = false;

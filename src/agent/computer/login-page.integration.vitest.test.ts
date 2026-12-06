@@ -77,6 +77,7 @@ beforeAll(async () => {
       <label>Email<input name="email" type="email" onkeydown="if (event.key === 'Enter') hit('enter')"></label>
       <label>Password<input name="password" type="password" onkeydown="if (event.key === 'Enter') { hit('enter'); said.textContent = 'Authentication failed' }"></label>
       <button type="button" onclick="hit('signin')">Sign in</button>`))
+    else if (url.pathname === '/signin/email-pending') send(page('Confirm email', `<p id="said"></p><label>Email<input name="email" type="email" autocomplete="username"></label><label>Password<input name="password" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter') said.textContent='Please check your email to confirm your email address.'"></label>`));
     else if (url.pathname === '/signin/late') send(page('Late', '<div id="m"></div><script>setTimeout(() => { document.getElementById("m").innerHTML = `<form method="post" action="/signin/identifier"><label>Email or phone<input name="identifier" type="text" autocomplete="username"></label></form>` }, 2500)</script>'));
     else if (request.headers['sec-fetch-dest'] === 'iframe') send(page('Done', '<script>top.location = "/home"</script>'));
     else send(page('Home', '<h1>Welcome</h1>'));
@@ -173,6 +174,15 @@ it.skipIf(!enabled)('offers the saved accounts when there are several and signs 
   expect(result).toMatchObject({ outcome: 'signed_in', asked: [['account']], at: '/home' });
   expect(result.options[0]).toEqual(['one@example.com', 'two@example.com', NEW_ACCOUNT]);
   expect(received).toEqual(['/signin/identifier=two@example.com', '/signin/pwd=correct-two']);
+}, 60_000);
+
+it.skipIf(!enabled)('keeps a saved password usable when the site requires email confirmation', async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-login-real-'));
+  await saveLoginFields(stateDir, `${base}/`, { username: 'one@example.com', password: 'correct-one' });
+  const result = await signIn({}, { start: '/signin/email-pending' });
+  expect(result.outcome).toBe('email_verification_needed');
+  expect((await savedLoginsForSite(stateDir, `${base}/`))[0]?.rejected).not.toBe(true);
+  expect(result.asked).toEqual([]);
 }, 60_000);
 
 it.skipIf(!enabled)('uses the one saved account without asking, and replaces its password after the site refuses it', async () => {
