@@ -176,13 +176,14 @@ it.skipIf(!enabled)('offers the saved accounts when there are several and signs 
   expect(received).toEqual(['/signin/identifier=two@example.com', '/signin/pwd=correct-two']);
 }, 60_000);
 
-it.skipIf(!enabled)('keeps a saved password usable when the site requires email confirmation', async () => {
+it.skipIf(!enabled).each(['saved', 'new'])('routes email confirmation for a %s login without rejecting or prematurely saving it', async mode => {
   stateDir = await mkdtemp(join(tmpdir(), 'clikcode-login-real-'));
-  await saveLoginFields(stateDir, `${base}/`, { username: 'one@example.com', password: 'correct-one' });
-  const result = await signIn({}, { start: '/signin/email-pending' });
+  if (mode === 'saved') await saveLoginFields(stateDir, `${base}/`, { username: 'one@example.com', password: 'correct-one' });
+  const result = await signIn({ username: 'one@example.com', email: 'one@example.com', password: 'correct-one' }, { start: '/signin/email-pending' });
   expect(result.outcome).toBe('email_verification_needed');
   expect((await savedLoginsForSite(stateDir, `${base}/`))[0]?.rejected).not.toBe(true);
-  expect(result.asked).toEqual([]);
+  if (mode === 'saved') expect(result.asked).toEqual([]);
+  else expect(await savedLoginsForSite(stateDir, `${base}/`)).toHaveLength(0);
 }, 60_000);
 
 it.skipIf(!enabled)('uses the one saved account without asking, and replaces its password after the site refuses it', async () => {
