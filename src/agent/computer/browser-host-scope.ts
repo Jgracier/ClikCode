@@ -7,6 +7,7 @@
  * runaway Chrome is throttled at MemoryHigh and killed at MemoryMax inside its own unit instead of eating the slice.
  *
  * Linux under a systemd user manager only; anywhere else (or CLIKCODE_OWN_SCOPE=0) the host starts as it always did. */
+import { totalmem } from 'node:os';
 import { AGENT_SLICE, userManagerOwns } from '../../worker/own-scope.js';
 
 export const BROWSER_HOST_UNIT = 'clikcode-browser-host';
@@ -16,12 +17,16 @@ const setting = (value: string | undefined, fallback: string): string => (value 
 
 interface BrowserHostLimits { memoryHigh: string; memoryMax: string; tasksMax: string; cpuQuota: string }
 
-/** 8 GB soft, 10 GB hard, 16384 tasks (threads count), 4 cores. CLIKCODE_BROWSER_MEMORY_HIGH / _MEMORY_MAX / _TASKS_MAX / _CPU_PERCENT change them. */
-export function browserHostLimits(env: NodeJS.ProcessEnv = process.env): BrowserHostLimits {
+/** Soft limit a fifth of the machine's memory, 8 to 16 GB, hard limit 4 GB above it; 16384 tasks (threads count), 4 cores.
+ * MEASURED 2026-12-06: at a flat 8 GB the connector loop's browser (14 tabs, 60 renderers) sat on the soft limit for hours, 10.8 million
+ * throttle events, memory pressure above 40%, `open` calls that never returned and the loop pausing itself on its own browser.
+ * CLIKCODE_BROWSER_MEMORY_HIGH / _MEMORY_MAX / _TASKS_MAX / _CPU_PERCENT change them. */
+export function browserHostLimits(env: NodeJS.ProcessEnv = process.env, totalBytes: number = totalmem()): BrowserHostLimits {
   const percent = Number(env.CLIKCODE_BROWSER_CPU_PERCENT);
+  const highGb = Math.min(16, Math.max(8, Math.floor(totalBytes / 2 ** 30 / 5)));
   return {
-    memoryHigh: setting(env.CLIKCODE_BROWSER_MEMORY_HIGH, '8G'),
-    memoryMax: setting(env.CLIKCODE_BROWSER_MEMORY_MAX, '10G'),
+    memoryHigh: setting(env.CLIKCODE_BROWSER_MEMORY_HIGH, `${highGb}G`),
+    memoryMax: setting(env.CLIKCODE_BROWSER_MEMORY_MAX, `${highGb + 4}G`),
     tasksMax: setting(env.CLIKCODE_BROWSER_TASKS_MAX, '16384'),
     cpuQuota: `${Number.isFinite(percent) && percent > 0 ? Math.floor(percent) : 400}%`,
   };
