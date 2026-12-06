@@ -36,8 +36,9 @@ export interface DeskItem {
 /** `host` is the address to share (the tailnet one when there is one); `hosts` every address it listens on, all on `port`. */
 export interface DeskInfo { pid: number; host: string; port: number; token: string; hosts?: string[] }
 
-/** A waiting item keeps its tab open this long; then the desk closes the item and the tab sweep may take the tab. */
-export const DESK_WAIT_MS = 12 * 3_600_000;
+/** A waiting item keeps its tab open this long; then the desk closes the item and the tab sweep may take the tab. Two hours: an
+ * unanswered page costs a renderer (hundreds of MB) the whole time, and the automated loop leaves many; the vendor is retried later. */
+export const DESK_WAIT_MS = 2 * 3_600_000;
 /** A finished item is kept this long for whoever is waiting on it to notice. */
 const DESK_DONE_MS = 24 * 3_600_000;
 
