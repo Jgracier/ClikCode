@@ -39,7 +39,8 @@ describe('the action table', () => {
     expect(show.does).toMatch(/^Let the person at this computer watch this tab/);
     expect(show.does).toContain('Keep working as usual');
     expect(show.does).toContain('clikcode computer display visible');
-    for (const spec of [handoff, show]) expect(spec.params).toEqual(['clear']);
+    expect(handoff.params).toEqual(['clear', 'resume']);
+    expect(show.params).toEqual(['clear']);
   });
 
   it('carries each tool exactly the parameters its actions read', () => {
