@@ -60,10 +60,10 @@ const TILE_MAX_TOKENS = 1_500;
 
 export interface Voter { name: string; key?: string; client: ModelClient }
 
-/** Low-cost Gateway vision models that answered every picture question they were asked (captcha-samples, 2026-11-14 to 12-06; none declined)
+/** qwen4-max leads (595 of 595 grid squares with the agreed answer, 2026-12-06; dearer and slower than the rest), then low-cost Gateway vision models that answered every picture question they were asked (captcha-samples, 2026-11-14 to 12-06; none declined)
  * and that the Gateway serves without OpenRouter (probed 2026-12-06; nemotron-3.5-super-vl is served only by OpenRouter, so it cannot sit).
  * The first three by measured score vote, the others stand in for one that fails. CLIKCODE_CAPTCHA_GATEWAY_VOTERS names others (comma list); an empty value turns the seats off. */
-export const GATEWAY_VOTERS = ['gemma-4-26b-a4b', 'qwen3.6-35b-a3b', 'glm-5.3-flash', 'mimo-v2.6-flash', 'hy4-flash'] as const;
+export const GATEWAY_VOTERS = ['qwen4-max', 'gemma-4-26b-a4b', 'qwen3.6-35b-a3b', 'glm-5.3-flash', 'mimo-v2.6-flash', 'hy4-flash'] as const;
 /** Never served by OpenRouter: its free daily allowance is for agents and chat, which one captcha run drained (2026-11-26). */
 const IGNORED_PROVIDERS = ['openrouter'] as const;
 const gatewayClients = new Map<string, Promise<ModelClient>>();
