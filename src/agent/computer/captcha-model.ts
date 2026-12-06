@@ -60,13 +60,14 @@ const TILE_MAX_TOKENS = 1_500;
 
 export interface Voter { name: string; key?: string; client: ModelClient }
 
-/** Low-cost Gateway vision models that answered every picture question they were asked (captcha-samples, 2026-11-14 to 12-06; none declined),
- * cheapest first. CLIKCODE_CAPTCHA_GATEWAY_VOTERS names others (comma list); an empty value turns the seats off. */
-export const GATEWAY_VOTERS = ['gemma-4-26b-a4b', 'nemotron-3.5-super-vl'] as const;
+/** Low-cost Gateway vision models that answered every picture question they were asked (captcha-samples, 2026-11-14 to 12-06; none declined)
+ * and that the Gateway serves without OpenRouter (probed 2026-12-06; nemotron-3.5-super-vl is served only by OpenRouter, so it cannot sit).
+ * The first three by measured score vote, the others stand in for one that fails. CLIKCODE_CAPTCHA_GATEWAY_VOTERS names others (comma list); an empty value turns the seats off. */
+export const GATEWAY_VOTERS = ['gemma-4-26b-a4b', 'qwen3.6-35b-a3b', 'glm-5.3-flash', 'mimo-v2.6-flash', 'hy4-flash'] as const;
 /** Never served by OpenRouter: its free daily allowance is for agents and chat, which one captcha run drained (2026-11-26). */
 const IGNORED_PROVIDERS = ['openrouter'] as const;
 const gatewayClients = new Map<string, Promise<ModelClient>>();
-async function gatewayVoters(roster: Roster): Promise<Voter[]> {
+export async function gatewayVoters(roster: Roster): Promise<Voter[]> {
   const named = process.env.CLIKCODE_CAPTCHA_GATEWAY_VOTERS;
   const models = named === undefined ? GATEWAY_VOTERS : named.split(',').map(name => name.trim()).filter(Boolean);
   const out: Voter[] = [];
@@ -110,16 +111,17 @@ export async function votersFor(roster: Roster, options: AskOptions): Promise<Vo
   // Models that answer, asked first (measured 2026-12-06: this chat's Claude models decline picture captchas, and 92 of 99 reCAPTCHA picture
   // runs ended with no two voters answering). The chat's own subscription voters follow as spares. Each seat's score is kept per model name
   // (captcha-voters.json), so which ones perform best shows in the tally.
-  // A test that seats its own subscription voters gets no Gateway seats unless it seats those too.
-  const gateway = options.seats?.gateway ?? (options.seats?.subscription ? async () => [] : gatewayVoters);
-  const voters = [...await gateway(roster), ...await native()];
+  // Gateway seats are the solver's to ask for (seats.gateway, human-check-hands.ts); a caller that seats nothing gets the chat's voters only.
+  const voters = [...await (options.seats?.gateway?.(roster) ?? []), ...await native()];
   const now = (options.now ?? Date.now)();
   const measured = options.order?.[roster] ?? [];
   const available = voters.filter(voter => !isBenched(voter.key ?? voter.name, now));
   if (voters.length && !available.length) throw new Error(`Picture voters temporarily unavailable: ${voters.map(v => `${v.name}: ${benchReasons.get(v.key ?? v.name) ?? 'recent failure'}`).join('; ')}`);
+  // Gateway seats stay ahead of the chat's own voters whatever was measured for them; within each group the measured order decides.
+  const group = (voter: Voter): number => (voter.key?.startsWith('gateway:') ? 0 : 1);
   return available.sort((a, b) => {
     const rank = (name: string) => { const at = measured.indexOf(name); return at < 0 ? measured.length : at; };
-    return rank(a.name) - rank(b.name);
+    return group(a) - group(b) || rank(a.name) - rank(b.name);
   });
 }
 

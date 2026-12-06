@@ -28,6 +28,7 @@ export function subscriptionAsks(signal?: AbortSignal, more: Pick<AskOptions, 'm
   let voters: Promise<import('./captcha-model.js').Voter[]> | undefined;
   const options: AskOptions = { ...more, ...(signal ? { signal } : {}), seats: {
     subscription: () => voters ??= import('./captcha-subscription.js').then(m => m.subscriptionVoters()),
+    gateway: roster => import('./captcha-model.js').then(m => m.gatewayVoters(roster)),
   } };
   const model = () => import('./captcha-model.js');
   return {
