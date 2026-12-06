@@ -393,6 +393,17 @@ describe('what a vote costs', () => {
     expect(asked).toEqual(['a', 'b', 'c']);
   });
 
+  it('does not declare an outage after intentionally settling lenient votes early', async () => {
+    const { askTileMatch, newMeter, askingStopped, DEAD_QUESTIONS } = await import('./captcha-model.js');
+    const meter = newMeter();
+    const thinking = { name: 'thinking', client: { step: () => new Promise(() => undefined) } as unknown as ModelClient };
+    for (let i = 0; i < DEAD_QUESTIONS + 2; i++) {
+      expect(await askTileMatch({ ...question, lenient: true }, { meter, voters: async () => [voter('answers', 'yes'), thinking] })).toBe(true);
+    }
+    expect(meter.dead).toBe(0);
+    expect(askingStopped(meter)).toBeUndefined();
+  });
+
   it('benches a failed native model and lets the remaining voters finish', async () => {
     const { askTileMatch, newMeter, isBenched } = await import('./captcha-model.js');
     const meter = newMeter();
