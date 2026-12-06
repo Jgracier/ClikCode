@@ -33,6 +33,28 @@ const configAt = (projectName: string, cwd: string | undefined): Conf =>
  * (chat-clikdeploy-key.ts, read on every call so the next turn's key is used at once); else
  * this machine's sign-in, the `clikdeploy` CLI's first, then ClikCode's Gateway sign-in.
  * Throws when there is none. */
+/**
+ * EVERY key this process could sign in with, best first: the key the chat was handed, then the clikdeploy CLI's, then ClikCode's
+ * Gateway sign-in. They are separate sign-ins, and a login rotates or revokes the one it replaces, so the best one is not always the
+ * one that still works: a caller that is refused moves to the next (clikdeploy-mcp-serve.ts) instead of stopping at the first.
+ * Each key appears once, however many places hold it. Empty when nothing is signed in.
+ */
+export function clikDeployConnectionCandidates(env: NodeJS.ProcessEnv = process.env): ClikDeployConnection[] {
+  const cli = configAt('clikdeploy', env[CLIKDEPLOY_CONFIG_DIR_ENV]);
+  const code = configAt('clikcode', env[CLIKCODE_CONFIG_DIR_ENV]);
+  const out: ClikDeployConnection[] = [];
+  const add = (connection: ClikDeployConnection) => { if (!out.some((known) => known.key === connection.key && known.url === connection.url)) out.push(connection); };
+  const handed = readChatClikDeployKey(env[CLIKDEPLOY_CHAT_ENV]);
+  if (handed) add({ url: handed.url, key: handed.key, config: cli, codeConfig: code, chat: true });
+  const cliUrl = (env.CLIKDEPLOY_API_URL_OVERRIDE || env.CLIKDEPLOY_API_URL || getApiUrl(cli)).replace(/\/+$/, '');
+  const cliKey = getApiKeyForUrl(cli, cliUrl);
+  if (cliKey) add({ url: cliUrl, key: cliKey, config: cli, codeConfig: code });
+  const codeUrl = getApiUrl(code);
+  const codeKey = getApiKeyForUrl(code, codeUrl);
+  if (codeKey) add({ url: codeUrl, key: codeKey, config: code, codeConfig: code });
+  return out;
+}
+
 export function clikDeployConnection(env: NodeJS.ProcessEnv = process.env): ClikDeployConnection {
   const cli = configAt('clikdeploy', env[CLIKDEPLOY_CONFIG_DIR_ENV]);
   const code = configAt('clikcode', env[CLIKCODE_CONFIG_DIR_ENV]);
