@@ -189,8 +189,9 @@ export async function loginComputerPage(input: {
   // The saved password went to the site (and no newly typed one). If the site then shows a sign-in form again, on
   // whatever host its login page lives on (login.x.com, x.auth0.com), the saved password was refused.
   let sentSaved = false;
-  const refused = async (): Promise<LoginOutcome> => {
+  const refused = async (rejectSaved = sentSaved): Promise<LoginOutcome> => {
     if (emailVerificationPending(await pageWords(input.page) ?? '')) return 'email_verification_needed';
+    if (!rejectSaved) return 'unverified';
     if (id) await setLoginRejected(input.stateDir, startUrl, id, true);
     return 'saved_login_rejected';
   };
@@ -239,7 +240,7 @@ export async function loginComputerPage(input: {
         gone = !(await visible(input.page)).some(field => field.kind === 'password');
       }
       if (gone) { step--; continue; }
-      return sentSaved ? refused() : 'unverified';
+      return refused();
     }
     if (codeAttempts >= CODE_ATTEMPTS && fields.some(field => field.transient)) return 'unverified';
     if (!accountChosen) {
@@ -324,7 +325,7 @@ export async function loginComputerPage(input: {
     }
     if (fields.some(field => field.transient)) codeAttempts++;
     // Nothing changed after the saved password was sent and the password box is still there: the site said no in place.
-    if (!await progress(input.page, before, input.signal, nudge)) return sentSaved && (await visible(input.page)).some(field => field.kind === 'password') ? refused() : 'unverified';
+    if (!await progress(input.page, before, input.signal, nudge)) return refused(sentSaved && (await visible(input.page)).some(field => field.kind === 'password'));
   }
   return 'unverified';
 }
