@@ -9,8 +9,9 @@ import { objectOrEmpty, updateJsonFile } from '../../session/store/json-file.js'
 import { computerSettingsPath } from './settings.js';
 
 export type CardRule = 'usage-only' | 'off';
-/** Most rule-approved card uses in one day: a mistake in the wording rules costs a few sign-ups, not dozens. */
-export const MAX_RULE_USES_PER_DAY = 6;
+/** Most rule-approved card uses in one day. Raised from 6 to 60 on 2026-12-06 (owner: a card on file is what many free sign-ups want, and a
+ * connector line publishing at volume met the cap within hours); the wording rules still decide each use, and every use is logged. */
+export const MAX_RULE_USES_PER_DAY = 60;
 
 export async function cardRule(stateDir: string): Promise<CardRule> {
   try { return (JSON.parse(await readFile(computerSettingsPath(stateDir), 'utf8')) as { cardRule?: unknown }).cardRule === 'usage-only' ? 'usage-only' : 'off'; }
