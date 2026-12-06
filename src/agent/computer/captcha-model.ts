@@ -194,8 +194,10 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
   }
   const answers = await untilAgreed(asks, done);
   settled.abort();
+  // Settling a vote intentionally cancels the remaining seats. An accepted answer
+  // is evidence that voting works, even when this question can settle early.
   // A vote cut short by the run's own end says nothing about the voters.
-  if (meter && !options.signal?.aborted) meter.dead = answers.filter(answer => answer !== undefined).length >= 2 ? 0 : meter.dead + 1;
+  if (meter && !options.signal?.aborted) meter.dead = done(answers) || answers.filter(answer => answer !== undefined).length >= 2 ? 0 : meter.dead + 1;
   return { answers, voters: voting.length, names: [...names], roster: question.roster };
 }
 
