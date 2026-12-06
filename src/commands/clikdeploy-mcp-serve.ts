@@ -15,7 +15,7 @@
  * is not asked a second time by the account's assistant mode. */
 import { createInterface } from 'node:readline';
 import { openTransport, type McpTransport } from '../agent/mcp/transport.js';
-import { clikDeployConnection, type ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
+import { clikDeployConnection, clikDeployConnectionCandidates, type ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
 import { CLIKDEPLOY_CORE_TOOLS, PERMISSION_MODE_HEADER } from '../gateway/mcp.js';
 import { untilInputEnds } from '../cli/stop-signal.js';
 import { quiet } from '../runtime/lifecycle-log.js';
@@ -44,6 +44,8 @@ const FALLBACK_TOOLS: readonly Json[] = [
 
 export interface ClikDeployProxyOptions {
   connection?: () => ClikDeployConnection;
+  /** Every key to try, best first (default: the chat's, the CLI's, then the Gateway sign-in's). A refused one is set aside for the next. */
+  connections?: () => ClikDeployConnection[];
   /** The chat's permission mode now; undefined leaves it to the account's assistant mode. */
   permissionMode?: () => Promise<string | undefined>;
 }
@@ -70,13 +72,34 @@ export async function chatPermissionMode(env: NodeJS.ProcessEnv = process.env): 
 const refusedSignIn = (error: unknown): boolean => /HTTP 40[13]\b/.test(error instanceof Error ? error.message : String(error));
 
 export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (message: Rpc) => Promise<Json | undefined> {
-  const connect = options.connection ?? (() => clikDeployConnection());
+  // Every key this process could use, best first. One the platform refuses is set aside for the life of this process (a revoked key never
+  // comes back; a new login writes a new key, which is a new candidate), and the next is tried: a dead key that ranks first used to hide
+  // a working one behind it, and the tools said "sign in again" while a valid sign-in sat in the next config file.
+  const candidates = options.connections ?? (options.connection ? () => [options.connection!()] : () => clikDeployConnectionCandidates());
+  const refused = new Set<string>();
+  const idOf = (connection: ClikDeployConnection) => `${connection.url}\0${connection.key}`;
+  let tried: ClikDeployConnection | undefined;
+  /** The best key not yet refused; every key refused, the best one still (so the call fails with the instruction to sign in). */
+  const connect = (): ClikDeployConnection => {
+    const all = candidates();
+    const live = all.find((connection) => !refused.has(idOf(connection))) ?? all[0];
+    if (live) return live;
+    return options.connection ? options.connection() : clikDeployConnection(); // nothing signed in: this throws the instruction
+  };
+  /** Set the key that was just refused aside; true when another key is left to try. */
+  const setAsideRefused = (): boolean => {
+    if (!tried) return false;
+    refused.add(idOf(tried));
+    upstream = undefined;
+    return candidates().some((connection) => !refused.has(idOf(connection)));
+  };
   const permissionMode = options.permissionMode ?? (() => chatPermissionMode());
   let upstream: { transport: McpTransport; headers: Record<string, string>; key: string; url: string; ready: Promise<void> } | undefined;
 
   /** The open connection, for the current sign-in: a new key or URL opens a new one. */
   async function open(): Promise<{ transport: McpTransport; connection: ClikDeployConnection; headers: Record<string, string> }> {
     const connection = connect();
+    tried = connection;
     if (!upstream || upstream.transport.closed || upstream.key !== connection.key || upstream.url !== connection.url) {
       void upstream?.transport.close().catch(quiet(AREA));
       const headers: Record<string, string> = { authorization: `Bearer ${connection.key}` };
@@ -113,8 +136,10 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
       // search_tools and call_tool are always there: a platform that left one out still gets the stable name.
       const missing = FALLBACK_TOOLS.filter((fallback) => !core.some((tool) => tool.name === fallback.name));
       return [...core, ...missing];
-    } catch {
-      // Not signed in, refused, or unreachable: the session starts anyway, and a call says why.
+    } catch (error) {
+      // A refused key is set aside and the listing asked again with the next; otherwise: not signed in, refused, or unreachable.
+      // The session starts anyway, and a call says why.
+      if (refusedSignIn(error) && setAsideRefused()) return listTools();
       return [...FALLBACK_TOOLS];
     }
   }
@@ -129,7 +154,7 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
         await prepare(opened.headers, opened.connection);
         return await opened.transport.request('tools/call', { name, arguments: args }, { timeoutMs: CALL_WAIT_MS });
       } catch (error) {
-        if (refusedSignIn(error)) return text(SIGN_IN_AGAIN);
+        if (refusedSignIn(error)) { if (setAsideRefused()) { attempt = -1; continue; } return text(SIGN_IN_AGAIN); }
         // A connection the platform dropped (a forgotten session, a restart) is opened again once.
         if (attempt === 0 && upstream?.transport.closed !== false) { upstream = undefined; continue; }
         return text(`ClikDeploy could not run ${name}: ${error instanceof Error ? error.message : String(error)}`);

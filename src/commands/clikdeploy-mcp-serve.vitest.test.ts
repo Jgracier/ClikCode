@@ -11,15 +11,18 @@ let server: Server;
 let url: string;
 let seen: { method: string; headers: IncomingHttpHeaders; params: Json }[];
 let status = 200;
+/** Keys the stand-in refuses (the others are accepted). */
+let dead: Set<string>;
 
 beforeEach(async () => {
   seen = [];
   status = 200;
+  dead = new Set();
   server = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk) => { body += chunk; });
     request.on('end', () => {
-      if (status !== 200) { response.writeHead(status).end('{"error":"invalid api key"}'); return; }
+      if (status !== 200 || dead.has(String(request.headers.authorization).replace(/^Bearer /, ''))) { response.writeHead(status !== 200 ? status : 401).end('{"error":"invalid api key"}'); return; }
       const message = JSON.parse(body || '{}') as Json;
       seen.push({ method: message.method, headers: request.headers, params: message.params ?? {} });
       if (message.id === undefined) { response.writeHead(202).end(); return; }
@@ -80,6 +83,31 @@ describe('the ClikDeploy proxy', () => {
     expect(await proxy({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).toMatchObject({ result: { serverInfo: { name: 'clikdeploy' } } });
     expect((await list(proxy)).map((tool) => tool.name)).toEqual(['clikdeploy_search_tools', 'clikdeploy_call_tool']);
     expect(await call(proxy, 'clikdeploy_search_tools', { query: 'gmail' })).toEqual({ content: [{ type: 'text', text: SIGN_IN_AGAIN }], isError: true });
+  });
+
+  it('moves to the next key when the best one is refused, so a dead key never hides a working one', async () => {
+    dead.add('chat-key').add('cli-key');
+    const proxy = createClikDeployProxy({ connections: () => [connection('chat-key'), connection('cli-key'), connection('gateway-key')], permissionMode: async () => undefined });
+    expect((await list(proxy)).map((tool) => tool.name)).toContain('clikdeploy_list_apps');
+    expect(await call(proxy, 'clikdeploy_list_apps')).toEqual({ content: [{ type: 'text', text: 'ran list_apps' }] });
+    const asked = seen.map((entry) => String(entry.headers.authorization));
+    expect(asked.every((header) => header === 'Bearer gateway-key')).toBe(true);
+  });
+
+  it('does not ask a refused key again, and says to sign in when every key is refused', async () => {
+    dead.add('a').add('b');
+    const proxy = createClikDeployProxy({ connections: () => [connection('a'), connection('b')], permissionMode: async () => undefined });
+    expect(await call(proxy, 'clikdeploy_list_apps')).toEqual({ content: [{ type: 'text', text: SIGN_IN_AGAIN }], isError: true });
+    expect(await call(proxy, 'clikdeploy_list_apps')).toEqual({ content: [{ type: 'text', text: SIGN_IN_AGAIN }], isError: true });
+  });
+
+  it('picks up a new key written by a later login while older ones stay set aside', async () => {
+    dead.add('old');
+    let keys = [connection('old')];
+    const proxy = createClikDeployProxy({ connections: () => keys, permissionMode: async () => undefined });
+    expect(await call(proxy, 'clikdeploy_list_apps')).toMatchObject({ isError: true });
+    keys = [connection('old'), connection('fresh')];
+    expect(await call(proxy, 'clikdeploy_list_apps')).toEqual({ content: [{ type: 'text', text: 'ran list_apps' }] });
   });
 
   it('still starts with the platform unreachable, and uses a new sign-in on the next call', async () => {
