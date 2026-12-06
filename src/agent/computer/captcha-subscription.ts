@@ -36,7 +36,7 @@ async function turnstile<T>(work: () => Promise<T>, signal: AbortSignal): Promis
 
 export function subscriptionArgs(command: 'claude' | 'codex', prompt: string, files: string[], dir: string, config: string, final: string, model: string): string[] {
   return command === 'codex'
-    ? ['exec', '-m', model, '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-C', dir, '-s', 'read-only', '-c', 'approval_policy="never"', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"', ...files.flatMap(file => ['-i', file]), '-o', final, prompt]
+    ? ['exec', '-m', model, '--output-schema', `${dir}/answers.schema.json`, '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-C', dir, '-s', 'read-only', '-c', 'approval_policy="never"', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"', ...files.flatMap(file => ['-i', file]), '-o', final, prompt]
     : ['-p', prompt, '--model', model, '--output-format', 'text', '--mcp-config', config, '--strict-mcp-config', '--tools', 'Read', '--allowedTools', 'Read', '--permission-mode', 'dontAsk', '--no-session-persistence'];
 }
 
@@ -70,6 +70,14 @@ async function answerBatch(route: Route, pending: Pending[]): Promise<void> {
         }
         const config = join(dir, 'mcp.json'), final = join(dir, 'final.txt');
         await writeFile(config, JSON.stringify({ mcpServers: {} }));
+        // The batch envelope is a transport contract, not an instruction a model may
+        // reinterpret as one bare answer for the whole grid.
+        await writeFile(join(dir, 'answers.schema.json'), JSON.stringify({
+          type: 'object', additionalProperties: false, required: ['answers'],
+          properties: { answers: { type: 'array', minItems: live.length, maxItems: live.length,
+            items: { type: 'object', additionalProperties: false, required: ['id', 'answer'],
+              properties: { id: { type: 'integer', minimum: 0, maximum: live.length - 1 }, answer: { type: 'string' } } } } },
+        }));
         const prompt = `Answer every picture question independently. Read each question's picture files. Return JSON only: {"answers":[{"id":0,"answer":"..."}]}. Each answer is a string containing exactly the format that question asks for.\n${JSON.stringify(questions)}`;
         let text = '';
         if (route.harness !== 'claude' && route.harness !== 'codex') {

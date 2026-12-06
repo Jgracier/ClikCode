@@ -22,6 +22,8 @@ const args = process.argv.slice(2);
 const model = args[args.indexOf(args.includes('-m') ? '-m' : '--model') + 1];
 const questions = JSON.parse(args[args.includes('-m') ? args.length - 1 : args.indexOf('-p') + 1].split('\\n').slice(1).join('\\n'));
 fs.appendFileSync(${JSON.stringify(join(dir, 'turns'))}, JSON.stringify({ model, questions: questions.length }) + '\\n');
+const schema = args.includes('--output-schema') ? JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8')) : null;
+if (args.includes('-m') && (!schema || schema.properties.answers.minItems !== questions.length || schema.properties.answers.maxItems !== questions.length)) throw new Error('Missing bounded batch response contract');
 const answer = JSON.stringify({ answers: questions.map(q => ({ id: q.id, answer: 'yes' })) });
 if (args.includes('-o')) fs.writeFileSync(args[args.indexOf('-o') + 1], answer); else process.stdout.write(answer);
 `;
