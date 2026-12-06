@@ -50,7 +50,7 @@ export function askingStopped(meter: AskMeter | undefined): string | undefined {
  * `meter`: where to count the asks. The rest are seams for tests: fake voters, a fixed clock, a signal. */
 export interface AskOptions { signal?: AbortSignal; /** How long the leading voters have before the third is asked too (HEDGE_MS; a seam for tests). */ hedgeMs?: number; /** One voter's time limit per answer (VOTE_MS; a seam for tests). */ voteMs?: number; modelClientsOf?: () => Promise<ModelClient[]>; /** Named voters, best first, in place of the roster (a seam for tests of who sits in and who stands in). */ voters?: () => Promise<Voter[]>; now?: () => number; meter?: AskMeter; order?: Partial<Record<Roster, readonly string[]>>;
   /** Native subscription voters (a test seam). */
-  seats?: { subscription?: () => Promise<Voter[]> } }
+  seats?: { subscription?: () => Promise<Voter[]>; gateway?: (roster: Roster) => Promise<Voter[]> } }
 
 /** A grid square's yes/no is asked with a short answer. Measured on 48 hand-labelled squares (2026-11-26, gemma-4-26b,
  * nemotron-3.5-super-vl, hy4-flash): every square answered, 46 to 47 right, 2 output tokens and half the time. With reasoning on
@@ -59,6 +59,36 @@ export interface AskOptions { signal?: AbortSignal; /** How long the leading vot
 const TILE_MAX_TOKENS = 1_500;
 
 export interface Voter { name: string; key?: string; client: ModelClient }
+
+/** Low-cost Gateway vision models that answered every picture question they were asked (captcha-samples, 2026-11-14 to 12-06; none declined),
+ * cheapest first. CLIKCODE_CAPTCHA_GATEWAY_VOTERS names others (comma list); an empty value turns the seats off. */
+export const GATEWAY_VOTERS = ['gemma-4-26b-a4b', 'nemotron-3.5-super-vl'] as const;
+/** Never served by OpenRouter: its free daily allowance is for agents and chat, which one captcha run drained (2026-11-26). */
+const IGNORED_PROVIDERS = ['openrouter'] as const;
+const gatewayClients = new Map<string, Promise<ModelClient>>();
+async function gatewayVoters(roster: Roster): Promise<Voter[]> {
+  const named = process.env.CLIKCODE_CAPTCHA_GATEWAY_VOTERS;
+  const models = named === undefined ? GATEWAY_VOTERS : named.split(',').map(name => name.trim()).filter(Boolean);
+  const out: Voter[] = [];
+  for (const model of models) {
+    // A grid square's yes/no is asked with reasoning off: two output tokens, half the time (measured 2026-11-26).
+    const quick = roster === 'tile';
+    const key = `${model}${quick ? ' quick' : ''}`;
+    let client = gatewayClients.get(key);
+    if (!client) {
+      client = (async () => {
+        const [{ gatewayConnection, gatewayModelClient }, Conf] = await Promise.all([import('../models/for-session.js'), import('conf').then(m => m.default)]);
+        const { baseUrl, apiKey } = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
+        return gatewayModelClient({ baseUrl, apiKey, vision: true, model, options: { provider: { ignore: [...IGNORED_PROVIDERS] }, ...(quick ? { reasoning_effort: 'none' } : {}) } });
+      })();
+      gatewayClients.set(key, client);
+      client.catch(() => gatewayClients.delete(key));
+    }
+    try { out.push({ name: model, key: `gateway:${key}`, client: await client }); }
+    catch (error) { quiet('agent/computer/captcha-model')(`Gateway voter ${model} unavailable: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+  return out;
+}
 
 /** Models that just failed (out of credit, overloaded) sit out for five minutes, so a vote is not held up -- or
  * left one voter short -- by a model that cannot answer right now. */
@@ -77,7 +107,12 @@ export async function votersFor(roster: Roster, options: AskOptions): Promise<Vo
   if (options.voters) return options.voters();
   if (options.modelClientsOf) return (await options.modelClientsOf()).map(client => ({ name: '', client }));
   const native = options.seats?.subscription ?? (async () => (await import('./captcha-subscription.js')).subscriptionVoters());
-  const voters = await native();
+  // Models that answer, asked first (measured 2026-12-06: this chat's Claude models decline picture captchas, and 92 of 99 reCAPTCHA picture
+  // runs ended with no two voters answering). The chat's own subscription voters follow as spares. Each seat's score is kept per model name
+  // (captcha-voters.json), so which ones perform best shows in the tally.
+  // A test that seats its own subscription voters gets no Gateway seats unless it seats those too.
+  const gateway = options.seats?.gateway ?? (options.seats?.subscription ? async () => [] : gatewayVoters);
+  const voters = [...await gateway(roster), ...await native()];
   const now = (options.now ?? Date.now)();
   const measured = options.order?.[roster] ?? [];
   const available = voters.filter(voter => !isBenched(voter.key ?? voter.name, now));

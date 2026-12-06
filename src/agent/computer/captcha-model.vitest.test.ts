@@ -448,3 +448,15 @@ describe('what a vote costs', () => {
     expect(askingStopped(meter)).toMatch(/limit/);
   });
 });
+
+describe('gateway seats', () => {
+  it('seat the Gateway models first and the chat subscription voters after them', async () => {
+    const { votersFor } = await import('./captcha-model.js');
+    const client = {} as never;
+    const voters = await votersFor('tile', { seats: {
+      gateway: async () => [{ name: 'gemma-4-26b-a4b', key: 'gateway:gemma-4-26b-a4b quick', client }, { name: 'nemotron-3.5-super-vl', key: 'gateway:nemotron quick', client }],
+      subscription: async () => [{ name: 'claude:haiku', client }],
+    } });
+    expect(voters.map(voter => voter.name)).toEqual(['gemma-4-26b-a4b', 'nemotron-3.5-super-vl', 'claude:haiku']);
+  });
+});
