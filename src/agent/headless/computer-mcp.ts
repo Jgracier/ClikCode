@@ -70,6 +70,13 @@ export function blockedAddress(patterns: readonly RegExp[], args: Record<string,
   return patterns.some(pattern => (url && pattern.test(url)) || (shown && pattern.test(shown)));
 }
 
+/** The longest one tool call may run: waits, mailbox or text reads and captcha solves carry their own wait, anything else gets two minutes. */
+export function callCeilingMs(args: Record<string, unknown>): number {
+  const seconds = typeof args.seconds === 'number' && Number.isFinite(args.seconds) ? Math.max(0, args.seconds) : 0;
+  const slow = /email|sms|wait|human|captcha|solve|oauth/.test(String(args.action ?? ''));
+  return Math.max(slow ? 600_000 : 120_000, seconds * 1000 + 60_000);
+}
+
 export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) => Promise<Record<string, unknown> | undefined> {
   let calls = 0;
   let bound: Promise<void> | undefined;
@@ -132,7 +139,15 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
           const context = { cwd: process.cwd(), stateDir, homeDir: homedir(), signal: options.signal, acceptsImages: options.acceptsImages ?? true, emitOutput: () => undefined } as unknown as ToolContext;
           if (blockedAddress(patterns, args)) return reply({ content: [{ type: 'text', text: refusal }], isError: true });
           await bindEgress(stateDir);
-          const result = await tool.run(args as never, context);
+          // One call never holds the agent past its ceiling: a page or process that stops answering returns an error the agent can act on
+          // (measured 2026-12-06: `open` calls that never returned held eight vendor runs for 15 minutes each, until the stall watch ended them).
+          const ceilingMs = callCeilingMs(callArgs);
+          const hung = new AbortController();
+          const timer = setTimeout(() => hung.abort(new Error(`The ${name} ${action} call did not finish within ${Math.round(ceilingMs / 1000)} s and was stopped; the page may be stuck. Try another address or step.`)), ceilingMs);
+          const result = await Promise.race([
+            tool.run(args as never, { ...context, signal: context.signal ? AbortSignal.any([context.signal, hung.signal]) : hung.signal } as ToolContext),
+            new Promise<never>((_, reject) => hung.signal.addEventListener('abort', () => reject(hung.signal.reason), { once: true })),
+          ]).finally(() => clearTimeout(timer));
           // A page that redirected into a blocked address is left at once and not shown; so is any popup or other page of the tab that
           // landed on one, whatever the result names.
           const shownBlocked = blockedAddress(patterns, {}, result.output);

@@ -137,3 +137,12 @@ it('scrubs structured secrets without breaking escaped JSON values', async () =>
     expect(await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'account_use', arguments: {} } })).toMatchObject({ result: { isError: false, structuredContent: { nested: ['[secret hidden]'], other: 'safe' } } });
   } finally { forgetSecrets(); }
 });
+
+describe('callCeilingMs', () => {
+  it('bounds a plain call at two minutes and lets waits and solves run longer', async () => {
+    const { callCeilingMs } = await import('./computer-mcp.js');
+    expect(callCeilingMs({ action: 'open' })).toBe(120_000);
+    expect(callCeilingMs({ action: 'read_email_code', seconds: 900 })).toBe(960_000);
+    expect(callCeilingMs({ action: 'human_check' })).toBe(600_000);
+  });
+});
