@@ -16,7 +16,7 @@ describe('a harness turn\'s environment', () => {
 
   it('is switched on for Claude Code in the catalog (task-list tools, and a one-hour prompt cache so a pause does not re-send the whole conversation)', async () => {
     const { AI_LOCAL_HARNESSES } = await import('../../packages/clikrouter/src/ai-local-harness.js');
-    expect(AI_LOCAL_HARNESSES.find((h) => h.command === 'claude')?.turnEnv).toEqual({ CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' });
+    expect(AI_LOCAL_HARNESSES.find((h) => h.command === 'claude')?.turnEnv).toEqual({ CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_THINKING_DISPLAY: 'summarized' });
   });
 
   it('runs Cline\'s session in its own process, never in a hub daemon that outlives the chat', async () => {
