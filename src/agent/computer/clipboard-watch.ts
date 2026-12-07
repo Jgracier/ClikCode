@@ -63,6 +63,9 @@ export const COPIES_OTHER = /\b(?:id|identifier|name|url|uri|link|curl|command|s
  * is the credential; an id, name or address is not. Pure so it can be tested. */
 export function copyRank(label: string): number {
   const text = label.toLowerCase();
+  // An id is not the credential even when it is the secret's own: Entra's "Secret ID" column was captured as the client secret.
+  if (/\b(?:secret|key|credential|token)[ _-]?(?:id|identifier)\b/.test(text)) return 0;
+  if (/^\s*(?:secret )?value\b/.test(text)) return 3;
   if (/secret|private|token|password|passphrase/.test(text)) return 3;
   if (/\b(?:id|identifier|name|url|uri|endpoint|region|email|username|user)\b/.test(text)) return 0;
   return /key|credential|bearer/.test(text) ? 2 : 1;
@@ -80,6 +83,16 @@ async function bestCopy(buttons: import('playwright-core').Locator): Promise<{ b
     // Climb to the nearest ancestor that names what it holds ("Access Key ID:", "Secret Key:").
     const near = await buttons.nth(index).evaluate(element => {
       type Node = { parentElement: Node | null; textContent: string | null };
+      // In a table or grid the column's own heading names what the button copies ("Value", "Secret ID").
+      type Cell = { closest(selector: string): Cell | null; querySelectorAll(selector: string): ArrayLike<Cell>; textContent: string | null };
+      const cell = (element as unknown as Cell).closest('td, [role="gridcell"], [role="cell"]');
+      const row = cell?.closest('tr, [role="row"]');
+      const table = row?.closest('table, [role="grid"], [role="table"]');
+      if (cell && row && table) {
+        const at = Array.from(row.querySelectorAll('td, [role="gridcell"], [role="cell"]')).indexOf(cell);
+        const heading = (Array.from(table.querySelectorAll('th, [role="columnheader"]'))[at]?.textContent ?? '').trim().slice(0, 80);
+        if (heading) return heading;
+      }
       for (let node = (element as unknown as Node).parentElement, depth = 0; node && depth < 8; node = node.parentElement, depth++) {
         const text = (node.textContent ?? '').slice(0, 80);
         if (/key|token|secret|password|credential|bearer|\bid\b|name|url|endpoint/i.test(text)) return text;
