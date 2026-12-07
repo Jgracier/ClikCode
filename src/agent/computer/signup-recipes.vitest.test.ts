@@ -53,6 +53,11 @@ describe('detectBlocker', () => {
   it('leaves an ordinary signup and key page alone', () => {
     expect(detectBlocker('- heading "Create your account"\n- textbox "Email"\n- button "Continue with Google"')).toBeUndefined();
     expect(detectBlocker('- heading "API keys"\n- button "Create API key"\n- text: Emailed code sent to your email')).toBeUndefined();
+    // A page that only mentions texting or two-factor asks for nothing.
+    expect(detectBlocker('- link "SMS"\n- link "Text message marketing"\n- heading "Dashboard"')).toBeUndefined();
+    expect(detectBlocker('- heading "Security"\n- text: Two-factor authentication keeps your account safe\n- link "Security keys"')).toBeUndefined();
+    for (const asked of ['Enter the 6-digit code', 'Enter the code from your authenticator app', 'Insert your security key', 'A text message with a 6-digit verification code was just sent to (•••) •••-••50', 'Two-factor authentication code', 'Enter the verification code we sent to your mobile'])
+      expect(detectBlocker(asked), asked).toBe('an SMS or authenticator code');
   });
 });
 

@@ -113,10 +113,27 @@ export function describeRecipe(recipe: Recipe): string {
   return `${recipe.host} via ${recipe.loginRoute}, verified ${recipe.verifiedAt.slice(0, 10)}${recipe.keyPage ? `\nKey page: ${recipe.keyPage}` : ''}${recipe.captureHint ? `\nCapture: ${recipe.captureHint}` : ''}\n${steps}`;
 }
 
+/** A page that ASKS for a code or a second factor. Words that only mention one are not a step: Mailchimp's dashboard sells
+ * "SMS" and read as an MFA wall, and so did every page of an SMS vendor. */
+const CODE_ASKED = new RegExp([
+  String.raw`(?:sent|texted) (?:a|the|your)? ?(?:\w+ )?(?:code )?(?:to|via) (?:your )?(?:phone|mobile|number|\+?\d)`,
+  String.raw`(?:sent|texted)\b[^.\n]{0,50}\b(?:code|otp|passcode)\b[^.\n]{0,40}\b(?:phone|mobile|number)`,
+  String.raw`sent (?:a |an )?(?:text message|sms)\b[^.\n]{0,40}\bcode`,
+  String.raw`\b(?:text message|sms)\b[^.\n]{0,60}\bcode\b[^.\n]{0,40}\bsent\b`,
+  String.raw`\b(?:enter|type)\b[^.\n]{0,40}\b(?:code|otp|passcode)\b[^.\n]{0,50}\b(?:sms|texted|text message|phone|mobile|device|authenticator)`,
+  String.raw`\b(?:enter|type)\b[^.\n]{0,30}\b\d[- ]digit\b[^.\n]{0,20}\bcode`,
+  String.raw`\bcode (?:from|in) (?:your |the )?(?:\w+ )?(?:authenticator|authentication) app`,
+  String.raw`\b(?:open|check) (?:your |the )?(?:\w+ )?authenticator app`,
+  String.raw`\b(?:use|insert|touch|tap) your security key`,
+  String.raw`\bset ?up (?:two[- ]factor|2[- ]step|two[- ]step|multi[- ]factor|mfa|2fa)`,
+  String.raw`\b(?:two[- ]factor|2[- ]step|two[- ]step|multi[- ]factor) (?:authentication|verification)\b[^.\n]{0,20}\b(?:required|code)`,
+  String.raw`\benter (?:your |the )?(?:mfa|2fa|two[- ]factor) code`,
+].join('|'), 'i');
+
 /** Pages a replay must hand back to the person. Matches words a page shows, not hidden markup. */
 const BLOCKERS: ReadonlyArray<readonly [string, RegExp]> = [
   ['a captcha', new RegExp(`captcha|${CAPTCHA_WORDS.source}`, 'i')],
-  ['an SMS or authenticator code', /(?:sent|texted) (?:a|the|your)? ?(?:\w+ )?(?:code )?(?:to|via) (?:your )?(?:phone|mobile|number|\+?\d)|text message|\bsms\b|authenticator app|two-factor|2-step verification|two-step verification|\bmfa\b|security key|enter the \d-digit code from your (?:phone|device)/i],
+  ['an SMS or authenticator code', CODE_ASKED],
   ['a payment page', /card number|credit card|debit card|add (?:a )?payment method|payment (?:method|details|information)|billing (?:details|information|address)|enter your card|\bcvv\b|\bcvc\b|expiry date/i],
   ['a review page', /(?:under|pending|awaiting) (?:manual )?review|being reviewed|submit for review|review (?:can|may|will) take|we(?:'| a)re reviewing|application (?:is )?(?:pending|under)|waitlist/i],
 ];
