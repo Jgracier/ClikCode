@@ -357,6 +357,9 @@ export async function destinationProblem(stateDir: string, list: readonly unknow
     for (const slot of slotsOf(template)) {
       const value = d.with?.[slot];
       const ref = typeof value === 'string' && template.vaultSlots?.includes(slot) ? VAULT_REF.exec(value) : null;
+      // A saved secret's name without the prefix would be sent as the value itself: YouTube's OAuth app was saved with the client id
+      // "google/connectors-client-id", and Google refused every sign-in.
+      if (!ref && typeof value === 'string' && template.vaultSlots?.includes(slot) && saved.includes(value)) return `${at}: with.${slot} is the name of a saved secret. Pass it as "secret:${value}" so its value is sent.`;
       if (ref) {
         if (!saved.includes(ref[1]!)) return `${at}: with.${slot} names a saved secret "${ref[1]}" that is not in the Secrets Manager.`;
         continue;
