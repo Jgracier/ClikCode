@@ -21,6 +21,8 @@ export interface CaptchaRecord {
    * the user's own Claude or Codex plan, the rest are Gateway credit). */
   asks?: number;
   models?: Record<string, number>;
+  /** Picture runs only: each round's question, the squares asked about and picked, and what the widget said after Verify. */
+  rounds?: string[];
   /** A run that did not clear: what the check showed at the end, in the solver's words or the widget's own short status words
    * (Turnstile's "Verification failed"), never the page's text. */
   seen?: string;
