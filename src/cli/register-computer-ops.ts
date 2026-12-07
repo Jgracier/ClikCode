@@ -95,6 +95,9 @@ export function registerComputerAbilities(program: Command, computer: Command): 
     .requiredOption('--path <path>', 'The path on that site').option('--method <method>', 'GET, POST, PUT, PATCH or DELETE')
     .option('--header <line>', 'name: value (repeatable)', many).option('--data-file <file>', 'The request body (- for standard input)').option('--timeout <seconds>', 'Default 90')
     .action(async (name: string, flags: { path: string; method?: string; header?: string[]; dataFile?: string; timeout?: string }) => (await import('../commands/computer-ops.js')).computerSecretCall(name, flags));
+  computer.command('secret-save <name>').description('Save one value read from standard input as a secret (never printed): a key a vendor emailed')
+    .option('--vendor <vendor>', 'The vendor it belongs to').requiredOption('--url <origin>', 'The https origin it was made for')
+    .action(async (name: string, flags: { vendor?: string; url?: string }) => (await import('../commands/computer-ops.js')).computerSecretSave(name, flags));
   computer.command('secret-rename <from> <to>').description('Keep a saved secret under another name (it is never shown)')
     .action(async (from: string, to: string) => (await import('../commands/computer-ops.js')).computerSecretRename(from, to));
   computer.command('secret-refused <name>').description("Record that a saved secret's vendor refused it: capturing the same value again asks for a new key")

@@ -263,6 +263,19 @@ export async function computerSettings(name?: string, value?: string): Promise<v
 
 // ── clikcode computer secrets rename|generate|call ──
 
+/** Saves a value read from standard input under a name, never printing it: a key a vendor emailed, which the program reading the
+ * mail holds and the agent must not. Sent on with send_secret like any captured key. */
+export async function computerSecretSave(name: string, flags: { vendor?: string; url?: string }, input: NodeJS.ReadableStream = process.stdin): Promise<void> {
+  if (!NAME.test(name)) throw new Error('Secret names are letters, digits, dots, dashes and slashes.');
+  let text = '';
+  for await (const chunk of input) text += String(chunk);
+  const value = text.trim();
+  if (!value || /\s/.test(value) || value.length > 4_096) throw new Error('Standard input must hold one value with no spaces.');
+  const vault = await import('../agent/computer/credential-vault.js');
+  await vault.saveNamedSecret(stateDirectory(), name, value, { ...(flags.vendor ? { vendor: flags.vendor } : {}), ...(flags.url ? { url: flags.url } : {}) });
+  print({ saved: true, name, length: value.length });
+}
+
 export async function computerSecretRename(from: string, to: string): Promise<void> {
   if (!NAME.test(from) || !NAME.test(to)) throw new Error('Secret names are letters, digits, dots, dashes and slashes.');
   const vault = await import('../agent/computer/credential-vault.js');

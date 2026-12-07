@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { lockCredentialVault, pinnedToken, saveNamedSecret, setSecretUrl } from '../agent/computer/credential-vault.js';
-import { computerSecretCall, computerSecretGenerate, computerSecretPin, GENERATED_TOKEN } from './computer-ops.js';
+import { Readable } from 'node:stream';
+import { readNamedSecret } from '../agent/computer/credential-vault.js';
+import { computerSecretCall, computerSecretGenerate, computerSecretPin, computerSecretSave, GENERATED_TOKEN } from './computer-ops.js';
 
 let dir = '';
 const oldHome = process.env.CLIKCODE_HOME;
@@ -53,3 +55,13 @@ it('a token made before tokens were pinned is pinned only by the person, only to
   expect(sent).toEqual(['https://hooks.example.com/ping']);
   await expect(computerSecretPin('old/token', { url: 'https://other.example.com' })).rejects.toThrow('already pinned');
 });
+
+it('saves a value read from standard input without printing it, and refuses text with spaces', async () => {
+  const printed: string[] = [];
+  vi.mocked(process.stdout.write).mockImplementation(((chunk: unknown) => { printed.push(String(chunk)); return true; }) as never);
+  await computerSecretSave('acme/key', { vendor: 'acme', url: 'https://acme.example.com' }, Readable.from(['sk_live_abc123XYZ456\n']));
+  expect(await readNamedSecret(dir, 'acme/key')).toBe('sk_live_abc123XYZ456');
+  expect(printed.join('')).not.toContain('sk_live_abc123XYZ456');
+  await expect(computerSecretSave('acme/other', {}, Readable.from(['your key is here']))).rejects.toThrow('no spaces');
+});
+
