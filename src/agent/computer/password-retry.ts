@@ -45,6 +45,10 @@ async function readPasswordRejection(page: Page | Frame): Promise<string> {
         checkValidity?: () => boolean; validationMessage?: string; getClientRects(): { length: number }; ownerDocument: { getElementById(id: string): El | null } };
       const about = /password|passphrase|character|symbol|special|upper|lower|digit|number|letter|too (?:short|long|weak|simple|common)|weak|at least|at most|must (?:contain|include|be|have)|not allowed|invalid|not accepted|requirement/i;
       const failing = /error|invalid|danger|alert|fail|warn|problem|help-block|feedback|validation/i;
+      // Whether the two boxes match ("Passwords don't match", "Passwords match") is not about the password: it shows while the confirm
+      // box is still empty, and no looser rules would answer it. esign.co.uk: a good password was thrown away three times and the
+      // form given up. "Does not match the required format" is a rule, and stays.
+      const mismatch = /[^.!]*\b(?:passwords?|confirmation)\b[^.!]{0,30}\b(?:mis)?match(?:es|ed|ing)?\b(?!\s+(?:the\s+|our\s+)?(?:\w+\s+){0,2}(?:requirements?|format|pattern|polic|criteria|rules?))[^.!]*[.!]?/gi;
       const lines: string[] = [];
       for (const node of boxes) {
         const box = node as unknown as El;
@@ -53,13 +57,14 @@ async function readPasswordRejection(page: Page | Frame): Promise<string> {
         const described = (box.getAttribute('aria-describedby') ?? '').split(/\s+/).map(id => box.ownerDocument.getElementById(id)).filter(Boolean) as El[];
         const candidates = [...Array.from(scope?.querySelectorAll('[role="alert"], [aria-live], [class], [id], [data-error], [data-testid]') ?? []), ...described];
         for (const item of candidates) {
-          const text = (item.innerText ?? '').replace(/\s+/g, ' ').trim();
+          const text = (item.innerText ?? '').replace(mismatch, ' ').replace(/\s+/g, ' ').trim();
           if (!text || text.length > 300 || !item.getClientRects().length || !about.test(text)) continue;
           const marked = item.getAttribute('role') === 'alert' || failing.test(`${item.getAttribute('class') ?? ''} ${item.getAttribute('id') ?? ''} ${item.getAttribute('data-testid') ?? ''}`) || described.includes(item) && flagged;
           // A hint that was always there ("At least 12 characters") is not a complaint; an error, or a flagged box's own description, is.
           if (marked) lines.push(text);
         }
-        if (flagged && !lines.length && box.validationMessage && about.test(box.validationMessage)) lines.push(box.validationMessage);
+        const said = (box.validationMessage ?? '').replace(mismatch, ' ').trim();
+        if (flagged && !lines.length && said && about.test(said)) lines.push(said);
       }
       return [...new Set(lines)].slice(0, 3).join(' ');
     });
@@ -132,6 +137,6 @@ export async function retryRejectedPassword(options: RetryOptions): Promise<stri
   const said = scrubSecrets(first).slice(0, 120);
   const refused = !page.isClosed() && state.attempts >= MAX_PASSWORD_ATTEMPTS && await readPasswordRejection(form) !== '';
   return refused
-    ? `The site refused the generated password ${state.attempts} times ("${said}"). The last one is saved with the login; do not retry, hand off to the user for this form.`
+    ? `The site refused the generated password ${state.attempts} times ("${said}"). The last one is saved with the login. If the form will not submit, sign up by another route this site offers (Google, GitHub or an emailed link), or set a password through Forgot password once the account exists.`
     : `The site refused the first generated password ("${said}"); a new one under looser rules was typed in (${tries} ${tries === 1 ? 'retry' : 'retries'}).`;
 }

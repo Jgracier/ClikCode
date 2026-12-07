@@ -69,6 +69,9 @@ beforeAll(async () => {
       });
       return;
     }
+    // The page complains as soon as the first box differs from the still empty second one (esign.co.uk).
+    if (area === 'live-match') return send(`<!doctype html><title>Sign up</title><h1>Create your account</h1><form><label>Password <input name="pw" type="password" autocomplete="new-password"></label><label>Confirm password <input name="pw2" type="password" autocomplete="new-password"></label><p class="error" id="m"></p></form>
+      <script>for (const box of document.querySelectorAll('input')) box.addEventListener('input', () => { const [a, b] = document.querySelectorAll('input'); document.getElementById('m').textContent = a.value === b.value ? 'Passwords match' : "Passwords don't match"; });</script>`);
     if (area === 'reset-password') return send('<!doctype html><title>Reset password</title><h1>Reset your password</h1><form><label>New password <input name="pw" type="password"></label><label>Confirm new password <input name="pw2" type="password"></label><button type="submit">Save</button></form>');
     if (area === 'quaderno') return send('<!doctype html><title>Quaderno</title><h1>Create your new password</h1><form><label>Password <input name="pw" type="password"></label><button type="submit">Continue</button></form>');
     if (area === 'signin') return send('<!doctype html><title>Sign in</title><h1>Sign in</h1><form><label>Email <input name="email" type="email" autocomplete="username"></label><label>Password <input name="pw" type="password" autocomplete="current-password"></label></form>');
@@ -162,6 +165,15 @@ it.skipIf(!enabled)('stops after three retries when the site never accepts, and 
   expect(new URL(tab.url()).pathname).toBe('/signup/never');
   expect(output).toContain('refused the generated password 3 times');
   for (const password of received.never!) expect(output).not.toContain(password);
+}, 60_000);
+
+it.skipIf(!enabled)("does not take a not-yet-matching confirm box as the site refusing the password", async () => {
+  const tab = await open('plain');
+  await tab.goto(`${base}/live-match`);
+  const ctx = { stateDir, acceptsImages: false } as unknown as ToolContext;
+  const result = await runSteps(tab, [{ do: 'fill', target: 'Password' }, { do: 'fill', target: 'Confirm password' }], ctx);
+  expect(result.output).not.toContain('refused');
+  expect(await tab.locator('#m').innerText()).toBe('Passwords match');
 }, 60_000);
 
 it.skipIf(!enabled)('uses the profile password only when generating is switched off', async () => {
