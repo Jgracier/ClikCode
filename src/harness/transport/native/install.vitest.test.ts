@@ -3,12 +3,13 @@
  * installs of the same harness never run at once. The real installs are in
  * install.integration.vitest.test.ts. */
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { allLocalHarnesses } from '@clikcode/router/ai-local-harness';
 import { harnessInstallRoute, manualInstallCommand } from './install-route.js';
-import { expandInstallDir, harnessInstallDirs, installStepFor, npmPrefixBinDir, withPathDirs } from './install-locations.js';
+import { expandInstallDir, harnessInstallDirs, installStepFor, npmPrefixBinDir, userNpmPrefix, withPathDirs } from './install-locations.js';
 import { assertInstallerUrl, ensureHarnessInstalled, isPermissionFailure, npmPrefixWritable, terminalInstallReporter, withInstallLock } from './install.js';
 
 const PLATFORMS: readonly NodeJS.Platform[] = ['linux', 'darwin', 'win32'];
@@ -90,6 +91,19 @@ describe('where an installed binary is looked for', () => {
     expect(dirs[dirs.length - 1]).toMatch(/tools[\\/]npm[\\/]bin$/);
     const windows = harnessInstallDirs(allLocalHarnesses(), { platform: 'win32', env: { LOCALAPPDATA: 'L', ProgramFiles: 'P' }, home: 'H' });
     expect(windows).toEqual(expect.arrayContaining(['L/cursor-agent', 'L/agy/bin', 'L/hermes/bin', 'P/Kiro-Cli']));
+  });
+
+  it('looks where the user\'s own npm installs, which a service-started PATH does not name', () => {
+    const home = mkdtempSync(join(tmpdir(), 'npm-prefix-'));
+    try {
+      expect(userNpmPrefix({ platform: 'linux', env: {}, home })).toBeUndefined();
+      writeFileSync(join(home, '.npmrc'), '//registry.npmjs.org/:_authToken=x\nprefix=~/.npm-global\n');
+      expect(userNpmPrefix({ platform: 'linux', env: {}, home })).toBe(join(home, '.npm-global'));
+      expect(harnessInstallDirs(allLocalHarnesses(), { platform: 'linux', env: {}, home })).toContain(join(home, '.npm-global', 'bin'));
+      writeFileSync(join(home, 'other'), 'prefix = "${HOME}/elsewhere"\n');
+      expect(userNpmPrefix({ env: { NPM_CONFIG_USERCONFIG: join(home, 'other'), HOME: home }, home })).toBe(`${home}/elsewhere`);
+      expect(userNpmPrefix({ env: { npm_config_prefix: '/opt/npm' }, home })).toBe('/opt/npm');
+    } finally { rmSync(home, { recursive: true, force: true }); }
   });
 
   it('knows npm writes Windows shims into the prefix itself', () => {

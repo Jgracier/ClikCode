@@ -2,15 +2,20 @@
  *
  * A vendor installer adds its directory (~/.local/bin, %LOCALAPPDATA%\agy\bin)
  * to a shell profile, which a ClikCode already running -- or started by an
- * editor that read the profile before the install -- never sees. And when
+ * editor that read the profile before the install -- never sees. An npm
+ * global prefix the user set for themselves (`prefix=~/.npm-global`) is on
+ * their shell's PATH only, and a ClikCode started by a service (the ClikDeploy
+ * agent's bridge) has none of it: the ACP agent installed there looked missing,
+ * and every new worker ran `npm install` again before its first turn. And when
  * npm's global prefix is not writable, ClikCode installs into a prefix of its
- * own that no profile names at all. So both are appended to this process's
- * PATH: every lookup (binaryOnPath) and every spawn of a harness, and of what
+ * own that no profile names at all. So all of these are appended to this
+ * process's PATH: every lookup (binaryOnPath) and every spawn of a harness, and of what
  * that harness spawns in turn, then finds them. Appended, never prepended: a
  * binary the user put on PATH themselves still wins. */
 
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AiHarnessInstallStep, AiHarnessInstaller } from '../../definition.js';
 import { stateDirectory } from '../../../session/store/paths.js';
 import { toolboxBinDir } from '../../../runtime/toolbox.js';
@@ -48,10 +53,29 @@ export function expandInstallDir(dir: string, env: NodeJS.ProcessEnv = process.e
   return expanded;
 }
 
+/** The user's own `npm install --global` prefix, as npm resolves it: the
+ * environment, else their npmrc, else (Windows) %APPDATA%\npm. Read rather
+ * than asked of npm: this runs in every ClikCode process as it starts. */
+export function userNpmPrefix(
+  options: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; home?: string } = {},
+): string | undefined {
+  const env = options.env ?? process.env;
+  const home = options.home ?? homedir();
+  const setting = (name: string): string | undefined => Object.entries(env).find(([key]) => key.toLowerCase() === name)?.[1] || undefined;
+  const fromEnv = setting('npm_config_prefix');
+  if (fromEnv) return expandInstallDir(fromEnv, env, home);
+  let npmrc = '';
+  try { npmrc = readFileSync(expandInstallDir(setting('npm_config_userconfig') ?? '~/.npmrc', env, home) ?? '', 'utf8'); } catch { /* fail-open-ok: no npmrc sets no prefix. */ }
+  const configured = [...npmrc.matchAll(/^[ \t]*prefix[ \t]*=[ \t]*(.+?)[ \t\r]*$/gm)].pop()?.[1]?.replace(/^(["'])(.*)\1$/, '$2');
+  if (configured) return expandInstallDir(configured, env, home);
+  const appData = (options.platform ?? process.platform) === 'win32' ? setting('appdata') : undefined;
+  return appData ? join(appData, 'npm') : undefined;
+}
+
 interface InstallableHarness { installer?: AiHarnessInstaller }
 
-/** Every directory a catalog harness can be installed into on this OS, then
- * ClikCode's own npm prefix. */
+/** Every directory a catalog harness can be installed into on this OS: the
+ * vendors' own, the user's npm prefix, this Node's, then ClikCode's own. */
 export function harnessInstallDirs(
   harnesses: readonly InstallableHarness[],
   options: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; home?: string } = {},
@@ -69,6 +93,10 @@ export function harnessInstallDirs(
   // Hermes's calls.
   if (platform === 'win32') dirs.add(join(options.home ?? homedir(), '.local', 'share', 'clikcode', 'git', 'cmd'));
   else dirs.add(toolboxBinDir());
+  const userPrefix = userNpmPrefix(options);
+  if (userPrefix) dirs.add(npmPrefixBinDir(userPrefix, platform));
+  // npm's default prefix is Node's own, whose executables sit beside it.
+  dirs.add(dirname(process.execPath));
   dirs.add(npmPrefixBinDir(managedNpmPrefix(), platform));
   return [...dirs];
 }
@@ -102,8 +130,8 @@ export function addToProcessPath(dirs: readonly string[], env: NodeJS.ProcessEnv
 
 let augmented = false;
 
-/** Once per process, when the catalog is first read: every declared install
- * directory and ClikCode's npm prefix go on the end of PATH. */
+/** Once per process, when the catalog is first read: every directory a harness
+ * can have been installed into goes on the end of PATH. */
 export function augmentProcessPath(harnesses: readonly InstallableHarness[]): void {
   if (augmented) return;
   augmented = true;
