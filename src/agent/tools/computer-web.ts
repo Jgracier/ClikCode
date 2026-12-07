@@ -1883,7 +1883,8 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
           // The profile's email and password secret answer a sign-in with no saved login; anything else is asked.
           const fromProfile = await profileLoginAnswers(ctx.stateDir, fields, args.label);
           if (fromProfile) return fromProfile;
-          if (!ctx.requestPrivateLogin) throw new LoginError('This chat cannot show private login fields.');
+          // No one to ask: say what is open instead, not that a prompt cannot be shown.
+          if (!ctx.requestPrivateLogin) throw new LoginError('No saved login fits this form, and no one can be asked. Use Continue with Google or GitHub if the page offers it, else sign up (fill with no text), else Forgot password and open_email_link.');
           return ctx.requestPrivateLogin(site, fields, signal);
         }, onVerification: () => ctx.emitOutput?.('Approve the sign-in or finish verification in the open browser.\n') });
       let outcome = await signIn();

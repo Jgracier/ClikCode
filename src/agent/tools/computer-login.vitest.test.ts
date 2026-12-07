@@ -58,7 +58,7 @@ const browser = vi.hoisted(() => {
     requireMfa: () => { mfa = true; }, reuseSession: () => { emailOnly = true; }, signedIn: () => { step = last(); },
     requireVerification: () => { finishUrl = 'https://accounts.google.com/v3/signin/challenge/dp'; } };
 });
-vi.mock('../computer/browser.js', () => ({ computerPage: async () => browser.page, arrivedPages: () => [], ownedPages: () => ({ pages: [browser.page], current: browser.page }) }));
+vi.mock('../computer/browser.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../computer/browser.js')>()), computerPage: async () => browser.page, arrivedPages: () => [], ownedPages: () => ({ pages: [browser.page], current: browser.page }), keepComputerPagesActive: () => () => undefined }));
 vi.mock('../computer/settings.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../computer/settings.js')>()), computerEnabled: async () => true, unattendedEnabled: async () => false, generatedPasswordsAllowed: async () => true }));
 
 import { computerWebTool } from './computer-web.js';
@@ -134,7 +134,7 @@ it('does not fall back to a phone credential link when no private client UI is a
   stateDir = await mkdtemp(join(tmpdir(), 'clikcode-private-login-headless-'));
   const result = await computerWebTool.run({ action: 'login' }, { stateDir } as ToolContext);
   expect(result.isError).toBe(true);
-  expect(result.output).toBe('This chat cannot show private login fields.');
+  expect(result.output).toContain('No saved login fits this form');
   expect(result.output).not.toContain('https://jgracier.github.io');
 });
 
