@@ -122,6 +122,7 @@ it('a client id the agent never saw: client_id may name a saved secret, read fro
   expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8'))).toEqual({ integrationId: 'googlesheets', clientId: '1234567890-abcdefghij.apps.googleusercontent.com', clientSecret: 'GOCSPX-clientsecret0123456789abcd' });
   // A name that is not saved is refused before anything runs, and a slot that is not a vault slot never reads one.
   expect(await destinationProblem(dir, [{ to: 'clikdeploy-connector', with: { integration: 'googlesheets', client_id: 'secret:no/such' } }])).toContain('not in the Secrets Manager');
+  expect(await destinationProblem(dir, [{ to: 'clikdeploy-connector', with: { integration: 'googlesheets', client_id: 'google/connectors-client-id' } }])).toContain('Pass it as "secret:google/connectors-client-id"');
   // Any other slot takes "secret:..." as the plain text it is: the vault is never read for it.
   await sendToDestinations(dir, [{ to: 'clikdeploy-secret', with: { key: 'secret:google/connectors-client-id' } }], 'a-value');
   const other = (await readFile(join(dir, 'argv'), 'utf8')).split('\n');
