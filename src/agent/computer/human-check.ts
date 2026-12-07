@@ -458,6 +458,9 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
     return { outcome: 'still-there', ...(widget ? { widget } : {}), seen };
   }
   const steps: string[] = [];
+  // What each picture round asked, what was picked and what the widget said after Verify: the only way to tell wrong squares from a
+  // widget that rejects right ones (170 reCAPTCHA runs a day ended at the ask limit with no record of either).
+  const rounds: string[] = [];
   const memo: HcaptchaMemo = { refreshed: 0, kinds: [], avoid: await log.weakKinds(deps.stateDir) };
   const meter = newMeter();
   const order = await log.voterOrder(deps.stateDir);
@@ -465,12 +468,12 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
   // ends the widget. After one such refusal the clip is not asked for again for a while: the pictures alone keep the widget alive.
   const egress = egressOfPage(page);
   const audio = await log.recaptchaRefusedRecently(deps.stateDir, Date.now(), egress) ? 'refused' as const : 'untried' as const;
-  const result = await solveShownCheck(page, { ...deps, budget, audio, trace: line => { const step = log.stepOf(line); if (step && steps.at(-1) !== step && steps.length < 12) steps.push(step); deps.trace?.(line); } }, memo, { meter, order });
+  const result = await solveShownCheck(page, { ...deps, budget, audio, trace: line => { const step = log.stepOf(line); if (step && steps.at(-1) !== step && steps.length < 12) steps.push(step); if (rounds.length < 24 && /squares,|after verify|audio:|reload|refus/i.test(line)) rounds.push(line.slice(0, 170)); deps.trace?.(line); } }, memo, { meter, order });
   const family = log.familyOf(result.widget, steps);
   // A `none` with nothing asked and nothing done is "no check was on the page", not a run of a family: recording it
   // as one made the tally count pages the solver never saw a check on (23 of 29 "unknown" runs were these).
   if (result.outcome === 'none' && !steps.length) return result;
-  await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family, outcome: result.outcome, seconds: Math.round((Date.now() - began) / 1000), steps, ...(result.outcome === 'still-there' && result.seen ? { seen: result.seen.slice(0, 160) } : {}), ...(memo.kinds.length ? { kinds: memo.kinds } : {}), ...(meter.asks ? { asks: meter.asks, models: meter.models } : {}), ...(egress ? { egress } : {}) });
+  await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family, outcome: result.outcome, seconds: Math.round((Date.now() - began) / 1000), steps, ...(result.outcome === 'still-there' && result.seen ? { seen: result.seen.slice(0, 160) } : {}), ...(memo.kinds.length ? { kinds: memo.kinds } : {}), ...(meter.asks ? { asks: meter.asks, models: meter.models } : {}), ...(rounds.length ? { rounds } : {}), ...(egress ? { egress } : {}) });
   // What the site accepted is the nearest thing to a marked answer sheet: the voters are scored on it.
   if (result.outcome === 'cleared') await log.recordVotes(deps.stateDir, meter.votes);
   await log.saveSamples(deps.stateDir, result.outcome, family, meter.samples);
