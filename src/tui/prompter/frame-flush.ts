@@ -199,9 +199,11 @@ export function flushAlternateFrame(
   if (overlay.length && chrome > 0 && shownLive.length >= chrome) {
     const limit = Math.max(1, (output.columns || 100) - 1);
     const footerStart = rows.length - chrome;
-    const at = footerStart - overlay.length;
     // Never onto the rows the terminal covers at the top: a list is read from its first row, and those rows are the conversation's alone.
     const top = coveredTop(height);
+    // The chat history is a list read from its first row: PINNED to the top, so a screen that grows or shrinks (a keyboard) only gains or
+    // loses blank rows below it. Any other list opens over the conversation, just above the composer, which is where it stays.
+    const at = this.surface === 'history' ? top : footerStart - overlay.length;
     for (const [offset, row] of overlay.entries()) {
       const index = at + offset;
       if (index >= top && index < footerStart) rows[index] = safeRow(row, limit);
