@@ -8,6 +8,7 @@
  * differs from what was sent before. */
 import type { SubAgentRow } from '../harness/subagent-read.js';
 import type { WorkerEvent } from './protocol.js';
+import { quiet } from '../runtime/lifecycle-log.js';
 
 /** How often a running sub-agent's transcript is looked at. A local file; a look that finds it unchanged sends nothing. */
 export const SUBAGENT_POLL_MS = 250;
@@ -76,7 +77,7 @@ export class SubagentFeed {
     // Whether this look is the last is decided as it starts: an end that comes while it reads is looked at again, after.
     const last = entry.closing;
     try {
-      const rows = this.deps.watching() ? await this.deps.read(parentId).catch(() => undefined) : undefined;
+      const rows = this.deps.watching() ? await this.deps.read(parentId).catch(quiet('worker/subagent-feed')) : undefined;
       if (rows) {
         const json = rows.map((row) => JSON.stringify(row));
         let from = 0;
