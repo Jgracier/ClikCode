@@ -108,7 +108,10 @@ function mergeCustom(existing: Record<string, CustomField> | undefined, input: R
     const value = typeof given.value === 'string' ? given.value.trim() : '';
     if (!value) { delete next[key]; continue; }
     if (value.length > MAX_CUSTOM_VALUE) throw new Error(`The value of "${key}" is longer than ${MAX_CUSTOM_VALUE} characters.`);
-    if (value.split(/\s+/).some(keyShaped)) throw new Error(`The value of "${key}" looks like a key or token. A profile holds details, not secrets: capture it with capture_secret instead.`);
+    // An absolute file path (an upload the user saved under a `_file` name) is a place, not a credential, however long it is
+    // or whatever digit a folder name holds, which keyShaped alone would take for a key.
+    const savedPath = /^(?:\/|~\/)\S*(?: \S+)*$/.test(value) && value.includes('/');
+    if (!savedPath && value.split(/\s+/).some(keyShaped)) throw new Error(`The value of "${key}" looks like a key or token. A profile holds details, not secrets: capture it with capture_secret instead.`);
     const label = (given.label?.trim() || next[key]?.label || key.replace(/_/g, ' ')).slice(0, 80);
     const match = given.match ? given.match.map(item => item.trim().toLowerCase()).filter(item => item.length >= 3 && item.length <= 60).slice(0, 8) : next[key]?.match;
     next[key] = { label, value, ...(match?.length ? { match } : {}) };
