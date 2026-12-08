@@ -180,6 +180,26 @@ describe('a terminal that covers its top rows', () => {
     } finally { rl.close(); }
   });
 
+  it('the chat history is pinned to the top: its first row is on the same screen row at every screen height, however few chats it lists', () => {
+    terminalFacts.coveredTopRows = 4;
+    const firstRow = (screenRows: number): number => {
+      Object.assign(process.stdout, { rows: screenRows });
+      const rl = conversation(3);
+      try {
+        rl.surface = 'history';
+        const host = rl.pickerHost();
+        host.paint('', [{ label: 'alpha chat', detail: '', value: '' }, { label: 'beta chat', detail: '', value: '' }], 0, '› ', 0,
+          { capacity: () => 10, headings: true, hideChatTitle: true, hint: 'hint' } as never);
+        rl.flushPaint();
+        return rl.alternatePrevious.findIndex((row) => row.includes('alpha chat'));
+      } finally { rl.close(); }
+    };
+    const tall = firstRow(60);
+    const short = firstRow(30);
+    expect(tall).toBeGreaterThanOrEqual(4);
+    expect(short).toBe(tall);
+  });
+
   it('the first frame on the phone waits for its answer, briefly: never drawn twice, never held for long', async () => {
     vi.useRealTimers();
     const env = process.env.CLIKDEPLOY_CLIENT;
