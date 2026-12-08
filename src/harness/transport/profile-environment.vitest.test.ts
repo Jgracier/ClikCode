@@ -50,6 +50,16 @@ describe('native profile environments', () => {
   });
 });
 
+describe('one scrub list', () => {
+  it('a profile-signed-in account is also shielded from a parent token, endpoint and cloud route, an API-key account is not over-scrubbed', () => {
+    const account = { authKind: 'vendor-cli' as const, credentialRef: 'native:claude', nativeProfile: { env: 'CLAUDE_CONFIG_DIR', path: '/nonexistent-profile' } };
+    const env = nativeAccountEnvironment({ provider: 'anthropic', authEnv: ['ANTHROPIC_API_KEY'] }, account);
+    for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CODEX_API_KEY', 'CLAUDE_CODE_USE_BEDROCK']) expect(env[name]).toBe('');
+    const keyed = nativeAccountEnvironment({ provider: 'anthropic', authEnv: ['ANTHROPIC_API_KEY'] }, { authKind: 'api-key', credentialRef: 'env:ANTHROPIC_API_KEY' });
+    expect(keyed.ANTHROPIC_BASE_URL).toBeUndefined();
+  });
+});
+
 describe('subscription CLI environment', () => {
   it('drops every key, token, endpoint and cloud route that would leave the subscription', async () => {
     const { subscriptionCliEnvironment, SUBSCRIPTION_SCRUBBED_VARIABLES } = await import('./profile-environment.js');
