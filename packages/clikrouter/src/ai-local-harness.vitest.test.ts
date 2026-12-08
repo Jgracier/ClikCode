@@ -16,9 +16,9 @@ describe('local harness catalog', () => {
   });
 
   it('uses the documented Kiro auth and OpenCode discovery contracts', () => {
-    // `kiro-cli login` (Builder ID, Identity Center) and KIRO_API_KEY, both
-    // read out of kiro-cli itself.
-    expect(localHarnessForCommand('kiro')?.localAuth).toEqual(['api-key', 'oauth', 'vendor-cli']);
+    // `kiro-cli login` (Builder ID, Identity Center). No pasted key: ClikCode
+    // cannot sign Kiro in with one (10606845).
+    expect(localHarnessForCommand('kiro')?.localAuth).toEqual(['oauth', 'vendor-cli']);
     expect(localHarnessForCommand('opencode')?.session).toMatchObject({
       discoverArgv: ['session', 'list', '--format', 'json'], discoverFormat: 'json',
     });
