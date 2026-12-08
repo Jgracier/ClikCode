@@ -104,12 +104,16 @@ export function nativeAccountEnvironment(
   const environment = nativeProfileEnvironment(account?.nativeProfile);
   if (!account) return environment;
   let selected: string | undefined;
+  // An account signed in through its own profile runs on that sign-in: every variable that would move it off it is blanked (the one
+  // list, SUBSCRIPTION_SCRUBBED_VARIABLES: a parent's token or endpoint outranks the profile as surely as a key does).
+  const scrubbed = new Set(keyVariables(harness));
   if (account.authKind === 'api-key') {
     if (!account.credentialRef.startsWith('env:')) return environment;
     selected = account.credentialRef.slice(4);
     if (!/^[A-Z][A-Z0-9_]*$/.test(selected)) return environment;
   } else if (!account.nativeProfile) return environment;
-  for (const name of keyVariables(harness)) {
+  else for (const name of SUBSCRIPTION_SCRUBBED_VARIABLES) scrubbed.add(name);
+  for (const name of scrubbed) {
     if (name !== selected && !(name in environment)) environment[name] = '';
   }
   return environment;
