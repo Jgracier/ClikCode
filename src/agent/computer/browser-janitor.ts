@@ -8,6 +8,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { browserLane, laneDir } from './browser-lane.js';
 import { ACTIVE_MS, readTabRecords, sweepTabs, writeTabRecord, type TabRecord } from './tab-registry.js';
 
 interface RecycleLimits { renderers: number; bytes: number; ageMs: number }
@@ -98,7 +99,7 @@ function readFileSyncOr(file: string): string | undefined {
 
 // ── what survives a recycle ──────────────────────────────────────────────────────────────────────────────────
 
-export const recycleFile = (stateDir: string): string => path.join(stateDir, 'computer', 'recycle.json');
+export const recycleFile = (stateDir: string, lane?: string): string => path.join(laneDir(stateDir, lane), 'recycle.json');
 
 interface SavedTab { tab: string; url: string; egress?: string; profile?: string }
 
@@ -114,15 +115,15 @@ export function tabsToRestore(records: readonly TabRecord[], now: number): Saved
   return saved;
 }
 
-async function saveRecycle(stateDir: string, tabs: readonly SavedTab[], now: number): Promise<void> {
-  await fs.writeFile(recycleFile(stateDir), JSON.stringify({ at: now, tabs }), { mode: 0o600 });
+async function saveRecycle(stateDir: string, tabs: readonly SavedTab[], now: number, lane?: string): Promise<void> {
+  await fs.writeFile(recycleFile(stateDir, lane), JSON.stringify({ at: now, tabs }), { mode: 0o600 });
 }
 
 /** The tabs a recycle saved, once: the file is removed as it is read. Ignored when older than a minute-scale restart. */
-export async function takeRecycle(stateDir: string, now: number = Date.now()): Promise<SavedTab[]> {
+export async function takeRecycle(stateDir: string, now: number = Date.now(), lane?: string): Promise<SavedTab[]> {
   try {
-    const saved = JSON.parse(await fs.readFile(recycleFile(stateDir), 'utf8')) as { at?: number; tabs?: SavedTab[] };
-    await fs.unlink(recycleFile(stateDir)).catch(quiet('agent/computer/browser-janitor'));
+    const saved = JSON.parse(await fs.readFile(recycleFile(stateDir, lane), 'utf8')) as { at?: number; tabs?: SavedTab[] };
+    await fs.unlink(recycleFile(stateDir, lane)).catch(quiet('agent/computer/browser-janitor'));
     if (typeof saved.at !== 'number' || now - saved.at > RESTORE_WITHIN_MS) return [];
     return (saved.tabs ?? []).filter(tab => typeof tab.tab === 'string' && /^https?:/i.test(tab.url));
   } catch { return []; }
@@ -148,6 +149,8 @@ export async function restoreTabs(stateDir: string, tabs: readonly SavedTab[], h
 
 interface JanitorDeps {
   stateDir: string;
+  /** The lane this host serves (default: this process's, from CLIKCODE_BROWSER_LANE). Everything the janitor reads, sweeps or saves is this lane's. */
+  lane?: string;
   hostPid: number;
   /** End Chrome so the host exits; the next worker that needs the browser starts a new host. */
   recycle: () => Promise<void>;
@@ -173,16 +176,16 @@ export async function janitorTick(deps: JanitorDeps): Promise<string | undefined
     deps.retire?.('this host is no longer the browser host, or its Chrome is gone');
     return 'superseded';
   }
-  await sweepTabs(deps.stateDir, { now }).catch(quiet('agent/computer/browser-janitor'));
+  await sweepTabs(deps.stateDir, { now, ...(deps.lane ? { lane: deps.lane } : {}) }).catch(quiet('agent/computer/browser-janitor'));
   const measured = (deps.measure ?? (() => measureBrowser(deps.hostPid)))();
   const load: BrowserLoad = { ...measured, ...(measured.ageMs === undefined && deps.startedAt !== undefined ? { ageMs: now - deps.startedAt } : {}) };
-  const records = await readTabRecords(deps.stateDir);
+  const records = await readTabRecords(deps.stateDir, deps.lane);
   const lastUsed = records.reduce((latest, record) => Math.max(latest, record.lastUsedAt), 0);
   const reason = recycleVerdict(load, deps.limits ?? recycleLimits(), lastUsed, now);
   if (!reason) return undefined;
   const tabs = tabsToRestore(records, now);
-  lifecycle('browser.recycle', { reason, renderers: load.renderers, gb: Number((load.bytes / GIB).toFixed(1)), ...(load.ageMs !== undefined ? { hours: Number((load.ageMs / 3_600_000).toFixed(1)) } : {}), restore: tabs.length });
-  await saveRecycle(deps.stateDir, tabs, now);
+  lifecycle('browser.recycle', { lane: deps.lane ?? browserLane(), reason, renderers: load.renderers, gb: Number((load.bytes / GIB).toFixed(1)), ...(load.ageMs !== undefined ? { hours: Number((load.ageMs / 3_600_000).toFixed(1)) } : {}), restore: tabs.length });
+  await saveRecycle(deps.stateDir, tabs, now, deps.lane);
   await deps.recycle();
   return reason;
 }

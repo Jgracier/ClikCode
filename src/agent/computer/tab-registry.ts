@@ -20,6 +20,7 @@ import path from 'node:path';
 import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { pidIsAlive } from '../../session/store/locks.js';
 import { atomicWriteFile } from '../../session/store/files.js';
+import { allLanes, laneDir } from './browser-lane.js';
 import { deskHeldTargets } from './handoff-desk-store.js';
 
 export interface TabRecord {
@@ -72,8 +73,8 @@ export const ACTIVE_MS = 10_000;
 /** A page no one has recorded for this long is no one's: a worker writes its record before its open returns. */
 export const UNRECORDED_GRACE_MS = 30_000;
 
-const tabsDirectory = (stateDir: string): string => path.join(stateDir, 'computer', 'tabs');
-const tabFile = (stateDir: string, id: string): string => path.join(tabsDirectory(stateDir), `${id.replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
+const tabsDirectory = (stateDir: string, lane?: string): string => path.join(laneDir(stateDir, lane), 'tabs');
+const tabFile = (stateDir: string, id: string, lane?: string): string => path.join(tabsDirectory(stateDir, lane), `${id.replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
 
 export async function writeTabRecord(stateDir: string, record: TabRecord): Promise<void> {
   try {
@@ -82,24 +83,25 @@ export async function writeTabRecord(stateDir: string, record: TabRecord): Promi
 }
 
 /** A stand-in for a page no worker recorded, written only when no record exists (a worker's own record always wins). */
-async function writeStandIn(stateDir: string, record: TabRecord): Promise<void> {
+async function writeStandIn(stateDir: string, record: TabRecord, lane?: string): Promise<void> {
   try {
-    await fs.mkdir(tabsDirectory(stateDir), { recursive: true });
-    await fs.writeFile(tabFile(stateDir, record.id), JSON.stringify(record), { flag: 'wx' });
+    await fs.mkdir(tabsDirectory(stateDir, lane), { recursive: true });
+    await fs.writeFile(tabFile(stateDir, record.id, lane), JSON.stringify(record), { flag: 'wx' });
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') quiet('agent/computer/tab-registry')(error); }
 }
 
-async function removeTabRecord(stateDir: string, id: string): Promise<void> {
-  await fs.unlink(tabFile(stateDir, id)).catch(quiet('agent/computer/tab-registry'));
+async function removeTabRecord(stateDir: string, id: string, lane?: string): Promise<void> {
+  await fs.unlink(tabFile(stateDir, id, lane)).catch(quiet('agent/computer/tab-registry'));
 }
 
-export async function readTabRecords(stateDir: string): Promise<TabRecord[]> {
-  const names = await fs.readdir(tabsDirectory(stateDir)).catch(() => [] as string[]);
+/** The tab records of one lane (this process's, unless named). */
+export async function readTabRecords(stateDir: string, lane?: string): Promise<TabRecord[]> {
+  const names = await fs.readdir(tabsDirectory(stateDir, lane)).catch(() => [] as string[]);
   const records: TabRecord[] = [];
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
     try {
-      const record = JSON.parse(await fs.readFile(path.join(tabsDirectory(stateDir), name), 'utf8')) as TabRecord;
+      const record = JSON.parse(await fs.readFile(path.join(tabsDirectory(stateDir, lane), name), 'utf8')) as TabRecord;
       if (typeof record.id === 'string' && Number.isFinite(record.lastUsedAt) && Number.isFinite(record.openedAt)) records.push(record);
     } catch (error) { /* being rewritten, or damaged: the next sweep sees it whole */ swallowed('agent/computer/tab-registry', error); }
   }
@@ -158,19 +160,19 @@ export function planTabClosures(input: {
 
 // ── the browser's own list of tabs ──────────────────────────────────────────────────────────────────────────────
 
-async function devToolsBase(stateDir: string, profile?: string): Promise<string | undefined> {
+async function devToolsBase(stateDir: string, profile?: string, lane?: string): Promise<string | undefined> {
   try {
-    const port = Number((await fs.readFile(path.join(stateDir, 'computer', ...(profile ? ['profiles', profile] : ['chrome']), 'DevToolsActivePort'), 'utf8')).split('\n')[0]);
+    const port = Number((await fs.readFile(path.join(laneDir(stateDir, lane), ...(profile ? ['profiles', profile] : ['chrome']), 'DevToolsActivePort'), 'utf8')).split('\n')[0]);
     return Number.isInteger(port) && port > 0 && port < 65536 ? `http://127.0.0.1:${port}` : undefined;
   } catch { return undefined; }
 }
 
 /** Discover live profile processes too, so every local browser uses the same registry and cleanup. */
-async function browserEndpoints(stateDir: string): Promise<Array<{ base: string; profile?: string }>> {
+async function browserEndpoints(stateDir: string, lane?: string): Promise<Array<{ base: string; profile?: string }>> {
   const endpoints: Array<{ base: string; profile?: string }> = [];
-  const shared = await devToolsBase(stateDir);
+  const shared = await devToolsBase(stateDir, undefined, lane);
   if (shared) endpoints.push({ base: shared });
-  const directory = path.join(stateDir, 'computer', 'profiles');
+  const directory = path.join(laneDir(stateDir, lane), 'profiles');
   for (const name of await fs.readdir(directory).catch(() => [] as string[])) {
     if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) continue;
     // A dead Chrome leaves its port file behind. It must not prevent other browsers from being swept.
@@ -178,15 +180,15 @@ async function browserEndpoints(stateDir: string): Promise<Array<{ base: string;
     const pid = Number(/-(\d+)$/.exec(lock)?.[1]);
     // Windows Chrome does not expose the Unix SingletonLock symlink; probe its endpoint conservatively.
     if (process.platform !== 'win32' && (!pid || !pidIsAlive(pid))) continue;
-    const base = await devToolsBase(stateDir, name);
+    const base = await devToolsBase(stateDir, name, lane);
     if (base) endpoints.push({ base, profile: name });
   }
   return endpoints;
 }
 
 /** A partial target list is unsafe for cleanup: an unresponsive live browser keeps its records until it answers. */
-async function listBrowserTargets(stateDir: string): Promise<BrowserTarget[] | undefined> {
-  const endpoints = await browserEndpoints(stateDir);
+async function listBrowserTargets(stateDir: string, lane?: string): Promise<BrowserTarget[] | undefined> {
+  const endpoints = await browserEndpoints(stateDir, lane);
   if (!endpoints.length) return undefined;
   try {
     return (await Promise.all(endpoints.map(async ({ base, profile }) => {
@@ -198,25 +200,25 @@ async function listBrowserTargets(stateDir: string): Promise<BrowserTarget[] | u
   } catch { return undefined; }
 }
 
-async function targetBase(stateDir: string, id: string, profile?: string): Promise<string | undefined> {
-  const record = (await readTabRecords(stateDir)).find(item => item.id === id);
+async function targetBase(stateDir: string, id: string, profile?: string, lane?: string): Promise<string | undefined> {
+  const record = (await readTabRecords(stateDir, lane)).find(item => item.id === id);
   const name = profile ?? record?.profile;
   if (name && !/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) return undefined;
-  return devToolsBase(stateDir, name);
+  return devToolsBase(stateDir, name, lane);
 }
 
-async function closeBrowserTarget(stateDir: string, id: string, profile?: string): Promise<boolean> {
-  const base = await targetBase(stateDir, id, profile);
+async function closeBrowserTarget(stateDir: string, id: string, profile?: string, lane?: string): Promise<boolean> {
+  const base = await targetBase(stateDir, id, profile, lane);
   if (!base) return false;
   try { return (await fetch(`${base}/json/close/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(5_000) })).ok; }
   catch { return false; }
 }
 
-/** Bring a page to the front of its own local browser window. */
+/** Bring a page to the front of its own local browser window, in whichever lane it is. */
 export async function activateBrowserTarget(stateDir: string, id: string): Promise<boolean> {
-  const view = (await allTabs(stateDir))?.find(item => item.id === id);
+  const view = (await allTabs(stateDir, { lane: 'all' }))?.find(item => item.id === id);
   if (!view) return false;
-  const base = await targetBase(stateDir, id, view.profile);
+  const base = await targetBase(stateDir, id, view.profile, view.lane);
   if (!base) return false;
   try { return (await fetch(`${base}/json/activate/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(5_000) })).ok; }
   catch { return false; }
@@ -230,6 +232,8 @@ interface SweepDeps {
   close?: (id: string) => Promise<boolean>;
   /** Close only for these reasons (the rest wait for a full sweep). */
   only?: readonly CloseReason[];
+  /** The lane to work in (default: this process's). */
+  lane?: string;
 }
 
 /** A page's address without its query or fragment: a sign-in's carries state, codes and tokens, and this list is printed. */
@@ -238,20 +242,27 @@ export function listedUrl(url: string): string {
   catch { return url.replace(/[?#].*$/, ''); }
 }
 
-export interface TabView extends TabRecord { title?: string; recorded: boolean }
+/** `lane` is set for a tab outside the `main` lane. */
+export interface TabView extends TabRecord { title?: string; recorded: boolean; lane?: string }
 
 const standIn = (target: Pick<BrowserTarget, 'id' | 'url' | 'profile'>, now: number): TabRecord => ({ id: target.id, ownerPid: 0, owner: 'not recorded', openedAt: now, lastUsedAt: now, url: target.url, ...(target.profile ? { profile: target.profile } : {}), unrecorded: true });
 
-/** Every page in the shared Chrome with its owner, joined from the records and the browser's own list. */
-export async function allTabs(stateDir: string, deps: Pick<SweepDeps, 'now' | 'list'> = {}): Promise<TabView[] | undefined> {
+/** Every page in the lane's Chrome with its owner, joined from the records and the browser's own list. `lane: 'all'` reads every lane
+ * (for lists and for actions that name a tab); the default is this process's own, which is what a janitor must sweep. */
+export async function allTabs(stateDir: string, deps: Pick<SweepDeps, 'now' | 'list' | 'lane'> = {}): Promise<TabView[] | undefined> {
+  if (deps.lane === 'all') {
+    const perLane = await Promise.all((await allLanes(stateDir)).map(async name => allTabs(stateDir, { ...(deps.now !== undefined ? { now: deps.now } : {}), ...(deps.list ? { list: deps.list } : {}), lane: name })));
+    return perLane.some(views => views) ? perLane.flatMap(views => views ?? []) : undefined;
+  }
   const now = deps.now ?? Date.now();
-  const targets = await (deps.list ?? (() => listBrowserTargets(stateDir)))();
+  const targets = await (deps.list ?? (() => listBrowserTargets(stateDir, deps.lane)))();
   if (!targets) return undefined;
-  const byId = new Map((await readTabRecords(stateDir)).map(record => [record.id, record]));
+  const lane = deps.lane !== undefined && deps.lane !== 'main' ? { lane: deps.lane } : {};
+  const byId = new Map((await readTabRecords(stateDir, deps.lane)).map(record => [record.id, record]));
   return targets.map((target): TabView => {
     const record = byId.get(target.id);
-    if (record) return { ...record, ...(target.profile ? { profile: target.profile } : {}), url: target.url || record.url, ...(target.title ? { title: target.title } : {}), recorded: true };
-    return { ...standIn(target, now), ...(target.title ? { title: target.title } : {}), recorded: false };
+    if (record) return { ...record, ...(target.profile ? { profile: target.profile } : {}), url: target.url || record.url, ...(target.title ? { title: target.title } : {}), recorded: true, ...lane };
+    return { ...standIn(target, now), ...(target.title ? { title: target.title } : {}), recorded: false, ...lane };
   });
 }
 
@@ -262,11 +273,11 @@ function logName(view: TabRecord): { tab: string; owner: string; url: string } {
 }
 
 /** Close one tab and log it. */
-async function closeTabLogged(stateDir: string, view: TabRecord, reason: CloseReason, deps: SweepDeps = {}): Promise<boolean> {
+async function closeTabLogged(stateDir: string, view: TabView, reason: CloseReason, deps: SweepDeps = {}): Promise<boolean> {
   const now = deps.now ?? Date.now();
-  const closed = await (deps.close ?? (id => closeBrowserTarget(stateDir, id, view.profile)))(view.id);
+  const closed = await (deps.close ?? (id => closeBrowserTarget(stateDir, id, view.profile, view.lane)))(view.id);
   if (closed) {
-    await removeTabRecord(stateDir, view.id);
+    await removeTabRecord(stateDir, view.id, view.lane);
     lifecycle('browser.tab.closed', { id: view.id, reason, ageMs: now - view.openedAt, idleMs: now - view.lastUsedAt, ...logName(view) });
   }
   return closed;
@@ -276,15 +287,15 @@ async function closeTabLogged(stateDir: string, view: TabRecord, reason: CloseRe
  * Returns what it closed. */
 export async function sweepTabs(stateDir: string, deps: SweepDeps = {}): Promise<{ view: TabView; reason: CloseReason }[]> {
   const now = deps.now ?? Date.now();
-  const views = await allTabs(stateDir, { now, ...(deps.list ? { list: deps.list } : {}) });
+  const views = await allTabs(stateDir, { now, ...(deps.list ? { list: deps.list } : {}), ...(deps.lane ? { lane: deps.lane } : {}) });
   if (!views) return [];
   const live = new Set(views.map(view => view.id));
-  const records = await readTabRecords(stateDir);
-  const deskHeld = await deskHeldTargets(stateDir, now).catch(() => new Set<string>());
+  const records = await readTabRecords(stateDir, deps.lane);
+  const deskHeld = await deskHeldTargets(stateDir, now, deps.lane).catch(() => new Set<string>());
   const plan = planTabClosures({ records: views, liveIds: live, now, limits: deps.limits ?? tabLimits(), alive: deps.alive ?? pidIsAlive, deskHeld });
-  for (const id of records.map(record => record.id)) if (!live.has(id)) await removeTabRecord(stateDir, id);
+  for (const id of records.map(record => record.id)) if (!live.has(id)) await removeTabRecord(stateDir, id, deps.lane);
   // A page no one recorded gets its stand-in on disk, so the next sweep, in whatever process, sees how long it has been there.
-  for (const view of views) if (!view.recorded) await writeStandIn(stateDir, standIn({ id: view.id, url: view.url ?? '', ...(view.profile ? { profile: view.profile } : {}) }, now));
+  for (const view of views) if (!view.recorded) await writeStandIn(stateDir, standIn({ id: view.id, url: view.url ?? '', ...(view.profile ? { profile: view.profile } : {}) }, now), deps.lane);
   // Chrome quits with its last window: leave the most recently used page.
   let closes = deps.only ? plan.close.filter(entry => deps.only!.includes(entry.reason)) : plan.close;
   for (const profile of new Set(views.map(view => view.profile))) {
@@ -304,24 +315,24 @@ export async function sweepTabs(stateDir: string, deps: SweepDeps = {}): Promise
 
 /** Close one tab by the browser's id, whoever holds it (the user asked: `clikcode computer browsers close`). */
 export async function closeTabById(stateDir: string, id: string, deps: SweepDeps = {}): Promise<boolean> {
-  const view = ((await allTabs(stateDir, deps.list ? { list: deps.list } : {})) ?? []).find(item => item.id === id);
+  const view = ((await allTabs(stateDir, { lane: deps.lane ?? 'all', ...(deps.list ? { list: deps.list } : {}) })) ?? []).find(item => item.id === id);
   return view && !view.anchor ? closeTabLogged(stateDir, view, 'asked to close', deps) : false;
 }
 
 /** Close every tab carrying this label, whoever holds it. Returns the tabs closed. */
 export async function closeTabsByLabel(stateDir: string, label: string, deps: SweepDeps = {}): Promise<TabView[]> {
-  const views = (await allTabs(stateDir, deps.list ? { list: deps.list } : {})) ?? [];
+  const views = (await allTabs(stateDir, { ...(deps.lane ? { lane: deps.lane } : {}), ...(deps.list ? { list: deps.list } : {}) })) ?? [];
   const closed: TabView[] = [];
-  const deskHeld = await deskHeldTargets(stateDir).catch(() => new Set<string>());
+  const deskHeld = await deskHeldTargets(stateDir, undefined, deps.lane).catch(() => new Set<string>());
   for (const view of views.filter(item => item.tab === label && !item.anchor && !deskHeld.has(item.id))) if (await closeTabLogged(stateDir, view, 'asked to close', deps)) closed.push(view);
   return closed;
 }
 
 /** Close every tab a process holds (its worker is stopping). */
 export async function closeTabsOfOwner(stateDir: string, pid: number, deps: SweepDeps = {}): Promise<number> {
-  const views = (await allTabs(stateDir, deps.list ? { list: deps.list } : {})) ?? [];
+  const views = (await allTabs(stateDir, { ...(deps.lane ? { lane: deps.lane } : {}), ...(deps.list ? { list: deps.list } : {}) })) ?? [];
   let count = 0;
-  const deskHeld = await deskHeldTargets(stateDir).catch(() => new Set<string>());
+  const deskHeld = await deskHeldTargets(stateDir, undefined, deps.lane).catch(() => new Set<string>());
   for (const view of views.filter(item => item.ownerPid === pid && !item.parked && !item.anchor && !deskHeld.has(item.id))) if (await closeTabLogged(stateDir, view, 'owner ended', deps)) count++;
   return count;
 }

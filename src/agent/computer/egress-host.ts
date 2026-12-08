@@ -11,6 +11,7 @@ import { createServer, connect as netConnect, type Server } from 'node:net';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { laneDir } from './browser-lane.js';
 import { egressServer, tunnelManager, type TunnelManager } from './egress.js';
 
 /** What the host needs of Chrome: browser-level CDP commands. */
@@ -107,7 +108,7 @@ export function rawBrowserCdp(profile: string): () => Promise<BrowserCdp> {
 
 /** The socket the host serves egress requests on (one per host process, named in host.json). */
 export function egressSocketPath(stateDir: string, pid = process.pid): string {
-  return process.platform === 'win32' ? `\\\\.\\pipe\\clikcode-egress-${pid}` : path.join(stateDir, 'computer', `egress-${pid}.sock`);
+  return process.platform === 'win32' ? `\\\\.\\pipe\\clikcode-egress-${pid}` : path.join(laneDir(stateDir), `egress-${pid}.sock`);
 }
 
 /** Opens (or finds) the separate persistent profile `name` and answers with its Chrome's local debugging port. `egress` (a name, or
@@ -180,7 +181,7 @@ export async function startEgressService(stateDir: string, profile: string, tunn
     if (!name) return cdp();
     if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) throw new Error('Invalid browser profile.');
     let connection = profiles.get(name);
-    if (!connection) { connection = rawBrowserCdp(path.join(stateDir, 'computer', 'profiles', name)); profiles.set(name, connection); }
+    if (!connection) { connection = rawBrowserCdp(path.join(laneDir(stateDir), 'profiles', name)); profiles.set(name, connection); }
     return connection();
   });
   await recordings.clearStale();
@@ -192,7 +193,7 @@ export async function startEgressService(stateDir: string, profile: string, tunn
 export class EgressNotServed extends Error {}
 
 type HostFileReader = () => Promise<string>;
-export const readHostJson = (stateDir: string): HostFileReader => () => fs.readFile(path.join(stateDir, 'computer', 'host.json'), 'utf8');
+export const readHostJson = (stateDir: string): HostFileReader => () => fs.readFile(path.join(laneDir(stateDir), 'host.json'), 'utf8');
 
 /** One request line to the host's socket and its one JSON answer. */
 export async function askHost(readHostFile: HostFileReader, request: Record<string, unknown>, ms: number, late: string): Promise<Record<string, unknown>> {

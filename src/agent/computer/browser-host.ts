@@ -15,11 +15,12 @@ import { egressServer, egressTimeZone, tunnelManager } from './egress.js';
 import { pidIsAlive } from '../../session/store/locks.js';
 import { readFileSync } from 'node:fs';
 import { scopeLeftovers } from './browser-host-scope.js';
+import { browserLane, laneDir } from './browser-lane.js';
 import { writeTabRecord } from './tab-registry.js';
 import { downloadsInbox } from './downloads.js';
 
-export function computerProfile(stateDir: string): string { return path.join(stateDir, 'computer', 'chrome'); }
-export function computerHostFile(stateDir: string): string { return path.join(stateDir, 'computer', 'host.json'); }
+export function computerProfile(stateDir: string, lane?: string): string { return path.join(laneDir(stateDir, lane), 'chrome'); }
+export function computerHostFile(stateDir: string, lane?: string): string { return path.join(laneDir(stateDir, lane), 'host.json'); }
 
 /** Whether `pid` is a running process. A zombie is not: a Chrome that crashed under a host that never reaped it still answers
  * kill(0), and counting it alive kept every worker waiting on a browser that was gone (2026-11-25, 9 hours). */
@@ -57,9 +58,9 @@ export function hostDisplay(options: { headless: boolean; virtualDisplay: boolea
   return options.headless ? 'headless' : options.virtualDisplay ? 'hidden' : 'visible';
 }
 /** Where the browser that is running now shows itself; undefined when none is running (or an older host that did not say). */
-export async function runningHostDisplay(stateDir: string, alive: (pid: number) => boolean = pidIsAlive): Promise<HostDisplay | undefined> {
+export async function runningHostDisplay(stateDir: string, alive: (pid: number) => boolean = pidIsAlive, lane?: string): Promise<HostDisplay | undefined> {
   try {
-    const record = JSON.parse(await fs.readFile(computerHostFile(stateDir), 'utf8')) as { pid?: unknown; display?: unknown };
+    const record = JSON.parse(await fs.readFile(computerHostFile(stateDir, lane), 'utf8')) as { pid?: unknown; display?: unknown };
     if (typeof record.pid !== 'number' || !alive(record.pid)) return undefined;
     return record.display === 'visible' || record.display === 'hidden' || record.display === 'headless' ? record.display : undefined;
   } catch { return undefined; }
@@ -98,7 +99,7 @@ export function plainUserAgent(userAgent: string): string | undefined {
 }
 
 /** Where the separate persistent profile `name` keeps its cookies and history: beside the shared one, never inside it. */
-export function separateProfileDir(stateDir: string, name: string): string { return path.join(stateDir, 'computer', 'profiles', name); }
+export function separateProfileDir(stateDir: string, name: string, lane?: string): string { return path.join(laneDir(stateDir, lane), 'profiles', name); }
 
 /** How a separate profile's Chrome reaches the internet when it leaves through an egress: the proxy, and the clock of the address it
  * leaves from. */
@@ -207,7 +208,9 @@ async function devToolsPort(dir: string): Promise<number> {
 }
 
 export async function runComputerHost(stateDir: string): Promise<void> {
-  const profile = computerProfile(stateDir);
+  // This process is one lane's host: CLIKCODE_BROWSER_LANE names it (an invalid name stops here, before anything is written).
+  const lane = browserLane();
+  const profile = computerProfile(stateDir, lane);
   await fs.mkdir(profile, { recursive: true, mode: 0o700 });
   await fs.unlink(hostStatusFile(stateDir)).catch(quiet('agent/computer/browser-host'));
   await writeHostStatus(stateDir, { pid: process.pid, state: 'starting' });
@@ -269,7 +272,7 @@ export async function runComputerHost(stateDir: string): Promise<void> {
     // command closing its last parked tab ended a 4 h host mid-checkout. The host holds one blank page of its own that no sweep closes.
     await holdAnchorPage(stateDir, context).catch(quiet('agent/computer/browser-host'));
     // Tabs a recycle saved come back, then the janitor closes tabs nobody holds and recycles an oversized browser.
-    await restoreTabs(stateDir, await takeRecycle(stateDir), {
+    await restoreTabs(stateDir, await takeRecycle(stateDir, Date.now(), lane), {
       async openPage(url, egressName, profileName) {
         // A tab that left through an egress comes back in that egress's context.
         if (egressName && !profileName) {
@@ -288,7 +291,7 @@ export async function runComputerHost(stateDir: string): Promise<void> {
       },
     }).catch(quiet('agent/computer/browser-host'));
     const stopJanitor = startBrowserJanitor({
-      stateDir, hostPid: process.pid, recycle: async () => { stop(); },
+      stateDir, lane, hostPid: process.pid, recycle: async () => { stop(); },
       // Still the host the workers use, and its Chrome still answers.
       current: async () => {
         const named = JSON.parse(await fs.readFile(hostFile, 'utf8').catch(() => '{}')) as { pid?: number };

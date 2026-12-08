@@ -8,9 +8,9 @@
  *
  * Linux under a systemd user manager only; anywhere else (or CLIKCODE_OWN_SCOPE=0) the host starts as it always did. */
 import { totalmem } from 'node:os';
+import { laneUnit, browserLane } from './browser-lane.js';
 import { AGENT_SLICE, userManagerOwns } from '../../worker/own-scope.js';
 
-export const BROWSER_HOST_UNIT = 'clikcode-browser-host';
 
 const SIZE = /^(?:\d+(?:\.\d+)?[KMGT]?|infinity)$/i;
 const setting = (value: string | undefined, fallback: string): string => (value && SIZE.test(value.trim()) ? value.trim() : fallback);
@@ -55,7 +55,7 @@ export function browserHostLaunch(hostArgv: readonly string[], context: HostLaun
   const setenv = scope ? [] : Object.entries(context.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && !entry[1].includes('\0')).map(([key, value]) => `--setenv=${key}=${value}`);
   return {
     argv: ['systemd-run', '--user', '--quiet', '--collect', ...(scope ? ['--scope'] : [`--working-directory=${context.cwd}`, '-p', 'StandardOutput=null', '-p', 'StandardError=null']),
-      `--unit=${BROWSER_HOST_UNIT}`, `--slice=${AGENT_SLICE}`, ...limitArgs, ...setenv, '--', ...hostArgv],
+      `--unit=${laneUnit(browserLane(context.env))}`, `--slice=${AGENT_SLICE}`, ...limitArgs, ...setenv, '--', ...hostArgv],
     env: { ...context.env, XDG_RUNTIME_DIR: runtime },
     detachesAtOnce: !scope,
   };
@@ -63,8 +63,8 @@ export function browserHostLaunch(hostArgv: readonly string[], context: HostLaun
 
 /** The pids other than `self` still in the host's own unit, read from its cgroup (`/proc/self/cgroup` text, `cgroup.procs` reader).
  * Empty when the host is not in a unit of its own: then nothing here is the host's alone to end. */
-export function scopeLeftovers(cgroup: string, readProcs: (dir: string) => string | undefined, self: number): number[] {
+export function scopeLeftovers(cgroup: string, readProcs: (dir: string) => string | undefined, self: number, unit: string = laneUnit()): number[] {
   const dir = cgroup.split('\n').find(line => line.startsWith('0::'))?.slice(3).trim();
-  if (!dir || !new RegExp(`/${BROWSER_HOST_UNIT}\\.(?:scope|service)$`).test(dir)) return [];
+  if (!dir || !new RegExp(`/${unit}\\.(?:scope|service)$`).test(dir)) return [];
   return (readProcs(dir) ?? '').split('\n').map(Number).filter(pid => Number.isInteger(pid) && pid > 1 && pid !== self);
 }

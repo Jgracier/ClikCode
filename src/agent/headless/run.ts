@@ -54,7 +54,9 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
     const activity = join(dir, 'activity');
     await writeFile(activity, '');
     try {
-      const shared = { CLIKCODE_SESSION_ID: sessionId, [ACTIVITY_ENV]: activity, [MAX_CALLS_ENV]: String(options.maxCalls) };
+      // The agent's browser tools run in this process's browser lane (browser-lane.ts), not in whatever environment the harness CLI hands its servers.
+      const { browserLane, LANE_ENV } = await import('../computer/browser-lane.js');
+      const shared = { CLIKCODE_SESSION_ID: sessionId, [ACTIVITY_ENV]: activity, [MAX_CALLS_ENV]: String(options.maxCalls), [LANE_ENV]: browserLane() };
       const servers: Record<string, McpServerEntry> = {};
       if (options.computer) {
         const c = options.computer;

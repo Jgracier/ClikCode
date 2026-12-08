@@ -9,6 +9,7 @@ import { quiet } from '../../runtime/lifecycle-log.js';
 import { atomicWriteFile } from '../../session/store/files.js';
 import { pidIsAlive } from '../../session/store/locks.js';
 import { measureBrowser, type BrowserLoad } from './browser-janitor.js';
+import { allLanes, MAIN_LANE } from './browser-lane.js';
 import { computerHostFile, runningHostDisplay, type HostDisplay } from './browser-host.js';
 import { deskItemAddress, deskLocalAddress, listDeskItems, readDeskInfo, deskAddress, type DeskInfo, type DeskItem } from './handoff-desk-store.js';
 import { listNotices, noticesText, type Notice } from './notices.js';
@@ -34,11 +35,16 @@ export interface BrowserTabRow {
   egress?: string;
   profile?: string;
   recorded: boolean;
+  /** The browser lane whose Chrome holds it (`main` unless a lane was named: browser-lane.ts). */
+  lane: string;
   /** On the handoff desk, waiting on the person. */
   waiting?: { label: string; kind: string; note?: string; waitedMs: number; address?: string };
   /** A live view of it is being served (show, or `browsers watch`) at this address. */
   liveView?: string;
 }
+
+/** One browser host besides the main one (a lane such as `loop`): its own Chrome, its own load. */
+export interface LaneHost { lane: string; running: boolean; hostPid?: number; ageMs?: number; renderers?: number; bytes?: number; desk?: string; deskHere?: string; tabs: number }
 
 export interface BrowsersOverview {
   running: boolean;
@@ -50,6 +56,8 @@ export interface BrowsersOverview {
   desk?: string;
   /** The desk as a browser on this computer opens it (loopback), when it listens there. */
   deskHere?: string;
+  /** The other lanes' hosts (empty when only `main` exists). The fields above describe the `main` host. */
+  lanes: LaneHost[];
   tabs: BrowserTabRow[];
   /** What background programs told the person (`clikcode notify`), open until dismissed or cleared. */
   notices: Notice[];
@@ -59,11 +67,11 @@ export interface BrowsersOverview {
 export interface OverviewDeps {
   now?: number;
   tabs?: () => Promise<TabView[] | undefined>;
-  hostPid?: () => Promise<number | undefined>;
-  display?: () => Promise<HostDisplay | undefined>;
+  hostPid?: (lane: string) => Promise<number | undefined>;
+  display?: (lane: string) => Promise<HostDisplay | undefined>;
   measure?: (pid: number) => BrowserLoad;
   ageOf?: (pid: number) => number | undefined;
-  desk?: () => Promise<{ info: DeskInfo | undefined; items: DeskItem[] }>;
+  desk?: (lane: string) => Promise<{ info: DeskInfo | undefined; items: DeskItem[] }>;
   chats?: () => Promise<Map<number, string>>;
   alive?: (pid: number) => boolean;
   notices?: () => Promise<Notice[]>;
@@ -100,9 +108,9 @@ export async function watchViews(stateDir: string, alive: (pid: number) => boole
   return found;
 }
 
-async function hostPidOf(stateDir: string): Promise<number | undefined> {
+async function hostPidOf(stateDir: string, lane?: string): Promise<number | undefined> {
   try {
-    const pid = Number((JSON.parse(await fs.readFile(computerHostFile(stateDir), 'utf8')) as { pid?: unknown }).pid);
+    const pid = Number((JSON.parse(await fs.readFile(computerHostFile(stateDir, lane), 'utf8')) as { pid?: unknown }).pid);
     return Number.isSafeInteger(pid) && pid > 1 && pidIsAlive(pid) ? pid : undefined;
   } catch { return undefined; }
 }
@@ -128,22 +136,30 @@ export { listedUrl } from './tab-registry.js';
 export async function browsersOverview(stateDir: string, deps: OverviewDeps = {}): Promise<BrowsersOverview> {
   const now = deps.now ?? Date.now();
   const alive = deps.alive ?? pidIsAlive;
-  const [views, hostPid, display, desk, chats, notices, watching] = await Promise.all([
-    (deps.tabs ?? (() => allTabs(stateDir, { now })))(),
-    (deps.hostPid ?? (() => hostPidOf(stateDir)))(),
-    (deps.display ?? (() => runningHostDisplay(stateDir)))(),
-    (deps.desk ?? (async () => ({ info: await readDeskInfo(stateDir), items: await listDeskItems(stateDir) })))().catch(() => ({ info: undefined, items: [] as DeskItem[] })),
+  const lanes = await allLanes(stateDir);
+  const [views, chats, notices, watching, hosts] = await Promise.all([
+    (deps.tabs ?? (() => allTabs(stateDir, { now, lane: 'all' })))(),
     (deps.chats ?? workerChats)().catch(() => new Map<number, string>()),
     (deps.notices ?? (() => listNotices(stateDir)))().catch(() => [] as Notice[]),
     (deps.watchViews ?? (() => watchViews(stateDir, alive)))().catch(() => new Map<string, string>()),
+    Promise.all(lanes.map(async lane => {
+      const [hostPid, display, desk] = await Promise.all([
+        (deps.hostPid ?? (name => hostPidOf(stateDir, name)))(lane),
+        (deps.display ?? (name => runningHostDisplay(stateDir, undefined, name)))(lane),
+        (deps.desk ?? (async name => ({ info: await readDeskInfo(stateDir, undefined, name), items: await listDeskItems(stateDir, name) })))(lane).catch(() => ({ info: undefined, items: [] as DeskItem[] })),
+      ]);
+      return { lane, hostPid, display, desk };
+    })),
   ]);
-  const waitingOn = new Map(desk.items.filter(item => item.status === 'waiting').map(item => [item.targetId, item]));
+  const deskOf = new Map(hosts.map(host => [host.lane, host.desk]));
   const tabs = (views ?? []).map((view, index): BrowserTabRow => {
-    const item = waitingOn.get(view.id);
+    const lane = view.lane ?? MAIN_LANE;
+    const desk = deskOf.get(lane) ?? { info: undefined, items: [] as DeskItem[] };
+    const item = desk.items.find(candidate => candidate.status === 'waiting' && candidate.targetId === view.id);
     const chat = view.ownerPid ? chats.get(view.ownerPid) : undefined;
     const liveView = view.liveView ?? watching.get(view.id);
     return {
-      n: index + 1, id: view.id, ...(view.tab ? { name: view.tab } : {}), owner: view.owner, ownerPid: view.ownerPid, ...(chat ? { chat } : {}),
+      n: index + 1, id: view.id, lane, ...(view.tab ? { name: view.tab } : {}), owner: view.owner, ownerPid: view.ownerPid, ...(chat ? { chat } : {}),
       ownerAlive: view.ownerPid > 0 && alive(view.ownerPid), url: listedUrl(view.url ?? ''), ...(view.title ? { title: view.title } : {}),
       ageMs: Math.max(0, now - view.openedAt), idleMs: Math.max(0, now - view.lastUsedAt), parked: view.parked === true,
       ...(view.egress ? { egress: view.egress } : {}), ...(view.profile ? { profile: view.profile } : {}), recorded: view.recorded,
@@ -151,16 +167,31 @@ export async function browsersOverview(stateDir: string, deps: OverviewDeps = {}
       ...(liveView ? { liveView } : {}),
     };
   });
-  const load = hostPid ? (deps.measure ?? (pid => measureBrowser(pid)))(hostPid) : undefined;
-  const ageMs = hostPid ? (deps.ageOf ?? processAgeMs)(hostPid) : undefined;
+  const loadOf = (hostPid: number | undefined): { load?: BrowserLoad; ageMs?: number } => {
+    if (!hostPid) return {};
+    const ageMs = (deps.ageOf ?? processAgeMs)(hostPid);
+    return { load: (deps.measure ?? (pid => measureBrowser(pid)))(hostPid), ...(ageMs !== undefined ? { ageMs } : {}) };
+  };
+  const main = hosts.find(host => host.lane === MAIN_LANE)!;
+  const mainLoad = loadOf(main.hostPid);
+  const others = hosts.filter(host => host.lane !== MAIN_LANE).map((host): LaneHost => {
+    const { load, ageMs } = loadOf(host.hostPid);
+    const count = tabs.filter(tab => tab.lane === host.lane).length;
+    return {
+      lane: host.lane, running: host.hostPid !== undefined, ...(host.hostPid ? { hostPid: host.hostPid } : {}), ...(ageMs !== undefined ? { ageMs } : {}),
+      ...(load ? { renderers: load.renderers, bytes: load.bytes } : {}),
+      ...(host.desk.info ? { desk: deskAddress(host.desk.info), deskHere: deskLocalAddress(host.desk.info) } : {}), tabs: count,
+    };
+  });
   const waits = tabs.flatMap(tab => tab.waiting ? [tab.waiting.waitedMs] : []);
   return {
     running: views !== undefined,
-    ...(display ? { display } : {}),
-    ...(hostPid ? { hostPid } : {}),
-    ...(ageMs !== undefined ? { ageMs } : {}),
-    ...(load ? { renderers: load.renderers, bytes: load.bytes } : {}),
-    ...(desk.info ? { desk: deskAddress(desk.info), deskHere: deskLocalAddress(desk.info) } : {}),
+    ...(main.display ? { display: main.display } : {}),
+    ...(main.hostPid ? { hostPid: main.hostPid } : {}),
+    ...(mainLoad.ageMs !== undefined ? { ageMs: mainLoad.ageMs } : {}),
+    ...(mainLoad.load ? { renderers: mainLoad.load.renderers, bytes: mainLoad.load.bytes } : {}),
+    ...(main.desk.info ? { desk: deskAddress(main.desk.info), deskHere: deskLocalAddress(main.desk.info) } : {}),
+    lanes: others,
     tabs,
     notices,
     totals: { tabs: tabs.length, waiting: waits.length, longestWaitMs: waits.length ? Math.max(...waits) : 0, unrecorded: tabs.filter(tab => !tab.recorded).length },
@@ -203,9 +234,15 @@ export function browsersText(overview: BrowsersOverview, how: string, options: {
     `ClikCode browser: ${totals.tabs} tab${totals.tabs === 1 ? '' : 's'} open, ${totals.waiting} waiting on you${totals.waiting ? ` (longest ${duration(totals.longestWaitMs)})` : ''}${totals.unrecorded ? `, ${totals.unrecorded} unrecorded` : ''}${browser ? ` · ${browser}` : ''}`,
     '',
   ];
+  for (const host of overview.lanes) {
+    const load = [host.running ? undefined : 'not running', host.ageMs !== undefined ? `up ${duration(host.ageMs)}` : undefined, host.renderers !== undefined ? `${host.renderers} renderers` : undefined, host.bytes !== undefined ? `${(host.bytes / 2 ** 30).toFixed(1)} GB` : undefined].filter(Boolean).join(', ');
+    lines.push(`Lane ${host.lane}: ${host.tabs} tab${host.tabs === 1 ? '' : 's'}${load ? ` · ${load}` : ''}`);
+  }
+  if (overview.lanes.length) lines.push('');
   for (const tab of overview.tabs) {
     const flags = [
       tab.waiting ? `WAITING ON YOU ${duration(tab.waiting.waitedMs)}: ${tab.waiting.label} [${tab.waiting.kind}]${tab.waiting.note ? ` ${tab.waiting.note}` : ''}` : undefined,
+      tab.lane !== MAIN_LANE ? `lane ${tab.lane}` : undefined,
       tab.parked ? 'parked' : undefined,
       tab.liveView ? `live view open ${tab.liveView}` : undefined,
       tab.profile ? `profile ${tab.profile}` : undefined,

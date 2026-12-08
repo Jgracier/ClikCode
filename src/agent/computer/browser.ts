@@ -7,7 +7,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { computerHostFile, computerProfile, processRunning, profileChromePid, VIRTUAL_DISPLAY_ENV } from './browser-host.js';
 import { desktopSession, hostStatusFile, installingMessage, liveHostStatus, readHostStatus } from './browser-launch.js';
-import { BROWSER_HOST_UNIT, browserHostLaunch } from './browser-host-scope.js';
+import { browserHostLaunch } from './browser-host-scope.js';
+import { allLanes, browserLane, LANE_ENV, laneDir, laneUnit, withLane } from './browser-lane.js';
 import { sharedState } from './shared-state.js';
 import { pidIsAlive, tryLease } from '../../session/store/locks.js';
 import { serveDownloads, watchDownloads } from './downloads.js';
@@ -148,7 +149,9 @@ async function startLeased(stateDir: string, signal: AbortSignal): Promise<Conne
       onFallback: () => lifecycle('browser.host.display', { wanted: 'visible', used: 'hidden', why: 'no desktop session' }),
     });
     // In a systemd unit of its own, with limits: it belongs to no worker, so it outlives this one and the next adopts it.
-    const own = browserHostLaunch(plain, { platform: process.platform, env: process.env, cgroup: await fs.readFile('/proc/self/cgroup', 'utf8').catch(() => ''), uid: process.getuid?.() ?? 0, cwd: process.cwd(), busExists: existsSync });
+    // The host runs in this lane whatever the caller's environment says (a lane named by withLane is not in process.env).
+    const hostEnv = { ...process.env, [LANE_ENV]: browserLane() };
+    const own = browserHostLaunch(plain, { platform: process.platform, env: hostEnv, cgroup: await fs.readFile('/proc/self/cgroup', 'utf8').catch(() => ''), uid: process.getuid?.() ?? 0, cwd: process.cwd(), busExists: existsSync });
     signal.throwIfAborted();
     await fs.unlink(hostStatusFile(stateDir)).catch(quiet('agent/computer/browser'));
     const launch = (argv: readonly string[], env?: NodeJS.ProcessEnv): ChildProcess => {
@@ -160,9 +163,9 @@ async function startLeased(stateDir: string, signal: AbortSignal): Promise<Conne
       return started;
     };
     let startupError: Error | undefined;
-    let child = launch(own?.argv ?? plain, own?.env);
+    let child = launch(own?.argv ?? plain, own?.env ?? hostEnv);
     let scoped = own !== undefined;
-    lifecycle('browser.host.start', { scoped, unit: scoped ? BROWSER_HOST_UNIT : undefined });
+    lifecycle('browser.host.start', { scoped, unit: scoped ? laneUnit() : undefined });
     for (let attempt = 0; attempt < 100; attempt++) {
       const result = await connect(stateDir, signal);
       if (result) return result;
@@ -176,7 +179,7 @@ async function startLeased(stateDir: string, signal: AbortSignal): Promise<Conne
         lifecycle('browser.host.unscoped', { code: child.exitCode ?? undefined });
         scoped = false;
         startupError = undefined;
-        child = launch(plain);
+        child = launch(plain, hostEnv);
       } else if (startupError || (child.exitCode !== null && !(scoped && own?.detachesAtOnce && child.exitCode === 0))) break;
       await sleep(200);
     }
@@ -186,7 +189,7 @@ async function startLeased(stateDir: string, signal: AbortSignal): Promise<Conne
 }
 
 async function startHost(stateDir: string): Promise<Connected> {
-  const dir = path.join(stateDir, 'computer');
+  const dir = laneDir(stateDir);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   // One worker starts the host; the others wait below for it to answer. A lease (locks.ts), not a bare file: a starter that
   // dies mid-start loses it at once, and a live one keeps it however long Chromium takes to fetch.
@@ -214,7 +217,9 @@ async function startHost(stateDir: string): Promise<Connected> {
 const cloudRunKey = (stateDir: string): string => `${stateDir}\u0000\u0000cloud`;
 
 /** A separate persistent profile is another Chrome the host runs beside the shared one: its own connection and tabs too. */
-const profileRunKey = (stateDir: string, name: string): string => `${stateDir}\u0000\u0000profile:${name}`;
+const profileRunKey = (stateDir: string, name: string): string => `${stateDir}\u0000\u0000profile:${browserLane()}:${name}`;
+/** The shared Chrome of this process's lane. `main` keeps the bare state dir, the key it always had. */
+const laneRunKey = (stateDir: string): string => (browserLane() === 'main' ? stateDir : `${stateDir}\u0000\u0000lane:${browserLane()}`);
 
 /** Connect to the host's separate profile `name`, asking the host to start it (and starting the host) when needed. */
 /** The debugging port each separate profile's connection reached: a profile started again on another egress has a new one. */
@@ -224,7 +229,7 @@ async function connectSeparateProfile(stateDir: string, name: string, start: boo
   if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) throw new Error('Invalid browser profile.');
   let port: number;
   if (!start) {
-    port = Number((await fs.readFile(path.join(stateDir, 'computer', 'profiles', name, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]);
+    port = Number((await fs.readFile(path.join(laneDir(stateDir), 'profiles', name, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`The separate profile "${name}" is closed.`);
   } else {
     const host = await connect(stateDir);
@@ -246,7 +251,7 @@ async function connectSeparateProfile(stateDir: string, name: string, start: boo
 }
 
 async function browserFor(stateDir: string, start: boolean, cloud = false, profile?: string, egress?: string): Promise<Connected> {
-  const runKey = cloud ? cloudRunKey(stateDir) : profile ? profileRunKey(stateDir, profile) : stateDir;
+  const runKey = cloud ? cloudRunKey(stateDir) : profile ? profileRunKey(stateDir, profile) : laneRunKey(stateDir);
   let opening = running.get(runKey);
   if (!opening) {
     opening = (async () => {
@@ -679,6 +684,13 @@ export function markLiveView(stateDir: string, page: Page, address: string | und
 
 /** A page of the shared Chrome by the browser's own id, for a command outside any chat (`clikcode computer browsers watch`). */
 export async function computerPageById(stateDir: string, id: string): Promise<Page | undefined> {
+  // The tab may be in any lane: the lane whose records name it is the browser to connect to.
+  let lane = browserLane();
+  for (const name of await allLanes(stateDir)) if ((await readTabRecords(stateDir, name)).some(record => record.id === id)) { lane = name; break; }
+  return withLane(lane, () => pageInLane(stateDir, id));
+}
+
+async function pageInLane(stateDir: string, id: string): Promise<Page | undefined> {
   const profile = (await readTabRecords(stateDir)).find(record => record.id === id)?.profile;
   const { browser } = await browserFor(stateDir, false, false, profile);
   for (const page of browser.contexts().flatMap(context => context.pages())) {

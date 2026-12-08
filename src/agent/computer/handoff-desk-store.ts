@@ -12,6 +12,7 @@ import path from 'node:path';
 import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { atomicWriteFile } from '../../session/store/files.js';
 import { pidIsAlive } from '../../session/store/locks.js';
+import { laneDir } from './browser-lane.js';
 
 export type DeskKind = 'captcha' | 'code' | 'sign-in' | 'other';
 export interface DeskItem {
@@ -42,10 +43,10 @@ export const DESK_WAIT_MS = 2 * 3_600_000;
 /** A finished item is kept this long for whoever is waiting on it to notice. */
 const DESK_DONE_MS = 24 * 3_600_000;
 
-const deskDir = (stateDir: string): string => path.join(stateDir, 'computer', 'desk');
-const itemsDir = (stateDir: string): string => path.join(deskDir(stateDir), 'items');
+const deskDir = (stateDir: string, lane?: string): string => path.join(laneDir(stateDir, lane), 'desk');
+const itemsDir = (stateDir: string, lane?: string): string => path.join(deskDir(stateDir, lane), 'items');
 const itemFile = (stateDir: string, id: string): string => path.join(itemsDir(stateDir), `${id.replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
-const infoFile = (stateDir: string): string => path.join(deskDir(stateDir), 'desk.json');
+const infoFile = (stateDir: string, lane?: string): string => path.join(deskDir(stateDir, lane), 'desk.json');
 const tokenFile = (stateDir: string): string => path.join(deskDir(stateDir), 'token');
 
 /** How long one desk address lives. Long enough that a saved link survives restarts for a working week; short enough that a
@@ -80,9 +81,9 @@ export async function clearDeskInfo(stateDir: string, pid: number): Promise<void
   if (info?.pid === pid) await fs.unlink(infoFile(stateDir)).catch(quiet('agent/computer/handoff-desk-store'));
 }
 /** Where the desk is served, when its host process is running. */
-export async function readDeskInfo(stateDir: string, alive: (pid: number) => boolean = pidIsAlive): Promise<DeskInfo | undefined> {
+export async function readDeskInfo(stateDir: string, alive: (pid: number) => boolean = pidIsAlive, lane?: string): Promise<DeskInfo | undefined> {
   try {
-    const info = JSON.parse(await fs.readFile(infoFile(stateDir), 'utf8')) as DeskInfo;
+    const info = JSON.parse(await fs.readFile(infoFile(stateDir, lane), 'utf8')) as DeskInfo;
     if (typeof info.pid !== 'number' || typeof info.host !== 'string' || typeof info.port !== 'number' || typeof info.token !== 'string') return undefined;
     return alive(info.pid) ? info : undefined;
   } catch { return undefined; }
@@ -98,13 +99,13 @@ export const deskSharedAddress = (info: DeskInfo, env: NodeJS.ProcessEnv = proce
 /** One agent tab's live view on the desk (watching: the tab keeps its size, there is no Done). */
 export const deskTabAddress = (base: string, targetId: string): string => `${base}b/${encodeURIComponent(targetId)}/`;
 
-export async function listDeskItems(stateDir: string): Promise<DeskItem[]> {
-  const names = await fs.readdir(itemsDir(stateDir)).catch(() => [] as string[]);
+export async function listDeskItems(stateDir: string, lane?: string): Promise<DeskItem[]> {
+  const names = await fs.readdir(itemsDir(stateDir, lane)).catch(() => [] as string[]);
   const items: DeskItem[] = [];
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
     try {
-      const item = JSON.parse(await fs.readFile(path.join(itemsDir(stateDir), name), 'utf8')) as DeskItem;
+      const item = JSON.parse(await fs.readFile(path.join(itemsDir(stateDir, lane), name), 'utf8')) as DeskItem;
       if (typeof item.id === 'string' && typeof item.targetId === 'string' && Number.isFinite(item.createdAt)) items.push(item);
     } catch (error) { /* being rewritten: the next read sees it whole */ swallowed('agent/computer/handoff-desk-store', error); }
   }
@@ -172,8 +173,8 @@ export async function tidyDesk(stateDir: string, liveTargets: ReadonlySet<string
 }
 
 /** The tabs the desk is holding for the user: no sweep, worker exit or tab cap may close them. */
-export async function deskHeldTargets(stateDir: string, now: number = Date.now()): Promise<Set<string>> {
+export async function deskHeldTargets(stateDir: string, now: number = Date.now(), lane?: string): Promise<Set<string>> {
   const held = new Set<string>();
-  for (const item of await listDeskItems(stateDir)) if (item.status === 'waiting' && now - item.createdAt < DESK_WAIT_MS) held.add(item.targetId);
+  for (const item of await listDeskItems(stateDir, lane)) if (item.status === 'waiting' && now - item.createdAt < DESK_WAIT_MS) held.add(item.targetId);
   return held;
 }
