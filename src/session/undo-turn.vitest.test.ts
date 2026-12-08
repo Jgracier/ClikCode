@@ -463,3 +463,25 @@ describe('retention: the whole conversation, bounded by diff text', () => {
     expect(await read('a.txt')).toBe('one\ntwo\n');
   });
 });
+
+describe('a corrupt edit log', () => {
+  it('is set aside whole, said so by /undo, and never written over', async () => {
+    const id = 'corrupt-log';
+    const s = session(id, 'agent' as HarnessSession['route']);
+    const dir = path.join(stateDir, 'turn-changes');
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, `${id}.json`);
+    await fs.writeFile(file, '[{"prompt":"a","changes":[');
+    const out = await undoLastTurn(s, { stateDir, who: 'test' });
+    expect(out.text).toMatch(/unreadable and has been set aside/);
+    expect(out.text).not.toMatch(/^Nothing to undo/);
+    const names = await fs.readdir(dir);
+    expect(names.filter((n) => n.startsWith(`${id}.json.corrupt-`))).toHaveLength(1);
+    const aside = path.join(dir, names.find((n) => n.includes('.corrupt-'))!);
+    expect(await fs.readFile(aside, 'utf8')).toBe('[{"prompt":"a","changes":[');
+    // A new record starts a log of its own; the set-aside copy is untouched.
+    await appendTurnChanges(stateDir, id, { prompt: 'b', at: new Date().toISOString(), changes: [] } as unknown as TurnChangeRecord);
+    expect((await readTurnChanges(stateDir, id)).length).toBe(1);
+    expect(await fs.readFile(aside, 'utf8')).toBe('[{"prompt":"a","changes":[');
+  });
+});

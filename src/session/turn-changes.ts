@@ -28,6 +28,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { FileDiff } from '../agent/line-diff.js';
 import type { HarnessActivityEvent } from '../harness/prompter.js';
+import { lifecycle } from '../runtime/lifecycle-log.js';
 import { atomicWriteFile } from './store/files.js';
 import { withFileLock } from './store/locks.js';
 import { safeRecordFileName } from './store/paths.js';
@@ -90,9 +91,28 @@ export async function readTurnChanges(stateDir: string, sessionId: string): Prom
     const parsed = JSON.parse(await fs.readFile(logPath(stateDir, sessionId), 'utf8')) as unknown;
     return Array.isArray(parsed) ? parsed.filter((item): item is TurnChangeRecord => Boolean(item) && Array.isArray((item as TurnChangeRecord).changes)) : [];
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError) return [];
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (error instanceof SyntaxError) {
+      // Unreadable is not empty: the next turn's record would otherwise be written over what is left of it. Moved aside whole (never
+      // deleted), said in the lifecycle log, and /undo says so (corruptTurnChangeLogs).
+      const file = logPath(stateDir, sessionId);
+      const aside = `${file}.corrupt-${Date.now()}`;
+      await fs.rename(file, aside).catch((renameError: unknown) => lifecycle('turn-changes.quarantine-failed', { sessionId, message: String(renameError) }));
+      lifecycle('turn-changes.corrupt', { sessionId, movedTo: aside });
+      return [];
+    }
     throw error;
   }
+}
+
+/** Logs of this conversation that were unreadable and set aside (readTurnChanges), newest last. */
+export async function corruptTurnChangeLogs(stateDir: string, sessionId: string): Promise<string[]> {
+  const file = logPath(stateDir, sessionId);
+  const names = await fs.readdir(path.dirname(file)).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [] as string[];
+    throw error;
+  });
+  return names.filter((name) => name.startsWith(`${path.basename(file)}.corrupt-`)).sort().map((name) => path.join(path.dirname(file), name));
 }
 
 /** Replace the log. Call inside withTurnChangesLock. */
