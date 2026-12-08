@@ -149,8 +149,11 @@ export function commandPaletteMatches(
 
 /** Display rows for a palette window: group headers are rows, but never
  * selectable, and the window is centred on the selected option. */
+/** Which row a list's window starts at, kept between frames (`key` names the list it belongs to). */
+export type PaletteWindow = { key: string; start: number };
+
 export function paletteDisplayRows(
-  options: readonly PaletteEntry[], selected: number, capacity: number,
+  options: readonly PaletteEntry[], selected: number, capacity: number, hold?: PaletteWindow,
 ): Array<{ header: string } | { option: PaletteEntry; index: number }> {
   const rows: Array<{ header: string } | { option: PaletteEntry; index: number }> = [];
   let group: string | undefined;
@@ -162,9 +165,20 @@ export function paletteDisplayRows(
     rows.push({ option, index });
   }
   const selectedRow = Math.max(0, rows.findIndex((row) => 'index' in row && row.index === selected));
-  let start = Math.max(0, Math.min(selectedRow - Math.floor(capacity / 2), rows.length - capacity));
+  const last = Math.max(0, rows.length - capacity);
+  const key = `${options.length}\u0000${options[0]?.label ?? ''}`;
+  let start: number;
+  if (hold && hold.key === key) {
+    // The same list: the window stays where it is, and moves only as far as the selection needs. Re-centring on every frame made a list
+    // that changed height (a keyboard coming or going) slide its whole content, though the person had not touched it.
+    start = Math.max(0, Math.min(hold.start, last));
+    if (selectedRow < start) start = selectedRow;
+    else if (selectedRow >= start + capacity) start = selectedRow - capacity + 1;
+    start = Math.max(0, Math.min(start, last));
+  } else start = Math.max(0, Math.min(selectedRow - Math.floor(capacity / 2), last));
   // Keep a group's header attached when its first command is at the top.
   if (start > 0 && 'index' in rows[start]! && 'header' in rows[start - 1]! && selectedRow < start + capacity - 1) start -= 1;
+  if (hold) { hold.key = key; hold.start = start; }
   return rows.slice(start, start + capacity);
 }
 

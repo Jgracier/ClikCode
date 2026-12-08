@@ -4,6 +4,7 @@ import { stdin } from 'node:process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { boardCapacity } from './conversation-board.js';
 import { KEEP_STDIN_FLOWING, TerminalInputDecoder } from './input-decoder.js';
+import { paletteDisplayRows, type PaletteWindow } from './command-palette.js';
 import { anchorScreen, askCoveredTop, screenRows, asksCoveredTop, coveredTopKnown, noteProbeReply, terminalFacts, uncoveredRows } from './probe.js';
 import { TerminalHarnessPrompter } from './prompter.js';
 import { terminalModes } from './restore.js';
@@ -198,6 +199,21 @@ describe('a terminal that covers its top rows', () => {
     const short = firstRow(30);
     expect(tall).toBeGreaterThanOrEqual(4);
     expect(short).toBe(tall);
+  });
+
+  it('a list that changes height keeps its content where it is: the window moves only as far as the selection needs', () => {
+    const items = Array.from({ length: 80 }, (_, i) => ({ label: `chat ${i}`, detail: '', value: '' }));
+    const firstOf = (selected: number, capacity: number, hold: PaletteWindow): number => {
+      const rows = paletteDisplayRows(items as never, selected, capacity, hold);
+      const first = rows.find((row) => 'index' in row);
+      return first && 'index' in first ? first.index : -1;
+    };
+    const hold: PaletteWindow = { key: '', start: 0 };
+    expect(firstOf(30, 48, hold)).toBe(6); // a list opens centred on its selection
+    expect(firstOf(30, 26, hold)).toBe(6); // the keyboard comes up: the same rows, fewer of them
+    expect(firstOf(30, 48, hold)).toBe(6); // and goes down: the same again
+    expect(firstOf(40, 26, hold)).toBe(15); // the selection leaves the window: it moves just far enough
+    expect(firstOf(10, 26, hold)).toBe(10);
   });
 
   it('the first frame on the phone waits for its answer, briefly: never drawn twice, never held for long', async () => {

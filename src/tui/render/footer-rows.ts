@@ -3,7 +3,7 @@
  * in, rows out; the prompter only places them. */
 
 import chalk from 'chalk';
-import { paletteDisplayRows, type PaletteEntry } from '../command-palette.js';
+import { paletteDisplayRows, type PaletteEntry, type PaletteWindow } from '../command-palette.js';
 import { terminalCellWidth, visibleSlice } from './width.js';
 import { wrapWords } from './wrap.js';
 import { keyHintFor } from '../../harness/protocol/wording.js';
@@ -25,7 +25,7 @@ export function fitHint(hint: string, width: number): string {
  * is the terminal's. */
 export function paletteRows(
   options: readonly PaletteEntry[], selected: number, capacity: number, width: number,
-  settings: { headings?: boolean; hint?: string } = {},
+  settings: { headings?: boolean; hint?: string; hold?: PaletteWindow } = {},
 ): string[] {
   const rows = ['─'.repeat(width - 1)];
   const visibleRows = capacity - 2;
@@ -34,7 +34,7 @@ export function paletteRows(
   // palette's two-cell margin in front of those put titles seven cells in --
   // too far on a phone's 70 columns.
   const margin = settings.headings ? '' : '  ';
-  const windowed = paletteDisplayRows(options, selected, visibleRows);
+  const windowed = paletteDisplayRows(options, selected, visibleRows, settings.hold);
   for (const row of windowed) {
     if ('header' in row) {
       // A picker's sections read as headings, the way Claude Code's session

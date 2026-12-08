@@ -4,7 +4,7 @@
  * written at an address, and a frame writes only the rows that changed. */
 
 import { lifecycle, setLifecycleSession } from '../runtime/lifecycle-log.js';
-import type { PaletteEntry } from './command-palette.js';
+import type { PaletteEntry, PaletteWindow } from './command-palette.js';
 import { stdin as input, stdout as output } from 'node:process';
 import { createStreamingBlockParser } from './render/markdown.js';
 import { inlineHistoryMode } from './inline.js';
@@ -75,6 +75,8 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
   currentSession?: HarnessSession;
   /** History borrows provider controls, but owns no conversation's live work. */
   surface: 'conversation' | 'history' = 'conversation';
+  /** Where the open list's window starts, kept between frames so a change of height does not slide it (paletteDisplayRows). */
+  paletteWindow: PaletteWindow = { key: '', start: 0 };
   /** The conversation's draft, at rest and while a turn runs (prompter/composer.ts): the one place it is kept. */
   readonly composer = new Composer();
   /** The prompt open at rest, if one is: it draws the current state while it is (paintCurrent). */
