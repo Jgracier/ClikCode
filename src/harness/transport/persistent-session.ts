@@ -252,7 +252,12 @@ export abstract class PersistentSession<L extends PersistentLive, T extends Pers
         ...(ending.has(item.pid) ? { failed: `stopped (${ending.get(item.pid)})` } : {}),
         ...(item.outputFile ? { outputFile: item.outputFile } : {}),
       }));
-    this.commandsLast = new Map(commands.map((item) => [item.pid, item]));
+    // A command caught as it exits reads back thin (its /proc entry still lists it, but its command line and times are gone, so it is
+    // named by its shell, with no start): what was known before is kept, so its end is told with its own label and how long it ran.
+    this.commandsLast = new Map(commands.map((item): [number, CommandStats] => {
+      const before = this.commandsLast.get(item.pid);
+      return [item.pid, before && item.startedAt === undefined && before.startedAt !== undefined ? { ...item, label: before.label, startedAt: before.startedAt } : item];
+    }));
     const seen = commandsSignature(commands);
     if (seen !== this.commandsSeen || reaped.length || ended.length) {
       this.commandsSeen = seen;
