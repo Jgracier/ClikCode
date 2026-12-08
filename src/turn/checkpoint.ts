@@ -1,6 +1,7 @@
 /** Durable, provider-neutral representation of a turn that has started but
  * has not reached a successful provider completion yet. */
 
+import { lifecycle } from '../runtime/lifecycle-log.js';
 import { withoutRecapLine } from '../harness/protocol/recap-line.js';
 import { resetUserWait, userWaitedMs } from './user-wait.js';
 import type { HarnessActivityEvent } from '../harness/prompter.js';
@@ -347,6 +348,8 @@ export function enqueueSessionTurn(session: HarnessSession, submission: NonNulla
     || (submission.kind === 'notification' && item.kind === 'notification' && item.text === submission.text))) return;
   session.queuedTurns = [...(session.queuedTurns ?? []), submission];
   session.updatedAt = now;
+  // Ids and kinds only, never the text: the queue's one door in (a message typed during a turn, a steer that found no turn, a notification).
+  lifecycle('queue.add', { id: submission.id, kind: submission.kind ?? 'message', ...(submission.steer ? { steer: true } : {}), depth: session.queuedTurns.length });
 }
 
 export function consumeSessionTurn(session: HarnessSession, id: string): boolean {
@@ -355,6 +358,7 @@ export function consumeSessionTurn(session: HarnessSession, id: string): boolean
   if (next.length === queued.length) return false;
   if (next.length) session.queuedTurns = next;
   else delete session.queuedTurns;
+  lifecycle('queue.drop', { id, depth: next.length });
   return true;
 }
 
