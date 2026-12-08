@@ -171,10 +171,18 @@ export const modelHandlers = {
         });
       }
       const selectedModel = trusted && !isAutomaticModelWord(value) ? value : await chooseGatewayModel(value);
-      const modelList = await gatewayModels().catch(() => ({ models: [] }));
+      // A list that could not be fetched is not an empty list: the model's tags (the uncensored agreement) cannot be checked without it.
+      const modelList = await gatewayModels().catch((error: unknown) => {
+        throw new Error(`Could not load the Gateway's models (${error instanceof Error ? error.message : 'no answer'}). Try /model again.`);
+      });
       const chosen = selectedModel ? gatewayModelForWord(modelList.models, selectedModel) : undefined;
       if (chosen?.tags?.includes('uncensored')) {
-        const consent = await gatewayUncensoredConsent().catch(() => null);
+        let failed: string | undefined;
+        const consent = await gatewayUncensoredConsent().catch((error: unknown) => { failed = error instanceof Error ? error.message : 'no answer'; return null; });
+        if (failed !== undefined) {
+          emitHarnessOutput({ panel: 'error', message: `Could not check the uncensored-model agreement (${failed}). Try /model again.` });
+          return;
+        }
         if (!consent?.accepted) {
           emitHarnessOutput({ panel: 'error', message: 'This model requires the uncensored-model agreement. Run `clikcode gateway agreement` to read it, then `clikcode gateway agreement --accept-version <version>` to accept the version you reviewed, or use the /model picker.' });
           return;
