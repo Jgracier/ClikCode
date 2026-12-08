@@ -5,6 +5,7 @@ import { isTurnCancelled, turnCancelledError } from '../agent/cancellation.js';
 import chalk from 'chalk';
 import { failureText } from '../harness/protocol/stderr-line.js';
 import { diagnostic, lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { turnModelFields } from './turn-model-line.js';
 import { beginTurnClock, endTurnClock, markTurn } from '../runtime/turn-latency.js';
 import { isUsageExhaustedMessage } from '../turn/usage-exhausted.js';
 import { runSessionTurn } from '../turn/session-turn.js';
@@ -201,6 +202,8 @@ export function createTurnRunner(ctx: WorkerContext) {
     ctx.lastTurnStopped = turnOutcome === 'cancelled';
     observer.endTurn(ended?.session, ended?.account, turnOutcome === 'cancelled');
     lifecycle('worker.turn.end', { turnId, outcome: turnOutcome, ms: Date.now() - turnStarted });
+    // The one model line for this turn: which model, how long, what it used (turn-model-line.ts).
+    lifecycle('turn.model', turnModelFields(ended?.session, turnId, Date.now() - turnStarted, turnOutcome));
     // Only a completed Claude Code turn refreshes its prompt cache window.
     void ctx.keepWarm?.turnEnded(turnOutcome === 'completed' ? lastHarness : undefined).catch(quiet('worker/worker-turn'));
     // Its new messages, embedded for search by meaning (search/hybrid.ts); in the background, never failing the turn.

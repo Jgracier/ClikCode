@@ -291,13 +291,14 @@ describe('a session worker waits for what it should', () => {
       type Line = { event: string; role: string; session?: string; sendId?: string; turnId?: string };
       const lines = async (): Promise<Line[]> => (await import('node:fs/promises')).readFile(logPath, 'utf8')
         .then((raw) => raw.trim().split('\n').map((line) => JSON.parse(line) as Line).filter((entry) => entry.role === 'worker' && entry.session === session.id), () => []);
-      for (let tries = 0; tries < 100 && !(await lines()).some((entry) => entry.event === 'worker.turn.end'); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+      for (let tries = 0; tries < 100 && !(await lines()).some((entry) => entry.event === 'turn.model'); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
       const seen = await lines();
       const accepted = seen.find((entry) => entry.event === 'turn.accepted');
       expect(accepted).toMatchObject({ sendId: 'send-join-1' });
       expect(accepted!.turnId).toBeTruthy();
       expect(seen.find((entry) => entry.event === 'worker.turn.start')).toMatchObject({ turnId: accepted!.turnId, sendId: 'send-join-1' });
       expect(seen.find((entry) => entry.event === 'worker.turn.end')).toMatchObject({ turnId: accepted!.turnId });
+      expect(seen.find((entry) => entry.event === 'turn.model')).toMatchObject({ turnId: accepted!.turnId, outcome: 'completed' });
       expect(JSON.stringify(seen)).not.toContain('say hi'); // ids and numbers only, never the message
     } finally { process.env.CLIKCODE_LIFECYCLE_LOG = '0'; }
   }, 60_000);
