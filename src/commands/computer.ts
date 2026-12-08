@@ -605,23 +605,25 @@ export async function browserTabAction(dir: string, action: string, which: strin
   const { browsersOverview, pickTab } = await import('../agent/computer/browsers-overview.js');
   if (!['open', 'watch', 'show', 'close', 'front'].includes(action)) throw new Error('Say open, close or front and a tab: clikcode computer browsers open 2');
   const { readDeskInfo, deskAddress, deskLocalAddress, deskTabAddress } = await import('../agent/computer/handoff-desk-store.js');
-  const info = await readDeskInfo(dir);
+  // A lane's desk is served by that lane's host: `open` alone is the main desk; a named tab uses its own lane's.
+  let info = await readDeskInfo(dir);
   // The desk, served by the browser host, has every tab at one address: nothing to serve from here, and the link outlives this process.
-  const here = info?.hosts?.includes('127.0.0.1') ? deskLocalAddress(info) : undefined;
+  let here = info?.hosts?.includes('127.0.0.1') ? deskLocalAddress(info) : undefined;
   const openHere = async (address: string): Promise<boolean> => {
     const { openOnDesktop } = await import('../agent/computer/handoff-show.js');
     const { desktopSession, remoteSession } = await import('../agent/computer/browser-launch.js');
     const session = remoteSession() ? undefined : desktopSession();
     return session ? openOnDesktop(address, session) : false;
   };
-  const elsewhere = info && here && info.host !== '127.0.0.1' ? `\nFrom your phone or another computer on your tailnet: ${deskAddress(info)}` : '';
+  const elsewhereOf = (): string => (info && here && info.host !== '127.0.0.1' ? `\nFrom your phone or another computer on your tailnet: ${deskAddress(info)}` : '');
   if (action === 'open' && !which) {
     if (!here) throw new Error('ClikCode\'s browser is not running (or started before this version): use the browser once, then run this again.');
     const opened = await openHere(here);
-    return { address: here, opened, text: `${opened ? 'Opened every agent tab in your browser' : 'Every agent tab, live'}: ${here}${opened ? '' : '\nOpen it in a browser on this computer.'}${elsewhere}` };
+    return { address: here, opened, text: `${opened ? 'Opened every agent tab in your browser' : 'Every agent tab, live'}: ${here}${opened ? '' : '\nOpen it in a browser on this computer.'}${elsewhereOf()}` };
   }
   if (!which) throw new Error(`Name the tab: clikcode computer browsers ${action} <n> (its number in the list).`);
   const tab = pickTab(await browsersOverview(dir), which);
+  if (tab.lane !== 'main') { info = await readDeskInfo(dir, undefined, tab.lane); here = info?.hosts?.includes('127.0.0.1') ? deskLocalAddress(info) : undefined; }
   const label = `tab ${tab.n} (${tab.name ? `"${tab.name}", ` : ''}${tab.url.slice(0, 80)})`;
   if (action === 'close') {
     const { closeTabById } = await import('../agent/computer/tab-registry.js');
@@ -632,7 +634,7 @@ export async function browserTabAction(dir: string, action: string, which: strin
     const { activateBrowserTarget } = await import('../agent/computer/tab-registry.js');
     if (!await activateBrowserTarget(dir, tab.id)) throw new Error(`The browser did not bring ${label} to the front.`);
     const { runningHostDisplay } = await import('../agent/computer/browser-host.js');
-    const where = await runningHostDisplay(dir) === 'visible' ? 'in the browser window on your desktop' : 'in the browser (its window is hidden: watch it with clikcode computer browsers watch)';
+    const where = await runningHostDisplay(dir, undefined, tab.lane) === 'visible' ? 'in the browser window on your desktop' : 'in the browser (its window is hidden: watch it with clikcode computer browsers watch)';
     return { tab: tab.id, text: `${label} is in front ${where}.` };
   }
   if (here) {

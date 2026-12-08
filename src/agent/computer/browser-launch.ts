@@ -11,6 +11,7 @@ import type { BrowserContext, BrowserType } from 'playwright-core';
 import { pidIsAlive } from '../../session/store/locks.js';
 import { stripAnsi } from '../../tui/render/width.js';
 import { atomicWriteFile } from '../../session/store/files.js';
+import { laneDir } from './browser-lane.js';
 import { admitResourceWorkload } from '../../worker/resource-admission.js';
 
 /** Chrome first; Edge (same engine, preinstalled on Windows) when Chrome is not installed. */
@@ -75,7 +76,7 @@ export function remoteSession(env: NodeJS.ProcessEnv = process.env): boolean {
 
 type HostStatus = { pid: number; state: 'starting' | 'installing' | 'running' | 'failed'; text?: string };
 export const installMarkerFile = (stateDir: string): string => path.join(stateDir, 'computer', 'chromium-install.json');
-export const hostStatusFile = (stateDir: string): string => path.join(stateDir, 'computer', 'host-status.json');
+export const hostStatusFile = (stateDir: string, lane?: string): string => path.join(laneDir(stateDir, lane), 'host-status.json');
 
 export async function writeHostStatus(stateDir: string, status: HostStatus): Promise<void> {
   const file = hostStatusFile(stateDir);

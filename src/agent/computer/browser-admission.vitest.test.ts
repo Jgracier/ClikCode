@@ -18,3 +18,15 @@ it('defers a new browser without launching or attempting a browser installation'
   expect(launchPersistentContext).not.toHaveBeenCalled();
   expect(install).not.toHaveBeenCalled();
 });
+
+it('defers a second lane\'s browser the same way: more lanes cannot overload the machine', async () => {
+  vi.stubEnv('CLIKCODE_BROWSER_LANE', 'loop');
+  try {
+    const error = new ResourceBusyError('memory', 20);
+    vi.mocked(admitResourceWorkload).mockRejectedValue(error);
+    const launchPersistentContext = vi.fn();
+    await expect(launchComputerBrowser({ launchPersistentContext } as unknown as BrowserType, 'unused', {}, 'unused', vi.fn())).rejects.toBe(error);
+    expect(admitResourceWorkload).toHaveBeenCalledWith('browser');
+    expect(launchPersistentContext).not.toHaveBeenCalled();
+  } finally { vi.unstubAllEnvs(); }
+});
