@@ -249,7 +249,7 @@ describe('a tail-only open', () => {
     expect(carried(turn).messages).toEqual(said(2, 1000));
   });
 
-  it('is the whole chat when it is shorter than the tail, and is spent by one event', () => {
+  it('is the whole chat when it is shorter than the tail, and an open (reset) ends it', () => {
     const sender = new SessionDeltaSender();
     sender.tail(50);
     const first = sender.slim(session(chat(said(10))));
@@ -259,6 +259,31 @@ describe('a tail-only open', () => {
     sender.tail(3);
     sender.reset();
     expect(from(sender.slim(session(chat(said(10)))))).toBeUndefined();
+  });
+
+  it('cuts a later whole send (a compaction) to the tail too, and marks it cut; appends after it stay small', () => {
+    const sender = new SessionDeltaSender();
+    sender.tail(5);
+    sender.slim(session(chat(said(1000))));
+    // The chat was rewritten (compacted): not an append, so it goes whole -- but only its tail, marked cut.
+    const rewritten = said(800).map((m) => ({ ...m, content: `${m.content} compacted` }) as Message);
+    const resend = sender.slim(session(chat(rewritten)));
+    expect(from(resend)).toBe(795);
+    expect((resend as { messagesCut?: boolean }).messagesCut).toBe(true);
+    expect(carried(resend).messages).toHaveLength(5);
+    const next = sender.slim(session(chat([...rewritten, ...said(1, 800)])));
+    expect(from(next)).toBe(800);
+    expect((next as { messagesCut?: boolean }).messagesCut).toBeUndefined();
+    expect(carried(next).messages).toHaveLength(1);
+  });
+
+  it('a client that asked for no tail still gets a rewrite whole, unmarked', () => {
+    const sender = new SessionDeltaSender();
+    sender.slim(session(chat(said(20))));
+    const resend = sender.slim(session(chat(said(10).map((m) => ({ ...m, content: 'other' }) as Message))));
+    expect(from(resend)).toBeUndefined();
+    expect((resend as { messagesCut?: boolean }).messagesCut).toBeUndefined();
+    expect(carried(resend).messages).toHaveLength(10);
   });
 
   it('the bridge honours it only for a client that named session-delta', () => {
