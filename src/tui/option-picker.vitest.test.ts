@@ -104,3 +104,38 @@ describe('opening on a named row', () => {
     await expect(other).resolves.toEqual({ id: 'a', kind: 'x' });
   });
 });
+
+describe('a picker call that fails says so', () => {
+  const frames: { rows: { label: string }[]; hint?: string }[] = [];
+  const host = {
+    paint: (_c: string, rows: { label: string }[], _s: number, _p: string, _k: number, o: { hint?: string }) => { frames.push({ rows, hint: o.hint }); },
+    clearFrame: () => {}, setSelecting: () => {}, select: async () => undefined as never,
+  };
+
+  it('a search that rejects clears the old rows and tells the person, instead of showing them as the results', async () => {
+    vi.useFakeTimers();
+    frames.length = 0;
+    const picked = runOptionPicker(host, 'Models', [{ label: 'old model', value: 'a' }, { label: 'other', value: 'b' }], undefined, {
+      onFilter: async () => { throw new Error('offline'); },
+    } as never);
+    pressKey('x');
+    await vi.advanceTimersByTimeAsync(300);
+    const last = frames.at(-1)!;
+    expect(last.rows).toEqual([]);
+    expect(last.hint).toMatch(/Search failed/);
+    pressKey('\u001b');
+    await picked;
+    vi.useRealTimers();
+  });
+
+  it('a setting that will not apply goes back to what is in effect and says it could not change', async () => {
+    frames.length = 0;
+    const inline = { current: 'ask', choices: [{ value: 'ask', label: 'ask' }, { value: 'auto', label: 'auto' }], apply: async () => { throw new Error('refused'); } };
+    const picked = runOptionPicker(host, 'Settings', [{ label: 'Permissions', value: 'p', inline }] as never);
+    pressKey('\r');
+    await new Promise((r) => setTimeout(r, 20));
+    pressKey('\u001b');
+    await picked;
+    expect(frames.some((f) => /Could not change Permissions/.test(f.hint ?? ''))).toBe(true);
+  });
+});

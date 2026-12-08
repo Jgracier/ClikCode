@@ -4,6 +4,7 @@
  * the painter without the picker. */
 
 import chalk from 'chalk';
+import { lifecycle } from '../runtime/lifecycle-log.js';
 import type { PickerOption, PickerSettings } from '../harness/prompter.js';
 import { takeTerminalKeys } from './input-decoder.js';
 import { keyHintFor } from '../harness/protocol/wording.js';
@@ -121,6 +122,8 @@ export function runOptionPicker<T>(
     let filterTimer: ReturnType<typeof setTimeout> | undefined;
     let filterRevision = 0;
     let filtering = false;
+    /** What just failed (a search, a setting that would not apply), said in the hint until the next key that changes the list. */
+    let problem = '';
     const same = (left: T, right: T): boolean => Object.is(left, right) || sameFields(left, right);
     // Without a row named, the one marked "· current" -- every picker that
     // sets something marks the value in force -- so Enter on opening keeps
@@ -138,6 +141,7 @@ export function runOptionPicker<T>(
       if (filterTimer) clearTimeout(filterTimer);
       const revision = ++filterRevision;
       filtering = true;
+      problem = '';
       draw();
       filterTimer = setTimeout(() => {
         filterTimer = undefined;
@@ -147,8 +151,15 @@ export function runOptionPicker<T>(
           filteredOptions = rows;
           selected = 0;
           draw();
-        }, () => {
-          if (!finished && revision === filterRevision) { filtering = false; draw(); }
+        }, (error: unknown) => {
+          lifecycle('picker.filter.failed', { reason: String((error as Error)?.message ?? error).slice(0, 200) });
+          if (finished || revision !== filterRevision) return;
+          // Not the old rows: they answered another query, and would read as this one's results.
+          filtering = false;
+          filteredOptions = [];
+          selected = 0;
+          problem = 'Search failed. Type again to retry';
+          draw();
         });
       }, 220);
     };
@@ -184,6 +195,7 @@ export function runOptionPicker<T>(
         host.paint('', renderOptions, selected, '\u203a ', 0, {
           capacity, hideCursor: true, headings: true, title,
           hint: [
+            ...(problem ? [problem] : []),
             keyHintFor(`\u2190\u2192 or 1-${selectedOption.inline.choices.length}`, 'choose'), keyHintFor('enter', 'next'),
             ...(selectedOption.actions?.length ? [keyHintFor('tab', 'options')] : []),
             keyHintFor('\u2191\u2193', 'move'), keyHintFor('esc', 'done'),
@@ -199,9 +211,10 @@ export function runOptionPicker<T>(
       const keys = `${keyHintFor('\u2191\u2193', 'move')} · ${confirmation}${secondary}${destructive} · ${keyHintFor('\u2190', 'back')} · ${keyHintFor('esc', 'close')}`;
       // Filtering is worth offering only on a list longer than it shows.
       const total = settings?.totalItems ?? currentOptions().length;
-      const hint = query
+      const said = problem ? `${problem} · ` : '';
+      const hint = said + (query
         ? `"${query}" - ${filtering ? 'searching…' : `${visible.length} match${visible.length === 1 ? '' : 'es'}`} · ${keys}`
-        : `${total} total · ${keys}${total > capacity - 2 ? ' · type to filter' : ''}`;
+        : `${total} total · ${keys}${total > capacity - 2 ? ' · type to filter' : ''}`);
       host.paint('', renderOptions, selected, '\u203a ', 0, { capacity, hideCursor: true, headings: true, title, hint });
     };
     let finished = false;
@@ -294,10 +307,12 @@ export function runOptionPicker<T>(
         applied.set(option, value);
         try {
           await option.inline!.apply(value);
-        } catch {
-          // Not applied -- show what is actually in effect, not what was hoped.
+        } catch (error) {
+          // Not applied -- show what is actually in effect, not what was hoped, and say so.
+          lifecycle('picker.inline.apply-failed', { reason: String((error as Error)?.message ?? error).slice(0, 200) });
           inlineNow.set(option, was);
           applied.set(option, was);
+          problem = `Could not change ${option.label}`;
           if (!finished) draw();
         }
       });
