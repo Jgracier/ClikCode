@@ -1052,15 +1052,24 @@ export function requiredNoValue(field: { label: string; step: { target?: unknown
 /** Fields that type themselves as they are entered (06/18/1998, (719) 744-3850). */
 const PROFILE_FORMATS: Readonly<Record<string, string>> = { phone: 'phone', birthday: 'date' };
 
-/** The frame a step's target lives in (a ref like f2e12 is inside a frame), or the page itself. */
-async function frameOf(page: Page, target: string | undefined): Promise<Page | Frame> {
+/** The frame a step's target lives in (a ref like f2e12 is inside a frame), or the page itself. A target that cannot be found is the
+ * caller's error to hear (the old `catch { return page }` acted on the top frame instead: a click or fill on a different element). Only
+ * a frame or element that went away while it was being asked (the page navigated) falls back to the page, counted. */
+export async function frameOf(page: Page, target: string | undefined, find: (page: Page, target: string | undefined) => Promise<Locator> = locate): Promise<Page | Frame> {
   if (!target) return page;
+  const locator = await find(page, target);
   try {
-    const handle = await (await locate(page, target)).elementHandle({ timeout: 2_000 });
+    const handle = await locator.elementHandle({ timeout: 2_000 });
     const frame = await handle?.ownerFrame();
     await handle?.dispose();
     return frame && frame !== page.mainFrame() ? frame : page;
-  } catch { return page; }
+  } catch (error) {
+    if (/detached|not attached|Target (?:page, context or browser )?(?:has been )?closed|navigat/i.test(String((error as Error)?.message))) {
+      lifecycle('computer-web.frame-gone', { target });
+      return page;
+    }
+    throw error;
+  }
 }
 
 export { VOIP_REFUSED } from '../computer/phone-walls.js';
