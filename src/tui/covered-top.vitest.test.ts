@@ -4,8 +4,9 @@ import { stdin } from 'node:process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { boardCapacity } from './conversation-board.js';
 import { KEEP_STDIN_FLOWING, TerminalInputDecoder } from './input-decoder.js';
-import { asksCoveredTop, coveredTopKnown, noteProbeReply, terminalFacts, uncoveredRows } from './probe.js';
+import { anchorScreen, askCoveredTop, asksCoveredTop, coveredTopKnown, noteProbeReply, terminalFacts, uncoveredRows } from './probe.js';
 import { TerminalHarnessPrompter } from './prompter.js';
+import { terminalModes } from './restore.js';
 
 const realTty = process.stdout.isTTY;
 const realInTty = stdin.isTTY;
@@ -54,6 +55,38 @@ describe('a terminal that covers its top rows', () => {
     expect(keys).toEqual(['a', '\u001b]7701;3\u001b\\', 'b']); // one whole token for the listener to take, which it does (above)
     expect(asksCoveredTop({ CLIKDEPLOY_CLIENT: 'mobile' })).toBe(true);
     expect(asksCoveredTop({})).toBe(false);
+  });
+
+  it('the screen declares its anchor to the phone page (OSC 7703): the history is anchored at the top, said once, and again when the page asks', () => {
+    const written: string[] = [];
+    process.stdout.write = ((chunk: unknown, ...rest: unknown[]) => {
+      written.push(String(chunk));
+      for (const arg of rest) if (typeof arg === 'function') (arg as () => void)();
+      return true;
+    }) as typeof process.stdout.write;
+    const real = process.env.CLIKDEPLOY_CLIENT;
+    process.env.CLIKDEPLOY_CLIENT = 'mobile';
+    const raw = terminalModes.rawMode;
+    terminalModes.rawMode = true;
+    try {
+      const anchors = () => written.filter((w) => w.startsWith('\u001b]7703;'));
+      anchorScreen(false); // the default: nothing to say
+      expect(anchors()).toEqual([]);
+      anchorScreen(true);
+      anchorScreen(true); // not twice
+      expect(anchors()).toEqual(['\u001b]7703;top\u001b\\']);
+      askCoveredTop(); // a page that was reset forgot it
+      expect(anchors()).toEqual(['\u001b]7703;top\u001b\\', '\u001b]7703;top\u001b\\']);
+      anchorScreen(false);
+      expect(anchors().at(-1)).toBe('\u001b]7703;bottom\u001b\\');
+      askCoveredTop();
+      expect(anchors()).toHaveLength(3); // the default is never repeated
+    } finally {
+      terminalModes.rawMode = raw;
+      if (real === undefined) delete process.env.CLIKDEPLOY_CLIENT;
+      else process.env.CLIKDEPLOY_CLIENT = real;
+      anchorScreen(false);
+    }
   });
 
   it('anywhere but its very start the conversation runs all the way up: the covered rows are drawn, not left empty', () => {

@@ -1,4 +1,5 @@
 /** The picker host: how option pickers, the conversation board and slash palettes borrow the prompter's frame. */
+import { anchorScreen } from '../probe.js';
 import { lifecycle } from '../../runtime/lifecycle-log.js';
 import type { PickerOption, PickerSettings } from '../../harness/prompter.js';
 import { runOptionPicker, type OptionPickerHost } from '../option-picker.js';
@@ -37,10 +38,12 @@ export function select<T>(
 export function board(this: TerminalHarnessPrompter, settings: ConversationBoardSettings): Promise<BoardResult | undefined> {
   lifecycle('window.board.open');
   this.surface = 'history';
+  anchorScreen(true);
   // Held since the turn was left (leaveTurn): the board's first frame replaces the chat.
   this.paintsHeld = false;
   return runConversationBoard(this.pickerHost(), settings).finally(() => {
     this.surface = 'conversation';
+    anchorScreen(false);
     lifecycle('window.board.close');
   });
 }
