@@ -33,7 +33,10 @@ const FORGOT = /forgot|reset (?:your )?password|can.?t (?:sign|log) in|trouble (
  * auth.userlist.com, to /passwords/new): Rails' /password(s)/new request form, and the forgot/reset/recover paths. Path only. */
 const FORGOT_PATH = /\/passwords?\/new\b|forgot|(?:reset|recover)[-_]?(?:your[-_]?)?password|password[-_]?(?:reset|recovery)|(?:^|\/)(?:reset|recover)(?:$|[/_-])/i;
 const forgotPath = (href: string | undefined): boolean => { try { return !!href && FORGOT_PATH.test(new URL(href, 'https://x.invalid').pathname); } catch { return false; } };
-const SEND = /^(?:send|reset|continue|submit|next|email me|request|get (?:a )?(?:reset )?link)\b/i;
+// The button that asks for the reset email, however the site words it: "Send", "Email password reset link" (emailvalidation.io),
+// "Email me a link", "Get a reset link", "Recover password", "Request reset". Sign-in buttons and the other ways in never match.
+const SEND = /^(?:send|reset|recover|continue|submit|next|email|e-mail|mail|request|get)\b|\b(?:reset|recovery|magic) link\b/i;
+const NOT_SEND = /\b(?:log ?in|sign ?in|sign ?up|register|google|github|gitlab|microsoft|apple|facebook|cancel|back)\b/i;
 const SAVE = /^(?:reset|save|change|update|set|submit|continue|confirm)\b/i;
 
 export async function resetThroughSite(port: ResetPort): Promise<ResetOutcome> {
@@ -43,7 +46,7 @@ export async function resetThroughSite(port: ResetPort): Promise<ResetOutcome> {
   await port.sleep(800);
   v = await port.look();
   for (const field of v.fields.filter(f => /e-?mail|user/i.test(f))) await port.fill(field);
-  const send = [...v.controls].reverse().find(c => pressable(c) && SEND.test(c.name));
+  const send = [...v.controls].reverse().find(c => pressable(c) && SEND.test(c.name) && !NOT_SEND.test(c.name));
   if (!send || !await port.click(send.name)) return 'no-send-button';
   await port.sleep(1_500);
   if (!await port.resetLink()) return 'mail-missing';

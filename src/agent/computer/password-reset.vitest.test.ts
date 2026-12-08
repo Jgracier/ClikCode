@@ -27,6 +27,15 @@ describe('a reset through the site', () => {
     expect(await resetThroughSite(site({ login, forgot, sent }).port)).toBe('mail-missing');
     expect(await resetThroughSite(site({ login, forgot, sent, reset: { fields: [], controls: [] } }, 'reset').port)).toBe('no-new-password-box');
   });
+  it('presses the button however the site words it, never a sign-in button', async () => {
+    for (const label of ['Email password reset link', 'Email me a link', 'Get a reset link', 'Recover password', 'Request reset', 'Send instructions']) {
+      const own = { fields: ['Email'], controls: [{ name: 'Log in' }, { name: 'Continue with Google' }, { name: label }], on: { [label]: 'sent' } };
+      const s = site({ login, forgot: own, sent }, undefined);
+      expect(await resetThroughSite(s.port), label).toBe('mail-missing');
+      expect(s.log, label).toContain(`click ${label}`);
+      expect(s.log.some(l => l === 'click Log in' || l === 'click Continue with Google'), label).toBe(false);
+    }
+  });
   it('fills the address, opens the mail, types a new password and saves it', async () => {
     const s = site({ login, forgot, sent, reset: { fields: ['New password', 'Confirm password'], controls: [{ name: 'Save password' }] } }, 'reset');
     expect(await resetThroughSite(s.port)).toBe('done');
