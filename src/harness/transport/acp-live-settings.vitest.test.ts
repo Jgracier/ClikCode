@@ -62,3 +62,27 @@ it('changes a running ACP model and effort through native controls without cance
   expect(result.text).toBe('Ready');
   expect(models).toEqual(['two']);
 });
+
+it('says why a running agent could not take a setting, with the reason', async () => {
+  const settings = new LiveSettings({ route: 'local', accountId: null, model: 'one', effort: 'low', permissionMode: 'ask' });
+  const agent = `
+    const send = (m) => process.stdout.write(JSON.stringify({jsonrpc:'2.0',...m})+'\\n');
+    let buffer='';
+    process.stdin.on('data',(data)=>{buffer+=data;let end;while((end=buffer.indexOf('\\n'))>=0){
+      const m=JSON.parse(buffer.slice(0,end));buffer=buffer.slice(end+1);
+      if(m.method==='initialize') send({id:m.id,result:{agentCapabilities:{}}});
+      else if(m.method==='session/new') send({id:m.id,result:{sessionId:'s'}});
+      else if(m.method==='session/prompt') {
+        send({method:'session/update',params:{sessionId:'s',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Hi'}}}});
+        setTimeout(()=>send({id:m.id,result:{stopReason:'end_turn'}}),300);
+      }
+    }});
+  `;
+  const notices: string[] = [];
+  await runAcpTurn({
+    binary: process.execPath, command: 'fake', argv: ['-e', agent], cwd: process.cwd(), environment: {}, prompt: 'go', permissionMode: 'ask', model: 'one', effort: 'low', liveSettings: settings,
+    onResponseDelta: () => settings.apply({ model: 'two' }),
+    onNotice: (text: string) => notices.push(text),
+  });
+  expect(notices.at(-1)).toMatch(/saved for the next turn.*could not apply them while running \(.*did not offer that model/);
+});
