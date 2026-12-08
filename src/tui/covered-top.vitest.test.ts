@@ -4,7 +4,7 @@ import { stdin } from 'node:process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { boardCapacity } from './conversation-board.js';
 import { KEEP_STDIN_FLOWING, TerminalInputDecoder } from './input-decoder.js';
-import { anchorScreen, askCoveredTop, asksCoveredTop, coveredTopKnown, noteProbeReply, terminalFacts, uncoveredRows } from './probe.js';
+import { anchorScreen, askCoveredTop, screenRows, asksCoveredTop, coveredTopKnown, noteProbeReply, terminalFacts, uncoveredRows } from './probe.js';
 import { TerminalHarnessPrompter } from './prompter.js';
 import { terminalModes } from './restore.js';
 
@@ -197,5 +197,19 @@ describe('a terminal that covers its top rows', () => {
     } finally {
       if (env === undefined) delete process.env.CLIKDEPLOY_CLIENT; else process.env.CLIKDEPLOY_CLIENT = env;
     }
+  });
+});
+
+describe('the screen height default', () => {
+  it('is one number for every layout: the announced rows, at least five, 30 while the pty reports none', () => {
+    const rows = process.stdout.rows;
+    try {
+      Object.assign(process.stdout, { rows: 0 });
+      expect(screenRows()).toBe(30);
+      Object.assign(process.stdout, { rows: 3 });
+      expect(screenRows()).toBe(5);
+      Object.assign(process.stdout, { rows: 41 });
+      expect(screenRows()).toBe(41);
+    } finally { Object.assign(process.stdout, { rows }); }
   });
 });
