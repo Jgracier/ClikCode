@@ -1237,7 +1237,12 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
             else await peer.request('session/set_mode', { sessionId: turn.sessionId, modeId: mode }, { timeoutMs: 5_000 });
           }
         }
-      }).catch(() => { input.onNotice?.('Settings saved for the next turn; this agent could not apply them while running.'); });
+      }).catch((error: unknown) => {
+        // Counted and said with its reason, never a flat "could not apply": an agent that does not offer the setting is not a transport fault.
+        const reason = error instanceof Error ? error.message : String(error);
+        lifecycle('vendor.live-settings-failed', { harness: input.command, reason: reason.slice(0, 200) });
+        input.onNotice?.(`Settings saved for the next turn; this agent could not apply them while running (${reason.slice(0, 160)}).`);
+      });
     };
     const stopChanges = input.liveSettings?.subscribe(apply);
     if (input.liveSettings) apply({ model: input.liveSettings.model, effort: input.liveSettings.effort });
