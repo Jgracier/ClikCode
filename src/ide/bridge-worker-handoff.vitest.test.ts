@@ -16,7 +16,7 @@ describe('VS Code worker handoff', () => {
     attach.mockClear();
     const enqueue = vi.fn((work: () => Promise<void>) => { void work(); });
     const link = new WorkerLink({
-      channel: { send: vi.fn() }, sessionId: 'chat', closed: false, shown: true,
+      channel: { send: vi.fn() }, sessionId: 'chat', closed: false, shown: true, features: new Set(),
       enqueue, prompter: {} as never, report: vi.fn(), refreshUsage: vi.fn(), scheduleDrain: vi.fn(),
     } as never);
     const client = await link.workerFor('chat') as unknown as FakeClient;
