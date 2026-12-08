@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline/promises';
 import { runVendorSignIn, SEARCH_CHOICE, type SignInScreen, type SignInUi } from '../../../gateway/login/vendor-sign-in.js';
 import { keyProviders, localHarnessForCommand } from '../../../runtime/lazy-bridge.js';
 import type { AiHarnessKeyRoute, AiKeyProvider, AiKeyProviderId, AiLocalHarnessDefinition } from '../../definition.js';
+import { pickSignInMethod } from '../../../gateway/login/method.js';
 import { callbacksReachable, hasLocalDisplay, loginLinkLine, loginUrlNotice, openLoginUrl } from '../../../gateway/login/url.js';
 import { loginPortForwardHint } from '../../../gateway/login/link-info.js';
 import { NativeHarnessSpec } from './binary.js';
@@ -386,14 +387,13 @@ async function askKey(spec: NativeHarnessSpec, screen: SignInScreen): Promise<st
  * Mobile forwarding the port -- else the device method (headless/device code), which any browser can finish. Every other question, and a
  * method menu without the one wanted, stays the person's. */
 export function preferredSignInMethod(screen: SignInScreen, callbacks: boolean): SignInUi {
-  const wanted = callbacks ? /\bbrowser\b/i : /\b(headless|device)\b/i;
   return {
     ...screen,
     show: (link) => screen.show(link),
     ask: (...args) => screen.ask(...args),
     choose: async (title, choices, selected) => {
-      const pick = /login method|sign.?in method/i.test(title) ? choices.findIndex((choice) => wanted.test(choice)) : -1;
-      return pick >= 0 ? pick : screen.choose(title, choices, selected);
+      const pick = pickSignInMethod(title, choices, callbacks);
+      return pick !== undefined ? pick : screen.choose(title, choices, selected);
     },
   };
 }
