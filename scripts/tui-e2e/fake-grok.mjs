@@ -347,6 +347,15 @@ if ((argv[0] === 'agent' && argv.includes('stdio')) || argv.includes('--acp')) {
           if (open.delete(event.id)) done(event.id, allowed ? (event.result ?? 'ran') : '[rejected by user]', allowed ? 'completed' : 'failed');
           break;
         }
+        case 'question': {
+          // AskUserQuestion as claude-agent-acp sends it: an `elicitation/create` form. The answer lands in `{answers}`.
+          const outcome = await ask('elicitation/create', {
+            mode: 'form', message: event.message ?? 'Which one?',
+            requestedSchema: { type: 'object', required: ['pick'], properties: { pick: { type: 'string', title: event.prompt ?? 'Pick one', oneOf: (event.options ?? ['yes', 'no']).map((label) => ({ const: label, title: label })) } } },
+          });
+          answers += `${answers ? ', ' : ''}${outcome?.action === 'accept' ? outcome.content?.pick : outcome?.action ?? 'none'}`;
+          break;
+        }
         case 'usage': update({ sessionUpdate: 'usage_update', used: event.used, size: event.size, ...(event.cost ? { cost: { amount: event.cost, currency: 'USD' } } : {}) }); break;
         // A background Agent as claude-agent-acp reports one: the call, its task (raw SDK frame), the
         // call completing at launch. `task-end` (after) is its end.
