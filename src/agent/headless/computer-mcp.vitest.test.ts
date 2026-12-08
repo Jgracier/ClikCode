@@ -19,10 +19,13 @@ describe('the bounded computer tools server', () => {
       const handle = computerMcpHandler({ tab: 't', maxCalls: 5, tools: [screenshot], activity: '', signal: controller.signal, ...(acceptsImages === undefined ? {} : { acceptsImages }) });
       const call = () => handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_use', arguments: { action: 'screenshot' } } });
       const result = await call() as { result: { content: unknown[] } };
-      expect(context?.signal).toBe(controller.signal);
+      // The tool gets the caller's cancellation joined with the call's own time limit, so it is a derived signal, not the caller's own.
+      const given = context?.signal as AbortSignal;
+      expect(given.aborted).toBe(false);
       expect(context?.acceptsImages).toBe(acceptsImages ?? true);
       expect(result.result.content).toEqual([{ type: 'text', text: 'shot' }, ...(acceptsImages === false ? [] : [{ type: 'image', ...image }])]);
       controller.abort();
+      expect(given.aborted).toBe(true);
       expect((await call() as Reply).result.isError).toBe(true);
     }
   });
