@@ -13,8 +13,8 @@
  * stopped gracefully so its work is committed to its branch (subagent.ts).
  * A result that finishes while no turn runs is queued as a notification, and
  * the worker starts a follow-up turn to deliver it. */
-import { quiet } from '../runtime/lifecycle-log.js';
-import type { ToolRunResult } from './tool-contract.js';
+import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { TurnFinishedError, type ToolRunResult } from './tool-contract.js';
 import type { HarnessSessionState } from './session-state.js';
 import { queueShellNotification } from './session-state.js';
 import { agentRecordEnded, agentRecordStarted, agentRecordUpdated } from './agent-registry.js';
@@ -110,7 +110,12 @@ export class BackgroundAgents {
     if (!('pending' in agent)) return agent;
     if (agent.result) return { output: `${id} has already finished; its result ${agent.delivered ? 'was given to you' : 'follows as a message, or get it with agent_wait'}. Start a new agent for more work.`, isError: true };
     if (agent.steer) {
-      try { await agent.steer(text); } catch { return { output: `${id} has just finished; it did not get the message.`, isError: true }; }
+      try { await agent.steer(text); } catch (error) {
+        if (error instanceof TurnFinishedError) return { output: `${id} has just finished; it did not get the message.`, isError: true };
+        // Not "finished": the message could not be delivered. Said as it is, and counted, so a duplicate agent is not started on a false cause.
+        lifecycle('agent.steer-failed', { id, message: error instanceof Error ? error.message : String(error) });
+        return { output: `${id} is still running but did not get the message: ${error instanceof Error ? error.message : String(error)}`, isError: true };
+      }
     } else {
       agent.pending.push(text);
     }
