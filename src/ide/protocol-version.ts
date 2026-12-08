@@ -49,6 +49,9 @@
  *  13  `open.clikdeploy`: the key the opened chat's ClikDeploy tools run as (the ClikDeploy canvas's turn)
  *  14  `open.tail` (with `session-delta`): only the last N messages of a long chat come over on open; `messages-page`:
  *      the earlier ones, a page at a time, on request (messages-page.ts)
+ *  15  the `subagent-rows` feature (open's `features`): what each running sub-agent has said and done is pushed as it grows, as `worker`
+ *      events `subagent-rows` (the rows from `from` on replace what the editor holds for `parentId`; `running: false` is the last),
+ *      read where the harness keeps them (worker/subagent-feed.ts). An older bridge ignores the feature: `subagent` (revision 8) reads one on request
  *
  * ClikCode and the extension are published separately (the CLI first, in the
  * same ClikDeploy run), so a bump reaches npm before the extension that
@@ -56,7 +59,7 @@
  */
 export const IDE_PROTOCOL = {
   version: 1,
-  revision: 14,
+  revision: 15,
   oldestSupported: 1,
   oldestRevision: 11,
 } as const;

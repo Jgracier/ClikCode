@@ -260,6 +260,8 @@ export class IdeBridge {
         return;
       case 'open':
         this.features = new Set(request.features ?? []);
+        // Told what a running sub-agent says as it says it, or no longer (a worker attached by an earlier open).
+        this.link.worker?.client.send({ type: 'watch-subagents', on: this.features.has('subagent-rows') });
         // Opened (again): the conversation is sent whole -- or only what follows what the client kept of it.
         this.delta.reset();
         if (request.tail !== undefined && this.features.has('session-delta')) this.delta.tail(request.tail);

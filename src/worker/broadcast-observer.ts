@@ -27,6 +27,8 @@ import type { PlanEntry } from '../tui/render/plan-block.js';
 import type { ApprovalPreview } from '../tui/render/approval-block.js';
 import type { LiveTurnInputResult } from '../turn/live-input.js';
 import { SignInEnded, type SignInOutcome, type SignInRequest, type TurnObserver } from '../turn/observer.js';
+import { SubagentFeed } from './subagent-feed.js';
+import type { SubAgentRow } from '../harness/subagent-read.js';
 import { encodeFrame, isTranscriptActivity, type LiveActivity, type LiveThought, type LiveTurn, type WorkerEvent } from './protocol.js';
 
 /** Characters of the thought a joining window is sent: its newest words. */
@@ -82,6 +84,15 @@ export class BroadcastObserver implements TurnObserver {
   }
 
   private readonly clients = new Set<Socket>();
+  /** Windows that asked to be told what each running sub-agent says and does as it grows (`watch-subagents`). */
+  private readonly subagentWatchers = new Set<Socket>();
+  /** Reads one sub-agent of the conversation (set by the worker: it holds the session). */
+  readSubagent: ((parentId: string) => Promise<SubAgentRow[]>) | undefined;
+  private readonly subagents = new SubagentFeed({
+    read: (parentId) => this.readSubagent?.(parentId) ?? Promise.resolve([]),
+    send: (event) => { for (const client of this.subagentWatchers) sendEvent(client, event); },
+    watching: () => this.subagentWatchers.size > 0,
+  });
   /** Mirrors exactly what a client would have painted, so `snapshot()` can
    * hand a late attacher the same thing an already-attached client already
    * sees -- not a re-derivation, a read of the one copy this class owns. */
@@ -194,6 +205,7 @@ export class BroadcastObserver implements TurnObserver {
   detach(socket: Socket): void {
     // Only a window going counts: a connection that never attached (a liveness probe, the retire question, a warm) is not
     // activity, and counted it kept a worker that was being replaced from ever being quiet while anything looked at it.
+    this.subagentWatchers.delete(socket);
     if (this.clients.delete(socket)) this.lastActivityAt = Date.now();
     if (this.turnSender === socket) this.turnSender = undefined;
     // Its window closed mid sign-in: a window still showing the conversation runs it.
@@ -355,6 +367,13 @@ export class BroadcastObserver implements TurnObserver {
     this.userWaitChanged();
   }
 
+  /** A window asks to be told (or not) what each running sub-agent says and does, as it grows. */
+  watchSubagents(socket: Socket, on: boolean): void {
+    if (!on) { this.subagentWatchers.delete(socket); return; }
+    this.subagentWatchers.add(socket);
+    this.subagents.catchUp();
+  }
+
   /** To every attached window, or every one but `except` (sent its own). */
   broadcast(event: WorkerEvent, except?: Socket): void {
     this.lastActivityAt = Date.now();
@@ -418,8 +437,13 @@ export class BroadcastObserver implements TurnObserver {
     }
     this.outputStarted = true;
     if (event.id && !event.parentId) {
-      if (event.kind === 'tool-start') this.openCalls.set(event.id, { label: event.label, since: Date.now(), agent: event.agent === true });
-      else if (event.kind === 'tool-done' || event.kind === 'tool-error') this.openCalls.delete(event.id);
+      if (event.kind === 'tool-start') {
+        this.openCalls.set(event.id, { label: event.label, since: Date.now(), agent: event.agent === true });
+        if (event.agent === true) this.subagents.open(event.id);
+      } else if (event.kind === 'tool-done' || event.kind === 'tool-error') {
+        this.openCalls.delete(event.id);
+        void this.subagents.close(event.id);
+      }
     }
     if (this.waitingLabel && !event.parentId) this.foldThought(event);
     if (this.waitingLabel && isTranscriptActivity(event)) this.liveActivities.push({ event, responseOffset: this.liveText.length });
@@ -577,6 +601,7 @@ export class BroadcastObserver implements TurnObserver {
    * stopped it, every one ends it that way. */
   private endWaiting(stopped: boolean): void {
     this.openCalls.clear();
+    void this.subagents.closeAll();
     this.waitingLabel = '';
     this.livePrompt = undefined;
     this.liveVendorWork = false;

@@ -22,7 +22,7 @@ export class WorkerLink {
    * shows, and taken down when it stops showing it or the request closes. */
   readonly signIns = new WindowSignIns();
 
-  constructor(private readonly host: Pick<BridgeHost, 'channel' | 'prompter' | 'sessionId' | 'closed' | 'shown' | 'enqueue' | 'report' | 'refreshUsage' | 'scheduleDrain'>) {}
+  constructor(private readonly host: Pick<BridgeHost, 'channel' | 'prompter' | 'sessionId' | 'closed' | 'shown' | 'enqueue' | 'report' | 'refreshUsage' | 'scheduleDrain' | 'features'>) {}
 
   async workerFor(sessionId: string): Promise<WorkerClient> {
     if (this.worker?.sessionId === sessionId) return this.worker.client;
@@ -32,6 +32,8 @@ export class WorkerLink {
     this.worker = { sessionId, client };
     this.workerTurnRunning = initial.type === 'snapshot' && Boolean(initial.live);
     this.host.channel.send({ type: 'worker', sessionId, event: initial });
+    // An editor that shows what a running sub-agent says (the `subagent-rows` feature) is told as it is said; asked before the first event, so none is missed.
+    if (this.host.features.has('subagent-rows')) client.send({ type: 'watch-subagents', on: true });
     /** Its chat moved to another machine, or its worker yielded the conversation to one: this panel must not
      * start a worker for it again and take the conversation back. */
     let movedAway = false;

@@ -69,6 +69,8 @@ export type ClientCommand =
    * the harness gives no way the `submission` answer says exactly why. */
   | { type: 'steer-subagent'; parentId: string; text: string; label?: string; agentId?: string; id?: string }
   | { type: 'read-subagent'; parentId: string; id: string }
+  /** Send this window `subagent-rows` for every sub-agent that runs, as they grow (and for those running now). Off: stop. */
+  | { type: 'watch-subagents'; on: boolean }
   /** `origin` says who asked and by which key, so the lifecycle log can answer
    *  "what stopped my agents". Optional: older clients send none. */
   | { type: 'cancel'; restoreDraft: boolean; origin?: CancelOrigin }
@@ -191,6 +193,9 @@ export type LiveThought = { id?: string; text: string; heading?: string; seq: nu
  * never in the position of reconstructing "what's already on screen" from
  * persisted history the way reseedTranscript used to; it is simply told. */
 export type WorkerEvent =
+  /** What a running sub-agent has said and done, as it grows (to a window that asked with `watch-subagents`): the rows from index
+   * `from` on replace the rows the window holds for `parentId` (the call that started the sub-agent). `running: false` is the last. */
+  | { type: 'subagent-rows'; parentId: string; from: number; rows: import('../harness/subagent-read.js').SubAgentRow[]; running: boolean }
   | { type: 'subagent'; id: string; rows: import('../harness/subagent-read.js').SubAgentRow[]; steer: 'relay' | 'direct' | 'none' }
   | { type: 'attach-rejected'; reason: string }
   | { type: 'computer-login-result'; id: string; ok: boolean; message: string }

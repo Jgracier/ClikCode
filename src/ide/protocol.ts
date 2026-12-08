@@ -145,8 +145,9 @@ export type IdeRequest =
  * `session-delta` (revision 7): after the first whole one, `session` events
  * and relayed worker snapshots carry only what the editor lacks of the
  * conversation -- `messagesFrom` and the messages from there on
- * (session-delta.ts). */
-export type IdeFeature = 'copy' | 'search-walk' | 'session-delta';
+ * (session-delta.ts). `subagent-rows` (revision 15): what each running sub-agent has said and
+ * done is pushed as it grows (`worker` events `subagent-rows`, worker/subagent-feed.ts). */
+export type IdeFeature = 'copy' | 'search-walk' | 'session-delta' | 'subagent-rows';
 
 /** Where /search is: the conversation open in the editor, the message and
  * which occurrence of the first word in it, the words to mark, and the line
