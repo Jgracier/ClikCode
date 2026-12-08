@@ -27,7 +27,7 @@ import { realpathNearest } from '../agent/security.js';
 import type { HarnessSession } from './model.js';
 import { readStoredPendingTurn } from './store/transcripts.js';
 import { conversationHolder } from '../worker/registry.js';
-import { readTurnChanges, withTurnChangesLock, writeTurnChanges, type TurnChangeRecord } from './turn-changes.js';
+import { corruptTurnChangeLogs, readTurnChanges, withTurnChangesLock, writeTurnChanges, type TurnChangeRecord } from './turn-changes.js';
 
 interface TurnUndo {
   /** Files put back as they were before the turn. */
@@ -154,6 +154,10 @@ export async function undoLastTurn(
     const records = await readTurnChanges(options.stateDir, session.id);
     const last = records.at(-1);
     if (!last) {
+      const unreadable = await corruptTurnChangeLogs(options.stateDir, session.id);
+      if (unreadable.length) {
+        return { ...result, text: `Cannot undo: this conversation's edit log was unreadable and has been set aside at ${unreadable.at(-1)} (nothing was deleted). Turns recorded after it can be undone; earlier ones cannot.` };
+      }
       return { ...result, text: `Nothing to undo: no turn in this conversation has recorded file edits. ClikCode reverses the edits it saw a turn make through file-editing tools; edits made any other way (a shell command, a tool that reports no diff) are not seen -- use /diff and git for those.` };
     }
     const earlier = records.slice(0, -1);
