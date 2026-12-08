@@ -275,7 +275,8 @@ export function flushAlternateFrame(
     drawnRows += 1;
   }
   this.alternatePrevious = rows;
-  const composerRow = rows.length - live.length + pending.cursorRow + 1;
+  // `live` was cut to the screen's last rows: the cursor's row is counted from what is left (the inline frame does the same).
+  const composerRow = rows.length - live.length + (pending.cursorRow - (pending.live.length - live.length)) + 1;
   // Parked whether or not the cursor is shown. DECTCEM is a request, and a
   // client that draws its own caret regardless (phone clients do) puts it
   // wherever this code last left it -- which, unparked, is the end of the
