@@ -58,7 +58,9 @@ export type ClientCommand =
   /** `turnId` and `submittedAt` (the window's wall clock at Enter) carry the
    * turn's latency marks across the two processes (runtime/turn-latency.ts);
    * a client without them gets a turn the worker times from its own start. */
-  | { type: 'submit'; text: string; echo: boolean; queuedTurnId?: string; turnId?: string; submittedAt?: number }
+  /** `sendId`: the id the sending window gave this message (an IDE `send`'s `id`): the lifecycle log carries it beside `turnId`, so one id
+   * joins the window's record of a message to the turn it became. */
+  | { type: 'submit'; text: string; echo: boolean; queuedTurnId?: string; turnId?: string; submittedAt?: number; sendId?: string }
   /** A message typed while a turn runs. `id` is echoed back on the
    * `submission` event that says what actually happened to it. */
   | { type: 'steer'; text: string; id?: string; mode?: 'steer' | 'queue' }

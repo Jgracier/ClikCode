@@ -278,6 +278,30 @@ describe('a session worker waits for what it should', () => {
     await processExit(pid, 8_000);
   }, 30_000);
 
+  it('one id joins a window\'s send to its turn in the lifecycle log: sendId on turn.accepted, turnId on the turn\'s start and end', async () => {
+    process.env.CLIKCODE_LIFECYCLE_LOG = '1';
+    try {
+      const session = await gatewaySession();
+      const client = await attach(session.id);
+      const done = eventsUntil(client, 'waiting-stop');
+      client.send({ type: 'submit', text: 'say hi', echo: true, sendId: 'send-join-1' });
+      (await gateway!.next()).respond(text('hi'));
+      await done;
+      const logPath = join(process.env.CLIKCODE_HOME!, 'logs', 'lifecycle.log');
+      type Line = { event: string; role: string; session?: string; sendId?: string; turnId?: string };
+      const lines = async (): Promise<Line[]> => (await import('node:fs/promises')).readFile(logPath, 'utf8')
+        .then((raw) => raw.trim().split('\n').map((line) => JSON.parse(line) as Line).filter((entry) => entry.role === 'worker' && entry.session === session.id), () => []);
+      for (let tries = 0; tries < 100 && !(await lines()).some((entry) => entry.event === 'worker.turn.end'); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+      const seen = await lines();
+      const accepted = seen.find((entry) => entry.event === 'turn.accepted');
+      expect(accepted).toMatchObject({ sendId: 'send-join-1' });
+      expect(accepted!.turnId).toBeTruthy();
+      expect(seen.find((entry) => entry.event === 'worker.turn.start')).toMatchObject({ turnId: accepted!.turnId, sendId: 'send-join-1' });
+      expect(seen.find((entry) => entry.event === 'worker.turn.end')).toMatchObject({ turnId: accepted!.turnId });
+      expect(JSON.stringify(seen)).not.toContain('say hi'); // ids and numbers only, never the message
+    } finally { process.env.CLIKCODE_LIFECYCLE_LOG = '0'; }
+  }, 60_000);
+
   it('writes its lifecycle -- attach, turn start and end, idle state -- to the lifecycle log', async () => {
     process.env.CLIKCODE_LIFECYCLE_LOG = '1';
     try {
