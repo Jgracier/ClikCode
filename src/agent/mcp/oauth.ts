@@ -26,9 +26,9 @@
  * Tokens live in `<state dir>/mcp-oauth/<name>.json`, 0600, one file per
  * server, and only there: they are never written into mcp.json, a header, or
  * any vendor's config. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFile, rm, stat } from 'node:fs/promises';
+import { readFile, rename, rm, stat } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -87,12 +87,25 @@ export function mcpOAuthFile(stateDir: string, name: string): string {
   return join(stateDir, 'mcp-oauth', `${safeName(name)}.json`);
 }
 
-/** The record for this server, or undefined when there is none for its URL. */
+/** The record for this server, or undefined when there is none for its URL. A record that is there but cannot be read is not "none":
+ * it is set aside (so the sign-in that follows cannot be mistaken for a first one, and the file is kept) and counted in the lifecycle log. */
 export async function readMcpOAuth(stateDir: string, name: string, url: string): Promise<McpOAuthRecord | undefined> {
+  const file = mcpOAuthFile(stateDir, name);
+  let text: string;
+  try { text = await readFile(file, 'utf8'); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    lifecycle('mcp-oauth.unreadable', { name, message: String(error) });
+    return undefined;
+  }
   try {
-    const parsed = JSON.parse(await readFile(mcpOAuthFile(stateDir, name), 'utf8')) as McpOAuthRecord;
+    const parsed = JSON.parse(text) as McpOAuthRecord;
     return parsed && typeof parsed === 'object' && parsed.server === url ? parsed : undefined;
-  } catch { return undefined; }
+  } catch (error) {
+    const aside = `${file}.corrupt-${Date.now()}`;
+    await rename(file, aside).catch(quiet('agent/mcp/oauth'));
+    lifecycle('mcp-oauth.corrupt', { name, movedTo: aside, message: String(error) });
+    return undefined;
+  }
 }
 
 async function writeMcpOAuth(stateDir: string, name: string, record: McpOAuthRecord): Promise<void> {
