@@ -120,8 +120,8 @@ describe('accounts and providers', () => {
   });
 
   it('lists the providers that sign in headlessly, with how', () => {
-    expect(loginKinds({ loginArgv: ['login'], loginRemoteArgv: ['login', '--device-auth'], localAuth: ['vendor-cli'] })).toEqual(['device']);
-    expect(loginKinds({ loginArgv: ['auth', 'login'], localAuth: ['api-key', 'vendor-cli'], authEnv: ['ANTHROPIC_API_KEY'] })).toEqual(['url-code', 'api-key']);
+    expect(loginKinds({ provider: 'none', loginArgv: ['login'], loginRemoteArgv: ['login', '--device-auth'], localAuth: ['vendor-cli'] })).toEqual(['device']);
+    expect(loginKinds({ provider: 'anthropic', loginArgv: ['auth', 'login'], localAuth: ['api-key', 'vendor-cli'], authEnv: ['ANTHROPIC_API_KEY'] })).toEqual(['url-code', 'api-key']);
     const harnesses = [
       { command: 'claude', provider: 'anthropic', displayName: 'Claude Code', loginArgv: ['auth', 'login'], localAuth: ['vendor-cli'] },
       { command: 'nologin', provider: 'x', displayName: 'X', localAuth: ['vendor-cli'] },

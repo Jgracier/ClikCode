@@ -16,7 +16,7 @@ import { NativeHarnessSpec } from './binary.js';
 import { captureNativeHarnessOutput } from './command.js';
 import { ensureNativeHarness } from './inspect.js';
 import { authFilePresent, authFilesStamp, expandAuthPath, prepareAuthFilesForLogin } from '../../accounts/auth-files.js';
-import { keyVariables, writeProfileKey } from '../../accounts/profile-key.js';
+import { keyVariables, supportsKeyPaste, writeProfileKey } from '../../accounts/profile-key.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -135,7 +135,7 @@ async function loginNativeHarnessInner(spec: NativeHarnessSpec, envOverrides: Re
     }
     // A vendor that reads its key only from a variable: its own sign-in, with
     // a key pasted instead saved where it runs (storeKey).
-    if (!harness.localAuth.includes('api-key') || spec.loginKeyCommand || !keyVariables(harness).length) { await run(screen); return; }
+    if (spec.loginKeyCommand || !supportsKeyPaste(harness)) { await run(screen); return; }
     const instead = await accountFirst(spec.displayName, spec.loginAccountChoose ?? [], screen, run, {
       prompt: `Or paste your ${spec.displayName} API key`, others: false,
       isKey: async (text) => (await keyVariableFor(harness, text, screen.signal))?.checked === true,
