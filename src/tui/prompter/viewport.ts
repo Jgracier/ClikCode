@@ -8,12 +8,12 @@ import type { TerminalHarnessPrompter } from '../prompter.js';
 import { CURSOR_REPORT_MS, RESIZE_SETTLE_MS } from './state.js';
 import { askCursorRow } from '../input-decoder.js';
 import { keepPlace } from './history-window.js';
-import { askCoveredTop } from '../probe.js';
+import { askCoveredTop, screenRows } from '../probe.js';
 
 /** The rows the screen announced, never fewer than five: the live block is never taller than this, so the walk back up to
  * the composer cannot clamp at the top edge. */
 export function viewportRows(this: TerminalHarnessPrompter): number {
-  return Math.max(5, output.rows || 30);
+  return screenRows();
 }
 
 /** A size change. A phone sends several while its keyboard moves, and the burst is ONE resize to the screen:

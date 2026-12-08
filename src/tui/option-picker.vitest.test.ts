@@ -108,7 +108,7 @@ describe('opening on a named row', () => {
 describe('a picker call that fails says so', () => {
   const frames: { rows: { label: string }[]; hint?: string }[] = [];
   const host = {
-    paint: (_c: string, rows: { label: string }[], _s: number, _p: string, _k: number, o: { hint?: string }) => { frames.push({ rows, hint: o.hint }); },
+    paint: (_c: string, rows: readonly { label: string }[], _s: number, _p: string, _k: number, o?: { hint?: string }) => { frames.push({ rows: [...rows], hint: o?.hint }); },
     clearFrame: () => {}, setSelecting: () => {}, select: async () => undefined as never,
   };
 

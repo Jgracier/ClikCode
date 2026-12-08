@@ -4,7 +4,7 @@
  * (`CSI > 0 q`) and Primary DA (`CSI c`). A terminal answers in the order it was asked and every terminal answers
  * Primary DA, so DA1 is the sentinel: when it comes, everything that is going to be answered has been.
  *
- * The probe never blocks the UI. Nothing waits for it; the answers are recorded whenever they arrive (the input
+ * The probe never blocks the UI. Nothing waits for it (but the phone's covered-top answer: the first paint is held up to 250 ms for it, prompter.ts); the answers are recorded whenever they arrive (the input
  * decoder hands them to `noteProbeReply`), and `timeoutMs` only bounds how long `probeTerminal` stays pending.
  *
  * FALLBACK, written down: a terminal that never answers is treated as it always was. Unknown means "do what has always
@@ -37,6 +37,9 @@ const COVERED_TOP_QUERY = '\u001b]7701;?\u001b\\';
 const COVERED_TOP_REPLY = /^\u001b\]7701;(\d{1,3})(?:\u0007|\u001b\\)$/;
 /** The rows of a screen `rows` tall that nothing of the terminal's own is drawn over: where everything but the conversation is
  * laid out (the chat history, a list, a card, the composer's block). Only the conversation itself runs under the covered rows. */
+/** The rows the screen announced, never fewer than five; 30 while a pty reports none (early SSH, mid-resize). The one default every
+ * layout uses, so the chat, the board and the lists never disagree about how tall the screen is. */
+export const screenRows = (): number => Math.max(5, output.rows || 30);
 export const uncoveredRows = (rows: number): number => Math.max(5, rows - terminalFacts.coveredTopRows);
 
 export const asksCoveredTop = (env: NodeJS.ProcessEnv = process.env): boolean => env.CLIKDEPLOY_CLIENT === 'mobile';

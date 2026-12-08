@@ -115,7 +115,6 @@ function startInstall(
     return {};
   });
   if (!running) return `ClikCode is already being ${update ? 'updated' : 'installed'} on ${machine.name}: /machine shows how far it is.`;
-  void running;
   return `${verb} ClikCode on ${machine.name} (${target}) ${commit ? `to this build's commit ${commit.slice(0, 8)}` : 'from GitHub main'} in the background: ← for other chats meanwhile; /machine shows how far it is.`;
 }
 
