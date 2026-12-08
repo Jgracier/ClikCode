@@ -53,6 +53,22 @@ export function coveredTopKnown(ms = 250): Promise<void> {
 export function askCoveredTop(): void {
   if (!output.isTTY || !terminalModes.rawMode || !asksCoveredTop()) return;
   output.write(COVERED_TOP_QUERY);
+  // A page that was reconnected or reset forgot the anchor; the ask is the moment it is said again (only the non-default is).
+  if (anchoredTop) output.write(ANCHOR_TOP);
+}
+
+/** Which way the screen in front is anchored (a private OSC, 7703, said only to ClikDeploy's phone page). The conversation and the
+ * composer are anchored at the bottom: on the phone they ride the keyboard's top edge. A list laid out from the top (the chat history)
+ * is anchored at the top: the page must not slide it with the keyboard, or it is drawn down and then redrawn back up. The screen
+ * declares this; the page never guesses it. */
+const ANCHOR_TOP = '\u001b]7703;top\u001b\\';
+const ANCHOR_BOTTOM = '\u001b]7703;bottom\u001b\\';
+let anchoredTop = false;
+export function anchorScreen(top: boolean): void {
+  if (anchoredTop === top) return;
+  anchoredTop = top;
+  if (!output.isTTY || !terminalModes.rawMode || !asksCoveredTop()) return;
+  output.write(top ? ANCHOR_TOP : ANCHOR_BOTTOM);
 }
 
 const MODE_REPORT = /^\u001b\[\?(\d+);(\d)\$y$/;
