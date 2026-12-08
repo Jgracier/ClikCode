@@ -3,6 +3,7 @@
  * global flags, crash capture and the error renderer.
  */
 
+import { isExpectedRefusal } from './expected-refusal.js';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { lifecycle, lifecycleProcess, setLifecycleRole } from '../runtime/lifecycle-log.js';
 import { stateDirectory } from '../session/store/paths.js';
@@ -117,7 +118,7 @@ export function buildBaseProgram(): Command {
       return;
     }
     restoreTerminal();
-    logCrashToDisk(kind, err);
+    if (!isExpectedRefusal(err)) logCrashToDisk(kind, err);
     handleCommandError(err);
     process.exit(process.exitCode || 1);
   };

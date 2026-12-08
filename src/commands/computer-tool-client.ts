@@ -8,6 +8,7 @@
  * one was a snapshot sent, a window joining and leaving the chat, and, on
  * leaving with no other window open, the chat's MCP servers released. The
  * connection does not attach: a tool call carries the worker's token. */
+import { ExpectedRefusal } from '../cli/expected-refusal.js';
 import { randomUUID } from 'node:crypto';
 import { connect, type Socket } from 'node:net';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
@@ -38,8 +39,8 @@ export async function workerChat(): Promise<string | undefined> {
 async function callerSession(chat?: string): Promise<string> {
   const fromTurn = await workerChat();
   const sessionId = chat ? await resolveChat(chat) : fromTurn;
-  if (!sessionId) throw new Error('Run this from inside a ClikCode chat, or pass --chat <chat>.');
-  if (fromTurn && sessionId !== fromTurn) throw new Error('A running chat can use these tools only in its own chat.');
+  if (!sessionId) throw new ExpectedRefusal('Run this from inside a ClikCode chat, or pass --chat <chat>.');
+  if (fromTurn && sessionId !== fromTurn) throw new ExpectedRefusal('A running chat can use these tools only in its own chat.');
   return sessionId;
 }
 

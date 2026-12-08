@@ -1,4 +1,5 @@
 import { quiet } from '../runtime/lifecycle-log.js';
+import { ExpectedRefusal } from '../cli/expected-refusal.js';
 import { browserProvider, captchaSolvingAllowed, computerEnabled, generatedPasswordsAllowed, setBrowserProvider, setCaptchaSolving, setComputerEnabled, setGeneratedPasswords } from '../agent/computer/settings.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { emitResult } from '../cli/structured-output.js';
@@ -222,7 +223,7 @@ export async function computerLogin(chat?: string, options: { url?: string; newA
     : undefined;
   const sessionId = chat ? await resolveChat(chat) : fromTurn;
   if (!sessionId) throw new Error('Use `clikcode computer login --chat <chat>` from outside a ClikCode chat.');
-  if (fromTurn && sessionId !== fromTurn) throw new Error('A running chat can request a private login only in its own chat.');
+  if (fromTurn && sessionId !== fromTurn) throw new ExpectedRefusal('A running chat can request a private login only in its own chat.');
   const client = await WorkerClient.attach(sessionId);
   const id = randomUUID();
   try {
