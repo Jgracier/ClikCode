@@ -40,7 +40,7 @@ export function board(this: TerminalHarnessPrompter, settings: ConversationBoard
   this.surface = 'history';
   anchorScreen(true);
   // Held since the turn was left (leaveTurn): the board's first frame replaces the chat.
-  this.paintsHeld = false;
+  this.dropPaintHold('turn');
   return runConversationBoard(this.pickerHost(), settings).finally(() => {
     this.surface = 'conversation';
     anchorScreen(false);

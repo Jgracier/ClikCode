@@ -425,9 +425,9 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
       void probeTerminal();
       // ClikDeploy's phone covers rows at the top; drawn before it has said how many, the first frame was drawn again a moment later.
       // It answers within a frame or two: the first paint waits for that (never more than a quarter second).
-      if (asksCoveredTop() && !this.paintsHeld) {
-        this.holdPaints();
-        void coveredTopKnown().then(() => this.releasePaints());
+      if (asksCoveredTop() && !this.paintHolds.has('startup')) {
+        this.holdPaints('startup');
+        void coveredTopKnown().then(() => this.releasePaints('startup'));
       }
       // The terminal covers a different number of rows at the top than it did: the view is drawn for that.
       onCoveredTopChange(() => { if (!this.closed && !this.suspended) this.redrawScreen(); });
@@ -693,11 +693,15 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
    * join (the prompt, the history, the live text, the calls) used to paint as it went, so the
    * screen showed the chat built up in pieces, each one moving the rows already there. Held, the
    * join paints once, with all of it. */
-  paintsHeld = false;
-  holdPaints(): void { this.paintsHeld = true; }
-  releasePaints(): void {
-    if (!this.paintsHeld) return;
-    this.paintsHeld = false;
+  /** Who holds paints back, by name: the startup wait for the phone's covered rows ('startup') and a window joining or leaving a turn
+   * ('turn', the default). One owner's release ends only its own hold, so the startup timer cannot paint a half-built join. */
+  private readonly paintHolds = new Set<string>();
+  get paintsHeld(): boolean { return this.paintHolds.size > 0; }
+  holdPaints(owner = 'turn'): void { this.paintHolds.add(owner); }
+  /** Ends `owner`'s hold without painting (the caller paints its own screen next). */
+  dropPaintHold(owner = 'turn'): void { this.paintHolds.delete(owner); }
+  releasePaints(owner = 'turn'): void {
+    if (!this.paintHolds.delete(owner) || this.paintHolds.size > 0) return;
     this.paintCurrent();
   }
 
