@@ -25,14 +25,14 @@ export function computerHostFile(stateDir: string): string { return path.join(st
  * kill(0), and counting it alive kept every worker waiting on a browser that was gone (2026-11-25, 9 hours). */
 export async function processRunning(pid: number): Promise<boolean> {
   if (!pidIsAlive(pid)) return false;
-  const stat = await fs.readFile(`/proc/${pid}/stat`, 'utf8').catch(() => undefined);
+  const stat = await fs.readFile(`/proc/${pid}/stat`, 'utf8').catch(quiet('agent/computer/browser-host'));
   // No /proc (macOS, Windows): kill(0) is all there is.
   return stat === undefined || stat.replace(/^.*\)\s+/, '')[0] !== 'Z';
 }
 
 /** The main Chrome process holding ClikCode's profile, from its SingletonLock (`<host>-<pid>`); undefined when there is no lock. */
 export async function profileChromePid(stateDir: string): Promise<number | undefined> {
-  const lock = await fs.readlink(path.join(computerProfile(stateDir), 'SingletonLock')).catch(() => undefined);
+  const lock = await fs.readlink(path.join(computerProfile(stateDir), 'SingletonLock')).catch(quiet('agent/computer/browser-host'));
   const pid = Number(lock?.match(/-(\d+)$/)?.[1]);
   return Number.isInteger(pid) && pid > 0 ? pid : undefined;
 }
@@ -161,7 +161,7 @@ export function separateProfiles(stateDir: string, launch: (dir: string, net?: P
       const previous = open.get(name);
       // One ask at a time per profile: a second waits for the first and reuses what it started.
       const held: Promise<Held> = (async () => {
-        const old = await previous?.catch(() => undefined);
+        const old = await previous?.catch(quiet('agent/computer/browser-host'));
         const dir = separateProfileDir(stateDir, name);
         await fs.mkdir(dir, { recursive: true, mode: 0o700 });
         const wanted = egress === undefined ? await storedProfileEgress(dir) : egress === HOME_EGRESS ? undefined : egress;
@@ -170,7 +170,7 @@ export function separateProfiles(stateDir: string, launch: (dir: string, net?: P
         if (egress !== undefined) await fs.writeFile(profileEgressFile(dir), JSON.stringify({ egress: server ? wanted : HOME_EGRESS }), { mode: 0o600 });
         if (old && !old.closed && old.server === server) return old;
         if (old && !old.closed) { old.closed = true; await old.context.close().catch(quiet('agent/computer/browser-host')); }
-        const net = server && wanted ? { egress: wanted, server, timeZone: await network!.timeZone(wanted, server).catch(() => undefined) } : undefined;
+        const net = server && wanted ? { egress: wanted, server, timeZone: await network!.timeZone(wanted, server).catch(quiet('agent/computer/browser-host')) } : undefined;
         // A port file left by a Chrome that is gone would name a dead port.
         await fs.unlink(path.join(dir, 'DevToolsActivePort')).catch(quiet('agent/computer/browser-host'));
         await writeWebRtcPolicy(dir, Boolean(net));

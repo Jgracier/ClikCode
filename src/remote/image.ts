@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { copyToMachine, spawnSsh, runSsh } from './ssh.js';
 import { isWindowsOs, powershell, psQuote, shellQuote, type RemoteScript } from './shell.js';
 import { failureText } from '../harness/protocol/stderr-line.js';
+import { quiet } from '../runtime/lifecycle-log.js';
 
 /** A saved image's path on the machine: POSIX, or a Windows drive path. */
 const IMAGE_PATH = /^(?:\/[^\n]*\/|[A-Za-z]:\\[^\n]*\\)clikcode-image\.[^/\\]+[/\\]image\.(?:png|jpe?g|gif|webp)$/;
@@ -29,7 +30,7 @@ async function uploadToWindows(target: string, suffix: string, bytes: Buffer): P
     const sent = await copyToMachine(target, source, file.replace(/\\/g, '/'));
     if (sent.code !== 0) throw new Error(failureText(sent.stderr) || 'Could not save the image on the remote machine.');
   } catch (error) {
-    await removeRemoteImage(target, file, 'windows').catch(() => undefined);
+    await removeRemoteImage(target, file, 'windows').catch(quiet('remote/image'));
     throw error;
   } finally {
     await rm(local, { recursive: true, force: true });

@@ -393,7 +393,7 @@ async function firstOnPath(names: readonly string[]): Promise<string | undefined
 
 /** macOS: whether the Xcode command line tools (which /usr/bin/git needs) are installed. */
 async function developerToolsInstalled(): Promise<boolean> {
-  return (await runInstallCommand('xcode-select', ['-p'], { timeoutMs: 15_000 }).catch(() => undefined))?.code === 0;
+  return (await runInstallCommand('xcode-select', ['-p'], { timeoutMs: 15_000 }).catch(quiet('harness/transport/native/install')))?.code === 0;
 }
 
 /** Make sure the command-line tools an installer script calls are here:

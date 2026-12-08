@@ -10,7 +10,7 @@ import { connect as tlsConnect } from 'node:tls';
 import fs from 'node:fs/promises';
 import { readFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { pidIsAlive } from '../../session/store/locks.js';
 import { sleep as sleepFor } from '../../runtime/sleep.js';
 import { sharedState } from './shared-state.js';
@@ -346,7 +346,7 @@ export async function egressTimeZone(stateDir: string, name: string, server: str
       saved[name] = { ...(ip ? { ip } : {}), timeZone, at: new Date().toISOString() };
       await fs.mkdir(path.dirname(geoFile(stateDir)), { recursive: true }).then(() => fs.writeFile(geoFile(stateDir), JSON.stringify(saved, null, 2), { mode: 0o600 })).catch(quiet('agent/computer/egress'));
       return timeZone;
-    } catch { /* the next lookup, then the saved answer */ }
+    } catch (error) { swallowed('agent/computer/egress', error); /* the next lookup, then the saved answer */ }
   }
   return knownTimeZone(saved[name]?.timeZone);
 }

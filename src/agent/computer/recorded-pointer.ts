@@ -1,4 +1,5 @@
 import type { Page } from 'playwright-core';
+import { quiet } from '../../runtime/lifecycle-log.js';
 
 /** A recording annotation driven by actual mouse events, never an invented cursor path. */
 const pointerOverlay = String.raw`(enabled) => {
@@ -45,9 +46,9 @@ export async function showRecordedPointer(page: Page): Promise<() => Promise<voi
   const session = await page.context().newCDPSession(page);
   let identifier: string | undefined;
   const remove = async () => {
-    if (identifier) await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => undefined);
-    await Promise.all(page.frames().map(frame => frame.evaluate(`(${pointerOverlay})(false)`).catch(() => undefined)));
-    await session.detach().catch(() => undefined);
+    if (identifier) await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(quiet('agent/computer/recorded-pointer'));
+    await Promise.all(page.frames().map(frame => frame.evaluate(`(${pointerOverlay})(false)`).catch(quiet('agent/computer/recorded-pointer'))));
+    await session.detach().catch(quiet('agent/computer/recorded-pointer'));
   };
   try {
     await session.send('Page.enable');

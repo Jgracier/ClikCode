@@ -253,7 +253,7 @@ export async function writeTrace(file: string, trace: Trace): Promise<string> {
   return resolved;
 }
 
-const pathOf = (url: string): string => { try { const u = new URL(url); if (/^https?:$/.test(u.protocol)) return u.pathname; } catch { /* not a URL: named as it is */ } return url.slice(0, 80); };
+const pathOf = (url: string): string => { try { const u = new URL(url); if (/^https?:$/.test(u.protocol)) return u.pathname; } catch { /* fail-open-ok: not a URL, so it is named as it is */ } return url.slice(0, 80); };
 
 /** A trace in one line: how many calls, the sign-in calls and the credentials they set up. */
 export function summarizeTrace(trace: Trace): string {
