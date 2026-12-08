@@ -151,7 +151,9 @@ export class SessionDeltaSender {
     if (!appended && this.tailOf !== undefined) {
       const start = Math.max(0, messages.length - this.tailOf);
       const cut = withSession(event, { ...session, messages: this.shaped(messages, start) }, start || undefined);
-      return start > 0 ? ({ ...cut, messagesCut: true } as IdeEvent) : cut;
+      if (start === 0) return cut;
+      const marked: IdeEvent & { messagesCut?: boolean } = { ...cut, messagesCut: true };
+      return marked;
     }
     if (!appended) return withSession(event, { ...session, messages: this.shaped(messages, 0) }, undefined);
     return withSession(event, { ...session, messages: this.shaped(messages, held.count) }, held.count);
