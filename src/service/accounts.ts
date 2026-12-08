@@ -3,6 +3,7 @@
  * <home>/profiles/<harness>/<id>/) and catalog, said in the service API's
  * words. Pure: what is read, and from where, is service/backend.ts. */
 import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../harness/definition.js';
+import { supportsKeyPaste } from '../harness/accounts/profile-key.js';
 import type { UsageWindow } from '../harness/accounts/usage-reading.js';
 
 export type LoginKind = 'device' | 'url-code' | 'api-key';
@@ -33,12 +34,12 @@ export interface ServiceAccount {
 /** How a harness's own login can be finished with no terminal and no
  * browser on this machine: its device sign-in (a code approved anywhere),
  * its link with a code pasted back, a key pasted in. Empty: it cannot. */
-export function loginKinds(harness: Pick<AiLocalHarnessDefinition, 'loginArgv' | 'loginRemoteArgv' | 'loginKeyCommand' | 'loginKeyRoutes' | 'localAuth' | 'authEnv'>): LoginKind[] {
+export function loginKinds(harness: Pick<AiLocalHarnessDefinition, 'loginArgv' | 'loginRemoteArgv' | 'loginKeyCommand' | 'loginKeyRoutes' | 'authEnv' | 'provider' | 'localAuth'>): LoginKind[] {
   const kinds = new Set<LoginKind>();
   const device = (argv: readonly string[] | undefined): boolean => Boolean(argv?.some((part) => /device/i.test(part)));
   if (harness.loginRemoteArgv?.length || device(harness.loginArgv)) kinds.add('device');
   else if (harness.loginArgv !== undefined && !harness.loginKeyCommand) kinds.add('url-code');
-  if (harness.loginKeyCommand || harness.loginKeyRoutes?.length || (harness.localAuth.includes('api-key') && (harness.authEnv?.length ?? 0) > 0)) kinds.add('api-key');
+  if (supportsKeyPaste(harness)) kinds.add('api-key');
   return [...kinds];
 }
 

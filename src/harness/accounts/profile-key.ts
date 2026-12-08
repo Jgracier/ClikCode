@@ -29,6 +29,12 @@ export function keyVariables(harness: Pick<AiLocalHarnessDefinition, 'authEnv' |
   return known ? [known] : [];
 }
 
+/** Whether a key can be pasted at this harness's sign-in: the one predicate (the sign-in screen and the service's login kinds both read
+ * it), true only where there is somewhere for the key to go -- the vendor's key command, a route that takes it, or a variable it is read from by a harness that declares key sign-in. */
+export function supportsKeyPaste(harness: Pick<AiLocalHarnessDefinition, 'authEnv' | 'provider' | 'loginKeyCommand' | 'loginKeyRoutes' | 'localAuth'>): boolean {
+  return Boolean(harness.loginKeyCommand || harness.loginKeyRoutes?.length || (harness.localAuth.includes('api-key') && keyVariables(harness).length));
+}
+
 /** The key variables saved in a profile; {} for none. Read on every spawn,
  * so a key replaced or removed applies to the next vendor process. */
 export function readProfileKey(profilePath: string | undefined): Record<string, string> {
