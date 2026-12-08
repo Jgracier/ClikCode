@@ -51,6 +51,7 @@ export function createLiveCommands(ctx: WorkerContext) {
     // Always answered: the window waits on this to know whether it may stop
     // the running turn for its "send now".
     const answer = (outcome: 'removed' | 'running' | 'gone' | 'error', message?: string): void => {
+      lifecycle('worker.unqueue', { id: command.id, outcome });
       sendEvent(socket, { type: 'unqueued', id: command.id, outcome, ...(message ? { message } : {}) });
     };
     if (ctx.activeQueuedTurnId === command.id) { answer('running'); return; }
@@ -207,6 +208,8 @@ export function createLiveCommands(ctx: WorkerContext) {
 
   const handleSteer = async (socket: Socket, command: Extract<ClientCommand, { type: 'steer' }>): Promise<void> => {
     const answer = (disposition: 'steered' | 'queued' | 'error', message?: string): void => {
+      // The window's id for the message and what became of it (never its text), so a steer that went missing can be found by that id.
+      lifecycle('worker.steer', { ...(command.id ? { sendId: command.id } : {}), mode: command.mode ?? 'default', disposition, ...(message ? { reason: message.slice(0, 120) } : {}) });
       if (command.id) sendEvent(socket, { type: 'submission', id: command.id, disposition, ...(message ? { message } : {}), ...(disposition === 'steered' ? observer.steerOrder(command.id) ?? {} : {}) });
     };
     // The turn ended between the client's Enter and this arriving. This used

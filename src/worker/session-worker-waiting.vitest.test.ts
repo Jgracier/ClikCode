@@ -302,6 +302,30 @@ describe('a session worker waits for what it should', () => {
     } finally { process.env.CLIKCODE_LIFECYCLE_LOG = '0'; }
   }, 60_000);
 
+  it('a steer that found no turn, and its take-back, are in the lifecycle log by the window\'s id', async () => {
+    process.env.CLIKCODE_LIFECYCLE_LOG = '1';
+    try {
+      const session = await gatewaySession();
+      const client = await attach(session.id);
+      const answered = eventsUntil(client, 'submission');
+      client.send({ type: 'steer', text: 'a private note', id: 'steer-7', mode: 'queue' });
+      await answered;
+      const taken = eventsUntil(client, 'unqueued');
+      client.send({ type: 'unqueue', id: 'steer-7' });
+      await taken;
+      const logPath = join(process.env.CLIKCODE_HOME!, 'logs', 'lifecycle.log');
+      type Line = { event: string; role: string; session?: string; id?: string; sendId?: string; disposition?: string; outcome?: string };
+      const seen = (await import('node:fs/promises')).readFile(logPath, 'utf8')
+        .then((raw) => raw.trim().split('\n').map((line) => JSON.parse(line) as Line).filter((entry) => entry.role === 'worker' && entry.session === session.id), () => [] as Line[]);
+      const lines = await seen;
+      expect(lines.find((entry) => entry.event === 'worker.steer')).toMatchObject({ sendId: 'steer-7', mode: 'queue', disposition: 'queued' });
+      expect(lines.find((entry) => entry.event === 'queue.add')).toMatchObject({ id: 'steer-7' });
+      expect(lines.find((entry) => entry.event === 'worker.unqueue')).toMatchObject({ id: 'steer-7', outcome: 'removed' });
+      expect(lines.find((entry) => entry.event === 'queue.drop')).toMatchObject({ id: 'steer-7' });
+      expect(JSON.stringify(lines)).not.toContain('private note');
+    } finally { process.env.CLIKCODE_LIFECYCLE_LOG = '0'; }
+  }, 60_000);
+
   it('writes its lifecycle -- attach, turn start and end, idle state -- to the lifecycle log', async () => {
     process.env.CLIKCODE_LIFECYCLE_LOG = '1';
     try {
