@@ -1,4 +1,5 @@
 /** Signing in to the account a vendor turn runs on. */
+import { withLoginArgv } from '../harness/login-argv.js';
 import chalk from 'chalk';
 import { loginNativeHarness } from '../harness/transport/native/login.js';
 import { signInOutcomeSaid, syncAccountIdentityAfterLogin, withSignIn } from '../commands/account.js';
@@ -21,7 +22,7 @@ export async function signInForTurn(ctx: VendorTurnContext, environment: Readonl
   if (!signInArgv || (!prompter && !process.stdin.isTTY)) return false;
   ctx.attempt.authRetried = true;
   await leavePersistentTransport(session.id);
-  const signIn = { ...harness, loginArgv: signInArgv };
+  const signIn = withLoginArgv(harness, signInArgv);
   const signInName = signInArgv === harness.loginArgv ? harness.displayName : `${harness.displayName} › ${model ? modelProvider(harness, model) : ''}`;
   // A worker has no terminal: its client runs the sign-in and says when it
   // is done. Without that the vendor's login ran here, in a detached

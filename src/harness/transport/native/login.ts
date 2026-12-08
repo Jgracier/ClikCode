@@ -10,7 +10,7 @@ import { runVendorSignIn, SEARCH_CHOICE, type SignInScreen, type SignInUi } from
 import { keyProviders, localHarnessForCommand } from '../../../runtime/lazy-bridge.js';
 import type { AiHarnessKeyRoute, AiKeyProvider, AiKeyProviderId, AiLocalHarnessDefinition } from '../../definition.js';
 import { pickSignInMethod } from '../../../gateway/login/method.js';
-import { callbacksReachable, hasLocalDisplay, loginLinkLine, loginUrlNotice, openLoginUrl } from '../../../gateway/login/url.js';
+import { signInReach, loginLinkLine, loginUrlNotice, openLoginUrl } from '../../../gateway/login/url.js';
 import { loginPortForwardHint } from '../../../gateway/login/link-info.js';
 import { NativeHarnessSpec } from './binary.js';
 import { captureNativeHarnessOutput } from './command.js';
@@ -54,7 +54,7 @@ function plainSignInScreen(name: string, environment: NodeJS.ProcessEnv = proces
   return {
     signal: controller.signal,
     show: (link) => {
-      const local = hasLocalDisplay(environment);
+      const local = signInReach(environment).opensBrowserHere;
       if (local && !opened) { opened = true; openLoginUrl(link.url); }
       const hint = loginPortForwardHint(link.url, environment);
       process.stdout.write(`${local ? '' : loginUrlNotice(link.url, environment).clipboard}Sign in to ${name}:\n${loginLinkLine(link.url)}\n${hint ? `${hint}\n` : ''}${link.code ? `Code: ${link.code}\n` : ''}`);
@@ -86,7 +86,8 @@ async function loginNativeHarnessInner(spec: NativeHarnessSpec, envOverrides: Re
   const own = screens.getStore();
   const loginEnvironment = { ...process.env, ...envOverrides };
   const screen = own ?? plainSignInScreen(spec.displayName, loginEnvironment);
-  const local = hasLocalDisplay(loginEnvironment);
+  const reach = signInReach(loginEnvironment);
+  const local = reach.opensBrowserHere;
   try {
     if (spec.loginKeyCommand) {
       const key = spec.loginKeyRoutes ? await askKey(spec, screen) : '';
@@ -103,7 +104,7 @@ async function loginNativeHarnessInner(spec: NativeHarnessSpec, envOverrides: Re
       binary: spec.binary,
       // The order, everywhere: a sign-in whose localhost callback reaches this machine (a browser here, or ClikDeploy Mobile forwarding
       // the port), else the vendor's device sign-in, else a key. loginRemoteArgv is the device sign-in, for plain SSH only.
-      args: !callbacksReachable(loginEnvironment) && spec.loginRemoteArgv ? spec.loginRemoteArgv : spec.loginArgv ?? [],
+      args: !reach.callbacks && spec.loginRemoteArgv ? spec.loginRemoteArgv : spec.loginArgv ?? [],
       env: envOverrides, displayName: spec.displayName, local,
       ...(spec.loginSteps ? { steps: spec.loginSteps } : {}),
       ui,
@@ -129,7 +130,7 @@ async function loginNativeHarnessInner(spec: NativeHarnessSpec, envOverrides: Re
         await storeKey(harness, spec, envOverrides, key, screen.signal);
         return;
       }
-      await run(await keyRoutedScreen(spec, routes, screen, keyProviders(), key ?? instead.key, callbacksReachable(loginEnvironment)));
+      await run(await keyRoutedScreen(spec, routes, screen, keyProviders(), key ?? instead.key, reach.callbacks));
       return;
     }
     // A vendor that reads its key only from a variable: its own sign-in, with

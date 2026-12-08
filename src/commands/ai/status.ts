@@ -152,8 +152,8 @@ export async function aiGatewayCredit(
   if (!response.ok || !url) {
     throw Object.assign(new Error(`ClikDeploy Gateway credit: ${gatewayErrorReason(body, response.status, 'this Gateway does not sell credit yet')}`), { statusCode: response.status });
   }
-  const { hasLocalDisplay, openLoginUrl } = await import('../../gateway/login/url.js');
-  const opened = hasLocalDisplay(deps.environment ?? process.env);
+  const { signInReach, openLoginUrl } = await import('../../gateway/login/url.js');
+  const opened = signInReach(deps.environment ?? process.env).opensBrowserHere;
   if (opened) (deps.open ?? openLoginUrl)(url);
   emitResult({ apiUrl, checkoutUrl: url, amountCents: body?.data?.amountCents ?? null, opened });
 }

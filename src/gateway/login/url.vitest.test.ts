@@ -149,7 +149,8 @@ describe('scriptArgv', () => {
 
 describe('which sign-in a session takes', () => {
   it('a localhost callback reaches this machine from a browser here or ClikDeploy Mobile, never from plain SSH', async () => {
-    const { callbacksReachable } = await import('./url.js');
+    const { signInReach } = await import('./url.js');
+    const callbacksReachable = (environment: NodeJS.ProcessEnv): boolean => signInReach(environment).callbacks;
     expect(callbacksReachable({ CLIKDEPLOY_REMOTE_TERMINAL: '1', SSH_CONNECTION: 'x' })).toBe(true);
     expect(callbacksReachable({ SSH_CONNECTION: '1 2 3 4' })).toBe(false);
     expect(callbacksReachable({ SSH_TTY: '/dev/pts/1', DISPLAY: ':0' })).toBe(false);
@@ -162,5 +163,14 @@ describe('which sign-in a session takes', () => {
     expect(loginCallbackPort('https://x.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A46601%2Foauth2callback')).toBe(46601);
     expect(loginCallbackPort('https://antigravity.google/oauth-callback')).toBeUndefined();
     expect(loginPortForwardHint('https://commandcode.ai/studio/auth/cli?callback=http%3A%2F%2F127.0.0.1%3A37805%2Fcallback', { CLIKDEPLOY_REMOTE_TERMINAL: '1' })).toContain('37805');
+  });
+});
+
+describe('signInReach', () => {
+  it('says once where a sign-in can finish: on ClikDeploy Mobile the callback is forwarded but no browser opens on the server', async () => {
+    const { signInReach } = await import('./url.js');
+    expect(signInReach({ CLIKDEPLOY_REMOTE_TERMINAL: '1', DISPLAY: ':0' })).toEqual({ callbacks: true, opensBrowserHere: false });
+    expect(signInReach({ SSH_CONNECTION: '1 2 3 4', DISPLAY: ':0' })).toEqual({ callbacks: false, opensBrowserHere: false });
+    expect(signInReach({ DISPLAY: ':0' })).toEqual({ callbacks: true, opensBrowserHere: true });
   });
 });

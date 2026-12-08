@@ -2,7 +2,7 @@
 import chalk from 'chalk';
 import { lifecycle } from '../../runtime/lifecycle-log.js';
 import type { LoginLink, SignInScreen } from '../../gateway/login/vendor-sign-in.js';
-import { hasLocalDisplay, loginUrlNotice, openLoginUrl } from '../../gateway/login/url.js';
+import { signInReach, loginUrlNotice, openLoginUrl } from '../../gateway/login/url.js';
 import { loginPortForwardHint } from '../../gateway/login/link-info.js';
 import { stdout as output } from 'node:process';
 import type { TerminalHarnessPrompter } from '../prompter.js';
@@ -28,7 +28,7 @@ export function signInScreen(this: TerminalHarnessPrompter, name: string): SignI
   // link must be off this window's band before it draws the next conversation.
   const withdraw = (): void => { cancel(); screenStop(); };
   this.signInOwner = { session: owner, withdraw };
-  const local = hasLocalDisplay();
+  const local = signInReach().opensBrowserHere;
   let opened = false;
   // The band: the link's lines, then the key offered beside it (alongside).
   let linkLines: string[] = [];

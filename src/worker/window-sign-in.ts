@@ -8,6 +8,7 @@
  * another window, the turn ended) or the window stops showing the
  * conversation: the vendor's login is stopped and nothing is answered --
  * the worker still waits, for a window showing the conversation. */
+import { withLoginArgv } from '../harness/login-argv.js';
 import { signInOutcomeSaid, withSignIn } from '../commands/account.js';
 import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
 import type { HarnessPrompter } from '../harness/prompter.js';
@@ -60,7 +61,7 @@ export class WindowSignIns {
       if (event.kind === 'gateway') { await this.gateway(screen); return; }
       const harness = localHarnessForCommand(event.command);
       if (!harness) throw new Error(`unknown harness ${event.command}`);
-      await this.login({ ...harness, loginArgv: event.argv }, event.environment);
+      await this.login(withLoginArgv(harness, event.argv), event.environment);
     })).then(
       () => { if (!withdrawn) answer({ type: 'sign-in-response', id: event.id }); },
       (error: unknown) => {

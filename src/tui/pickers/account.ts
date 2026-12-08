@@ -18,7 +18,7 @@ import type { HarnessSession } from '../../session/model.js';
 import { accountRow, harnessCanAddAccount } from '../../session/picker-rows.js';
 import chalk from 'chalk';
 import { aiSessionCommand } from '../slash/handlers.js';
-import { hasLocalDisplay, openLoginUrl } from '../../gateway/login/url.js';
+import { signInReach, openLoginUrl } from '../../gateway/login/url.js';
 import { verificationNotice } from '../../turn/failover.js';
 import { chooseOption } from './choose.js';
 
@@ -157,7 +157,7 @@ export async function interactiveAccountPicker(
     if (picked && accountRow(picked, harness, session).problem === 'sign-in') await manageAccountAction(rl, picked.id, 'reauthenticate');
     const pending = picked?.verification;
     if (pending) {
-      if (pending.url && hasLocalDisplay()) openLoginUrl(pending.url);
+      if (pending.url && signInReach().opensBrowserHere) openLoginUrl(pending.url);
       rl.panel?.('Verify this account', verificationNotice(pending));
     }
     await aiSessionCommand(id, `/settings account ${selected.accountId}`);
