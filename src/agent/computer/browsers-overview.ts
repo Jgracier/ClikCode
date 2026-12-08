@@ -95,7 +95,7 @@ export async function watchViews(stateDir: string, alive: (pid: number) => boole
       if (typeof record.id !== 'string' || typeof record.address !== 'string') continue;
       if (Number.isSafeInteger(record.pid) && alive(record.pid)) found.set(record.id, record.address);
       else await fs.unlink(path.join(watchDir(stateDir), name)).catch(quiet('agent/computer/browsers-overview'));
-    } catch { /* being written */ }
+    } catch { /* fail-open-ok: a record still being written is read on the next pass */ }
   }
   return found;
 }

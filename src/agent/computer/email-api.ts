@@ -430,7 +430,7 @@ async function gmailGet(url: string, headers: Record<string, string>, signal: Ab
   for (let delay = 1_000; ; delay = Math.min(delay * 2, 8_000)) {
     const res = await fetch(url, { headers, signal });
     if (res.status !== 429 && res.status !== 503) return res;
-    await res.body?.cancel().catch(() => undefined);
+    await res.body?.cancel().catch(quiet('agent/computer/email-api'));
     const after = Number(res.headers.get('retry-after'));
     await sleep(after > 0 ? Math.min(after * 1000, 30_000) : delay, signal);
   }

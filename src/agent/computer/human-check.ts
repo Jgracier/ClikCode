@@ -453,7 +453,7 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
     // nothing happened. Its records do not extend the hold-off (captcha-log shouldHoldOff skips them).
     const seen = `held off: ${host} refused the last three answers within half an hour`;
     deps.trace?.(seen);
-    const widget = (await detectHumanCheck(page).catch(() => undefined))?.widget;
+    const widget = (await detectHumanCheck(page).catch(quiet('agent/computer/human-check')))?.widget;
     await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family: widget ?? 'unknown', outcome: 'still-there', seconds: 0, steps: ['held-off'], seen, ...(egressOfPage(page) ? { egress: egressOfPage(page) } : {}) });
     return { outcome: 'still-there', ...(widget ? { widget } : {}), seen };
   }

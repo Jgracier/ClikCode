@@ -169,7 +169,7 @@ async function press(target: Locator, at?: 'start' | 'end'): Promise<void> {
   // (a script's click is marked untrusted, which bot checks read); a box that is hidden behind its styling gets the script's.
   const toggle = await target.evaluate(node => { const input = node as unknown as { tagName: string; type?: string }; return input.tagName === 'INPUT' && (input.type === 'checkbox' || input.type === 'radio'); }, undefined, { timeout: 2_000 }).catch(() => false);
   if (toggle) {
-    const before = await target.isChecked({ timeout: 1_000 }).catch(() => undefined);
+    const before = await target.isChecked({ timeout: 1_000 }).catch(quiet('agent/tools/computer-web'));
     const spot = await approach(page, target);
     const clicked = spot ? await target.click({ position: spot, delay: holdMs(), timeout: 2_500 }).then(() => true, () => false) : false;
     const toggled = clicked && (before === undefined || await target.isChecked({ timeout: 1_000 }).catch(() => !before) !== before);
@@ -1603,7 +1603,7 @@ const mailboxLabel = async (stateDir: string, account?: number): Promise<string>
  * verify link while its agent asked three times for a code, each a "No email matched" (2026-12-01). Not consumed. */
 async function otherKindNote(ctx: ToolContext, page: Page, args: WebArgs, want: 'code' | 'link'): Promise<string> {
   const other = want === 'code' ? 'link' : 'code';
-  const mail = await findEmail(ctx.stateDir, { address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, accept: other === 'link' ? looksLikeLinkEmail : looksLikeCodeEmail, timeoutMs: 6_000, ownMs: 3_000, signal: ctx.signal }).catch(() => undefined);
+  const mail = await findEmail(ctx.stateDir, { address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, accept: other === 'link' ? looksLikeLinkEmail : looksLikeCodeEmail, timeoutMs: 6_000, ownMs: 3_000, signal: ctx.signal }).catch(quiet('agent/tools/computer-web'));
   if (!mail) return '';
   return ` An email for this site with a ${other} and no ${want} is in ${mail.mailbox} ("${mail.subject.slice(0, 80)}"): use ${other === 'link' ? 'open_email_link' : 'read_email_code'}.`;
 }
@@ -2036,7 +2036,7 @@ export async function humanCheckBeforeHandoff(url: string, key: string, tried: S
   detect: () => Promise<{ widget: string } | undefined>; pass: () => Promise<HumanCheckResult>;
 }): Promise<{ cleared: boolean; note: string } | undefined> {
   const here = humanCheckKey(key, url);
-  if (tried.has(here) || !await run.detect().catch(() => undefined)) return undefined;
+  if (tried.has(here) || !await run.detect().catch(quiet('agent/tools/computer-web'))) return undefined;
   tried.add(here);
   const result = await run.pass();
   if (result.outcome === 'cleared') return { cleared: true, note: `A human check (${result.widget ?? 'unknown kind'}) was on the page; it was answered in-house and cleared, so no handoff was opened. Observe the page and carry on.` };

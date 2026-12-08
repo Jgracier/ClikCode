@@ -7,6 +7,7 @@ import { allLocalHarnesses, localHarnessForCommand } from '../../runtime/lazy-br
 import { expandAuthPaths, expandAuthPath } from '../../harness/accounts/auth-files.js';
 import { nativeProfileEnvironment, subscriptionCliEnvironment, SUBSCRIPTION_SCRUBBED_VARIABLES } from '../../harness/transport/profile-environment.js';
 import { stateDirectory } from '../../session/store/paths.js';
+import { quiet } from '../../runtime/lifecycle-log.js';
 
 export async function isolatedHelperEnvironment(command: string, account: AiHarnessAccount, dir: string): Promise<Record<string, string>> {
   const harness = localHarnessForCommand(command);
@@ -23,7 +24,7 @@ export async function isolatedHelperEnvironment(command: string, account: AiHarn
   let linked = 0;
   for (const entry of harness.authFiles ?? []) {
     for (const original of await expandAuthPaths(entry.path, source)) {
-      if (!await stat(original).catch(() => undefined)) continue;
+      if (!await stat(original).catch(quiet('agent/headless/environment'))) continue;
       const sourcePattern = expandAuthPath(entry.path, source);
       const targetPattern = expandAuthPath(entry.path, environment);
       const target = sourcePattern.includes('*') ? targetPattern.slice(0, targetPattern.indexOf('*')) + original.slice(sourcePattern.indexOf('*')) : targetPattern;

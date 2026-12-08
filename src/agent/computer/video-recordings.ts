@@ -9,6 +9,7 @@ import { SENSITIVE, sensitiveValues } from './sensitive-fields.js';
 import { hideKeyLikeText } from './secret-finder.js';
 import { showsSecret } from './secret-scrubber.js';
 import { showRecordedPointer } from './recorded-pointer.js';
+import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 
 const exec = promisify(execFile);
 const KEY = /^[a-z0-9][a-z0-9._-]{0,119}$/i;
@@ -50,7 +51,7 @@ export class HostVideoRecordings {
   private popup = (page: Page): void => {
     void page.opener().then(opener => {
       for (const held of this.running.values()) if (opener && held.pages.has(opener) && !held.stopping) this.attach(held, page);
-    }).catch(() => undefined);
+    }).catch(quiet('agent/computer/video-recordings'));
   };
   private attach(held: Recording, page: Page): void {
     for (const other of this.running.values()) if (other !== held && other.pages.has(page)) throw new Error('This page is already being recorded.');
@@ -76,7 +77,7 @@ export class HostVideoRecordings {
   private queue: Promise<unknown> = Promise.resolve();
   handle(asked: Record<string, unknown>): Promise<unknown> {
     const result = this.queue.then(() => this.request(asked));
-    this.queue = result.catch(() => undefined);
+    this.queue = result.catch(quiet('agent/computer/video-recordings'));
     return result;
   }
   private async request(asked: Record<string, unknown>): Promise<unknown> {
@@ -132,7 +133,7 @@ export class HostVideoRecordings {
   private async finish(key: string, held: Recording, out: unknown): Promise<unknown> {
     clearTimeout(held.timer);
     await held.pending;
-    await Promise.all([...held.pointers.values()].map(async pointer => { const remove = await pointer.catch(() => undefined); await remove?.(); }));
+    await Promise.all([...held.pointers.values()].map(async pointer => { const remove = await pointer.catch(quiet('agent/computer/video-recordings')); await remove?.(); }));
     held.pointers.clear();
     const ended = Date.now();
     const output = typeof out === 'string' && out.trim() ? path.resolve(out) : path.join(this.state, 'computer', 'videos', `${key}-${Date.now()}.mp4`);
@@ -161,5 +162,5 @@ export async function joinVideoRecording(state: string, target: string | undefin
     const saved = JSON.parse(await fs.readFile(marker(state, key), 'utf8')) as { hostPid: number };
     const host = JSON.parse(await readHostJson(state)()) as { pid: number };
     if (saved.hostPid === host.pid) await askHost(readHostJson(state), { videorec: 'attach', key, target: typeof target === 'function' ? await target() : target }, 5000, 'Video tab selection timed out.');
-  } catch { /* No current-host recording for this chat. */ }
+  } catch (error) { swallowed('agent/computer/video-recordings', error); /* Usually: no current-host recording for this chat. */ }
 }

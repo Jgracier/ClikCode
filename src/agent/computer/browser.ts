@@ -435,7 +435,7 @@ export async function moveTabToProfile(stateDir: string, name: string, tab?: str
   const key = ownerKey(stateDir, tab);
   if (cloudOwners.has(key) || await browserProvider(stateDir) === 'browser-use') throw new Error('This tab is in the managed cloud browser. Bring it back with cloud clear: true first.');
   const runKey = profileRunKey(stateDir, name);
-  const held = egress !== undefined ? await running.get(runKey)?.catch(() => undefined) : undefined;
+  const held = egress !== undefined ? await running.get(runKey)?.catch(quiet('agent/computer/browser')) : undefined;
   if (held) {
     // Tell the host first: on a new way out it starts the profile's Chrome again, and this connection is to the old one.
     const port = await requestSeparateProfile(stateDir, name, undefined, undefined, egress);
