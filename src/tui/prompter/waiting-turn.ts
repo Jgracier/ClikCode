@@ -136,9 +136,13 @@ export function submitWaiting(this: TerminalHarnessPrompter, text: string, allow
       });
     }
     this.updateWaiting();
-  }).catch(() => {
+  }).catch((error: unknown) => {
     const item = this.waitingSubmissions.find((entry) => entry.localId === localId);
     if (item) item.state = 'error';
+    // Said, not only undone: a message that comes back into the composer with no word looks like the key did nothing.
+    const reason = error instanceof Error && error.message ? error.message : 'the connection dropped';
+    lifecycle('turn.queued-send.failed', { reason: reason.slice(0, 200) });
+    this.showTransientNotice(`Message not sent (${reason.slice(0, 120)}). It is back in the composer.`, 6000);
     // Back in the composer, once, in front of anything typed since.
     this.restoreDraft(text);
   });
