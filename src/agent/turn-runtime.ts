@@ -23,7 +23,7 @@ import { readContextTool } from './tools/read-context.js';
 import { gateNotebookTool, workspaceHasNotebooks } from './tools/notebook-gate.js';
 import { turnCancelledError } from './cancellation.js';
 import type { ConversationItem, AgentTurnInput, AgentTurnResult, ModelToolCall, TokenUsage, ModelClient } from './model-client.js';
-import type { ToolDefinition } from './tool-contract.js';
+import { TurnFinishedError, type ToolDefinition } from './tool-contract.js';
 import { emptyLedger } from './usage.js';
 import { resolveContextProfile } from './context-profile.js';
 import { readImageInputs } from './images.js';
@@ -262,7 +262,7 @@ export async function openTurn(input: AgentTurnInput): Promise<{ rt: TurnRuntime
   // call returns early if it is a wait, steerAlert); a foreground sub-agent hears it now as well.
   input.onSteerReady?.({
     offer: async (text) => {
-      if (!rt.steerOpen) throw new Error('The turn has already finished');
+      if (!rt.steerOpen) throw new TurnFinishedError();
       if (!text.trim()) return true;
       if (rt.callsOpen > 0) for (const steer of [...rt.foregroundSteers.values()]) void steer(text).catch(quiet('agent/turn-runtime'));
       pushSteer(rt, text);

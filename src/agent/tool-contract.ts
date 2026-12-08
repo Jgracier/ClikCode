@@ -116,3 +116,8 @@ export interface ToolDefinition<A = Record<string, unknown>> {
 export function defineTool<A>(definition: ToolDefinition<A>): ToolDefinition {
   return definition as unknown as ToolDefinition;
 }
+
+/** A steer offered to a turn that is over: the one rejection that means "finished", as opposed to a message that could not be delivered. */
+export class TurnFinishedError extends Error {
+  constructor(message = 'The turn has already finished') { super(message); this.name = 'TurnFinishedError'; }
+}
