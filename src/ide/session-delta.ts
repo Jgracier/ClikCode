@@ -109,9 +109,12 @@ export class SessionDeltaSender {
     return dressedSession;
   }
 
-  /** Only the last `n` messages of the next whole event are sent (an `open` that asked for a `tail`): the event says
-   * `messagesFrom` for the rest, as for a client that kept them, so a viewer that wants a chat's end does not take all
-   * of a 45 MB conversation over a remote link. Later events are what follows, as for any client. */
+  /** Only the last `n` messages of each whole event are sent (an `open` that asked for a `tail`): the event says
+   * `messagesFrom` for the rest, so a viewer that wants a chat's end does not take all of a 45 MB conversation over a
+   * remote link. Later events are what follows, as for any client. A later whole event (a change that was not an append:
+   * a compaction, a message rewritten in place) is cut the same way, and says so (`messagesCut`): what it carries REPLACES
+   * the client's copy from `messagesFrom` on, and is not joined to what the client held before it. Sending it whole had put
+   * every message of a 9,000-message chat over the machine's uplink and into the viewer's page (2026-12-08). */
   private tailOf: number | undefined;
   tail(n: number): void { this.tailOf = Number.isInteger(n) && n > 0 ? n : undefined; }
 
@@ -147,8 +150,8 @@ export class SessionDeltaSender {
     };
     if (!appended && this.tailOf !== undefined) {
       const start = Math.max(0, messages.length - this.tailOf);
-      this.tailOf = undefined;
-      return withSession(event, { ...session, messages: this.shaped(messages, start) }, start || undefined);
+      const cut = withSession(event, { ...session, messages: this.shaped(messages, start) }, start || undefined);
+      return start > 0 ? ({ ...cut, messagesCut: true } as IdeEvent) : cut;
     }
     if (!appended) return withSession(event, { ...session, messages: this.shaped(messages, 0) }, undefined);
     return withSession(event, { ...session, messages: this.shaped(messages, held.count) }, held.count);
