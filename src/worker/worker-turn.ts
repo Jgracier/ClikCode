@@ -200,7 +200,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     markTurnOver(ctx);
     ctx.lastTurnStopped = turnOutcome === 'cancelled';
     observer.endTurn(ended?.session, ended?.account, turnOutcome === 'cancelled');
-    lifecycle('worker.turn.end', { outcome: turnOutcome, ms: Date.now() - turnStarted });
+    lifecycle('worker.turn.end', { turnId, outcome: turnOutcome, ms: Date.now() - turnStarted });
     // Only a completed Claude Code turn refreshes its prompt cache window.
     void ctx.keepWarm?.turnEnded(turnOutcome === 'completed' ? lastHarness : undefined).catch(quiet('worker/worker-turn'));
     // Its new messages, embedded for search by meaning (search/hybrid.ts); in the background, never failing the turn.
@@ -235,10 +235,12 @@ export function createTurnRunner(ctx: WorkerContext) {
   return async (command: SubmitCommand): Promise<void> => {
     const turnStarted = Date.now();
     let turnOutcome = 'completed';
-    lifecycle('worker.turn.start', { queued: Boolean(command.queuedTurnId), clients: observer.attachedCount });
     // The window's clock when it sent one; else this turn is timed from here
     // (a queued notification, a scripted send).
     const turnId = command.turnId ?? randomUUID();
+    lifecycle('worker.turn.start', { turnId, queued: Boolean(command.queuedTurnId), clients: observer.attachedCount, ...(command.sendId ? { sendId: command.sendId } : {}), ...(command.queuedTurnId ? { queuedTurnId: command.queuedTurnId } : {}) });
+    // The join: the id the window gave the message, and the turn it became.
+    if (command.sendId) lifecycle('turn.accepted', { sendId: command.sendId, turnId });
     beginTurnClock({ turnId, ...(command.submittedAt !== undefined ? { startedAt: command.submittedAt } : {}) });
     if (command.submittedAt === undefined) markTurn('submit');
     markTurn('accepted', { queued: Boolean(command.queuedTurnId) });

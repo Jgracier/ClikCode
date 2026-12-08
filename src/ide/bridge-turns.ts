@@ -3,7 +3,7 @@ import type { IdeUploads } from './upload.js';
 /** Running lines and turns for the open conversation: what is sent at once or
  * queued, the queue's drain, one turn through the worker, and how a failed
  * turn is recovered (another account, another provider, a wait for the reset). */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { holdLocalModelAfterTurn } from '../commands/ai/local-model.js';
 import { queuedNext } from '../session/queue-next.js';
 import { existsSync } from 'node:fs';
@@ -101,9 +101,11 @@ export class BridgeTurns {
           const result = await commandDuringTurn(sessionId, line);
           if (id) this.host.channel.send({ type: 'worker', sessionId, event: { type: 'submission', id, disposition: result.disposition, ...(result.commandOutcome ? { commandOutcome: result.commandOutcome } : {}) } });
           await this.host.emitSession();
+          lifecycle('ide.send', { ...(id ? { sendId: id } : {}), route: 'command', disposition: result.disposition });
           complete();
           return;
         }
+        lifecycle('ide.send', { ...(id ? { sendId: id } : {}), route: mode === 'queue' ? 'queue' : 'steer' });
         this.host.link.worker.client.send({ type: 'steer', text: line, ...(id ? { id } : {}), ...(mode ? { mode } : {}) });
         complete();
         return;
@@ -115,6 +117,7 @@ export class BridgeTurns {
       return;
     }
     const typedAt = this.cancelEpoch;
+    lifecycle('ide.send', { ...(id ? { sendId: id } : {}), route: 'turn' });
     this.host.link.stopped = false;
     this.host.enqueue(async () => {
       try {
@@ -242,7 +245,7 @@ export class BridgeTurns {
       try {
         await new Promise<void>((resolve, reject) => {
           this.host.link.turnWaiter = { resolve, reject };
-          current.send({ type: 'submit', text: prompt, echo: turn.echo, ...(turn.queuedTurnId ? { queuedTurnId: turn.queuedTurnId } : {}) });
+          current.send({ type: 'submit', text: prompt, echo: turn.echo, ...(turn.queuedTurnId ? { queuedTurnId: turn.queuedTurnId } : {}), ...(this.submissionId ? { sendId: this.submissionId } : {}) });
         });
         return;
       } catch (error) {
