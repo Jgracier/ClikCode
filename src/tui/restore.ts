@@ -7,6 +7,7 @@
 
 import { writeSync } from 'node:fs';
 import { stdin as input, stdout as output } from 'node:process';
+import { lifecycle } from '../runtime/lifecycle-log.js';
 import { kittyKeyboardSafe } from './keys.js';
 import { CLEAR_SCREEN, CLEAR_SCREEN_AND_SCROLLBACK, inlineBlock, inlineHistoryMode, LEAVE_PAGE_SCREEN, restoreMainBlock, swallowsAlternateScreen } from './inline.js';
 import { FOCUS_REPORTING_OFF, POP_TITLE, PUSH_TITLE, progressSequence } from './terminal-signals.js';
@@ -269,14 +270,12 @@ export function restoreTerminal(options: { sync?: boolean } = {}): void {
       // teardown at all. writeSync goes straight to the descriptor. Everywhere
       // else the stream is used, because that is what the rest of the UI (and
       // the test terminal) writes through.
-      if (options.sync) {
-        try { writeSync(output.fd, sequence); } catch { output.write(sequence); }
-      } else output.write(sequence);
+      if (options.sync) writeAllSync(output.fd, sequence);
+      else output.write(sequence);
       // The conversation, after the screen is given back, in writes of its own (see dumpChunks).
       for (const chunk of dumpChunks(dump)) {
-        if (options.sync) {
-          try { writeSync(output.fd, chunk); } catch { output.write(chunk); }
-        } else output.write(chunk);
+        if (options.sync) writeAllSync(output.fd, chunk);
+        else output.write(chunk);
       }
     }
     // `isRaw` covers reads (pickers) that entered raw mode without recording it.
@@ -284,6 +283,32 @@ export function restoreTerminal(options: { sync?: boolean } = {}): void {
   } catch {
     // fail-open-ok: a closed or broken TTY cannot be restored, and a crash handler must still report the crash.
   }
+}
+
+/** The most times one teardown write is retried when a non-blocking descriptor is full (EAGAIN). */
+const WRITE_RETRIES = 200;
+
+/**
+ * Every byte of `text`, straight to the descriptor. `writeSync` may write part of it (a full pty buffer) or refuse with EAGAIN (a
+ * non-blocking one), and from a signal handler the stream is not an option -- a queued write there is lost -- so the rest is written
+ * again, from where it stopped, until it is all out or the descriptor is gone (EPIPE, EIO: nothing left to restore, counted not thrown).
+ * Returns whether all of it was written.
+ */
+export function writeAllSync(fd: number, text: string, write: (fd: number, data: Buffer, offset: number) => number = (f, d, o) => writeSync(f, d, o)): boolean {
+  const data = Buffer.from(text);
+  let offset = 0;
+  let retries = 0;
+  while (offset < data.length) {
+    try {
+      offset += write(fd, data, offset);
+      retries = 0;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'EAGAIN' && retries++ < WRITE_RETRIES) continue;
+      lifecycle('terminal.restore.write-failed', { code: String((error as NodeJS.ErrnoException)?.code ?? 'unknown'), written: offset, of: data.length });
+      return false;
+    }
+  }
+  return true;
 }
 
 /** The signals that end an SSH session, wired to put the terminal back.
