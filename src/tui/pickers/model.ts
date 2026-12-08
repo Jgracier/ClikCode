@@ -264,7 +264,7 @@ export function gatewayPickerRows(list: GatewayModelList, agents: readonly Gatew
   ];
 }
 
-async function gatewayModelPicker(rl: HarnessPrompter, id: string, current: string | null, currentAgent?: string): Promise<void> {
+export async function gatewayModelPicker(rl: HarnessPrompter, id: string, current: string | null, currentAgent?: string): Promise<void> {
   // The saved model list avoids another model-list wait. Agents are never
   // cached locally, so opening waits for the authenticated private roster.
   let list = await savedGatewayModels();
@@ -295,7 +295,11 @@ async function gatewayModelPicker(rl: HarnessPrompter, id: string, current: stri
       try {
         list = await withSlowWait(waiting, 'finding ClikDeploy Gateway models…', () => gatewayModels({ fresh: true, config }));
       } catch (error) {
-        diagnostic('gateway.models-unavailable', error instanceof Error ? error.message : String(error));
+        // The list on screen is still the old position's: the switch goes back with it, and the person is told.
+        const reason = error instanceof Error ? error.message : String(error);
+        setGatewaySubscriptions(config, !on);
+        diagnostic('gateway.models-unavailable', reason);
+        emitHarnessOutput({ panel: 'error', message: `Could not switch the subscription models (${reason}). The setting is unchanged.` });
       }
       continue;
     }
