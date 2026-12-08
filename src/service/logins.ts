@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import type { LoginLink, SignInScreen } from '../gateway/login/vendor-sign-in.js';
 import { redactForLog } from '../runtime/redact.js';
+import { pickSignInMethod } from '../gateway/login/method.js';
 
 export type LoginState = 'starting' | 'installing' | 'awaiting-user' | 'awaiting-input' | 'connected' | 'failed' | 'timeout';
 
@@ -61,11 +62,6 @@ export const LOGIN_TIMEOUT_MS = 15 * 60_000;
 /** How long a finished sign-in is still answered for. */
 const KEEP_FINISHED_MS = 60 * 60_000;
 
-/** A method menu answered without asking: no browser callback reaches a
- * container, so a device or headless sign-in is the one that can finish
- * (native/login.ts preferredSignInMethod, the same order). */
-const METHOD_MENU = /login method|sign.?in method|how would you like to (?:log|sign) ?in|authenticat(?:e|ion) method/i;
-const DEVICE_CHOICE = /\b(?:headless|device|code)\b/i;
 
 export class ServiceLogin {
   readonly loginId = randomUUID();
@@ -191,10 +187,9 @@ export class ServiceLogin {
       hide: () => { this.link = undefined; },
       ask: (prompt, secret, _optional, alongside) => ask(prompt, secret, Boolean(alongside)),
       choose: async (title, choices, selected) => {
-        if (METHOD_MENU.test(title)) {
-          const device = choices.findIndex((choice) => DEVICE_CHOICE.test(choice));
-          if (device >= 0) return device;
-        }
+        // No browser callback reaches a container: a device or headless sign-in is the one that can finish (pickSignInMethod).
+        const method = pickSignInMethod(title, choices, false);
+        if (method !== undefined) return method;
         if (choices.length === 1) return 0;
         const answer = await ask(title, false, false, choices);
         if (!answer) return selected === undefined || this.finishedAt ? undefined : selected;
