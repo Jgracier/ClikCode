@@ -240,7 +240,7 @@ export async function keyVariableFor(
   });
   const candidates = keyCandidates(routes, key, providers);
   const accepted = await Promise.all(candidates.map((route) => acceptsKey(route, key, providers, signal)));
-  const found = candidates[accepted.indexOf(true)];
+  const found = candidates[accepted.indexOf('accepted')];
   if (found) return { variable: found.choose[0]!, checked: true };
   return variables.length === 1 && !routes.length ? { variable: variables[0]!, checked: false } : undefined;
 }
@@ -405,10 +405,15 @@ async function routeFor(
   providers: Readonly<Record<AiKeyProviderId, AiKeyProvider>> = keyProviders(),
 ): Promise<AiHarnessKeyRoute> {
   const candidates = keyCandidates(routes, key, providers);
-  const accepted = await Promise.all(candidates.map((route) => acceptsKey(route, key, providers, signal)));
-  const route = candidates[accepted.indexOf(true)];
-  if (!route) throw new Error(`no provider ${spec.displayName} signs in to accepts that key -- check it was copied whole`);
-  return route;
+  const verdicts = await Promise.all(candidates.map((route) => acceptsKey(route, key, providers, signal)));
+  const route = candidates[verdicts.indexOf('accepted')];
+  if (route) return route;
+  // A route that could not be asked (offline, a 5xx, a rate limit) is not a verdict on the key: say so, never blame it.
+  if (verdicts.includes('unknown')) {
+    lifecycle('signin.key-route-unreachable', { harness: spec.command, routes: candidates.length });
+    throw new Error(`could not reach the provider ${spec.displayName} signs in to, so the key could not be checked -- try again`);
+  }
+  throw new Error(`no provider ${spec.displayName} signs in to accepts that key -- check it was copied whole`);
 }
 
 /** Which of `choices` is `label`: the option itself, else one that starts
@@ -435,12 +440,12 @@ export function keyCandidates(
   });
 }
 
-/** Whether a route's endpoint takes `key`, with no model run: a provider's
+/** Whether a route's endpoint takes `key` (accepted / rejected / unknown: could not be asked), with no model run: a provider's
  * probe answers 2xx; the vendor's own chat endpoint, sent no messages, is
  * refused either for the key (401/403) or for being empty. */
 async function acceptsKey(
   route: AiHarnessKeyRoute, key: string, providers: Readonly<Record<AiKeyProviderId, AiKeyProvider>>, signal: AbortSignal,
-): Promise<boolean> {
+): Promise<'accepted' | 'rejected' | 'unknown'> {
   const provider = 'provider' in route ? providers[route.provider] : undefined;
   const auth = provider?.header ? { [provider.header]: key } : { authorization: `Bearer ${key}` };
   try {
@@ -453,8 +458,11 @@ async function acceptsKey(
         signal,
       });
     await response.body?.cancel();
-    return provider ? response.ok : response.status !== 401 && response.status !== 403;
+    // Only the endpoint saying no to the key (401/403) rejects it. A rate limit, a server error or no answer says nothing of it.
+    if (response.status === 401 || response.status === 403) return 'rejected';
+    if (response.status === 429 || response.status >= 500) return 'unknown';
+    return provider && !response.ok ? 'unknown' : 'accepted';
   } catch {
-    return false;
+    return signal.aborted ? 'rejected' : 'unknown';
   }
 }

@@ -79,6 +79,13 @@ describe('keyRoutedScreen', () => {
     await expect(keyRoutedScreen(spec, routes, screen(), KEY_PROVIDERS)).rejects.toThrow(/no provider Qwen Code signs in to accepts that key/);
   });
 
+  it('a route that cannot be reached is said so, not blamed on the key', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => { if (url.startsWith('https://us.')) return new Response('{}', { status: 401 }); throw new Error('offline'); }));
+    await expect(keyRoutedScreen(spec, routes, screen(), KEY_PROVIDERS)).rejects.toThrow(/could not reach the provider Qwen Code/);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 503 })));
+    await expect(keyRoutedScreen(spec, routes, screen(), KEY_PROVIDERS)).rejects.toThrow(/could not reach/);
+  });
+
   it('with no key, is the vendor\'s own sign-in: every menu goes to the user', async () => {
     const asked = endpoints();
     const own = screen({}, '');
