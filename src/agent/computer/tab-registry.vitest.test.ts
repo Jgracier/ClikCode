@@ -65,6 +65,8 @@ describe('tabLimits', () => {
 });
 
 describe('sweeping a browser', () => {
+  // Owners are made-up pids: whether pid 100 or 555 runs on the machine running the test is not the test's business.
+  const alive = () => true;
   let stateDir: string;
   beforeEach(async () => { stateDir = await mkdtemp(path.join(tmpdir(), 'tabs-')); });
   afterEach(async () => { await rm(stateDir, { recursive: true, force: true }); });
@@ -92,10 +94,10 @@ describe('sweeping a browser', () => {
   it('gives a tab nobody recorded a stand-in on disk, so a later sweep in any process closes it after the grace', async () => {
     const fake = browser(['stray-1', 'mine']);
     await writeTabRecord(stateDir, rec('mine', { tab: 'main' }));
-    expect(await sweepTabs(stateDir, { now, limits, list: fake.list, close: fake.close })).toEqual([]);
+    expect(await sweepTabs(stateDir, { now, limits, alive, list: fake.list, close: fake.close })).toEqual([]);
     expect((await readTabRecords(stateDir)).find(r => r.id === 'stray-1')).toMatchObject({ unrecorded: true, openedAt: now });
-    expect(await sweepTabs(stateDir, { now: now + 10_000, limits, list: fake.list, close: fake.close })).toEqual([]);
-    const later = await sweepTabs(stateDir, { now: now + 31_000, limits, list: fake.list, close: fake.close });
+    expect(await sweepTabs(stateDir, { now: now + 10_000, limits, alive, list: fake.list, close: fake.close })).toEqual([]);
+    const later = await sweepTabs(stateDir, { now: now + 31_000, limits, alive, list: fake.list, close: fake.close });
     expect(later.map(entry => [entry.view.id, entry.reason])).toEqual([['stray-1', 'not recorded']]);
     expect(fake.closed).toEqual(['stray-1']);
   });
@@ -103,7 +105,7 @@ describe('sweeping a browser', () => {
   it('never replaces a worker\'s own record with a stand-in', async () => {
     await writeTabRecord(stateDir, rec('a', { tab: 'main', ownerPid: 555 }));
     const fake = browser(['a', 'b']);
-    await sweepTabs(stateDir, { now, limits, list: fake.list, close: fake.close });
+    await sweepTabs(stateDir, { now, limits, alive, list: fake.list, close: fake.close });
     const records = await readTabRecords(stateDir);
     expect(records.find(r => r.id === 'a')).toMatchObject({ ownerPid: 555, tab: 'main' });
     expect(records.find(r => r.id === 'a')?.unrecorded).toBeUndefined();
@@ -111,7 +113,7 @@ describe('sweeping a browser', () => {
 
   it('never closes the last page', async () => {
     const fake = browser(['stray-1']);
-    await sweepTabs(stateDir, { now, limits, list: fake.list, close: fake.close });
+    await sweepTabs(stateDir, { now, limits, alive, list: fake.list, close: fake.close });
     expect(await sweepTabs(stateDir, { now: now + 25 * MIN, limits, list: fake.list, close: fake.close })).toEqual([]);
     expect(fake.closed).toEqual([]);
   });
