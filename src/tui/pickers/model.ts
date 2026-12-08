@@ -1,4 +1,5 @@
 import { diagnostic, quiet } from '../../runtime/lifecycle-log.js';
+import { withLoginArgv } from '../../harness/login-argv.js';
 import Conf from 'conf';
 /** Choosing a model from the active harness's catalog. */
 
@@ -106,7 +107,7 @@ export async function interactiveModelPicker(rl: HarnessPrompter, id: string): P
     })));
     const connect = catalog.connect.find((item) => item.id === target);
     if (!connect) return;
-    const signIn = { ...harness, loginArgv: connect.argv };
+    const signIn = withLoginArgv(harness, connect.argv);
     const environment = nativeProfileEnvironment(account?.nativeProfile);
     // The vendor asks its own questions (browser code, pasted key), so it
     // gets the real terminal, exactly like an account sign-in.

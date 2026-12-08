@@ -78,10 +78,18 @@ export function completeLoginUrl(value: string): boolean {
   } catch { return false; }
 }
 
+/** Where a sign-in can finish, said once for every caller (the screen, the login's own method order, the commands): whether its localhost
+ * callback reaches this machine from where the person is (`callbacks`), and whether a browser should be opened ON this machine
+ * (`opensBrowserHere`; never over ClikDeploy's remote terminal or SSH, where it would help nobody). Nothing else decides either. */
+export function signInReach(environment: NodeJS.ProcessEnv = process.env): { callbacks: boolean; opensBrowserHere: boolean } {
+  const opensBrowserHere = hasLocalDisplay(environment);
+  return { callbacks: opensBrowserHere || environment.CLIKDEPLOY_REMOTE_TERMINAL === '1', opensBrowserHere };
+}
+
 /** A sign-in's localhost callback reaches this machine from where the person is: here, or through ClikDeploy Mobile, which forwards the
  * callback port of a link tapped in its terminal. Plain SSH from any other app cannot, so a device sign-in is the one that finishes there. */
 export function callbacksReachable(environment: NodeJS.ProcessEnv = process.env): boolean {
-  return hasLocalDisplay(environment) || environment.CLIKDEPLOY_REMOTE_TERMINAL === '1';
+  return signInReach(environment).callbacks;
 }
 
 /** Is a browser on THIS machine any use? Over SSH it is not: opening one on
@@ -114,7 +122,7 @@ export function openLoginUrl(url: string, platform: NodeJS.Platform = process.pl
 export function loginUrlNotice(url: string, environment: NodeJS.ProcessEnv = process.env): {
   clipboard: string; lines: readonly string[];
 } {
-  const local = hasLocalDisplay(environment);
+  const local = signInReach(environment).opensBrowserHere;
   return {
     clipboard: osc52Sequence(url, environment),
     lines: [
