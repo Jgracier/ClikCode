@@ -54,7 +54,7 @@ export function buildFooter(this: TerminalHarnessPrompter, input: FooterInput): 
   if (paletteCapacity) {
     if (palette?.title) pickerRows.push(`  ${chalk.bold(visibleSlice(palette.title, Math.max(1, inner)))}`);
     pickerRows.push(...paletteBandRows(options as readonly PaletteEntry[], selected, paletteCapacity, width, {
-      ...(palette?.headings ? { headings: true } : {}), ...(palette?.hint ? { hint: palette.hint } : {}),
+      ...(palette?.headings ? { headings: true } : {}), ...(palette?.hint ? { hint: palette.hint } : {}), hold: this.paletteWindow,
     }));
   }
   footer.push(...panelRows, ...planRows);
