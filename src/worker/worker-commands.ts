@@ -30,6 +30,11 @@ export function createCommandHandler(ctx: WorkerContext) {
   const deliverResourceNote = createResourceNoteDelivery(ctx);
   const live = createLiveCommands(ctx);
   const agentsCommand = createAgentsCommand(ctx);
+  // The sub-agents of a running turn are read here, on the machine, for the windows that watch them (subagent-feed.ts).
+  observer.readSubagent = async (parentId) => {
+    const { session, nativeAccount } = await currentSessionAndAccount();
+    return readConversationSubagent(session, nativeAccount, parentId);
+  };
 
   /** Ready for the route the conversation is on now -- or, off an agent
    * route, nothing left running that only an agent turn would use. */
@@ -242,6 +247,7 @@ export function createCommandHandler(ctx: WorkerContext) {
       sendEvent(socket, { type: 'subagent', id: command.id, rows, steer: mode === 'direct' ? 'direct' : mode === 'relay' ? 'relay' : 'none' });
       return;
     }
+    if (command.type === 'watch-subagents') { observer.watchSubagents(socket, command.on); return; }
     if (command.type === 'prepare') { await prepareForRoute(); return; }
     // Another window's turn may be using them: a turn keeps what it started,
     // and the turn's own end releases them if nobody is left.

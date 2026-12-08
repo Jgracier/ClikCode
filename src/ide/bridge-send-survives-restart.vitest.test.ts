@@ -42,7 +42,7 @@ function bridgeOf() {
   const sent: Array<{ type?: string }> = [];
   const host: Record<string, unknown> = {
     channel: { send: (message: { type?: string }) => { sent.push(message); } },
-    sessionId: 's1', closed: false, shown: false,
+    sessionId: 's1', closed: false, shown: false, features: new Set(),
     prompter: {}, enqueue: () => undefined, report: () => undefined, refreshUsage: async () => undefined, scheduleDrain: () => undefined,
     prepareRoute: async () => undefined,
   };
