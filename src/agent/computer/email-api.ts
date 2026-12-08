@@ -61,11 +61,14 @@ async function saveStored(stateDir: string, s: Stored): Promise<void> {
 }
 
 /** The single-mailbox record of before (`email/gmail`) becomes one entry of the new shape, once. */
+/** State directories already checked in this process: once there is no old record (or it is moved), asking again is a wasted secret read per call. */
+const legacyChecked = new Set<string>();
 async function migrateLegacy(stateDir: string): Promise<void> {
+  if (legacyChecked.has(stateDir)) return;
   const old = await readStored(stateDir, EMAIL_TOKEN_SECRET);
-  if (!old) return;
+  if (!old) { legacyChecked.add(stateDir); return; }
   if (!(await readStored(stateDir, mailboxSecretName(old.email)))) await saveStored(stateDir, old);
-  await deleteNamedSecret(stateDir, EMAIL_TOKEN_SECRET).catch(quiet('agent/computer/email-api'));
+  await deleteNamedSecret(stateDir, EMAIL_TOKEN_SECRET).then(() => { legacyChecked.add(stateDir); }, quiet('agent/computer/email-api'));
 }
 
 /** Every connected mailbox, in a stable order. */
