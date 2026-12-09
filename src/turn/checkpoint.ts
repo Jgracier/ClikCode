@@ -344,21 +344,26 @@ function settleOpenThought(pending: NonNullable<HarnessSession['pendingTurn']>, 
  * queued again: each one runs a model turn, and the model is owed the news
  * once (a worker retired seven times while one was undelivered queued seven). */
 export function enqueueSessionTurn(session: HarnessSession, submission: NonNullable<HarnessSession['queuedTurns']>[number], now: string): void {
-  if ((session.queuedTurns ?? []).some((item) => item.id === submission.id
-    || (submission.kind === 'notification' && item.kind === 'notification' && item.text === submission.text))) return;
+  const duplicate = (session.queuedTurns ?? []).find((item) => item.id === submission.id
+    || (submission.kind === 'notification' && item.kind === 'notification' && item.text === submission.text));
+  if (duplicate) {
+    // Not silent: ids and kinds only.
+    lifecycle('queue.duplicate', { id: submission.id, kind: submission.kind ?? 'message', reason: duplicate.id === submission.id ? 'same-id' : 'same-notification', depth: (session.queuedTurns ?? []).length });
+    return;
+  }
   session.queuedTurns = [...(session.queuedTurns ?? []), submission];
   session.updatedAt = now;
   // Ids and kinds only, never the text: the queue's one door in (a message typed during a turn, a steer that found no turn, a notification).
   lifecycle('queue.add', { id: submission.id, kind: submission.kind ?? 'message', ...(submission.steer ? { steer: true } : {}), depth: session.queuedTurns.length });
 }
 
-export function consumeSessionTurn(session: HarnessSession, id: string): boolean {
+export function consumeSessionTurn(session: HarnessSession, id: string, reason = 'taken'): boolean {
   const queued = session.queuedTurns ?? [];
   const next = queued.filter((item) => item.id !== id);
   if (next.length === queued.length) return false;
   if (next.length) session.queuedTurns = next;
   else delete session.queuedTurns;
-  lifecycle('queue.drop', { id, depth: next.length });
+  lifecycle('queue.drop', { id, reason, depth: next.length });
   return true;
 }
 

@@ -22,11 +22,12 @@ describe('the queue says what went in and what came out (ids only)', () => {
     expect(JSON.stringify(logged)).not.toContain('secret');
   });
 
-  it('a repeat of one already waiting adds nothing and says nothing', () => {
+  it('a repeat of one already waiting adds nothing and says why it was dropped', () => {
     const s = session();
     enqueueSessionTurn(s, { id: 'q1', text: 'x', submittedAt: at }, at);
     enqueueSessionTurn(s, { id: 'q1', text: 'x', submittedAt: at }, at);
-    expect(logged.map(([event]) => event)).toEqual(['queue.add']);
+    expect(logged.map(([event]) => event)).toEqual(['queue.add', 'queue.duplicate']);
+    expect(logged[1]![1]).toMatchObject({ id: 'q1', reason: 'same-id' });
   });
 
   it('queue.drop says which id left and how many wait; an id that was not there says nothing', () => {
@@ -34,8 +35,8 @@ describe('the queue says what went in and what came out (ids only)', () => {
     enqueueSessionTurn(s, { id: 'q1', text: 'x', submittedAt: at }, at);
     enqueueSessionTurn(s, { id: 'q2', text: 'y', submittedAt: at }, at);
     logged.length = 0;
-    expect(consumeSessionTurn(s, 'q1')).toBe(true);
+    expect(consumeSessionTurn(s, 'q1', 'started')).toBe(true);
     expect(consumeSessionTurn(s, 'nope')).toBe(false);
-    expect(logged).toEqual([['queue.drop', { id: 'q1', depth: 1 }]]);
+    expect(logged).toEqual([['queue.drop', { id: 'q1', reason: 'started', depth: 1 }]]);
   });
 });

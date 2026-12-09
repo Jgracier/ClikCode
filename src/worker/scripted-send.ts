@@ -107,7 +107,7 @@ function turnThroughWorker(client: WorkerClient, sessionId: string, text: string
       if (!queuedTurnId) return;
       const state = await readState({ transcripts: [sessionId] });
       const session = state.sessions.find((item) => item.id === sessionId);
-      if (session && consumeSessionTurn(session, queuedTurnId)) await writeState(state);
+      if (session && consumeSessionTurn(session, queuedTurnId, 'started')) await writeState(state);
     };
     /** Queued behind another turn: sent again once it is at the head of the
      * queue and nothing is running -- which a window also does, and the

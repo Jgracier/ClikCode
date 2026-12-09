@@ -105,8 +105,9 @@ export class BridgeTurns {
           complete();
           return;
         }
-        lifecycle('ide.send', { ...(id ? { sendId: id } : {}), route: mode === 'queue' ? 'queue' : 'steer' });
         this.host.link.worker.client.send({ type: 'steer', text: line, ...(id ? { id } : {}), ...(mode ? { mode } : {}) });
+        // After the send, so the line says it went (a throw above lands in the catch, not here).
+        lifecycle('ide.send', { ...(id ? { sendId: id } : {}), route: mode === 'queue' ? 'queue' : 'steer' });
         complete();
         return;
       }
@@ -117,12 +118,13 @@ export class BridgeTurns {
       return;
     }
     const typedAt = this.cancelEpoch;
-    lifecycle('ide.send', { ...(id ? { sendId: id } : {}), route: 'turn' });
     this.host.link.stopped = false;
     this.host.enqueue(async () => {
       try {
         this.submitEpoch = typedAt;
         this.submissionId = id;
+        // Logged as the turn is handed to execute (the send itself), not when it was only queued behind earlier work.
+        lifecycle('ide.send', { ...(id ? { sendId: id } : {}), route: 'turn' });
         await this.host.execute(line, {});
         this.submissionId = undefined;
         await this.host.drainQueue();
@@ -147,7 +149,7 @@ export class BridgeTurns {
       const queued = next.entry;
       previous = queued.id;
       if (next.kind === 'command') {
-        if (consumeSessionTurn(session, queued.id)) await writeState(state);
+        if (consumeSessionTurn(session, queued.id, 'command-run')) await writeState(state);
         await this.host.execute(queued.text, { fromQueuedCommand: true });
       } else {
         await this.host.execute(queued.text, { queuedTurnId: queued.id });

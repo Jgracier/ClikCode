@@ -128,7 +128,7 @@ export class DurableTurnCheckpoint {
     // was run by another submit of the same entry (a second window whose
     // read of the queue predates that run): running it again is the double.
     const before = queuedTurnId ? { queuedTurns: session.queuedTurns, pendingTurn: cloneData(session.pendingTurn), messages: session.messages, updatedAt: session.updatedAt } : undefined;
-    if (queuedTurnId && !consumeSessionTurn(session, queuedTurnId)) throw queuedTurnAlreadyRunError(queuedTurnId);
+    if (queuedTurnId && !consumeSessionTurn(session, queuedTurnId, 'started')) throw queuedTurnAlreadyRunError(queuedTurnId);
     const checkpoint = new DurableTurnCheckpoint(state, session);
     beginPendingTurn(session, prompt, new Date().toISOString(), automatic);
     if (!before) {
@@ -220,7 +220,7 @@ export class DurableTurnCheckpoint {
       // the draft, while the entry a later flush persists runs the turn
       // anyway -- the message both came back and was sent. Take it out again
       // so the rejection is the truth.
-      consumeSessionTurn(this.session, submission.id);
+      consumeSessionTurn(this.session, submission.id, 'persist-failed');
       throw error;
     }
   }
@@ -247,7 +247,7 @@ export class DurableTurnCheckpoint {
 
   /** Takes a waiting message out of the queue. */
   async remove(id: string): Promise<boolean> {
-    if (!consumeSessionTurn(this.session, id)) return false;
+    if (!consumeSessionTurn(this.session, id, 'removed')) return false;
     await this.persistNow();
     return true;
   }
@@ -269,7 +269,7 @@ export class DurableTurnCheckpoint {
       this.session.pendingTurn?.response?.length ?? 0, new Date().toISOString(), submission.id, this.sequencer.take(),
     );
     if (!recorded) throw new Error('turn is finishing');
-    consumeSessionTurn(this.session, submission.id);
+    consumeSessionTurn(this.session, submission.id, 'recorded');
     await this.persistNow();
   }
 

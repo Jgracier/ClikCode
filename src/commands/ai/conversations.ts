@@ -62,7 +62,7 @@ export function newConversationSession(
 export async function releaseQueuedTurn(id: string, queuedTurnId: string): Promise<void> {
   const state = await readState({ transcripts: [id] });
   const session = state.sessions.find((item) => item.id === id);
-  if (session && consumeSessionTurn(session, queuedTurnId)) await writeState(state);
+  if (session && consumeSessionTurn(session, queuedTurnId, 'released')) await writeState(state);
 }
 
 /** Takes the messages typed behind a turn out of the queue, oldest first:
@@ -74,7 +74,7 @@ export async function takeQueuedMessages(id: string): Promise<string[]> {
   const session = state.sessions.find((item) => item.id === id);
   const taken = (session?.queuedTurns ?? []).filter((item) => !item.kind);
   if (!session || !taken.length) return [];
-  for (const item of taken) consumeSessionTurn(session, item.id);
+  for (const item of taken) consumeSessionTurn(session, item.id, 'returned-to-composer');
   session.updatedAt = new Date().toISOString();
   await writeState(state);
   return taken.map((item) => item.text);
