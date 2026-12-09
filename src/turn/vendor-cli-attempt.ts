@@ -1,6 +1,6 @@
 /** One structured CLI attempt, including its native session and background process. */
 import type { SteerPort } from './live-input.js';
-import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -295,7 +295,7 @@ export async function runVendorCliAttempt(input: {
   // read when there is no file, since there the error sits where an
   // answer would.
   if (harness.parser === 'aider') {
-    const history = session.nativeSessionId ? await readFile(session.nativeSessionId, 'utf8').catch(() => '') : '';
+    const history = session.nativeSessionId ? await readFile(session.nativeSessionId, 'utf8').catch(fallback('turn/vendor-cli-attempt', '')) : '';
     // A command (`/tokens`, `/run ...`) answers with what it printed, not a model reply.
     const reply = history ? aiderHistoryReply(history) ?? aiderHistoryCommandOutput(history) : aiderStdoutReply(turnOutput.stdout);
     if (!reply) {

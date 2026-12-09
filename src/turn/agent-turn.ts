@@ -28,7 +28,7 @@ import { BYTES_PER_TOKEN } from './transfer.js';
 import { ConversationStore } from '../agent/conversation.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
-import { lifecycle } from '../runtime/lifecycle-log.js';
+import { lifecycle, fallback } from '../runtime/lifecycle-log.js';
 import { withMoveNote, withResourceNotes } from './resource-notes.js';
 
 /** The account and model as the user has them now, before each model step.
@@ -309,7 +309,7 @@ async function runAgentTurnOn(input: {
   } finally {
     // The turn is in the agent's memory once it wrote to it -- also when the
     // turn then failed or was stopped, which leaves its prompt there.
-    if (seededOk && await memory.size().catch(() => 0) > memoryBytes) session.agentThreadTurns = held.total + 1;
+    if (seededOk && await memory.size().catch(fallback('turn/agent-turn', 0)) > memoryBytes) session.agentThreadTurns = held.total + 1;
     checkpoint.touch();
     await checkpoint.flush();
   }

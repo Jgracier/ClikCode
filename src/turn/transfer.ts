@@ -24,6 +24,7 @@ import type { CanonicalRecord, CanonicalToolCall, CanonicalTurn } from '../sessi
 import type { HarnessSession } from '../session/model.js';
 import { fullRecordNote, type RecordReach } from '../session/full-record.js';
 import { escapeFailoverContent, FAILOVER_PREAMBLE } from './failover-prompt.js';
+import { fallback } from '../runtime/lifecycle-log.js';
 
 /** Smallest budget: what every handoff had before it was sized to a model. */
 const TRANSFER_MIN_BYTES = 48 * 1024;
@@ -89,7 +90,7 @@ export async function targetContextWindow(
   // same model, with the same window, as the catalog's plain id.
   const plain = bare.replace(/-(?:thinking|minimal|low|medium|high|xhigh|max)$/i, '');
   for (const file of catalogFiles) {
-    const text = await readFile(file, 'utf8').catch(() => '');
+    const text = await readFile(file, 'utf8').catch(fallback('turn/transfer', ''));
     if (!text) continue;
     try {
       const catalog = JSON.parse(text) as Record<string, { models?: Record<string, { limit?: { context?: unknown } }> }>;
