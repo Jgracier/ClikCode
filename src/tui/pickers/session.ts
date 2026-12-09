@@ -2,7 +2,7 @@
  * outside ClikCode and that can be adopted. */
 
 import { screenRows, uncoveredRows } from '../probe.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { slowWaitGate } from '../../harness/protocol/slow-wait-gate.js';
 import { newConversation } from '../../commands/ai/conversations.js';
 import { randomUUID } from 'node:crypto';
@@ -89,7 +89,7 @@ async function discoverAdoptableSessions(
     if (profiles[0] === undefined) return [];
     return (await Promise.all(profiles.map(async (account) => (await lastSeenNativeSessions(harness, workspace, account?.nativeProfile?.path))
       .map((item) => ({ harness, item, accountId: account?.id }))))).flat();
-  }))).flat())().catch(() => [] as AdoptableNativeSession[]);
+  }))).flat())().catch(discoveryFailed('adoptable', [] as AdoptableNativeSession[]));
   const shell = (async () => (await Promise.all(discoverable.map(async (harness) => {
     // Only a vendor the user has signed in to through ClikCode. The listing
     // is a real run of the vendor's CLI, and a signed-out one does not just
@@ -113,7 +113,7 @@ async function discoverAdoptableSessions(
       // Every folder, not just this one: a chat started in the vendor's own
       // CLI elsewhere was invisible unless ClikCode opened in that folder.
       // Its folder is on the row, and adopting it opens it there.
-      const found = await discover('', nativeProfileEnvironment(account?.nativeProfile)).catch(() => []);
+      const found = await discover('', nativeProfileEnvironment(account?.nativeProfile)).catch(discoveryFailed('discover', []));
       return found.map((item) => ({ harness, item, accountId: account?.id }));
     }))).flat();
   }))).flat())();
@@ -134,6 +134,17 @@ const NATIVE_SESSION_DISCOVERY = { run: discoverAdoptableSessions };
 
 let nativeDiscoveryCache: { key: string; result: Promise<AdoptableNativeSession[]> } | undefined;
 
+/** Passive discovery of vendor chats failing is not fatal to the list, but it is never silent: logged with where and why (the error's
+ * kind and message, never chat text) and counted, then the empty answer. */
+let discoveryFailures = 0;
+function discoveryFailed<T>(where: string, empty: T): (error: unknown) => T {
+  return (error) => {
+    discoveryFailures++;
+    lifecycle('picker.discovery.failed', { where, failures: discoveryFailures, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : String(error).slice(0, 200) });
+    return empty;
+  };
+}
+
 /** One discovery at a time for the same inputs -- a picker that reopens while
  * the last one is still running shares it rather than starting another.
  *
@@ -146,12 +157,12 @@ function cachedAdoptableSessions(
   const key = [workspace, ...state.accounts.map((item) => `${item.id}:${item.nativeProfile?.path ?? ''}`).sort()].join('\u0000');
   const cached = nativeDiscoveryCache;
   if (cached && cached.key === key) return cached.result;
-  const result = NATIVE_SESSION_DISCOVERY.run(state, workspace, early).catch(() => {
+  const result = NATIVE_SESSION_DISCOVERY.run(state, workspace, early).catch(
     // fail-open-ok: discovery is passive enrichment of a list that is already
     // complete for ClikCode's own conversations. A vendor CLI that fails must
-    // not take /resume down with it, and must not be cached as an answer.
-    return [] as AdoptableNativeSession[];
-  }).finally(() => {
+    // not take /resume down with it, and must not be cached as an answer. Logged and counted.
+    discoveryFailed('cached', [] as AdoptableNativeSession[]),
+  ).finally(() => {
     if (nativeDiscoveryCache?.result === result) nativeDiscoveryCache = undefined;
   });
   nativeDiscoveryCache = { key, result };
@@ -535,7 +546,7 @@ export async function interactiveSessionPicker(
   const chatWorkspace = match.item.workspace ?? workspace;
   const transcriptReader = nativeTranscriptReader(match.harness);
   const messages = transcriptReader
-    ? await transcriptReader(match.harness, nativeId, chatWorkspace, nativeProfileEnvironment(account?.nativeProfile)).catch(() => [])
+    ? await transcriptReader(match.harness, nativeId, chatWorkspace, nativeProfileEnvironment(account?.nativeProfile)).catch(discoveryFailed('transcript', []))
     : [];
   const id = randomUUID();
   // The vendor's own list is its CLI's: the chat stays on that CLI.
