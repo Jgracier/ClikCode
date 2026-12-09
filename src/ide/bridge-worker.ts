@@ -27,7 +27,8 @@ export class WorkerLink {
   async workerFor(sessionId: string): Promise<WorkerClient> {
     if (this.worker?.sessionId === sessionId) return this.worker.client;
     this.detach();
-    const client = await WorkerClient.attach(sessionId);
+    // This process serves one call and is stopped: a sign-in it ran would die with it, so the worker runs it and this only draws it.
+    const client = await WorkerClient.attach(sessionId, { signInStates: true });
     const initial = await client.initialSnapshot;
     this.worker = { sessionId, client };
     this.workerTurnRunning = initial.type === 'snapshot' && Boolean(initial.live);
@@ -111,9 +112,17 @@ export class WorkerLink {
         // happened to attach this worker.
         this.signIns.run(event, this.host.prompter, (response) => client.send(response), (work) => this.host.prompter.holding(undefined, work));
         return;
+      case 'sign-in-state':
+        // A sign-in the worker runs: shown as the card; its Cancel and key row go back to the worker.
+        this.host.prompter.workerSignIn(event, {
+          answer: (text) => client.send({ type: 'sign-in-input', id: event.id, text }),
+          cancel: () => client.send({ type: 'sign-in-cancel', id: event.id }),
+        });
+        return;
       case 'request-closed':
         // Answered in another window, or the turn ended: taken down here.
         this.signIns.withdraw(event.id);
+        this.host.prompter.closeWorkerSignIn(event.id);
         return;
       case 'turn-error':
         if (this.turnWaiter) this.turnWaiter.error = new TurnFailed(event.message);

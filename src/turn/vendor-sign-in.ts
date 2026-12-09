@@ -28,7 +28,7 @@ export async function signInForTurn(ctx: VendorTurnContext, environment: Readonl
   // is done. Without that the vendor's login ran here, in a detached
   // process, and could never finish.
   const signedIn = await (prompter?.signIn
-    ? prompter.signIn({ command: harness.command, argv: signInArgv, environment, name: signInName }, ctx.signal)
+    ? prompter.signIn({ command: harness.command, argv: signInArgv, environment, name: signInName, provider: harness.provider }, ctx.signal)
     : withSignIn(prompter, signInName, () => loginNativeHarness(signIn, environment)))
     .then(() => true, (error: unknown) => {
       // Said already where it ran (withSignIn's line, the window's), or

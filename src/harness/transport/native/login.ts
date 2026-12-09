@@ -15,8 +15,8 @@ import { loginPortForwardHint } from '../../../gateway/login/link-info.js';
 import { NativeHarnessSpec } from './binary.js';
 import { captureNativeHarnessOutput } from './command.js';
 import { ensureNativeHarness } from './inspect.js';
-import { authFilePresent, authFilesStamp, expandAuthPath, prepareAuthFilesForLogin } from '../../accounts/auth-files.js';
-import { keyVariables, supportsKeyPaste, writeProfileKey } from '../../accounts/profile-key.js';
+import { assertCredentialStored, authFilePresent, authFilesStamp, expandAuthPath, prepareAuthFilesForLogin } from '../../accounts/auth-files.js';
+import { keyVariables, readProfileKey, supportsKeyPaste, writeProfileKey } from '../../accounts/profile-key.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -74,6 +74,12 @@ export async function loginNativeHarness(spec: NativeHarnessSpec, envOverrides: 
   lifecycle('signin.start', { harness: spec.command });
   try {
     await loginNativeHarnessInner(spec, envOverrides);
+    // "Signed in" is the vendor's word; the credential being there for this account is the proof (a Mac login the vendor could not save
+    // to the Keychain ends well and stores nothing).
+    const harness = localHarnessForCommand(spec.command);
+    // A pasted key kept in the profile (storeKey) is the sign-in there, not a stored login.
+    const keyKept = Object.keys(readProfileKey(harness?.profileEnv ? envOverrides[harness.profileEnv] : undefined)).length > 0;
+    if (harness && !keyKept && !spec.loginKeyCommand && ownLogin(spec)) await assertCredentialStored(harness, envOverrides);
     lifecycle('signin.end', { harness: spec.command, outcome: 'signed in' });
   } catch (error) {
     lifecycle('signin.end', { harness: spec.command, outcome: (error instanceof Error ? error.message : String(error)).slice(0, 200) });

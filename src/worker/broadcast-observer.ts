@@ -27,6 +27,8 @@ import type { PlanEntry } from '../tui/render/plan-block.js';
 import type { ApprovalPreview } from '../tui/render/approval-block.js';
 import type { LiveTurnInputResult } from '../turn/live-input.js';
 import { SignInEnded, type SignInOutcome, type SignInRequest, type TurnObserver } from '../turn/observer.js';
+import { ownedSignIn, ownedSignInKey, signInStateEvent } from './owned-sign-in.js';
+import type { ServiceLogin } from '../service/logins.js';
 import { SubagentFeed } from './subagent-feed.js';
 import type { SubAgentRow } from '../harness/subagent-read.js';
 import { encodeFrame, isTranscriptActivity, type LiveActivity, type LiveThought, type LiveTurn, type WorkerEvent } from './protocol.js';
@@ -146,7 +148,11 @@ export class BroadcastObserver implements TurnObserver {
    * one could answer it. The turn's sender runs it first; a runner that stops
    * showing the conversation releases it, and the first window showing it to
    * claim it runs it next (`sign-in-pending`, `sign-in-claim`). */
-  private readonly pendingSignIns = new Map<string, { resolve: () => void; reject: (error: Error) => void; event: WorkerEvent & { type: 'sign-in-request' }; runner?: Socket; unwatch: () => void }>();
+  private readonly pendingSignIns = new Map<string, { resolve: () => void; reject: (error: Error) => void; event: WorkerEvent & { type: 'sign-in-request' }; runner?: Socket; unwatch: () => void;
+    /** Run by this worker (owned-sign-in.ts), not by a window: `promise` is what a second ask for the same account waits on. */
+    owned?: { login: ServiceLogin; key: string; promise: Promise<void> } }>();
+  /** Windows that draw worker-run sign-ins (they attached with `signInStates`). */
+  private readonly signInStateWindows = new Set<Socket>();
   /** The window that sent the running turn: a sign-in it needs is offered to
    * it first. Undefined for a turn the worker started itself (a queued
    * message drained after its window closed). */
@@ -195,8 +201,15 @@ export class BroadcastObserver implements TurnObserver {
   reofferPending(socket: Socket): void {
     for (const pending of [...this.pendingApprovals.values(), ...this.pendingQuestions.values()]) sendEvent(socket, pending.event);
     // A sign-in is only named: the window claims it if it shows this conversation.
-    for (const pending of this.pendingSignIns.values()) sendEvent(socket, signInPending(pending.event));
+    for (const [id, pending] of this.pendingSignIns) {
+      sendEvent(socket, needsSignIn(pending.event, true));
+      if (pending.owned) { if (this.signInStateWindows.has(socket)) sendEvent(socket, signInStateEvent(id, pending.event.name, pending.owned.login.view())); }
+      else sendEvent(socket, signInPending(pending.event));
+    }
   }
+
+  /** This window draws the sign-ins the worker runs. Told before it is sent what is pending. */
+  windowDrawsSignIns(socket: Socket): void { this.signInStateWindows.add(socket); }
 
   get pendingRequestCount(): number {
     return this.pendingApprovals.size + this.pendingQuestions.size + this.pendingSignIns.size;
@@ -208,6 +221,7 @@ export class BroadcastObserver implements TurnObserver {
     this.subagentWatchers.delete(socket);
     if (this.clients.delete(socket)) this.lastActivityAt = Date.now();
     if (this.turnSender === socket) this.turnSender = undefined;
+    this.signInStateWindows.delete(socket);
     // Its window closed mid sign-in: a window still showing the conversation runs it.
     for (const [id] of this.pendingSignIns) this.releaseSignIn(id, socket);
   }
@@ -355,6 +369,7 @@ export class BroadcastObserver implements TurnObserver {
     const hadApprovals = this.pendingApprovals.size > 0 || this.pendingQuestions.size > 0;
     // A sign-in too: the window running it takes it down, and none still holds it.
     for (const id of [...this.pendingApprovals.keys(), ...this.pendingQuestions.keys(), ...this.pendingSignIns.keys()]) this.broadcast({ type: 'request-closed', id });
+    for (const pending of this.pendingSignIns.values()) { this.broadcast(needsSignIn(pending.event, false)); pending.owned?.login.cancel(); }
     for (const pending of this.pendingApprovals.values()) pending.resolve(false);
     this.pendingApprovals.clear();
     for (const pending of this.pendingQuestions.values()) pending.resolve({ kind: 'cancelled' });
@@ -645,6 +660,9 @@ export class BroadcastObserver implements TurnObserver {
   signIn(request: SignInRequest, signal?: AbortSignal): Promise<void> {
     if (this.clients.size === 0) return Promise.reject(new SignInEnded(`sign in to ${request.name} needs an open ClikCode window`, 'unavailable'));
     if (signal?.aborted) return Promise.reject(new SignInEnded('stopped', 'cancelled'));
+    // The window that sent the turn draws worker-run sign-ins (the canvas's one-call bridge): the worker runs the login itself, once.
+    const drawsHere = this.turnSender && this.clients.has(this.turnSender) ? this.signInStateWindows.has(this.turnSender) : this.signInStateWindows.size > 0;
+    if (request.kind !== 'gateway' && drawsHere) return this.ownedSignIn(request, signal);
     const id = randomUUID();
     const event = { type: 'sign-in-request' as const, id, ...request };
     const runner = this.turnSender && this.clients.has(this.turnSender) ? this.turnSender : undefined;
@@ -655,14 +673,47 @@ export class BroadcastObserver implements TurnObserver {
       this.pendingSignIns.set(id, { resolve, reject, event, runner, unwatch: () => signal?.removeEventListener('abort', stop) });
       this.userWaitChanged();
       this.broadcast(signInPending(event));
+      this.broadcast(needsSignIn(event, true));
       if (runner) sendEvent(runner, event);
     });
   }
 
+  /** The login runs here, in this worker; windows only watch and answer it. A second ask for the same account waits on the one pending. */
+  private ownedSignIn(request: Extract<SignInRequest, { command: string }>, signal?: AbortSignal): Promise<void> {
+    const key = ownedSignInKey(request);
+    for (const pending of this.pendingSignIns.values()) if (pending.owned?.key === key) return pending.owned.promise;
+    const id = randomUUID();
+    const event = { type: 'sign-in-request' as const, id, ...request };
+    const login = ownedSignIn(request);
+    const promise = new Promise<void>((resolve, reject) => {
+      const stop = (): void => this.settleSignIn(id, new SignInEnded('stopped', 'cancelled'));
+      signal?.addEventListener('abort', stop, { once: true });
+      this.pendingSignIns.set(id, { resolve, reject, event, unwatch: () => signal?.removeEventListener('abort', stop), owned: { login, key, promise: undefined as unknown as Promise<void> } });
+      login.onChange = (view) => {
+        for (const window of this.signInStateWindows) sendEvent(window, signInStateEvent(id, request.name, view));
+        if (view.state === 'connected') this.settleSignIn(id);
+        else if (view.state === 'failed' || view.state === 'timeout') this.settleSignIn(id, new SignInEnded(view.error ?? 'the sign-in did not finish', view.error === 'cancelled' ? 'cancelled' : 'failed'));
+      };
+    });
+    this.pendingSignIns.get(id)!.owned!.promise = promise;
+    this.userWaitChanged();
+    this.broadcast(needsSignIn(event, true));
+    for (const window of this.signInStateWindows) sendEvent(window, signInStateEvent(id, request.name, login.view()));
+    return promise;
+  }
+
+  /** What a window typed into a worker-run sign-in. */
+  inputSignIn(id: string, text: string): void {
+    try { this.pendingSignIns.get(id)?.owned?.login.input(text); } catch { /* fail-open-ok: not waiting on it, or a choice that is not one: the state it sends next says so */ }
+  }
+
+  /** The user cancelled a worker-run sign-in. */
+  cancelOwnedSignIn(id: string): void { this.pendingSignIns.get(id)?.owned?.login.cancel(); }
+
   /** A window showing the conversation will run the sign-in: it does, unless one already is. */
   claimSignIn(id: string, socket: Socket): void {
     const pending = this.pendingSignIns.get(id);
-    if (!pending || (pending.runner && this.clients.has(pending.runner)) || !this.clients.has(socket)) return;
+    if (!pending || pending.owned || (pending.runner && this.clients.has(pending.runner)) || !this.clients.has(socket)) return;
     pending.runner = socket;
     sendEvent(socket, pending.event);
   }
@@ -692,10 +743,17 @@ export class BroadcastObserver implements TurnObserver {
     this.userWaitChanged();
     // Every other window attached asked the same question: it is over for them too.
     this.broadcast({ type: 'request-closed', id });
+    this.broadcast(needsSignIn(pending.event, false));
+    pending.owned?.login.cancel();
     if (failure) pending.reject(failure);
     else pending.resolve();
   }
 }
+
+const needsSignIn = (event: { id: string; name: string } & Partial<{ command: string; provider: string }>, pending: boolean): WorkerEvent => ({
+  type: 'needs-sign-in', id: event.id, pending, name: event.name,
+  ...(event.provider ? { provider: event.provider } : {}), ...(event.command ? { harness: event.command } : {}),
+});
 
 const signInPending = (event: { id: string; name: string }): WorkerEvent => ({ type: 'sign-in-pending', id: event.id, name: event.name });
 

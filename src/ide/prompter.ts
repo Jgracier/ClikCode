@@ -108,6 +108,42 @@ export class IdePrompter implements HarnessPrompter {
     };
   }
 
+  /** The cards of sign-ins the worker runs (`sign-in-state`), by id: shown here, run there. */
+  private readonly workerSignIns = new Map<string, { name: string; cancel: () => void; answer: (text: string) => void }>();
+
+  /** The card of a sign-in the worker runs, as it now stands: the link and code, the key row while it asks, gone when it ended.
+   * Its Cancel and typed text go back through `hooks` -- this screen only draws it, so closing it ends nothing. */
+  workerSignIn(state: { id: string; name: string; state: string; verificationUrl?: string; userCode?: string; prompt?: string; secret?: boolean; acceptsInput?: boolean }, hooks: { cancel: () => void; answer: (text: string) => void }): void {
+    const { id, name } = state;
+    if (state.state === 'connected' || state.state === 'failed' || state.state === 'timeout') { this.closeWorkerSignIn(id); return; }
+    const first = !this.workerSignIns.has(id);
+    this.workerSignIns.set(id, { name, ...hooks });
+    if (first) {
+      const controller = new AbortController();
+      controller.signal.addEventListener('abort', () => this.workerSignIns.get(id)?.cancel(), { once: true });
+      this.signIns.set(id, controller);
+      this.channel.send({ type: 'busy', label: `signing in to ${name}…` });
+    }
+    this.signInAnswers.set(id, (text) => this.workerSignIns.get(id)?.answer(text));
+    this.channel.send({
+      type: 'sign-in-link', id, name,
+      ...(state.verificationUrl ? { url: state.verificationUrl } : {}),
+      ...(state.userCode ? { code: state.userCode } : {}),
+      ...(state.prompt ? { ask: { prompt: state.prompt, ...(state.secret ? { secret: true } : {}) } } : {}),
+    });
+  }
+
+  /** The worker's sign-in ended (or its request closed): the card goes. */
+  closeWorkerSignIn(id: string): void {
+    const shown = this.workerSignIns.get(id);
+    if (!shown) return;
+    this.workerSignIns.delete(id);
+    this.signInAnswers.delete(id);
+    this.signIns.delete(id);
+    this.channel.send({ type: 'sign-in-link', id, name: shown.name, done: true });
+    this.channel.send({ type: 'busy' });
+  }
+
   /** The card's Cancel. */
   cancelSignIn(id: string): void {
     this.signIns.get(id)?.abort();
