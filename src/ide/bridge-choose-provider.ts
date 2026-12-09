@@ -10,6 +10,7 @@ import type { IdeChoice } from './protocol.js';
 import { hostedAdapter, hostedSelectionCommand } from '../hosted-models/index.js';
 import { GATEWAY_ID } from '../session/picker-rows.js';
 import { gatewayCheckoutUrl } from './queries.js';
+import { ProviderSignInError, type ProviderSwitch } from '../commands/ai/provider-switch.js';
 import type { ChooseContext } from './bridge-choose.js';
 
 /** Whether this family took the choice. */
@@ -22,7 +23,16 @@ export async function chooseProvider(cx: ChooseContext, choice: IdeChoice): Prom
       // account failover uses).
       queued(async () => {
         const id = host.requireSession();
-        const moved = await selectProviderConversation(host.config, host.prompter, id, providerConversationKey(choice.provider), { offerLocal: true });
+        let switched: ProviderSwitch | undefined;
+        let moved: string;
+        try {
+          moved = await selectProviderConversation(host.config, host.prompter, id, providerConversationKey(choice.provider), { offerLocal: true, onSwitch: (result) => { switched = result; } });
+        } catch (error) {
+          // A sign-in that was cancelled or failed: the chat did not move. Said as an event, then as the request's failure.
+          if (error instanceof ProviderSignInError) host.channel.send({ type: 'provider-switch', sessionId: id, ...error.detail });
+          throw error;
+        }
+        if (switched) host.channel.send({ type: 'provider-switch', sessionId: id, ...switched });
         if (choice.model) {
           const { session } = await host.current(moved);
           if (session.route === 'gateway' && !await (await import('../gateway/agreement.js')).reviewGatewayModelAgreement(choice.model, host.prompter)) return { sessionId: moved };
@@ -35,7 +45,7 @@ export async function chooseProvider(cx: ChooseContext, choice: IdeChoice): Prom
         await host.prepareRoute().catch(quiet('ide/bridge-choose-provider'));
         await host.emitSession();
         void host.refreshUsage().catch(quiet('ide/bridge-choose-provider'));
-        return { sessionId: host.sessionId };
+        return { sessionId: host.sessionId, ...(switched ? { providerSwitch: switched } : {}) };
       });
       return true;
     }

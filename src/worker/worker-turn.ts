@@ -1,5 +1,6 @@
 /** One turn of the worker: run it for the attached windows, and settle how it
  * ended -- cancelled, failed or finished -- before the next one may start. */
+import { notSignedInFields } from '../turn/not-signed-in.js';
 import { randomUUID } from 'node:crypto';
 import { isTurnCancelled, turnCancelledError } from '../agent/cancellation.js';
 import chalk from 'chalk';
@@ -136,7 +137,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     // A compaction that failed is one plain line.
     if (said && isCompactRequest(command.text)) observer.activity(message === NOTHING_TO_COMPACT ? message : compactFailedLine(failureText(message)));
     else if (said) observer.activity(chalk.red(`Error: ${failureText(message)}`));
-    observer.broadcast({ type: 'turn-error', message, ...(said ? { said: true as const } : {}) });
+    observer.broadcast({ type: 'turn-error', message, ...(said ? { said: true as const } : {}), ...notSignedInFields(error) });
     // The one retry after the reset ran out too: it is not parked again.
     if (resumed && isUsageExhaustedMessage(message)) diagnostic('worker.resume-still-exhausted', message);
     // A queued turn is consumed once its checkpoint starts; one that

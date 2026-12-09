@@ -26,6 +26,7 @@ import { classifyTurnFailure, refusalEndingReply } from '../turn/account-evidenc
 import { sessionTranscriptMessages } from '../turn/checkpoint.js';
 import { textTranscript } from '../turn/turn-activities.js';
 import { CLIKCODE_COMMIT, CLIKCODE_VERSION } from '../version.js';
+import { providerState } from '../session/provider-status.js';
 import { serviceAccountView, serviceProviders, type ServiceAccount } from './accounts.js';
 import { LoginRegistry, type LoginDriver } from './logins.js';
 import type { ServiceBackend } from './server.js';
@@ -122,7 +123,10 @@ export function machineBackend(config: Conf): ServiceBackend {
     providers: async () => {
       const harnesses = builtInHarnesses();
       const installed = await installedNow(harnesses);
-      return serviceProviders(harnesses, harnessCanRunTurns, (harness) => installed.get(harness.command) === true);
+      const state = await readState({ transcripts: [] });
+      const standing = new Map(await Promise.all(harnesses.filter((harness) => harnessCanRunTurns(harness))
+        .map(async (harness) => [harness.command, await providerState(harness, state.accounts, installed.get(harness.command) === true)] as const)));
+      return serviceProviders(harnesses, harnessCanRunTurns, (harness) => installed.get(harness.command) === true, (harness) => standing.get(harness.command) ?? { status: 'not-installed' });
     },
     accounts: async () => {
       const state = await readState({ transcripts: [] });

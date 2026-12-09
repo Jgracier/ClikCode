@@ -88,6 +88,36 @@ describe('signed in', () => {
   });
 });
 
+describe('the one provider status', () => {
+  const config = { get: () => undefined } as unknown as Conf;
+  const row = async (accounts: AiHarnessAccount[]) => (await providerRows(config, state(accounts), undefined)).find((item) => item.id === 'codex')!;
+
+  it('is ready when installed and the credential is on disk', async () => {
+    vendor.installed.add('codex'); vendor.evidence.add('codex');
+    expect(await row([account()])).toMatchObject({ status: 'ready', signedIn: true });
+    expect((await row([account()])).compat).toBeUndefined();
+  });
+
+  it('is not-signed-in for a ready account whose credential is gone from disk (the iMac case), and with no account at all', async () => {
+    vendor.installed.add('codex');
+    expect(await row([account()])).toMatchObject({ status: 'not-signed-in' });
+    expect(await row([])).toMatchObject({ status: 'not-signed-in', signedIn: false });
+  });
+
+  it('is not-installed when the program is absent, whatever the accounts say', async () => {
+    expect(await row([account()])).toMatchObject({ status: 'not-installed', installed: false });
+  });
+
+  it('says whether claude runs through the macOS legacy shim, beside the status', async () => {
+    const { macosCompatActive } = await import('../harness/compat/macos-legacy.js');
+    expect(macosCompatActive()).toBe(false);
+    const { providerStateOf } = await import('./provider-status.js');
+    expect(providerStateOf({ command: 'claude' }, true, true)).toEqual({ status: 'ready' });
+    expect(providerStateOf({ command: 'claude' }, true, false)).toEqual({ status: 'not-signed-in' });
+    expect(providerStateOf({ command: 'claude' }, false, false)).toEqual({ status: 'not-installed' });
+  });
+});
+
 describe('which provider row is current', () => {
   const config = { get: () => undefined } as unknown as Conf;
   it('is the Gateway for a chat on a model on this computer, as for one on a Gateway model', async () => {

@@ -1,5 +1,6 @@
 /** What a failed vendor attempt does next: a sign-in or a fresh thread retries
  * on the same account (once each); anything else moves the turn to another account. */
+import { NotSignedInError } from './not-signed-in.js';
 import { forgetNativeThread } from '../session/native-thread.js';
 import { diagnostic, lifecycle } from '../runtime/lifecycle-log.js';
 import { closeStandby, leavePersistentTransport, standbyFor } from './vendor-process.js';
@@ -172,5 +173,11 @@ export async function recoverFromFailure(ctx: VendorTurnContext, observer: Vendo
   if (failureKind === 'authentication-required' && !ctx.attempt.authRetried && await retryAfterSignIn(ctx, failed)) return;
   if (failureKind === 'native-thread-invalid' && !ctx.attempt.nativeThreadRetried) { await retryOnFreshThread(ctx, failed); return; }
   if (failureKind === 'account-ineligible' && isModelRefusal(failure) && await retryOnAnotherModel(ctx, failed)) return;
-  await switchAccount(ctx, failed);
+  // Nothing else to run on and the account is signed out: the turn ends as a typed not-signed-in failure (same words).
+  await switchAccount(ctx, failed).catch((error: unknown) => {
+    if (failureKind === 'authentication-required' && error instanceof Error && !(error instanceof NotSignedInError) && (error === failure || error.message === (failure as Error | undefined)?.message)) {
+      throw new NotSignedInError(error.message, ctx.harness.command, ctx.harness.provider, ctx.harness.displayName, { cause: error });
+    }
+    throw error;
+  });
 }

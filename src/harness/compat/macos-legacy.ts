@@ -202,12 +202,18 @@ export async function prepareMacosCompat(program = 'claude', deps: CompatDeps = 
   } catch (error) { quiet('harness/compat/macos-legacy')(error); return undefined; }
 }
 
+let activeLaunch: CompatLaunch | undefined;
+
+/** Whether `claude` runs through the legacy launcher in this process (activateMacosCompat made it so): the one place that says it, for the provider status. */
+export function macosCompatActive(): boolean { return activeLaunch !== undefined; }
+
 /** Called once as ClikCode starts, before anything starts a vendor program: on a Mac that needs it, `claude` resolves to the launcher for this
  * process and everything it starts, and the chat adapter is told to use it. */
 export async function activateMacosCompat(env: NodeJS.ProcessEnv = process.env, deps?: CompatDeps): Promise<CompatLaunch | undefined> {
   if (!deps && (platform() !== 'darwin' || arch() !== 'x64')) return undefined;
   const launch = await prepareMacosCompat('claude', deps);
   if (!launch) return undefined;
+  activeLaunch = launch;
   env.PATH = `${launch.directory}${delimiter}${(env.PATH ?? '').split(delimiter).filter(directory => directory !== launch.directory).join(delimiter)}`;
   env.CLAUDE_CODE_EXECUTABLE = launch.launcher;
   lifecycle('compat.macos', { program: 'claude', builtFor: launch.minMacos, running: launch.macos });

@@ -479,7 +479,7 @@ async function driveWorkerTurn(
             // Answered by the connection's own listener (track).
             return;
           case 'turn-error':
-            pendingError = Object.assign(new Error(event.message), event.said ? { said: true } : {});
+            pendingError = Object.assign(new Error(event.message), event.said ? { said: true } : {}, event.reason ? { reason: event.reason, provider: event.provider, harness: event.harness } : {});
             return;
           case 'waiting-stop':
             // Stopped from another window too: ended here as stopped.

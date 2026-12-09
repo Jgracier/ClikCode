@@ -22,6 +22,7 @@ import {
 import type { IdeAccount, IdeProvider } from '../ide/protocol.js';
 import type { HarnessSession, HarnessState } from './model.js';
 import { GATEWAY_LABEL, isClikCodeAgent, isGatewayService } from './route.js';
+import { providerState } from './provider-status.js';
 import { compareProviders, integrationLabel } from './options.js';
 
 export const GATEWAY_ID = 'gateway';
@@ -42,22 +43,26 @@ export async function providerRows(config: Conf, state: HarnessState, session: H
   const harnesses = allLocalHarnesses().filter((harness) => harnessCanRunTurns(harness));
   const inspected = await Promise.all(harnesses.map(async (harness) => {
     const inspection = await inspectNativeHarnessForPicker(harness);
-    return { harness, inspection, signedIn: await harnessSignedIn(harness, state.accounts, inspection.installed) };
+    return {
+      harness, inspection, signedIn: await harnessSignedIn(harness, state.accounts, inspection.installed),
+      state: await providerState(harness, state.accounts, inspection.installed),
+    };
   }));
   // PROVIDER_ORDER, then installed, then tier, then catalog order (the sort is stable).
   inspected.sort((left, right) => compareProviders(
     { harness: left.harness, installed: left.inspection.installed }, { harness: right.harness, installed: right.inspection.installed }));
+  const gatewaySignedIn = Boolean(getApiKeyForUrl(config, getApiUrl(config)));
   return [
     {
       id: GATEWAY_ID, kind: 'gateway', name: GATEWAY_LABEL, installed: true, install: 'ready',
-      signedIn: Boolean(getApiKeyForUrl(config, getApiUrl(config))), current: isClikCodeAgent(session), choosesModel: true,
+      signedIn: gatewaySignedIn, status: gatewaySignedIn ? 'ready' : 'not-signed-in', current: isClikCodeAgent(session), choosesModel: true,
     },
-    ...inspected.map(({ harness, inspection, signedIn }): IdeProvider => ({
+    ...inspected.map(({ harness, inspection, signedIn, state: providerStanding }): IdeProvider => ({
       id: harness.command, kind: 'harness', name: harness.displayName, installed: inspection.installed,
       ...(inspection.version ? { version: inspection.version } : {}),
       install: inspection.installed ? 'ready' : harnessInstallRoute(harness).kind !== 'none' ? 'auto' : 'manual',
       integration: integrationLabel(harness),
-      signedIn,
+      signedIn, ...providerStanding,
       current: session?.route === 'local' && session.nativeHarness === harness.command,
       choosesModel: harnessSupportsModelSelection(harness),
     })),

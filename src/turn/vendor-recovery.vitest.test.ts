@@ -15,6 +15,7 @@ vi.mock('../session/native-thread.js', () => ({ forgetNativeThread: () => undefi
 vi.mock('./vendor-thread-takeup.js', () => ({ retell: steps.retell, editAnswer: () => undefined, continueAnswer: () => undefined }));
 
 const { recoverFromFailure } = await import('./vendor-recovery.js');
+const { NotSignedInError, notSignedInFields } = await import('./not-signed-in.js');
 
 const observer = { recordUnfinishedAttempt: () => undefined } as unknown as VendorObserver;
 function ctxWith(attempt: { authRetried: boolean; nativeThreadRetried: boolean }): VendorTurnContext {
@@ -49,6 +50,22 @@ describe('recoverFromFailure', () => {
     steps.signIn.mockResolvedValueOnce(false);
     await recoverFromFailure(ctxWith({ authRetried: false, nativeThreadRetried: false }), observer, signedOut());
     expect(steps.switched).toHaveBeenCalledTimes(2);
+  });
+
+  it('ends a signed-out turn with nowhere else to go as a typed not-signed-in failure, in the same words', async () => {
+    const record = signedOut();
+    steps.switched.mockRejectedValueOnce(record.caughtTurnFailure);
+    const ctx = ctxWith({ authRetried: true, nativeThreadRetried: false });
+    (ctx.harness as { provider?: string }).provider = 'fake-provider';
+    const error = await recoverFromFailure(ctx, observer, record).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(NotSignedInError);
+    expect(error).toMatchObject({ message: 'not logged in', reason: 'not-signed-in', harness: 'fake', provider: 'fake-provider', name: 'Fake' });
+    expect(notSignedInFields(error)).toEqual({ reason: 'not-signed-in', provider: 'fake-provider', harness: 'fake', name: 'Fake' });
+    // Any other failure stays as it was, and adds nothing to the turn-error event.
+    steps.switched.mockRejectedValueOnce(new Error('boom'));
+    const other = await recoverFromFailure(ctxWith({ authRetried: false, nativeThreadRetried: false }), observer, failedWith(new Error('boom'))).catch((caught: unknown) => caught);
+    expect(other).not.toBeInstanceOf(NotSignedInError);
+    expect(notSignedInFields(other)).toEqual({});
   });
 
   it('retries once on a fresh thread when the thread to resume is gone, then switches', async () => {

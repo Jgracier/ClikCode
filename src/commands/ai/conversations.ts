@@ -16,6 +16,7 @@ import { harnessSupportsEffort } from '../../runtime/lazy-bridge.js';
 import { consumeSessionTurn } from '../../turn/checkpoint.js';
 import { leaveProvider, parkNativeThread } from '../../session/native-thread.js';
 import { aiHarnessSelect } from './harness.js';
+import { prepareProviderSwitch, type ProviderSwitch } from './provider-switch.js';
 import { preferredAccountId } from './preferred-account.js';
 import { isClikCodeAgent, isGatewayService } from '../../session/route.js';
 import { resolveSessionModel } from '../../session/attach.js';
@@ -126,13 +127,18 @@ export async function moveToProvider(
   id: string,
   harnessCommandName: string,
   selection: { accountId?: string | null; model?: string | null; prompter?: HarnessPrompter; background?: boolean } = {},
-): Promise<void> {
+): Promise<ProviderSwitch> {
   const harness = localHarnessForCommand(harnessCommandName);
   if (!harness) throw new Error(`unknown local harness: ${harnessCommandName}`);
   const state = await readState({ transcripts: [id] });
   const current = state.sessions.find((item) => item.id === id);
   if (!current) throw new Error(`AI session "${id}" was not found`);
-  if (current.route === 'local' && current.nativeHarness === harness.command) return;
+  const already = current.route === 'local' && current.nativeHarness === harness.command;
+  // The target's status, and its sign-in when it is signed out: before the chat is touched, so a cancelled or failed sign-in
+  // (ProviderSignInError) leaves it on its previous provider.
+  const preferred = selection.accountId ?? preferredAccountId(state, harness.provider);
+  const switched = await prepareProviderSwitch(harness, state, preferred ? state.accounts.find((item) => item.id === preferred) : undefined, selection.prompter, !already);
+  if (already) { if (switched.outcome === 'signed-in') await writeState(state); return switched; }
   // A turn in flight keeps its journal and finishes the call it already
   // started. The new provider is what the next model call runs on. Between
   // turns the move is whole: the old thread is folded into the record.
@@ -165,4 +171,5 @@ export async function moveToProvider(
   await aiHarnessSelect(harnessCommandName, id, {
     ...(selection.prompter ? { prompter: selection.prompter } : {}), ...(selection.background ? { background: true } : {}),
   });
+  return switched;
 }
