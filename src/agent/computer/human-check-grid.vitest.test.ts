@@ -11,10 +11,10 @@ type Tile = PuzzleLayout['tiles'][number];
 
 /** A nine-square grid. `swapAfterReads`: how many layout reads a clicked "none left" square stays marked as waiting for its picture.
  * Each picture taken says which square was outlined and which picture it held, so the fake voters can answer by picture. */
-function fakeGrid(options: { dynamic: boolean; said?: 'more' | 'wrong'; swapAfterReads?: number; selected?: number[]; selectionUnread?: boolean; squares?: 9 | 16 }) {
+function fakeGrid(options: { dynamic: boolean; said?: 'more' | 'wrong'; swapAfterReads?: number; selected?: number[]; selectionUnread?: boolean; squares?: 9 | 16; reloadStuck?: boolean }) {
   const tiles: Tile[] = Array.from({ length: options.squares ?? 9 }, (_, i) => { const row = (options.squares ?? 9) === 16 ? 4 : 3; return { x: 10 + (i % row) * 100, y: 100 + Math.floor(i / row) * 100, width: 100, height: 100, key: `k${i}`, selected: options.selected?.includes(i) ?? false }; });
   const swapping = new Map<number, number>();
-  const state = { reads: 0, reloads: 0, verifyAt: undefined as undefined | { x: number; y: number }, mouse: { x: 0, y: 0 }, outlined: -1, clicked: [] as number[] };
+  const state = { reads: 0, reloads: 0, cookiesCleared: 0, verifyAt: undefined as undefined | { x: number; y: number }, mouse: { x: 0, y: 0 }, outlined: -1, clicked: [] as number[] };
   const layout = (): PuzzleLayout => {
     state.reads++;
     for (const [index, left] of swapping) {
@@ -25,7 +25,7 @@ function fakeGrid(options: { dynamic: boolean; said?: 'more' | 'wrong'; swapAfte
   };
   const click = (): void => {
     const { x, y } = state.mouse;
-    if (x >= 20 && x <= 50 && y >= 520 && y <= 550) { state.reloads++; return; }
+    if (x >= 20 && x <= 50 && y >= 520 && y <= 550) { state.reloads++; if (!options.reloadStuck) for (let i = 0; i < tiles.length; i++) tiles[i] = { ...tiles[i]!, key: `${tiles[i]!.key}r`, selected: false }; return; }
     const index = tiles.findIndex(t => x >= t.x && x <= t.x + t.width && y >= t.y && y <= t.y + t.height);
     if (index < 0) return;
     state.clicked.push(index);
@@ -43,7 +43,7 @@ function fakeGrid(options: { dynamic: boolean; said?: 'more' | 'wrong'; swapAfte
     },
     frameElement: async () => ({ screenshot: async () => Buffer.from(tiles[state.outlined]!.key) }),
   } as unknown as Frame;
-  const page = { mouse: { move: async (x: number, y: number) => { state.mouse = { x, y }; }, down: async () => undefined, up: async () => click() } } as unknown as Page;
+  const page = { context: () => ({ clearCookies: async (filter: { name: string }) => { if (filter.name === '_GRECAPTCHA') state.cookiesCleared++; } }), mouse: { move: async (x: number, y: number) => { state.mouse = { x, y }; }, down: async () => undefined, up: async () => click() } } as unknown as Page;
   return { frame, page, state };
 }
 
@@ -84,7 +84,7 @@ describe('after the widget said a matching square was left out', () => {
     const lines: string[] = [];
     expect(await gridRound(hands(grid.page, voters([]), lines), grid.frame, box)).toBe('reloaded');
     expect(grid.state.reloads).toBe(1);
-    expect(lines.at(-1)).toMatch(/new challenge/);
+    expect(lines.some(line => /asking for a new challenge/.test(line))).toBe(true);
   });
 
   it('asks the ordinary way on a fresh grid and after "Please try again"', async () => {
@@ -98,6 +98,29 @@ describe('after the widget said a matching square was left out', () => {
   });
 });
 
+describe('a run that ends on the sixteen-square grid', () => {
+  it('is typed sixteen-only on its grid route', async () => {
+    const { RouteTracker } = await import('./captcha-routes.js');
+    const { SIXTEEN_ONLY } = await import('./human-check.js');
+    const routes = new RouteTracker();
+    routes.begin('grid');
+    expect(routes.finish(false, SIXTEEN_ONLY, undefined, false)).toMatchObject([{ route: 'grid', outcome: 'failed', reason: 'sixteen-only' }]);
+  });
+});
+
+describe('a new challenge that does not come', () => {
+  it('is pressed twice, then said in the trace and counted as refresh-stuck', async () => {
+    const grid = fakeGrid({ dynamic: false, squares: 16, reloadStuck: true });
+    const lines: string[] = [];
+    expect(await gridRound(hands(grid.page, voters([]), lines), grid.frame, box, { refreshed: 0 })).toBe('swapped');
+    expect(grid.state.reloads).toBe(2);
+    expect(lines.some(line => /did not come/.test(line))).toBe(true);
+    const { stepOf } = await import('./captcha-log.js');
+    expect(stepOf(lines.find(line => /did not come/.test(line))!)).toBe('refresh-stuck');
+    expect(stepOf('reCAPTCHA: its memory of this browser (the _GRECAPTCHA cookie) cleared for a fresh judgement')).toBe('fresh-cookie');
+  });
+});
+
 describe('a grid that keeps its squares', () => {
   it('clicks each match once, even when it cannot read the selected look and the pictures change', async () => {
     const grid = fakeGrid({ dynamic: false, selectionUnread: true });
@@ -107,7 +130,7 @@ describe('a grid that keeps its squares', () => {
 });
 
 describe('a sixteen-square grid', () => {
-  it('is swapped for another challenge without a single ask, up to the swap limit, then answered', async () => {
+  it('is swapped for another challenge without a single ask, up to the swap limit, then the run ends typed', async () => {
     const grid = fakeGrid({ dynamic: false, squares: 16 });
     const seen: TileQuestion[] = [];
     const swaps = { refreshed: 0 };
@@ -115,10 +138,12 @@ describe('a sixteen-square grid', () => {
     expect(await gridRound(hands(grid.page, voters(['k5'], seen), lines), grid.frame, box, swaps)).toBe('swapped');
     expect(seen).toHaveLength(0);
     expect(grid.state.reloads).toBe(1);
+    expect(grid.state.cookiesCleared).toBe(1);
+    expect(lines.some(line => /fresh judgement/.test(line))).toBe(true);
     expect(lines.at(-1)).toMatch(/another challenge \(swap 1 of 12\)/);
     swaps.refreshed = 12;
-    expect(await gridRound(hands(grid.page, voters(['k5'], seen)), grid.frame, box, swaps)).toMatchObject({ confirm: { x: 300 } });
-    expect(seen).toHaveLength(16);
+    expect(await gridRound(hands(grid.page, voters(['k5'], seen)), grid.frame, box, swaps)).toBe('sixteen-only');
+    expect(seen).toHaveLength(0);
     expect(grid.state.reloads).toBe(1);
   });
 

@@ -17,7 +17,7 @@ import { arkoseAudio, playArkose } from './human-check-arkose.js';
 import { GEETEST_STATE, geetestStep } from './human-check-geetest.js';
 import { gridRound, readLayout, solveRecaptchaAudio } from './human-check-grid.js';
 import { GRID_CUTOFF_MS, RouteTracker, STT_USD_PER_CLIP, type RouteReason } from './captcha-routes.js';
-import { boxOf, clearMarks, fitPuzzle, frameShot, subscriptionAsks, restoreViewport, spot, visitorClick, within, type Asks, type Box, type Hands, type ViewportMemo } from './human-check-hands.js';
+import { boxOf, clearMarks, fitPuzzle, forgetRecaptchaMemory, frameShot, subscriptionAsks, restoreViewport, spot, visitorClick, within, type Asks, type Box, type Hands, type ViewportMemo } from './human-check-hands.js';
 import { hcaptchaRound, type HcaptchaMemo } from './human-check-hcaptcha.js';
 import { HOLD_BUTTON, KNOWN_BOX, POW_STATE, SLIDER, TEXT_CAPTCHA, markGone, solveChallengeBox, solvePressHold, solveSlider, solveTextCaptcha, waitProofOfWork } from './human-check-inpage.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
@@ -336,6 +336,7 @@ async function pressOnce(page: Page, deps: { sleep?: (ms: number) => Promise<voi
   // differs each run, and a button held down for a moment. It was a fixed spot reached by a straight line of eight moves sent back to
   // back and a zero-length click -- every run the same trail, which a widget that scores the cursor reads as a script.
   const random = deps.random ?? Math.random;
+  if (found.widget === 'recaptcha') await forgetRecaptchaMemory(page);
   const x = found.box.x + Math.min(30, found.box.width * 0.15) + (random() - 0.5) * 8, y = found.box.y + found.box.height / 2 + (random() - 0.5) * 8;
   await sleep(300 + random() * 700);
   await glideMouse(page.mouse, { x, y }, { random, sleep }, page.viewportSize?.() ?? undefined);
@@ -384,6 +385,9 @@ export function budgetOf(ms: number, sleep: (ms: number) => Promise<void> = real
     },
   };
 }
+
+/** Said when Google answers twelve new-challenge requests with the sixteen-square grid every time (human-check-grid MAX_SWAPS). */
+export const SIXTEEN_ONLY = 'reCAPTCHA serves only its sixteen-square grid to this browser (twelve new challenges in a row)';
 
 export interface SolveDeps {
   sleep?: (ms: number) => Promise<void>;
@@ -706,6 +710,7 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
     // A swapped grid was not answered: it does not count toward the rounds after which the spoken clip is asked for.
     if (grid === 'swapped') { pictureRounds--; continue; }
     if (grid === 'reloaded') continue;
+    if (grid === 'sixteen-only') return ended('still-there', SIXTEEN_ONLY);
     if (grid) confirm = grid.confirm;
     else if (found.widget === 'hcaptcha') {
       const round = await hcaptchaRound(hands, found.frame, found.box, hcaptcha);

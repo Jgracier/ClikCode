@@ -271,6 +271,8 @@ export function stepOf(traceLine: string): string | undefined {
   if (/dragging/i.test(traceLine)) return 'drag';
   if (/clicking/i.test(traceLine)) return 'click';
   if (/another challenge|asking for another/i.test(traceLine)) return 'refresh';
+  if (/fresh judgement/i.test(traceLine)) return 'fresh-cookie';
+  if (/new challenge did not come|did not bring a new challenge/i.test(traceLine)) return 'refresh-stuck';
   return undefined;
 }
 

@@ -3,7 +3,7 @@
 import type { Frame, Page } from 'playwright-core';
 import type { ImageInput } from '../model-client.js';
 import type { AskOptions, NumberedDrag, TileQuestion } from './captcha-model.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { glideMouse } from './human-input.js';
 
 export type Box = { x: number; y: number; width: number; height: number };
@@ -133,4 +133,22 @@ export async function visitorDrag(mouse: Page['mouse'], from: { x: number; y: nu
 export async function frameShot(frame: Frame, quality = 85): Promise<{ mimeType: string; data: string } | undefined> {
   try { return { mimeType: 'image/jpeg', data: (await (await frame.frameElement()).screenshot({ type: 'jpeg', quality, timeout: 10_000 }) as Buffer).toString('base64') }; }
   catch { return undefined; }
+}
+
+/** reCAPTCHA keeps its judgement of a browser in one cookie (`_GRECAPTCHA`, set by www.google.com and recaptcha.net). The one in this computer's
+ * shared Chrome was 47 days old and had been through every failed sign-up: it was served the sixteen-square grid on 98% of reloads (367 of 374
+ * swaps, captcha-log 2026-12-08/09) and cleared 1% of those rounds, while a Chrome with no cookie was served the nine-square grid on 33 of 40
+ * reloads and an isolated profile cleared in 75 s. With the cookie cleared the shared Chrome gave nine squares on 6 of 6 loads (measured 2026-12-09).
+ * Clearing it before the press and before every new-challenge request gives each challenge a fresh judgement; sign-ins and every other cookie stay. */
+export async function forgetRecaptchaMemory(page: Page, trace?: (line: string) => void): Promise<void> {
+  try {
+    await page.context().clearCookies({ name: '_GRECAPTCHA' });
+    lifecycle('captcha.recaptcha.memory.cleared');
+    trace?.('reCAPTCHA: its memory of this browser (the _GRECAPTCHA cookie) cleared for a fresh judgement');
+  } catch (error) {
+    // Counted and said: a challenge that then comes back as the sixteen-square kind is explained by this line.
+    const why = error instanceof Error ? error.message.slice(0, 120) : String(error).slice(0, 120);
+    lifecycle('captcha.recaptcha.memory.clear-failed', { error: why });
+    trace?.(`reCAPTCHA: its memory of this browser could not be cleared (${why})`);
+  }
 }
