@@ -32,7 +32,7 @@ import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, stat, unlink } from 'node:fs/promises';
 import type { HarnessSession } from '../model.js';
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { atomicWriteFile } from './files.js';
 import { sessionLoggedPath, sessionLogPath, sessionPendingPath } from './paths.js';
 
@@ -348,7 +348,7 @@ export async function markLogged(id: string): Promise<void> {
 export async function hadLog(id: string): Promise<boolean> {
   const path = sessionLoggedPath(id);
   if (logged.has(path)) return true;
-  if (!await stat(path).then(() => true, () => false)) return false;
+  if (!await stat(path).then(() => true, fallback('session/store/chat-log', false))) return false;
   logged.add(path);
   return true;
 }

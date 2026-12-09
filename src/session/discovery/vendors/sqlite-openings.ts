@@ -2,6 +2,7 @@
  * database, read-only (NativeSessionStore.openings). */
 
 import { stat } from 'node:fs/promises';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 type Db = { prepare(sql: string): { get(...values: unknown[]): unknown }; close(): void };
 
@@ -13,7 +14,7 @@ export async function sqliteOpenings(
   file: string, nativeIds: readonly string[], query: string, text: (value: string) => string | undefined,
 ): Promise<Map<string, string>> {
   const openings = new Map<string, string>();
-  if (!nativeIds.length || !await stat(file).then(() => true, () => false)) return openings;
+  if (!nativeIds.length || !await stat(file).then(() => true, fallback('session/discovery/vendors/sqlite-openings', false))) return openings;
   let db: Db | undefined;
   try {
     const sqlite = await import('node:sqlite') as unknown as { DatabaseSync: new (path: string, options: { readOnly: boolean }) => Db };

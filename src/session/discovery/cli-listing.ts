@@ -3,7 +3,7 @@
 
 import { runVendorCommand, vendorCommandText } from '../../harness/accounts/vendor-probe.js';
 import { markAccountNeedsSignIn } from '../../harness/accounts/background-outcome.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { claimListing, freshListing, lastSeenListing, rememberListing } from './cache.js';
 import { harnessBinaryIdentity } from '../../harness/transport/native/version-memo.js';
 import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../../harness/definition.js';
@@ -208,7 +208,7 @@ async function listSessions(
     // fail-open-ok: the claim could not be had (another process holds the
     // lock past its wait); what was listed last stands in, and nothing runs.
     quiet('session/discovery/cli-listing')(error);
-    return lastSeenListing(harness.command, folder, profile).catch(() => []);
+    return lastSeenListing(harness.command, folder, profile).catch(fallback('session/discovery/cli-listing', []));
   }
   if ('fresh' in claim) return claim.fresh;
   const { last, failures } = claim.claimed;
@@ -258,7 +258,7 @@ export async function adoptListedNativeId(
   const name = session.nativeSessionId;
   const listing = harness.session;
   if (!listing?.idByName || !listing.discoverArgv || !name || session.nativeSessionPreallocated || !MINTED_ID.test(name)) return false;
-  const raw = await vendorCommandText({ gate: harness, argv: listing.discoverArgv, environment, deadlineMs: LISTING_DEADLINE_MS, cwd: session.workspace }).catch(() => '');
+  const raw = await vendorCommandText({ gate: harness, argv: listing.discoverArgv, environment, deadlineMs: LISTING_DEADLINE_MS, cwd: session.workspace }).catch(fallback('session/discovery/cli-listing', ''));
   const found = parseDiscoveredSessionsStructured(raw, listing.discoverFormat === 'json-lines' ? 'json-lines' : 'json')
     .find((item) => item.title === name && item.nativeId !== name);
   if (!found) return false;

@@ -20,7 +20,7 @@
  * the import starts warm (turn/vendor-warm.ts) -- with a note to the agent,
  * unseen, that it moved (moveNote). The copy left behind is read-only, and
  * its worker goes. */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import { homedir } from 'node:os';
 import type Conf from 'conf';
 import type { AiHarnessAccount, AiHarnessPermissionMode, AiLocalHarnessDefinition } from '../harness/definition.js';
@@ -211,11 +211,11 @@ export interface MoveFacts {
 
 function machineFacts(config: Conf | undefined): MoveFacts {
   return {
-    installed: async (harness) => (await import('../harness/transport/native/inspect.js')).inspectNativeHarnessForPicker(harness).then((found) => found.installed, () => false),
+    installed: async (harness) => (await import('../harness/transport/native/inspect.js')).inspectNativeHarnessForPicker(harness).then((found) => found.installed, fallback('session/move', false)),
     gatewaySignedIn: () => Boolean(config && getApiKeyForUrl(config, getApiUrl(config))),
     vendorSignIn: async (harness) => {
       const { authEvidencePresent, hasAuthEvidence } = await import('../harness/accounts/auth-files.js');
-      if (!hasAuthEvidence(harness) || !await authEvidencePresent(harness, {}).catch(() => false)) return undefined;
+      if (!hasAuthEvidence(harness) || !await authEvidencePresent(harness, {}).catch(fallback('session/move', false))) return undefined;
       const { deriveAccountLabel } = await import('../harness/accounts/labels.js');
       return await deriveAccountLabel(harness, undefined).catch(quiet('session/move')) ?? harness.displayName;
     },

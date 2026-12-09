@@ -24,6 +24,7 @@ import type { HarnessSession, HarnessState } from './model.js';
 import { GATEWAY_LABEL, isClikCodeAgent, isGatewayService } from './route.js';
 import { providerState } from './provider-status.js';
 import { compareProviders, integrationLabel } from './options.js';
+import { fallback } from '../runtime/lifecycle-log.js';
 
 export const GATEWAY_ID = 'gateway';
 export const LOCAL_ID = 'clikcode-local';
@@ -33,7 +34,7 @@ export const LOCAL_ID = 'clikcode-local';
  * out: a spent account is still signed in, and says so as its own problem. */
 export async function harnessSignedIn(harness: AiLocalHarnessDefinition, accounts: readonly AiHarnessAccount[], installed: boolean): Promise<boolean> {
   if (accounts.some((account) => account.provider === harness.provider && account.status === 'ready')) return true;
-  return installed && hasAuthEvidence(harness) && await authEvidencePresent(harness, {}).catch(() => false);
+  return installed && hasAuthEvidence(harness) && await authEvidencePresent(harness, {}).catch(fallback('session/picker-rows', false));
 }
 
 /** Every provider /provider lists, in its order: the ClikDeploy Gateway, then every harness that runs turns
@@ -134,7 +135,7 @@ export async function effortChoices(
   }
   if (isClikCodeAgent(session) || !harness || !harnessSupportsEffort(harness)) return undefined;
   const account = session.accountId ? state.accounts.find((item) => item.id === session.accountId) : undefined;
-  const choices = (await effortChoicesFor(harness, account, session.model).catch(() => ({ values: [...(harness.effortValues ?? [])] }))).values;
+  const choices = (await effortChoicesFor(harness, account, session.model).catch(fallback('session/picker-rows', { values: [...(harness.effortValues ?? [])] }))).values;
   if (!choices.length) return undefined;
   return { ...(session.effort && session.effort !== 'platform-managed' ? { current: session.effort } : {}), choices };
 }

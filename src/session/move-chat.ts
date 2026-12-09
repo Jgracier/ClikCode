@@ -3,7 +3,7 @@
  * is read here -- each side answers for its own machine -- so the terminal and
  * the editor share it. */
 import type { AiHarnessPermissionMode } from '../harness/definition.js';
-import { lifecycle } from '../runtime/lifecycle-log.js';
+import { lifecycle, fallback } from '../runtime/lifecycle-log.js';
 import type { ChatMovedTo, HarnessSession, TranscriptMessage } from './model.js';
 import { sleep } from '../runtime/sleep.js';
 
@@ -165,7 +165,7 @@ async function moveChatSteps(
   // What the target holds already (a chat moving back): only the rest is sent.
   // A target that cannot say, or holds nothing, gets the whole chat.
   const have = (target.revision ?? 0) >= CHAT_HAVE_REVISION
-    ? await timed('chat-have', () => target.call<ChatHave | null>({ type: 'chat-have', sessionId })).catch(() => null)
+    ? await timed('chat-have', () => target.call<ChatHave | null>({ type: 'chat-have', sessionId })).catch(fallback('session/move-chat', null))
     : null;
   // Packed only for a target that can open it; an older source answers unpacked, which any target reads.
   const pack = (target.revision ?? 0) >= CHAT_HAVE_REVISION;

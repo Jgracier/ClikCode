@@ -38,6 +38,7 @@ import {
 import {
   assistantSteps, callResultText, callShape, requestText, sequentialIds, testedVersion, versionNumber, writeFileAtomic,
 } from './thread-writer-files.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 /** Qwen's sanitizeCwd, from packages/core/src/config/storage.ts. */
 export function qwenProjectDirectoryName(workspace: string): string {
@@ -158,7 +159,7 @@ export const qwenSessionStore: NativeSessionStore = {
   root: qwenRoot,
   async locate(root: string, nativeId: string, workspace: string): Promise<NativeSessionFile | undefined> {
     const path = join(root, qwenProjectDirectoryName(workspace), 'chats', `${nativeId}.jsonl`);
-    return await stat(path).then(() => ({ path, root }), () => undefined);
+    return await stat(path).then(() => ({ path, root }), fallback('session/discovery/vendors/qwen-store', undefined));
   },
   writer: qwenThreadWriter,
 };

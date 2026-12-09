@@ -25,7 +25,7 @@
  *     OpenClaw's own receipts, kept.
  */
 
-import { quiet } from '../../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
 import { readdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -73,9 +73,9 @@ const openClawThreadWriter: NativeThreadWriter = {
     const stateDir = openClawStateDir(context.environment);
     if (!stateDir) return undefined;
     // No database = OpenClaw never ran here (no onboarding, no model).
-    if (!(await stat(join(stateDir, 'agents', AGENT, 'agent', 'openclaw-agent.sqlite')).then((s) => s.isFile(), () => false))) return undefined;
+    if (!(await stat(join(stateDir, 'agents', AGENT, 'agent', 'openclaw-agent.sqlite')).then((s) => s.isFile(), fallback('session/discovery/vendors/openclaw-store', false)))) return undefined;
     const sessions = join(stateDir, 'agents', AGENT, 'sessions');
-    const existing = await readdir(sessions).catch(() => [] as string[]);
+    const existing = await readdir(sessions).catch(fallback('session/discovery/vendors/openclaw-store', [] as string[]));
     if (existing.some((name) => name === 'sessions.json' || name.endsWith('.jsonl'))) return undefined;
 
     const sessionId = randomUUID();

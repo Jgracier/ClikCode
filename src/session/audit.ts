@@ -8,7 +8,7 @@
  * turns. Where the store holds fewer turns than a piece of evidence that agrees with it up to the
  * store's newest turn, it is behind by the turns after that. */
 
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HarnessSession, TranscriptMessage } from './model.js';
@@ -147,17 +147,17 @@ interface ThreadFile { source: 'claude-thread' | 'codex-thread'; path: string; i
 async function threadIndex(): Promise<ThreadFile[]> {
   const out: ThreadFile[] = [];
   const profiles = join(stateDirectory(), 'profiles');
-  const dirs = async (path: string) => (await readdir(path, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  const dirs = async (path: string) => (await readdir(path, { withFileTypes: true }).catch(fallback('session/audit', []))).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   for (const profile of await dirs(join(profiles, 'claude'))) {
     const root = join(profiles, 'claude', profile, 'projects');
     for (const project of await dirs(root)) {
-      for (const name of await readdir(join(root, project)).catch(() => [] as string[])) {
+      for (const name of await readdir(join(root, project)).catch(fallback('session/audit', [] as string[]))) {
         if (name.endsWith('.jsonl')) out.push({ source: 'claude-thread', path: join(root, project, name), id: name.slice(0, -'.jsonl'.length), profile: join(profiles, 'claude', profile) });
       }
     }
   }
   const walk = async (path: string, profile: string): Promise<void> => {
-    for (const entry of await readdir(path, { withFileTypes: true }).catch(() => [])) {
+    for (const entry of await readdir(path, { withFileTypes: true }).catch(fallback('session/audit', []))) {
       if (entry.isDirectory()) await walk(join(path, entry.name), profile);
       else if (/^rollout-.*\.jsonl$/.test(entry.name)) out.push({ source: 'codex-thread', path: join(path, entry.name), id: /([0-9a-f-]{36})\.jsonl$/.exec(entry.name)?.[1] ?? entry.name, profile });
     }
@@ -214,7 +214,7 @@ async function gather(session: HarnessSession, store: readonly TranscriptMessage
   const out: Gathered[] = [];
   const records = join(stateDirectory(), 'records');
   const files: Array<{ path: string; source: 'record' | 'older-record' }> = [{ path: join(records, `${session.id}.md`), source: 'record' }];
-  for (const name of await readdir(join(records, 'older')).catch(() => [] as string[])) {
+  for (const name of await readdir(join(records, 'older')).catch(fallback('session/audit', [] as string[]))) {
     if (name.startsWith(`${session.id}.`)) files.push({ path: join(records, 'older', name), source: 'older-record' });
   }
   for (const file of files) {
@@ -236,7 +236,7 @@ async function gather(session: HarnessSession, store: readonly TranscriptMessage
       wanted = Boolean(opens && opens.length >= 24 && (opens.includes(firstKey.slice(0, 80)) || firstKey.includes(opens.slice(0, 80))));
     }
     if (!wanted) continue;
-    const messages = await readThread(thread, session.workspace ?? '').catch(() => [] as Said[]);
+    const messages = await readThread(thread, session.workspace ?? '').catch(fallback('session/audit', [] as Said[]));
     if (messages.length) out.push({ source: thread.source, path: thread.path, at: (await stat(thread.path)).mtime.toISOString(), messages, named: wasNamed });
   }
   return out;

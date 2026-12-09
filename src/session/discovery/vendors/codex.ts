@@ -1,6 +1,6 @@
 /** Codex's rollout files, laid out by day. */
 
-import { quiet } from '../../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../../runtime/lifecycle-log.js';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -100,7 +100,7 @@ export async function discoverCodexFsSessions(workspace: string, environment: Na
       // The head of a rollout never changes; only a still-missing title (a
       // session listed before its first message) is worth another look.
       if (!facts.id || !facts.title || facts.byClikCode === undefined) {
-        facts = parseCodexSessionHead(await readFilePrefix(path, 64_000).catch(() => ''), name);
+        facts = parseCodexSessionHead(await readFilePrefix(path, 64_000).catch(fallback('session/discovery/vendors/codex', '')), name);
         listing.files[name] = facts;
         discoveryCacheChanged();
       }
@@ -124,14 +124,14 @@ export async function discoverCodexFsSessions(workspace: string, environment: Na
  * (the filename ends in the session's uuid), stopping at the first hit. */
 export async function locateCodexRollout(root: string, nativeId: string): Promise<string | undefined> {
   const remembered = codexPathById.get(`${root}\u0000${nativeId}`);
-  if (remembered && await stat(remembered).then(() => true, () => false)) return remembered;
+  if (remembered && await stat(remembered).then(() => true, fallback('session/discovery/vendors/codex', false))) return remembered;
   const cache = await loadDiscoveryCache();
   for (const [dir, listing] of Object.entries(cache.directories)) {
     if (!dir.startsWith(root)) continue;
     for (const [name, facts] of Object.entries(listing.files)) {
       if (facts.id !== nativeId && !name.endsWith(`${nativeId}.jsonl`)) continue;
       const path = join(dir, name);
-      if (await stat(path).then(() => true, () => false)) return path;
+      if (await stat(path).then(() => true, fallback('session/discovery/vendors/codex', false))) return path;
     }
   }
   for await (const dir of codexDayDirectories(root)) {

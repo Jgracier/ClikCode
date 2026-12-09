@@ -7,7 +7,7 @@
  * the turn-change log stayed behind: 176 of 178 harness histories and 135 of 136
  * checkpoint directories on one machine belonged to chats long gone. */
 
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { safeRecordFileName, sessionsDirectory, stateDirectory } from './paths.js';
@@ -43,7 +43,7 @@ export async function forgetSessionArtifacts(id: string): Promise<void> {
 export async function sessionIdsWithArtifacts(): Promise<Set<string>> {
   const root = stateDirectory();
   const ids = new Set<string>();
-  const names = async (directory: string) => readdir(directory, { withFileTypes: true }).catch(() => []);
+  const names = async (directory: string) => readdir(directory, { withFileTypes: true }).catch(fallback('session/store/forget', []));
   for (const entry of await names(sessionsDirectory())) if (entry.isDirectory()) ids.add(entry.name);
   for (const entry of await names(join(root, 'checkpoints'))) if (entry.isDirectory()) ids.add(entry.name);
   for (const entry of await names(join(root, 'turn-changes'))) if (entry.isFile() && entry.name.endsWith('.json')) ids.add(entry.name.slice(0, -'.json'.length));
@@ -59,12 +59,12 @@ export async function removeStrandedFiles(olderThanMs: number, now = Date.now())
   const root = stateDirectory();
   let removed = 0;
   for (const directory of [root, sessionsDirectory(), join(root, 'turn-changes'), join(root, 'cache')]) {
-    for (const name of await readdir(directory).catch(() => [] as string[])) {
+    for (const name of await readdir(directory).catch(fallback('session/store/forget', [] as string[]))) {
       if (!/\.(tmp|new)$/.test(name)) continue;
       const path = join(directory, name);
       const info = await stat(path).catch(quiet('session/store/forget'));
       if (!info?.isFile() || now - info.mtimeMs < olderThanMs) continue;
-      await rm(path, { force: true }).then(() => { removed += 1; }, () => undefined);
+      await rm(path, { force: true }).then(() => { removed += 1; }, fallback('session/store/forget', undefined));
     }
   }
   return removed;

@@ -23,7 +23,7 @@
  * conversation across a few files needs a store entry and nothing more.
  */
 
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import { join, relative } from 'node:path';
 import { placeArtifact } from './carry-artifact.js';
 import { locateNativeSessionFile, nativeSessionRoot, nativeSessionStore, type NativeSessionEnvironment } from './discovery/registry.js';
@@ -189,7 +189,7 @@ export async function carryNativeSession(input: CarryNativeSessionInput): Promis
   const store = nativeSessionStore(harness);
   if (store?.carry) {
     const carried = await store.carry({ nativeId, workspace, from: input.from, to: input.to })
-      .catch(() => false);
+      .catch(fallback('session/carry', false));
     return carried ? 'carried' : undefined;
   }
   const source = await locateNativeSessionFile(harness, nativeId, workspace, input.from);
@@ -199,7 +199,7 @@ export async function carryNativeSession(input: CarryNativeSessionInput): Promis
     if (!await placeArtifact(source.path, destination)) return undefined;
     // The vendor's own index has to agree with the copy (NativeSessionStore
     // reconcile): Codex trusts a row over the file.
-    return !store?.reconcile || await store.reconcile({ nativeId, path: destination, environment: input.to }).catch(() => false)
+    return !store?.reconcile || await store.reconcile({ nativeId, path: destination, environment: input.to }).catch(fallback('session/carry', false))
       ? 'carried' : undefined;
   } catch {
     // fail-open-ok: carrying is an optimization over re-seeding, never a requirement.

@@ -30,7 +30,7 @@
  * allowance at all, not a busy one.
  */
 
-import { quiet } from '../../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
 import { readdir, readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -52,7 +52,7 @@ function vibeRoot(environment: NativeSessionEnvironment): string {
 
 /** Whether config.toml moves the store away from vibeRoot. */
 async function vibeStoreMoved(environment: NativeSessionEnvironment): Promise<boolean> {
-  const config = await readFile(join(vibeHome(environment), 'config.toml'), 'utf8').catch(() => '');
+  const config = await readFile(join(vibeHome(environment), 'config.toml'), 'utf8').catch(fallback('session/discovery/vendors/vibe-store', ''));
   return /^\s*save_dir\s*=/m.test(config);
 }
 
@@ -168,9 +168,9 @@ const vibeThreadWriter: NativeThreadWriter = {
  * per workspace; of the directories the short id matches, the one whose
  * meta.json names the whole id. Carried whole. */
 async function locateVibeSession(root: string, nativeId: string): Promise<NativeSessionFile | undefined> {
-  for (const name of await readdir(root).catch(() => [] as string[])) {
+  for (const name of await readdir(root).catch(fallback('session/discovery/vendors/vibe-store', [] as string[]))) {
     if (!name.startsWith(vibeSessionDirectoryPrefix) || !name.endsWith(vibeSessionDirectorySuffix(nativeId))) continue;
-    const meta = await readFile(join(root, name, 'meta.json'), 'utf8').then((text) => JSON.parse(text) as unknown, () => undefined);
+    const meta = await readFile(join(root, name, 'meta.json'), 'utf8').then((text) => JSON.parse(text) as unknown, fallback('session/discovery/vendors/vibe-store', undefined));
     if ((meta as { session_id?: unknown } | undefined)?.session_id === nativeId) return { path: join(root, name), root };
   }
   return undefined;

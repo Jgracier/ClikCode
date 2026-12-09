@@ -40,7 +40,7 @@
  * exactly as for a session that profile had created itself.
  */
 
-import { quiet } from '../../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
 import { removeSqliteSession } from './sqlite-carry.js';
 import { stat } from 'node:fs/promises';
@@ -100,7 +100,7 @@ async function carryHermesSession(input: NativeSessionCarry): Promise<boolean> {
   const source = databaseFor(input.from);
   const destination = databaseFor(input.to);
   if (source === destination) return true;
-  const present = await Promise.all([stat(source), stat(destination)].map((p) => p.then(() => true, () => false)));
+  const present = await Promise.all([stat(source), stat(destination)].map((p) => p.then(() => true, fallback('session/discovery/vendors/hermes-store', false))));
   // The destination database must already exist: creating one here would hand
   // the receiving account a store with no schema, which is worse than nothing.
   if (!present[0] || !present[1]) return false;
@@ -332,9 +332,9 @@ async function writeHermesThread(record: CanonicalRecord, context: NativeThreadW
   // A profile Hermes has never run in has no database yet: Hermes creates
   // its own schema on any command, so the thread lands in exactly the
   // layout it reads.
-  if (!await stat(database).then(() => true, () => false)) {
+  if (!await stat(database).then(() => true, fallback('session/discovery/vendors/hermes-store', false))) {
     await vendorCommandText({ gate: context.harness, argv: ['sessions', 'list', '--limit', '1'], environment: context.environment, deadlineMs: VENDOR_IMPORT_DEADLINE_MS, cwd: context.workspace }).catch(quiet('session/discovery/vendors/hermes-store'));
-    if (!await stat(database).then(() => true, () => false)) return undefined;
+    if (!await stat(database).then(() => true, fallback('session/discovery/vendors/hermes-store', false))) return undefined;
   }
   const db = await openSqlite(database);
   // No node:sqlite in this runtime: Hermes' own importer still gets the

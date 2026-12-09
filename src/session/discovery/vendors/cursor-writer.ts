@@ -52,6 +52,7 @@ import type { NativeSessionEnvironment, NativeSessionFile, NativeSessionStore, N
 import {
   absolutePath, assistantSteps, callCommand, callPath, callResultText, inputString, isWriteCall, requestText,
 } from './thread-writer-files.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 /** Live recall passed 2026-10-25 under an isolated profile, using the default
  * signed-in account (--account none). This date/hash build is matched whole;
@@ -380,8 +381,8 @@ export async function locateCursorSession(root: string, nativeId: string): Promi
   if (!/^[\w-]+$/.test(nativeId)) return undefined;
   const path = join(root, nativeId);
   const [directory, store] = await Promise.all([
-    stat(path).then((entry) => entry.isDirectory(), () => false),
-    stat(join(path, 'store.db')).then((entry) => entry.isFile(), () => false),
+    stat(path).then((entry) => entry.isDirectory(), fallback('session/discovery/vendors/cursor-writer', false)),
+    stat(join(path, 'store.db')).then((entry) => entry.isFile(), fallback('session/discovery/vendors/cursor-writer', false)),
   ]);
   return directory && store ? { path, root } : undefined;
 }

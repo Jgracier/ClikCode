@@ -4,6 +4,7 @@ import type { AiLocalHarnessDefinition } from '../../harness/definition.js';
 import { readFileSuffix } from './files.js';
 import { type NativeSessionEnvironment } from './stores.js';
 import { locateNativeSessionFile } from './registry.js';
+import { fallback } from '../../runtime/lifecycle-log.js';
 
 /** The title the harness itself gave this thread, or nothing.
  *
@@ -28,7 +29,7 @@ export async function nativeGeneratedTitle(
   // is why four of six transcripts here yielded no title at all -- while the
   // LAST one is always within ~19KB of the end, even in a 27MB file. A 64KB
   // tail therefore finds the newest title in bounded work whatever the size.
-  const tail = await readFileSuffix(file.path, 64_000).catch(() => '');
+  const tail = await readFileSuffix(file.path, 64_000).catch(fallback('session/discovery/titles', ''));
   let latest: string | undefined;
   for (const line of tail.split('\n')) {
     if (!line.includes('ai-title')) continue;

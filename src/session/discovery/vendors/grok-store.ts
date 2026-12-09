@@ -38,6 +38,7 @@ import {
   sequentialIds, testedVersion,
 } from './thread-writer-files.js';
 import { writeDirectoryAtomic } from './thread-writer-directory.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 function grokRoot(environment: NativeSessionEnvironment): string {
   const home = environment.GROK_HOME?.trim() || join(nativeDataRoot(environment, 'HOME', homedir()), '.grok');
@@ -212,10 +213,10 @@ const grokThreadWriter: NativeThreadWriter = {
  * moved). Found, it is carried as a path: the whole directory, so the next
  * account resumes the vendor's own thread, every tool call included. */
 async function locateGrokSession(root: string, nativeId: string, workspace: string): Promise<NativeSessionFile | undefined> {
-  const isSession = (path: string): Promise<boolean> => stat(join(path, 'summary.json')).then((entry) => entry.isFile(), () => false);
+  const isSession = (path: string): Promise<boolean> => stat(join(path, 'summary.json')).then((entry) => entry.isFile(), fallback('session/discovery/vendors/grok-store', false));
   const group = grokWorkspaceDirectoryName(workspace);
   if (group && await isSession(join(root, group, nativeId))) return { path: join(root, group, nativeId), root };
-  for (const other of await readdir(root).catch(() => [] as string[])) {
+  for (const other of await readdir(root).catch(fallback('session/discovery/vendors/grok-store', [] as string[]))) {
     if (other !== group && await isSession(join(root, other, nativeId))) return { path: join(root, other, nativeId), root };
   }
   return undefined;
