@@ -3,7 +3,8 @@ import type { AiHarnessAccount } from '../harness/definition.js';
 import type { AccountFailureKind } from './failover.js';
 
 const lifecycle = vi.hoisted(() => vi.fn());
-vi.mock('../runtime/lifecycle-log.js', () => ({ lifecycle, quiet: () => () => undefined, swallowed: () => undefined }));
+vi.mock('../runtime/lifecycle-log.js', () => ({
+  fallback: (_area: string, value: unknown) => () => value, lifecycle, quiet: () => () => undefined, swallowed: () => undefined }));
 
 import { switchAccountAfterFailure } from './account-switch.js';
 

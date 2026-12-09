@@ -16,7 +16,7 @@
  * listing now runs in a scratch directory with `--no-git`. Checked against
  * Aider 0.86.2. */
 
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,7 +77,7 @@ export function openRouterCacheFile(): string {
 async function openRouterList(): Promise<string> {
   const file = openRouterCacheFile();
   const kept = await stat(file).catch(quiet('harness/accounts/aider-discovery'));
-  if (kept && Date.now() - kept.mtimeMs < 24 * 60 * 60_000) return readFile(file, 'utf8').catch(() => '');
+  if (kept && Date.now() - kept.mtimeMs < 24 * 60 * 60_000) return readFile(file, 'utf8').catch(fallback('harness/accounts/aider-discovery', ''));
   try {
     const response = await fetch('https://openrouter.ai/api/v1/models');
     if (!response.ok) throw new Error(String(response.status));
@@ -85,14 +85,14 @@ async function openRouterList(): Promise<string> {
     await atomicWriteFile(file, body).catch(quiet('harness/accounts/aider-discovery'));
     return body;
   } catch {
-    return kept ? readFile(file, 'utf8').catch(() => '') : '';
+    return kept ? readFile(file, 'utf8').catch(fallback('harness/accounts/aider-discovery', '')) : '';
   }
 }
 
 /** The providers Aider has a key for, in this environment. */
 async function aiderKeyedProviders(environment: Readonly<Record<string, string>>): Promise<typeof AIDER_PROVIDERS[number][]> {
   const home = environment.HOME || homedir();
-  const keys = { ...parseEnvFile(await readFile(join(home, '.aider', 'oauth-keys.env'), 'utf8').catch(() => '')), ...environment };
+  const keys = { ...parseEnvFile(await readFile(join(home, '.aider', 'oauth-keys.env'), 'utf8').catch(fallback('harness/accounts/aider-discovery', ''))), ...environment };
   return AIDER_PROVIDERS.filter((provider) => keys[provider.env]?.trim());
 }
 
@@ -113,7 +113,7 @@ export async function discoverAiderModels(
           continue;
         }
       }
-      const printed = await vendorCommandText({ gate: harness, argv: ['--no-git', '--list-models', provider.prefix], environment, deadlineMs: PROBE_DEADLINE_MS, cwd: scratch }).catch(() => '');
+      const printed = await vendorCommandText({ gate: harness, argv: ['--no-git', '--list-models', provider.prefix], environment, deadlineMs: PROBE_DEADLINE_MS, cwd: scratch }).catch(fallback('harness/accounts/aider-discovery', ''));
       models.push(...aiderListedModels(printed, provider.prefix));
     }
   } finally {

@@ -42,7 +42,7 @@
  *   (WINDSURF_API_KEY), Junie (JUNIE_API_KEY), Nous (NOUS_API_KEY) and
  *   OpenHands' LLM_API_KEY (a model key, not its cloud key) publish none. */
 
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -183,11 +183,11 @@ export function kimiBaseUrl(configToml: string): string | undefined {
 async function kimiEmail(profilePath: string | undefined): Promise<string | undefined> {
   const home = profilePath ? join(profilePath, '.kimi-code') : process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code');
   const dir = join(home, 'credentials');
-  const names = (await readdir(dir).catch(() => [] as string[])).filter((name) => name.endsWith('.json'));
-  const config = await readFile(join(home, 'config.toml'), 'utf8').catch(() => '');
+  const names = (await readdir(dir).catch(fallback('harness/accounts/vendor-identity', [] as string[]))).filter((name) => name.endsWith('.json'));
+  const config = await readFile(join(home, 'config.toml'), 'utf8').catch(fallback('harness/accounts/vendor-identity', ''));
   const now = Date.now() / 1000;
   for (const name of names) {
-    const record = json(await readFile(join(dir, name), 'utf8').catch(() => '')) as { access_token?: unknown; expires_at?: unknown } | undefined;
+    const record = json(await readFile(join(dir, name), 'utf8').catch(fallback('harness/accounts/vendor-identity', ''))) as { access_token?: unknown; expires_at?: unknown } | undefined;
     const token = record?.access_token;
     if (typeof token !== 'string' || typeof record?.expires_at !== 'number' || record.expires_at < now + 30) continue;
     const region = jwtClaims(token)?.region;
@@ -227,9 +227,9 @@ const md5 = (value: string): string => createHash('md5').update(value).digest('h
 async function miniMaxEmail(profilePath: string | undefined): Promise<string | undefined> {
   const root = join(profilePath ?? homedir(), '.minimax', 'auth', 'prod');
   for (const region of ['en', 'cn'] as const) {
-    const clients = await readdir(join(root, region)).catch(() => [] as string[]);
+    const clients = await readdir(join(root, region)).catch(fallback('harness/accounts/vendor-identity', [] as string[]));
     for (const client of clients) {
-      const file = json(await readFile(join(root, region, client, 'auth.json'), 'utf8').catch(() => '')) as { records?: Record<string, { accessToken?: unknown; expiresAtMs?: unknown }> } | undefined;
+      const file = json(await readFile(join(root, region, client, 'auth.json'), 'utf8').catch(fallback('harness/accounts/vendor-identity', ''))) as { records?: Record<string, { accessToken?: unknown; expiresAtMs?: unknown }> } | undefined;
       for (const record of Object.values(file?.records ?? {})) {
         const token = record?.accessToken;
         if (typeof token !== 'string' || typeof record.expiresAtMs !== 'number' || record.expiresAtMs < Date.now() + 30_000) continue;
@@ -289,7 +289,7 @@ export function parseCommandCodeApiWhoami(text: string): string | undefined {
 
 /** $HOME/.commandcode/auth.json's apiKey: a long-lived key, nothing refreshed. */
 async function commandCodeEmail(harness: AiLocalHarnessDefinition, profilePath: string | undefined): Promise<string | undefined> {
-  const auth = json(await readFile(join(profilePath ?? homedir(), '.commandcode', 'auth.json'), 'utf8').catch(() => '')) as { apiKey?: unknown } | undefined;
+  const auth = json(await readFile(join(profilePath ?? homedir(), '.commandcode', 'auth.json'), 'utf8').catch(fallback('harness/accounts/vendor-identity', ''))) as { apiKey?: unknown } | undefined;
   if (typeof auth?.apiKey === 'string' && auth.apiKey) {
     const response = await fetch('https://api.commandcode.ai/alpha/whoami', {
       headers: { Authorization: `Bearer ${auth.apiKey}`, Accept: 'application/json' },
@@ -355,18 +355,18 @@ export function antigravityIdTokenEmail(tokenJson: string): string | undefined {
  * logs are re-read for a while rather than once. */
 async function antigravityEmail(profilePath: string | undefined): Promise<string | undefined> {
   const tokenFile = join(profilePath ?? homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
-  const fromToken = await readFile(tokenFile, 'utf8').then(antigravityIdTokenEmail, () => undefined);
+  const fromToken = await readFile(tokenFile, 'utf8').then(antigravityIdTokenEmail, fallback('harness/accounts/vendor-identity', undefined));
   if (fromToken) return fromToken;
   const logDir = join(profilePath ?? homedir(), '.gemini', 'antigravity-cli', 'log');
   for (let attempt = 0; attempt < 12; attempt++) {
-    const entries = await readdir(logDir, { withFileTypes: true }).catch(() => []);
+    const entries = await readdir(logDir, { withFileTypes: true }).catch(fallback('harness/accounts/vendor-identity', []));
     const logs = (await Promise.all(entries.filter((entry) => entry.isFile() && entry.name.endsWith('.log')).map(async (entry) => {
       const full = join(logDir, entry.name);
       const info = await stat(full).catch(quiet('harness/accounts/vendor-identity'));
       return info ? { full, mtime: info.mtimeMs } : undefined;
     }))).filter((item): item is { full: string; mtime: number } => Boolean(item)).sort((left, right) => right.mtime - left.mtime);
     for (const { full } of logs.slice(0, 3)) {
-      const content = await readFile(full, 'utf8').catch(() => '');
+      const content = await readFile(full, 'utf8').catch(fallback('harness/accounts/vendor-identity', ''));
       const match = /OAuth: authenticated successfully as ([^\s,]+@[^\s,]+)/.exec(content);
       if (match) return match[1];
     }
@@ -385,7 +385,7 @@ const ask = (argv: readonly string[], parse: (output: string) => string | undefi
 const read = (paths: (profilePath: string | undefined) => string[], parse: (contents: string) => string | undefined): IdentitySource =>
   async (_harness, profilePath) => {
     for (const path of paths(profilePath)) {
-      const found = await readFile(path, 'utf8').then(parse, () => undefined);
+      const found = await readFile(path, 'utf8').then(parse, fallback('harness/accounts/vendor-identity', undefined));
       if (found) return found;
     }
     return undefined;

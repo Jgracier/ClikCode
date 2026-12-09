@@ -3,7 +3,7 @@ const mocks = vi.hoisted(() => ({ read: vi.fn(), stat: vi.fn(), quiet: vi.fn() }
 vi.mock('node:fs/promises', () => ({
   readdir: async () => ['100', '200', '300'], readFile: mocks.read, stat: mocks.stat, readlink: vi.fn(),
 }));
-vi.mock('../../runtime/lifecycle-log.js', () => ({ quiet: () => mocks.quiet }));
+vi.mock('../../runtime/lifecycle-log.js', () => ({ quiet: () => mocks.quiet, fallback: (_area: string, value: unknown) => () => value }));
 import { processesWithEnvironment } from './process-group.js';
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
 it('skips other users before reading environments and tolerates permission boundaries', async () => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ capture: vi.fn(), log: vi.fn() }));
 vi.mock('./vendor-probe.js', async (actual) => ({ ...await actual<typeof import('./vendor-probe.js')>(), probeCommand: mocks.capture }));
-vi.mock('../../runtime/lifecycle-log.js', () => ({ quiet: () => mocks.log }));
+vi.mock('../../runtime/lifecycle-log.js', () => ({ quiet: () => mocks.log, fallback: (_area: string, value: unknown) => () => value }));
 import { antigravityUsageReading } from './cli-usage-probes.js';
 it('does not start vendor renewal commands when the saved credential is corrupt', async () => {
   const home = await mkdtemp(join(tmpdir(), 'agy-token-'));

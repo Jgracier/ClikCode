@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import type { AiLocalHarnessDefinition, ModelCatalogConnect } from '../definition.js';
 import { resolveBinaryPath } from '../transport/native/binary.js';
 import { stripAnsi } from '../../tui/render/width.js';
+import { fallback } from '../../runtime/lifecycle-log.js';
 
 /** Pi's models and the providers it can sign in to.
  *
@@ -69,14 +70,14 @@ export function piProviderLabel(source: string, id: string): string {
 }
 
 async function isDirectory(path: string): Promise<boolean> {
-  return stat(path).then((info) => info.isDirectory(), () => false);
+  return stat(path).then((info) => info.isDirectory(), fallback('harness/accounts/pi-discovery', false));
 }
 
 /** pi-ai's providers directory, found from the pi binary's own package. */
 async function piProvidersDirectory(harness: AiLocalHarnessDefinition): Promise<string | undefined> {
   const binary = await resolveBinaryPath(harness.binary);
   if (!binary) return undefined;
-  let directory = dirname(await realpath(binary).catch(() => binary));
+  let directory = dirname(await realpath(binary).catch(fallback('harness/accounts/pi-discovery', binary)));
   for (let depth = 0; depth < 6; depth += 1) {
     for (const candidate of [
       join(directory, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers'),
@@ -94,6 +95,6 @@ export async function discoverPiProviders(harness: AiLocalHarnessDefinition): Pr
   if (!directory) return [];
   const ids = (await readdir(directory)).filter((name) => name.endsWith('.models.js')).map((name) => name.slice(0, -'.models.js'.length));
   return Promise.all(ids.map(async (id) => ({
-    id, label: piProviderLabel(await readFile(join(directory, `${id}.js`), 'utf8').catch(() => ''), id),
+    id, label: piProviderLabel(await readFile(join(directory, `${id}.js`), 'utf8').catch(fallback('harness/accounts/pi-discovery', '')), id),
   })));
 }

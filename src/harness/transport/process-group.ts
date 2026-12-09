@@ -13,7 +13,7 @@
  * definition. Read from /proc on Linux (no process spawned), from one `ps`
  * elsewhere on Unix; Windows has no process groups to read, and reports
  * none. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { execFile } from 'node:child_process';
 import { readdir, readFile, readlink, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
@@ -163,7 +163,7 @@ export async function processesWithEnvironment(name: string, value: string, plat
   if (platform !== 'linux') return [];
   const needle = `\0${name}=${value}\0`;
   const uid = process.getuid?.();
-  const entries = await readdir('/proc').catch(() => [] as string[]);
+  const entries = await readdir('/proc').catch(fallback('harness/transport/process-group', [] as string[]));
   const found: number[] = [];
   await Promise.all(entries.filter((entry) => /^\d+$/.test(entry) && Number(entry) !== process.pid).map(async (entry) => {
     // Only our user's descendants can carry this launch token. Avoid opening

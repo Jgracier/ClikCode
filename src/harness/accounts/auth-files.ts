@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import type { AiLocalHarnessDefinition } from '../definition.js';
 import { captureNativeHarnessOutput } from '../transport/native/command.js';
+import { fallback } from '../../runtime/lifecycle-log.js';
 
 type AuthFile = NonNullable<AiLocalHarnessDefinition['authFiles']>[number];
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -40,7 +41,7 @@ export async function expandAuthPaths(path: string, environment: Environment, ho
   let found = [segments[0] ?? ''];
   for (const segment of segments.slice(1)) {
     if (segment !== '*') { found = found.map((base) => `${base}/${segment}`); continue; }
-    found = (await Promise.all(found.map(async (base) => (await readdir(base || '/').catch(() => [] as string[])).sort().map((name) => `${base}/${name}`)))).flat();
+    found = (await Promise.all(found.map(async (base) => (await readdir(base || '/').catch(fallback('harness/accounts/auth-files', [] as string[]))).sort().map((name) => `${base}/${name}`)))).flat();
   }
   return found.map((item) => `${item}${trailing}`);
 }
@@ -157,7 +158,7 @@ async function credentialDigest(path: string, entry: AuthFile): Promise<string> 
   const hash = (text: string | Buffer): string => createHash('sha256').update(text).digest('hex');
   if (path.endsWith('/')) {
     const names = (await readdir(path)).sort();
-    return hash((await Promise.all(names.map(async (name) => `${name}:${hash(await readFile(`${path}${name}`).catch(() => ''))}`))).join('\n'));
+    return hash((await Promise.all(names.map(async (name) => `${name}:${hash(await readFile(`${path}${name}`).catch(fallback('harness/accounts/auth-files', '')))}`))).join('\n'));
   }
   const values = entry.sqliteQuery ? await sqliteValues(path, entry.sqliteQuery) : undefined;
   if (values) return hash(values.join('\n'));
@@ -247,12 +248,12 @@ export async function adoptAuthFiles(
       await mkdir(dirname(target), { recursive: true, mode: 0o700 });
       if (source.endsWith('/')) {
         await cp(source, target, { recursive: true, force: true });
-      } else if (entry.sqliteCarry && await stat(target).then(() => true, () => false)) {
+      } else if (entry.sqliteCarry && await stat(target).then(() => true, fallback('harness/accounts/auth-files', false))) {
         // Never copied over: the target's chats live in that file.
         if (!await carrySqlite(source, target, entry.sqliteCarry)) continue;
       } else if (entry.removeLine && entry.contains !== undefined) {
         const holds = (line: string): boolean => line.includes(entry.contains!);
-        const kept = (await readFile(target, 'utf8').catch(() => '')).split('\n').filter((line) => line && !holds(line));
+        const kept = (await readFile(target, 'utf8').catch(fallback('harness/accounts/auth-files', ''))).split('\n').filter((line) => line && !holds(line));
         const fresh = (await readFile(source, 'utf8')).split('\n').filter(holds);
         await writeFile(target, `${[...kept, ...fresh].join('\n')}\n`, { mode: 0o600 });
       } else if (entry.jsonFields) {

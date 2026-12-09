@@ -7,7 +7,8 @@ import { LOCK_TUNING, breakStaleLock, lockLooksStale, withFileLock, writeOwnerFi
 import { lifecycle } from '../../runtime/lifecycle-log.js';
 import { runChild } from '../state/testing/concurrency.js';
 
-vi.mock('../../runtime/lifecycle-log.js', () => ({ lifecycle: vi.fn(), quiet: () => () => undefined, swallowed: () => undefined }));
+vi.mock('../../runtime/lifecycle-log.js', () => ({
+  fallback: (_area: string, value: unknown) => () => value, lifecycle: vi.fn(), quiet: () => () => undefined, swallowed: () => undefined }));
 
 let root: string | undefined;
 const defaults = { ...LOCK_TUNING };

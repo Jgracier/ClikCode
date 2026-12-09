@@ -13,7 +13,7 @@
  * name or pattern. */
 import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { commandLastLine, describeCommands, formatAge, type BackgroundCommand } from '../protocol/background-agents.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { commandLine, outputFile, processAlive } from './process-group.js';
 import { sleep } from '../../runtime/sleep.js';
 
@@ -151,7 +151,7 @@ export class CommandSampler {
 /** The pids below `pid` (its children, theirs...), read from /proc. */
 async function descendants(pid: number): Promise<number[]> {
   const children = new Map<number, number[]>();
-  const entries = await readdir('/proc').catch(() => [] as string[]);
+  const entries = await readdir('/proc').catch(fallback('harness/transport/background-commands', [] as string[]));
   await Promise.all(entries.filter((name) => /^\d+$/.test(name)).map(async (name) => {
     const text = await readFile(`/proc/${name}/stat`, 'utf8').catch(quiet('harness/transport/background-commands'));
     if (!text) return;

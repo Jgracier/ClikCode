@@ -1,6 +1,7 @@
 import type { AiHarnessAccount, AiLocalHarnessDefinition, ModelCatalogConnect } from '../definition.js';
 import { PROBE_DEADLINE_MS, vendorCommandText } from './vendor-probe.js';
 import { nativeProfileEnvironment } from '../transport/profile-environment.js';
+import { fallback } from '../../runtime/lifecycle-log.js';
 
 /** What an installed OpenClaw can run, read from OpenClaw itself.
  *
@@ -80,8 +81,8 @@ export async function discoverOpenClawModels(
 ): Promise<OpenClawInventory | undefined> {
   const environment = nativeProfileEnvironment(account?.nativeProfile);
   const [catalogJson, pluginsJson] = await Promise.all([
-    vendorCommandText({ gate: harness, argv: ['models', 'list', '--all', '--refresh', '--json'], environment, deadlineMs: PROBE_DEADLINE_MS }).catch(() => ''),
-    vendorCommandText({ gate: harness, argv: ['plugins', 'list', '--json'], environment, deadlineMs: PROBE_DEADLINE_MS }).catch(() => ''),
+    vendorCommandText({ gate: harness, argv: ['models', 'list', '--all', '--refresh', '--json'], environment, deadlineMs: PROBE_DEADLINE_MS }).catch(fallback('harness/accounts/openclaw-discovery', '')),
+    vendorCommandText({ gate: harness, argv: ['plugins', 'list', '--json'], environment, deadlineMs: PROBE_DEADLINE_MS }).catch(fallback('harness/accounts/openclaw-discovery', '')),
   ]);
   return openClawInventory(catalogJson, pluginsJson);
 }

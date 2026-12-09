@@ -14,7 +14,7 @@
  * evidence of why it stopped (FailureEvidence), into the one ledger of finished work
  * (turn/vendor-process.ts reportEndedWork). What the evidence means for the account is decided
  * there, once, by turn/account-evidence.ts. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { open } from 'node:fs/promises';
 import { asRecord, type JsonRecord } from '../protocol/json-lines.js';
 import { redactSecrets } from '../../agent/security.js';
@@ -107,7 +107,7 @@ function claudeTaskFailure(status: string, summary: string): FailureEvidence | u
  * last API response was a quota refusal. The evidence is the transcript's own flags and the
  * notification's envelope, merged: the transcript says it was an API error, the envelope its status. */
 export async function endedAgentWork(work: RunningWork, status: string, summary: string, outputFile?: string): Promise<EndedWork> {
-  const result = await agentTranscriptResult(outputFile).catch(() => ({ tail: '' } as { tail: string; failure?: FailureEvidence }));
+  const result = await agentTranscriptResult(outputFile).catch(fallback('harness/transport/handoff-work', { tail: '' } as { tail: string; failure?: FailureEvidence }));
   const noted = claudeTaskFailure(status, summary);
   // The transcript says it was an API error; the envelope, when it is the vendor's, adds the status and error type.
   const failure: FailureEvidence | undefined = result.failure ? { ...(noted?.vendorError ? noted : {}), ...result.failure, ...(result.failure.text ? {} : noted?.text ? { text: noted.text } : {}) } : noted;
