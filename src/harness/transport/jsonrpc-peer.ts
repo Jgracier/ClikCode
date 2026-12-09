@@ -7,7 +7,7 @@ import type { ChildProcess } from 'node:child_process';
 import { killProcessTreePortable } from './spawn.js';
 import { forwardParentSignals } from './parent-signals.js';
 import { LineBuffer } from '../protocol/json-lines.js';
-import { lifecycle, swallowed } from '../../runtime/lifecycle-log.js';
+import { lifecycle, swallowed, fallback } from '../../runtime/lifecycle-log.js';
 
 type JsonRpcMessage = Record<string, any>;
 
@@ -324,7 +324,7 @@ export class JsonRpcPeer {
     try {
       let timedOut = false;
       if (options.cancel) {
-        const cancelled = Promise.resolve().then(() => options.cancel!()).then(() => undefined, () => undefined);
+        const cancelled = Promise.resolve().then(() => options.cancel!()).then(() => undefined, fallback('harness/transport/jsonrpc-peer', undefined));
         timedOut = await Promise.race([cancelled, exit, grace]) === 'timeout';
       }
       if (this.exited) return;

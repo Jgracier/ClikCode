@@ -1,4 +1,4 @@
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { readFile, stat } from 'node:fs/promises';
 import { atomicWriteFile } from '../../session/store/files.js';
 import { stateDirectory } from '../../session/store/paths.js';
@@ -114,10 +114,10 @@ export function modelsDevFiles(): [opencode: string, own: string] {
 
 export async function modelsDevCache(): Promise<string> {
   const [opencodeFile, own] = modelsDevFiles();
-  const opencode = await readFile(opencodeFile, 'utf8').catch(() => '');
+  const opencode = await readFile(opencodeFile, 'utf8').catch(fallback('harness/accounts/goose-discovery', ''));
   if (opencode) return opencode;
   const kept = await stat(own).catch(quiet('harness/accounts/goose-discovery'));
-  if (kept && Date.now() - kept.mtimeMs < 24 * 60 * 60_000) return readFile(own, 'utf8').catch(() => '');
+  if (kept && Date.now() - kept.mtimeMs < 24 * 60 * 60_000) return readFile(own, 'utf8').catch(fallback('harness/accounts/goose-discovery', ''));
   try {
     const response = await fetch('https://models.dev/api.json');
     if (!response.ok) throw new Error(String(response.status));
@@ -125,7 +125,7 @@ export async function modelsDevCache(): Promise<string> {
     await atomicWriteFile(own, body).catch(quiet('harness/accounts/goose-discovery'));
     return body;
   } catch {
-    return kept ? readFile(own, 'utf8').catch(() => '') : '';
+    return kept ? readFile(own, 'utf8').catch(fallback('harness/accounts/goose-discovery', '')) : '';
   }
 }
 

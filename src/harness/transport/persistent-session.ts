@@ -3,7 +3,7 @@
  * against its failure, a polite cancel that settles before the child is
  * killed, and background turns for work the vendor does between ours. What
  * a turn says and how it is cancelled stay with each transport. */
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { markTurn } from '../../runtime/turn-latency.js';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { isTurnCancelled, turnCancelledError } from '../../agent/cancellation.js';
@@ -43,7 +43,7 @@ const OUTPUT_TAIL_CHARS = 4_000;
 /** The end of what a command wrote to `file`, secrets redacted. */
 async function outputTail(file: string | undefined): Promise<string> {
   if (!file) return '';
-  const text = await readFile(file, 'utf8').catch(() => '');
+  const text = await readFile(file, 'utf8').catch(fallback('harness/transport/persistent-session', ''));
   return redactSecrets(text.length > OUTPUT_TAIL_CHARS ? `...${text.slice(-OUTPUT_TAIL_CHARS)}` : text);
 }
 
@@ -468,7 +468,7 @@ export abstract class PersistentSession<L extends PersistentLive, T extends Pers
     const pid = this.live?.pid;
     // Read before the prompt goes out: a job the vendor starts for it must
     // not already be in the snapshot.
-    this.atPrompt = pid ? Promise.resolve(await processGroupMembers(pid).catch(() => new Set<number>())) : undefined;
+    this.atPrompt = pid ? Promise.resolve(await processGroupMembers(pid).catch(fallback('harness/transport/persistent-session', new Set<number>()))) : undefined;
   }
 
   /** Whether the vendor is still doing work between turns: what its

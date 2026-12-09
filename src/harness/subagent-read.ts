@@ -5,7 +5,7 @@
  * written where the vendor gives a client the means (a Claude sub-agent's
  * transcript on disk, a Codex child thread, the live `parentId` frames);
  * nothing is read from anywhere else. */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -108,7 +108,7 @@ interface ClaudeSubagentFile { agentId: string; file: string; agentType?: string
  * sidecar `agent-<id>.meta.json` names the call it belongs to (`toolUseId`). */
 export async function findClaudeSubagent(workspace: string, sessionId: string, parentCallId: string, profile?: string): Promise<ClaudeSubagentFile | undefined> {
   for (const dir of claudeSubagentDirs(workspace, sessionId, profile)) {
-    const names = await readdir(dir).catch(() => [] as string[]);
+    const names = await readdir(dir).catch(fallback('harness/subagent-read', [] as string[]));
     for (const name of names.filter((entry) => entry.endsWith('.meta.json'))) {
       const meta = record(await readFile(join(dir, name), 'utf8').then(JSON.parse).catch(quiet('harness/subagent-read')));
       if (meta?.toolUseId !== parentCallId) continue;

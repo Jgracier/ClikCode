@@ -21,7 +21,7 @@
  * file-derived answer is keyed on that file's identity, so it holds for as
  * long as the file does and not a moment longer.
  */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
@@ -189,7 +189,7 @@ export async function effortChoicesFor(
     const identity = await fileIdentity(path);
     const cached = cache.get(key);
     if (cached?.identity === identity) return cached.result;
-    const found = codexModelEffort(await readFile(path, 'utf8').catch(() => ''), model);
+    const found = codexModelEffort(await readFile(path, 'utf8').catch(fallback('harness/accounts/effort-choices', '')), model);
     if (found) {
       const result: EffortChoices = { ...found, source: 'vendor-models' };
       cache.set(key, { identity, result });

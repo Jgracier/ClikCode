@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AiLocalHarnessDefinition, ModelCatalogConnect, ModelCatalogResult } from '../definition.js';
 import { stripAnsi } from '../../tui/render/width.js';
+import { fallback } from '../../runtime/lifecycle-log.js';
 
 /** Providers OpenCode (and its fork Kilo) can sign in to but has not.
  *
@@ -39,7 +40,7 @@ export async function discoverOpencodeConnect(
   harness: AiLocalHarnessDefinition, connectedModels: readonly string[],
 ): Promise<ModelCatalogConnect[]> {
   const cacheRoot = process.env.XDG_CACHE_HOME?.trim() || join(homedir(), '.cache');
-  const cacheJson = await readFile(join(cacheRoot, harness.binary, 'models.json'), 'utf8').catch(() => '');
+  const cacheJson = await readFile(join(cacheRoot, harness.binary, 'models.json'), 'utf8').catch(fallback('harness/accounts/opencode-discovery', ''));
   return cacheJson ? opencodeConnect(cacheJson, connectedModels) : [];
 }
 

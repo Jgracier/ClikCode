@@ -21,7 +21,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stripJsonc, vendorConfigFiles, vendorSources } from '../agent/mcp/import.js';
-import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { atomicWriteFile } from '../session/store/files.js';
 
 const RETIRED = new Set(['conversations-mcp', 'npx-mcp', 'swarm-mcp']);
@@ -130,7 +130,7 @@ interface Target { path: string; format: 'json' | 'jsonc' | 'toml'; key?: readon
 
 async function walkConfigs(directory: string, depth = 0): Promise<string[]> {
   if (depth > 4) return [];
-  const names = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  const names = await readdir(directory, { withFileTypes: true }).catch(fallback('harness/retired-mcp', []));
   const found: string[] = [];
   for (const entry of names) {
     if (entry.name === 'node_modules' || entry.name === 'plugins' || entry.name === 'updates') continue;
@@ -162,8 +162,8 @@ async function targets(stateDir: string, home: string | undefined): Promise<Targ
     lifecycle('mcp.retired', { error: `catalog unavailable: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}` });
   }
   const profiles = join(stateDir, 'profiles');
-  for (const command of await readdir(profiles).catch(() => [] as string[])) {
-    for (const account of await readdir(join(profiles, command)).catch(() => [] as string[])) {
+  for (const command of await readdir(profiles).catch(fallback('harness/retired-mcp', [] as string[]))) {
+    for (const account of await readdir(join(profiles, command)).catch(fallback('harness/retired-mcp', [] as string[]))) {
       for (const path of await walkConfigs(join(profiles, command, account))) {
         if (!found.has(path)) found.set(path, { path, format: path.endsWith('.toml') ? 'toml' : 'json' });
       }
@@ -179,7 +179,7 @@ async function targets(stateDir: string, home: string | undefined): Promise<Targ
  * file outside it is read. */
 export async function dropRetiredVendorMcp(stateDir: string, home?: string): Promise<number> {
   const stampPath = join(stateDir, 'retired-mcp.txt');
-  if (await readFile(stampPath, 'utf8').then((text) => text.trim() === STAMP, () => false)) return 0;
+  if (await readFile(stampPath, 'utf8').then((text) => text.trim() === STAMP, fallback('harness/retired-mcp', false))) return 0;
   const profiles = join(stateDir, 'profiles');
   const removed: string[] = [];
   let changed = 0;

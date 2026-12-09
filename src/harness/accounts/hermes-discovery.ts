@@ -3,6 +3,7 @@ import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../definition.j
 import { PROBE_DEADLINE_MS, runVendorCommand, vendorCommandText } from './vendor-probe.js';
 import { harnessBinaryIdentity } from '../transport/native/version-memo.js';
 import { nativeProfileEnvironment } from '../transport/profile-environment.js';
+import { fallback } from '../../runtime/lifecycle-log.js';
 
 /** What the installed Hermes Agent actually offers, read from that install.
  *
@@ -60,7 +61,7 @@ async function hermesInstall(
   let asked = installs.get(key);
   if (!asked) {
     // A first `--version` checks upstream (~10s): the probe deadline, not the inert one.
-    asked = vendorCommandText({ gate: { inert: '--version' }, binary: harness.binary, argv: ['--version'], environment, deadlineMs: PROBE_DEADLINE_MS }).then(hermesInstallDirectory, () => undefined);
+    asked = vendorCommandText({ gate: { inert: '--version' }, binary: harness.binary, argv: ['--version'], environment, deadlineMs: PROBE_DEADLINE_MS }).then(hermesInstallDirectory, fallback('harness/accounts/hermes-discovery', undefined));
     installs.set(key, asked);
   }
   const install = await asked;
@@ -78,7 +79,7 @@ export async function discoverHermesChoices(
   harness: AiLocalHarnessDefinition, account?: AiHarnessAccount,
 ): Promise<{ toolsets: string[] }> {
   const environment = nativeProfileEnvironment(account?.nativeProfile);
-  const toolsText = await vendorCommandText({ gate: harness, argv: ['tools', 'list'], environment, deadlineMs: PROBE_DEADLINE_MS }).catch(() => '');
+  const toolsText = await vendorCommandText({ gate: harness, argv: ['tools', 'list'], environment, deadlineMs: PROBE_DEADLINE_MS }).catch(fallback('harness/accounts/hermes-discovery', ''));
   return { toolsets: hermesToolsetNames(toolsText) };
 }
 

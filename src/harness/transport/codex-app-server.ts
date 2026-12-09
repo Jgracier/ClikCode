@@ -2,7 +2,7 @@ import { codexMcpLaunch, globalMcpServers } from './acp-mcp-servers.js';
 import { askHarnessQuestion, CANCELLED, type HarnessQuestion, type HarnessQuestionRequest, type HarnessQuestionResult } from '../events/question.js';
 import { formToQuestions } from '../events/form-questions.js';
 import { activityOutput } from '../protocol/activity-events.js';
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { markTurn } from '../../runtime/turn-latency.js';
 import { turnCancelledError } from '../../agent/cancellation.js';
 import { type JsonRpcPeer } from './jsonrpc-peer.js';
@@ -583,7 +583,7 @@ class CodexSessionImpl extends PersistentSession<LiveServer, ActiveTurn, Backgro
     peer.request('account/rateLimits/read', undefined as never, { timeoutMs: CANCEL_SETTLE_MS }).then((answer) => {
       const read = asRecord(asRecord(answer)?.rateLimits);
       if (read && codexSnapshotSaysSomething(read)) turn.rateLimits = read;
-    }, () => undefined).finally(end);
+    }, fallback('harness/transport/codex-app-server', undefined)).finally(end);
   }
 
   protected closedTurnError(turn: ActiveTurn, error: Error): Error {

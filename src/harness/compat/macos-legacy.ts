@@ -17,7 +17,7 @@ import { chmod, copyFile, mkdir, open, readdir, rename, rm, stat, writeFile } fr
 import { arch, platform, release } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback } from '../../runtime/lifecycle-log.js';
 
 const MH_MAGIC_64 = 0xfeedfacf;
 const CPU_TYPE_X86_64 = 0x01000007;
@@ -189,7 +189,7 @@ export async function prepareMacosCompat(program = 'claude', deps: CompatDeps = 
       if (!await stripCodeSignature(join(temporary, `${program}.bin`))) { await rm(temporary, { recursive: true, force: true }); return undefined; }
       await rename(temporary, copyDirectory).catch(async () => { await rm(temporary, { recursive: true, force: true }); });
       // The copies of earlier versions of the program are of no further use.
-      for (const entry of await readdir(root).catch(() => [] as string[])) if (entry.startsWith(`${program}-`) && join(root, entry) !== copyDirectory) await rm(join(root, entry), { recursive: true, force: true }).catch(quiet('harness/compat/macos-legacy'));
+      for (const entry of await readdir(root).catch(fallback('harness/compat/macos-legacy', [] as string[]))) if (entry.startsWith(`${program}-`) && join(root, entry) !== copyDirectory) await rm(join(root, entry), { recursive: true, force: true }).catch(quiet('harness/compat/macos-legacy'));
     }
     const directory = join(root, 'bin');
     const launcher = join(directory, program);

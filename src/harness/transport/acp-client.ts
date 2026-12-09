@@ -818,7 +818,7 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
     // unwound. Give it two seconds so the session stays resumable.
     live.peer.notify('session/cancel', { sessionId: turn.sessionId });
     live.cancelled = true;
-    this.settleCancel(live, (settled) => void prompt.then(() => undefined, () => undefined).then(settled));
+    this.settleCancel(live, (settled) => void prompt.then(() => undefined, () => undefined).then(settled)); // fallback-ok: the prompt's failure is the turn's, said where the turn awaits it
     return true;
   }
 
