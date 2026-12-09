@@ -13,7 +13,7 @@
  * costs a readdir and avoids guessing how a cwd becomes a directory name.
  */
 
-import { quiet } from '../../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../../runtime/lifecycle-log.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rmdir, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
@@ -133,7 +133,7 @@ export function geminiProjectSlug(workspace: string): string {
 }
 
 async function ownerOf(marker: string): Promise<string | undefined> {
-  return readFile(marker, 'utf8').then((text) => resolve(text.trim()), () => undefined);
+  return readFile(marker, 'utf8').then((text) => resolve(text.trim()), fallback('session/discovery/vendors/gemini-store', undefined));
 }
 
 /** The project directory name under `<GEMINI_CLI_HOME>/.gemini/tmp` that
@@ -152,7 +152,7 @@ async function geminiProjectDirectory(geminiDirectory: string, workspace: string
   const lock = `${registryPath}.lock`;
   try { await mkdir(lock); } catch { return undefined; }
   try {
-    const text = await readFile(registryPath, 'utf8').catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? '{"projects":{}}' : undefined));
+    const text = await readFile(registryPath, 'utf8').catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? '{"projects":{}}' : fallback('session/discovery/vendors/gemini-store', undefined)(error)));
     if (text === undefined) return undefined;
     const registry = JSON.parse(text) as { projects?: Record<string, string> };
     if (!registry || typeof registry.projects !== 'object' || registry.projects === null) return undefined;
@@ -223,15 +223,15 @@ export const geminiSessionStore: NativeSessionStore = {
   root: geminiRoot,
   async locate(root: string, nativeId: string): Promise<NativeSessionFile | undefined> {
     const short = nativeId.split('-', 1)[0];
-    const projects = await readdir(root, { withFileTypes: true }).catch(() => []);
+    const projects = await readdir(root, { withFileTypes: true }).catch(fallback('session/discovery/vendors/gemini-store', []));
     for (const project of projects) {
       if (!project.isDirectory()) continue;
       const chats = join(root, project.name, 'chats');
-      const files = await readdir(chats).catch(() => []);
+      const files = await readdir(chats).catch(fallback('session/discovery/vendors/gemini-store', []));
       for (const name of files) {
         if (!name.endsWith('.jsonl') || (short && !name.includes(short))) continue;
         const path = join(chats, name);
-        if (await stat(path).then(() => true, () => false) && await holdsSession(path, nativeId)) return { path, root };
+        if (await stat(path).then(() => true, fallback('session/discovery/vendors/gemini-store', false)) && await holdsSession(path, nativeId)) return { path, root };
       }
     }
     return undefined;

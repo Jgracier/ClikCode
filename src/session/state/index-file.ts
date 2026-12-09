@@ -1,7 +1,7 @@
 /** The state index file itself: parsing it, its version gate, and the single
  * cached copy every read shares. */
 
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { readFile, readdir, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { AiHarnessAccount } from '../../harness/definition.js';
@@ -152,13 +152,13 @@ const DEAD_TEMP_MIN_AGE_MS = 60_000;
 export async function sweepDeadWriterTemps(path: string, now = Date.now()): Promise<number> {
   const prefix = `${basename(path)}.`;
   let removed = 0;
-  for (const name of await readdir(dirname(path)).catch(() => [] as string[])) {
+  for (const name of await readdir(dirname(path)).catch(fallback('session/state/index-file', [] as string[]))) {
     const pid = name.startsWith(prefix) ? /^(\d+)\.[0-9a-f]+\.tmp$/.exec(name.slice(prefix.length))?.[1] : undefined;
     if (!pid || Number(pid) === process.pid || pidIsAlive(Number(pid))) continue;
     const temp = join(dirname(path), name);
     const info = await stat(temp).catch(quiet('session/state/index-file'));
     if (!info || now - info.mtimeMs < DEAD_TEMP_MIN_AGE_MS) continue;
-    await unlink(temp).then(() => { removed += 1; }, () => undefined);
+    await unlink(temp).then(() => { removed += 1; }, fallback('session/state/index-file', undefined));
   }
   return removed;
 }

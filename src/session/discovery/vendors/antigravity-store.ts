@@ -18,12 +18,13 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { NativeSessionFile, NativeSessionStore } from '../stores.js';
 import { antigravityConversationsRoot, antigravityThreadWriter } from './antigravity-writer.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 export const antigravitySessionStore: NativeSessionStore = {
   root: antigravityConversationsRoot,
   async locate(root: string, nativeId: string): Promise<NativeSessionFile | undefined> {
     const path = join(root, `${nativeId}.db`);
-    return await stat(path).then(() => ({ path, root }), () => undefined);
+    return await stat(path).then(() => ({ path, root }), fallback('session/discovery/vendors/antigravity-store', undefined));
   },
   writer: antigravityThreadWriter,
 };

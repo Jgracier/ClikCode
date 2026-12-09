@@ -33,6 +33,7 @@ import { type NativeSessionEnvironment, type NativeSessionFile, type NativeSessi
 import {
   absolutePath, assistantSteps, callCommand, callPath, callResultText, inputString, isWriteCall, requestText, sequentialIds, stepContent, testedVersion, writeFileAtomic,
 } from './thread-writer-files.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 function droidHome(environment: NativeSessionEnvironment): string {
   return environment.FACTORY_HOME_OVERRIDE?.trim() || join(environment.HOME?.trim() || homedir(), '.factory');
@@ -146,9 +147,9 @@ const droidThreadWriter: NativeThreadWriter = {
  * whose folder moved). `<id>.settings.json` beside it stays behind: a resume
  * reads neither it nor the discovery cache. */
 async function locateDroidSession(root: string, nativeId: string, workspace: string): Promise<NativeSessionFile | undefined> {
-  const isSession = (path: string): Promise<boolean> => stat(path).then((entry) => entry.isFile(), () => false);
+  const isSession = (path: string): Promise<boolean> => stat(path).then((entry) => entry.isFile(), fallback('session/discovery/vendors/droid-store', false));
   const project = droidProjectDirectoryName(workspace);
-  const others = (await readdir(root).catch(() => [] as string[])).filter((name) => name !== project);
+  const others = (await readdir(root).catch(fallback('session/discovery/vendors/droid-store', [] as string[]))).filter((name) => name !== project);
   for (const directory of [project, ...others]) {
     const path = droidSessionPath(root, directory, nativeId);
     if (await isSession(path)) return { path, root };

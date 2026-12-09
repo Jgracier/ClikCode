@@ -23,7 +23,7 @@
  */
 
 import { describeCommands } from '../harness/protocol/background-agents.js';
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import type { HarnessSession } from './model.js';
 import { liveOpenConversations, liveWorkerRecords, type WorkerRuntimeRecord } from '../worker/registry.js';
 import { readStoredPendingTurn } from './store/transcripts.js';
@@ -63,7 +63,7 @@ export function sessionIsLive(
  * and opening each chat's record was O(conversations) for a handful of live
  * workers; the directory is O(workers). */
 export async function liveWorkers(): Promise<{ isLive: WorkerLiveness; isOpen: WorkerLiveness; awaitingYou: (sessionId: string) => boolean; awaitingApproval: (sessionId: string) => WorkerRuntimeRecord['awaitingApproval']; background: BackgroundOf; runningTurn: RunningTurnLookup }> {
-  const [records, isOpen] = await Promise.all([liveWorkerRecords().catch(() => []), liveOpenConversations().catch(() => () => false)]);
+  const [records, isOpen] = await Promise.all([liveWorkerRecords().catch(fallback('session/liveness', [])), liveOpenConversations().catch(fallback('session/liveness', () => false))]);
   const bySession = new Map(records.map((record) => [record.sessionId, record]));
   return {
     isLive: (sessionId) => bySession.has(sessionId),

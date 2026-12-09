@@ -34,6 +34,7 @@ import {
   sequentialIds, testedVersion,
 } from './thread-writer-files.js';
 import { writeDirectoryAtomic } from './thread-writer-directory.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 function kimiHome(environment: NativeSessionEnvironment): string {
   return environment.KIMI_CODE_HOME?.trim() || join(nativeDataRoot(environment, 'HOME', homedir()), '.kimi-code');
@@ -190,9 +191,9 @@ const kimiThreadWriter: NativeThreadWriter = {
  * load reads the wire from -- agent-core-v2 derives that from its own home and
  * the session's bucket, and re-registers the agent's homedir as it runs. */
 async function locateKimiSession(root: string, nativeId: string, workspace: string): Promise<NativeSessionFile | undefined> {
-  const isSession = (path: string): Promise<boolean> => stat(join(path, 'state.json')).then((entry) => entry.isFile(), () => false);
+  const isSession = (path: string): Promise<boolean> => stat(join(path, 'state.json')).then((entry) => entry.isFile(), fallback('session/discovery/vendors/kimi-store', false));
   const bucket = kimiWorkDirKey(workspace);
-  const others = (await readdir(root).catch(() => [] as string[])).filter((name) => name !== bucket);
+  const others = (await readdir(root).catch(fallback('session/discovery/vendors/kimi-store', [] as string[]))).filter((name) => name !== bucket);
   for (const key of [bucket, ...others]) {
     const path = kimiSessionDirectory(root, key, nativeId);
     if (await isSession(path)) return { path, root };

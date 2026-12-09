@@ -42,6 +42,7 @@ import {
 import {
   assistantSteps, callResultText, callShape, requestText, sequentialIds, stepContent, testedVersion, writeFileAtomic,
 } from './thread-writer-files.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 export function commandProjectSlug(workspace: string): string {
   return workspace.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -149,7 +150,7 @@ export const commandSessionStore: NativeSessionStore = {
   root: commandRoot,
   async locate(root: string, nativeId: string, workspace: string): Promise<NativeSessionFile | undefined> {
     const path = join(root, commandProjectSlug(workspace), `${nativeId}.jsonl`);
-    return await stat(path).then(() => ({ path, root }), () => undefined);
+    return await stat(path).then(() => ({ path, root }), fallback('session/discovery/vendors/command-store', undefined));
   },
   writer: commandThreadWriter,
 };

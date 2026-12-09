@@ -16,6 +16,7 @@ import {
 import {
   type AssistantStep, assistantSteps, callCommand, callPath, callResultText, inputString, isWriteCall, requestText, sequentialIds, stepContent, testedVersion, writeFileAtomic,
 } from './thread-writer-files.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 function piRoot(environment: NativeSessionEnvironment): string {
   const configured = environment.PI_CODING_AGENT_DIR?.trim();
@@ -149,7 +150,7 @@ export const piSessionStore: NativeSessionStore = {
     // Pi 0.87 names a file `<timestamp>_<id>.jsonl`; a bare `<id>.jsonl`
     // is accepted too.
     const wanted = `${nativeId}.jsonl`;
-    for (const path of await walkFilesRecursive(root, 3, '.jsonl').catch(() => [])) {
+    for (const path of await walkFilesRecursive(root, 3, '.jsonl').catch(fallback('session/discovery/vendors/pi-store', []))) {
       if (path.endsWith(`/${wanted}`) || path.endsWith(`_${wanted}`)) return { path, root };
     }
     return undefined;

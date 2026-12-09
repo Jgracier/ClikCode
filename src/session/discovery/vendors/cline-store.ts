@@ -49,6 +49,7 @@ import {
   writeFileAtomic,
 } from './thread-writer-files.js';
 import { writeDirectoryAtomic } from './thread-writer-directory.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 function clineRoot(environment: NativeSessionEnvironment): string {
   const sessions = environment.CLINE_SESSION_DATA_DIR?.trim();
@@ -199,7 +200,7 @@ const clineThreadWriter: NativeThreadWriter = {
  * session once its record is in it. */
 async function locateClineSession(root: string, nativeId: string): Promise<NativeSessionFile | undefined> {
   const path = clineSessionDirectory(root, nativeId);
-  return await stat(join(path, `${nativeId}.json`)).then((entry) => (entry.isFile() ? { path, root } : undefined), () => undefined);
+  return await stat(join(path, `${nativeId}.json`)).then((entry) => (entry.isFile() ? { path, root } : undefined), fallback('session/discovery/vendors/cline-store', undefined));
 }
 
 /** Points a carried record's file paths at the copy (see above). A path whose
@@ -213,7 +214,7 @@ async function reconcileClineSession(input: { nativeId: string; path: string }):
     const named = record[key];
     if (typeof named !== 'string' || !named) continue;
     const own = join(input.path, basename(named));
-    if (named === own || !await stat(own).then((entry) => entry.isFile(), () => false)) continue;
+    if (named === own || !await stat(own).then((entry) => entry.isFile(), fallback('session/discovery/vendors/cline-store', false))) continue;
     record[key] = own;
     changed = true;
   }

@@ -38,6 +38,7 @@ import {
   absolutePath, assistantSteps, callCommand, callPath, callResultText, inputString, isWriteCall, requestText,
   sequentialIds, testedVersion,
 } from './thread-writer-files.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 /** Where agy keeps its conversations under an environment's HOME. */
 export function antigravityConversationsRoot(environment: NativeSessionEnvironment): string {
@@ -282,7 +283,7 @@ export const antigravityThreadWriter: NativeThreadWriter = {
     });
     if (!rows.steps.length) return undefined;
     const path = join(root, `${cascadeId}.db`);
-    if (await stat(path).then(() => true, () => false)) return undefined;
+    if (await stat(path).then(() => true, fallback('session/discovery/vendors/antigravity-writer', false))) return undefined;
     await mkdir(root, { recursive: true, mode: 0o700 });
     const temporary = `${path}.${randomBytes(4).toString('hex')}.tmp`;
     try {

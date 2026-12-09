@@ -10,6 +10,7 @@ import type { NativeSessionEnvironment } from '../stores.js';
 import { extractMessageText, type NativeTranscriptMessage } from '../transcript.js';
 import { piSessionStore } from './pi-store.js';
 import { antigravityConversationsRoot } from './antigravity-writer.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 type Json = Record<string, any>;
 const parsedLines = (text: string): Json[] => text.split('\n').filter((line) => line.trim()).flatMap((line) => {
@@ -73,7 +74,7 @@ export async function readAmpTranscript(harness: AiLocalHarnessDefinition, id: s
 }
 
 async function sqliteRows(path: string, query: string, id?: string): Promise<Json[]> {
-  if (!await stat(path).then((info) => info.isFile(), () => false)) return [];
+  if (!await stat(path).then((info) => info.isFile(), fallback('session/discovery/vendors/stored-transcripts', false))) return [];
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(path, { readOnly: true });
   try { return db.prepare(query).all(...(id === undefined ? [] : [id])) as Json[]; } finally { db.close(); }

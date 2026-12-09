@@ -28,7 +28,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { FileDiff } from '../agent/line-diff.js';
 import type { HarnessActivityEvent } from '../harness/prompter.js';
-import { lifecycle } from '../runtime/lifecycle-log.js';
+import { lifecycle, fallback } from '../runtime/lifecycle-log.js';
 import { atomicWriteFile } from './store/files.js';
 import { withFileLock } from './store/locks.js';
 import { safeRecordFileName } from './store/paths.js';
@@ -250,7 +250,7 @@ export async function turnsThatEdited(
   stateDir: string, sessions: readonly { id: string; workspace?: string }[], file: string,
 ): Promise<FileTurn[]> {
   const target = path.resolve(file);
-  const logged = new Set(await fs.readdir(path.join(stateDir, 'turn-changes')).catch(() => [] as string[]));
+  const logged = new Set(await fs.readdir(path.join(stateDir, 'turn-changes')).catch(fallback('session/turn-changes', [] as string[])));
   const found: FileTurn[] = [];
   for (const session of sessions) {
     if (!logged.has(`${safeRecordFileName(session.id)}.json`)) continue;

@@ -33,6 +33,7 @@ import {
 import {
   assistantSteps, callResultText, callShape, requestText, sequentialIds, testedVersion, versionNumber, writeFileAtomic,
 } from './thread-writer-files.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 function copilotRoot(environment: NativeSessionEnvironment): string {
   return join(nativeDataRoot(environment, 'COPILOT_HOME', join(homedir(), '.copilot')), 'session-state');
@@ -181,7 +182,7 @@ export const copilotSessionStore: NativeSessionStore = {
     const path = join(root, nativeId);
     return await stat(path).then(
       (entry) => (entry.isDirectory() ? { path, root } : undefined),
-      () => undefined,
+      fallback('session/discovery/vendors/copilot-store', undefined),
     );
   },
   writer: copilotThreadWriter,

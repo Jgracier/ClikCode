@@ -32,7 +32,7 @@
  * ids are left to the destination (`omit`), which is what keeps them from
  * colliding with its own rows. */
 
-import { quiet } from '../../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../../runtime/lifecycle-log.js';
 import { stat } from 'node:fs/promises';
 import type { NativeSessionCarry, NativeSessionEnvironment } from '../stores.js';
 
@@ -121,7 +121,7 @@ export function tableColumns(db: CarryDb, table: string): Set<string> {
  * project/account rows are deliberately untouched. */
 export async function removeSqliteSession(spec: SqliteCarrySpec, nativeId: string, environment: NativeSessionEnvironment): Promise<void> {
   const path = spec.database(environment);
-  if (!await stat(path).then((info) => info.isFile(), () => false)) return;
+  if (!await stat(path).then((info) => info.isFile(), fallback('session/discovery/vendors/sqlite-carry', false))) return;
   const db = await openVendorDatabase(path);
   try {
     db.exec('PRAGMA foreign_keys = ON; BEGIN IMMEDIATE');
@@ -159,7 +159,7 @@ export async function carrySqliteSession(spec: SqliteCarrySpec, input: NativeSes
   const source = spec.database(input.from);
   const destination = spec.database(input.to);
   if (source === destination) return true;
-  const present = await Promise.all([source, destination].map((path) => stat(path).then((entry) => entry.isFile(), () => false)));
+  const present = await Promise.all([source, destination].map((path) => stat(path).then((entry) => entry.isFile(), fallback('session/discovery/vendors/sqlite-carry', false))));
   // A destination with no database is a profile the vendor never ran in:
   // creating one here would hand it a store with no schema.
   if (!present[0] || !present[1]) return false;

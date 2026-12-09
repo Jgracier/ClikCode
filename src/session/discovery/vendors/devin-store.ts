@@ -23,6 +23,7 @@ import type { CanonicalRecord, CanonicalToolCall } from '../../canonical.js';
 import { type NativeSessionEnvironment, type NativeSessionStore, type NativeThreadWriter } from '../stores.js';
 import { assistantSteps, callCommand, callResultText, requestText, sequentialIds, testedVersion } from './thread-writer-files.js';
 import { removeSqliteSession, carrySqliteSession, openVendorDatabase, progressQuery, tableColumns, type CarryDb, type SqliteCarrySpec } from './sqlite-carry.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 function devinRoot(environment: NativeSessionEnvironment): string {
   const data = environment.XDG_DATA_HOME?.trim() || join(environment.HOME?.trim() || homedir(), '.local', 'share');
@@ -85,7 +86,7 @@ const devinThreadWriter: NativeThreadWriter = {
   async write(record, context) {
     if (!record.turns.length) return undefined;
     const database = join(devinRoot(context.environment), 'sessions.db');
-    if (!(await stat(database).then((s) => s.isFile(), () => false))) return undefined;
+    if (!(await stat(database).then((s) => s.isFile(), fallback('session/discovery/vendors/devin-store', false)))) return undefined;
     const now = new Date();
     const messages = devinMessages(record, { now });
     if (!messages.length) return undefined;

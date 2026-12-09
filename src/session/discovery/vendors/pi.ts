@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { newestFiles, readFilePrefix, walkFilesRecursive } from '../files.js';
 import { type NativeSessionEnvironment } from '../stores.js';
 import { DiscoveredNativeSession } from '../discovered-session.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 /** Pi has no listing command at all (`-r`/`/resume` open an interactive
  * picker only) but its own docs describe one JSONL file per session under
@@ -24,7 +25,7 @@ export async function discoverPiFsSessions(workspace: string, environment: Nativ
   const sessions: DiscoveredNativeSession[] = [];
   for (const file of recent) {
     const nativeId = file.path.split('/').pop()!.replace(/\.jsonl$/, '');
-    const prefix = await readFilePrefix(file.path, 8_000).catch(() => '');
+    const prefix = await readFilePrefix(file.path, 8_000).catch(fallback('session/discovery/vendors/pi', ''));
     let title: string | undefined;
     let cwd: string | undefined;
     for (const line of prefix.split('\n')) {

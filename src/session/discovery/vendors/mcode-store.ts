@@ -30,7 +30,7 @@
  * case, and any schema without the columns used here, is a transfer.
  */
 
-import { quiet } from '../../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../../runtime/lifecycle-log.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { cp, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -196,7 +196,7 @@ const mcodeThreadWriter: NativeThreadWriter = {
     if (!record.turns.length) return undefined;
     const dataDir = mcodeDataDir(context.environment);
     const database = join(dataDir, 'v2', 'sqlite', 'runtime-state.sqlite');
-    if (!(await stat(database).then((s) => s.isFile(), () => false))) return undefined;
+    if (!(await stat(database).then((s) => s.isFile(), fallback('session/discovery/vendors/mcode-store', false)))) return undefined;
     const sessionId = `mvs_${randomUUID().replace(/-/g, '')}`;
     const now = new Date();
     const relativeDir = mcodeSessionRelativeDir(sessionId, now);
@@ -206,7 +206,7 @@ const mcodeThreadWriter: NativeThreadWriter = {
     const title = record.turns.find((turn) => turn.user.trim())?.user.trim().replace(/\s+/g, ' ').slice(0, 120) ?? 'ClikCode conversation';
     const registered = await registerSession(database, {
       sessionId, workspace: context.workspace, title, relativeDir, nowMs: now.getTime(),
-    }).catch(() => false);
+    }).catch(fallback('session/discovery/vendors/mcode-store', false));
     if (!registered) {
       await rm(directory, { recursive: true, force: true });
       return undefined;
@@ -280,12 +280,12 @@ const mcodeCarry: SqliteCarrySpec = {
     }
     // A non-empty directory cannot be renamed over, so an older copy moves
     // aside first and is deleted only once the rows have committed.
-    const had = await stat(target).then(() => true, () => false);
+    const had = await stat(target).then(() => true, fallback('session/discovery/vendors/mcode-store', false));
     try {
       if (had) await rename(target, displaced);
       await rename(staged, target);
     } catch {
-      if (had && !await stat(target).then(() => true, () => false)) await rename(displaced, target).catch(quiet('session/discovery/vendors/mcode-store'));
+      if (had && !await stat(target).then(() => true, fallback('session/discovery/vendors/mcode-store', false))) await rename(displaced, target).catch(quiet('session/discovery/vendors/mcode-store'));
       await rm(staged, { recursive: true, force: true });
       return undefined;
     }
@@ -304,7 +304,7 @@ export const mcodeSessionStore: NativeSessionStore = {
   carry: (input) => carrySqliteSession(mcodeCarry, input),
   async remove(id, _cwd, environment) {
     const path = mcodeCarry.database(environment);
-    if (!await stat(path).then((info) => info.isFile(), () => false)) return;
+    if (!await stat(path).then((info) => info.isFile(), fallback('session/discovery/vendors/mcode-store', false))) return;
     const db = await openVendorDatabase(path);
     let history: string | undefined;
     try { history = historyDirectory(db, 'main', id); } finally { db.close(); }

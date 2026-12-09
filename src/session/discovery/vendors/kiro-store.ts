@@ -51,7 +51,7 @@
  *     Calls with none of those shapes (fetch, MCP, ...) are told as text.
  */
 
-import { quiet } from '../../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../../runtime/lifecycle-log.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, mkdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -87,7 +87,7 @@ export function kiroOneShotSessionDirectory(
 /** The cwd strings Kiro may have hashed for `workspace`: as given, and the
  *  real path its process reports when the workspace is reached by a symlink. */
 async function kiroOneShotWorkspaces(workspace: string): Promise<string[]> {
-  const real = await realpath(workspace).catch(() => workspace);
+  const real = await realpath(workspace).catch(fallback('session/discovery/vendors/kiro-store', workspace));
   return [...new Set([workspace, real])];
 }
 
@@ -294,7 +294,7 @@ async function carryKiroSession(input: NativeSessionCarry): Promise<boolean> {
   if (await measureKiroSession(kiroSessionFiles(kiroRoot(input.from), input.nativeId))) return carryKiroPair(input);
   for (const workspace of await kiroOneShotWorkspaces(input.workspace)) {
     const source = kiroOneShotSessionDirectory(input.from, workspace, input.nativeId);
-    if (!(await stat(join(source, 'session.json')).then((entry) => entry.isFile(), () => false))) continue;
+    if (!(await stat(join(source, 'session.json')).then((entry) => entry.isFile(), fallback('session/discovery/vendors/kiro-store', false)))) continue;
     // Under the same cwd string in the account taking over: that is what Kiro
     // hashes when it resumes there.
     return placeArtifact(source, kiroOneShotSessionDirectory(input.to, workspace, input.nativeId));

@@ -30,6 +30,7 @@ import {
   assistantSteps, callCommand, callPath, callResultText, inputString, isWriteCall, requestText, sequentialIds,
   testedVersion, writeFileAtomic,
 } from './thread-writer-files.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 function auggieRoot(environment: NativeSessionEnvironment): string {
   return join(environment.HOME?.trim() || homedir(), '.augment', 'sessions');
@@ -141,7 +142,7 @@ const auggieThreadWriter: NativeThreadWriter = {
  * beside it the copy is the whole thread. */
 async function locateAuggieSession(root: string, nativeId: string): Promise<NativeSessionFile | undefined> {
   const path = auggieSessionPath(root, nativeId);
-  return await stat(path).then((entry) => (entry.isFile() ? { path, root } : undefined), () => undefined);
+  return await stat(path).then((entry) => (entry.isFile() ? { path, root } : undefined), fallback('session/discovery/vendors/auggie-store', undefined));
 }
 
 export const auggieSessionStore: NativeSessionStore = {

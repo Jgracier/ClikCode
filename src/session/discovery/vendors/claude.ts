@@ -1,7 +1,7 @@
 /** Claude Code's own session history: project directories, and the JSONL
  * transcripts inside them. */
 
-import { quiet } from '../../../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../../../runtime/lifecycle-log.js';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -35,13 +35,13 @@ function claudeProjectDirectories(workspace: string, environment: NativeSessionE
 /** Every project folder, for discovery across all workspaces (`''`). */
 async function allClaudeProjectDirectories(environment: NativeSessionEnvironment): Promise<string[]> {
   const root = claudeProjectRoot(environment);
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+  const entries = await readdir(root, { withFileTypes: true }).catch(fallback('session/discovery/vendors/claude', []));
   return entries.filter((entry) => entry.isDirectory()).map((entry) => join(root, entry.name));
 }
 
 /** The folder a chat ran in: every Claude Code record carries `cwd`. */
 async function claudeSessionCwd(path: string): Promise<string | undefined> {
-  const head = await readFilePrefix(path, 16_000).catch(() => '');
+  const head = await readFilePrefix(path, 16_000).catch(fallback('session/discovery/vendors/claude', ''));
   return /"cwd":"((?:[^"\\]|\\.)+)"/.exec(head)?.[1]?.replace(/\\(.)/g, '$1');
 }
 
@@ -51,7 +51,7 @@ async function claudeSessionCwd(path: string): Promise<string | undefined> {
  * or two in, which on real transcripts sat as far as 66KB from the start --
  * past this prefix -- while the newest copy is always near the end. */
 async function claudeSessionTitle(path: string): Promise<{ title?: string; generated?: boolean; byClikCode: boolean }> {
-  const tail = await readFileSuffix(path, 64_000).catch(() => '');
+  const tail = await readFileSuffix(path, 64_000).catch(fallback('session/discovery/vendors/claude', ''));
   let generated: string | undefined;
   for (const line of tail.split('\n')) {
     if (!line.includes('ai-title')) continue;
@@ -60,7 +60,7 @@ async function claudeSessionTitle(path: string): Promise<{ title?: string; gener
       if (record.type === 'ai-title' && typeof record.aiTitle === 'string' && record.aiTitle.trim()) generated = record.aiTitle.trim();
     } catch { /* fail-open-ok: a partial line at the window edge is not a record. */ }
   }
-  const prefix = await readFilePrefix(path, 8_000).catch(() => '');
+  const prefix = await readFilePrefix(path, 8_000).catch(fallback('session/discovery/vendors/claude', ''));
   // The first user message, for the title; and the first thing sent, whose
   // opening says whose thread this is -- that can be a queued prompt Claude
   // records before the message itself.

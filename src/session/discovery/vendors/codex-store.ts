@@ -16,6 +16,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { nativeDataRoot, type NativeSessionEnvironment, type NativeSessionFile, type NativeSessionStore } from '../stores.js';
 import { locateCodexRollout } from './codex.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 type Db = {
   exec(sql: string): void;
@@ -26,7 +27,7 @@ type Db = {
 /** The state databases a CODEX_HOME holds (`state_5.sqlite`, and whatever
  *  number a later Codex moves to), newest schema first. */
 async function stateDatabases(codexHome: string): Promise<string[]> {
-  const names = await readdir(codexHome).catch(() => [] as string[]);
+  const names = await readdir(codexHome).catch(fallback('session/discovery/vendors/codex-store', [] as string[]));
   return names.filter((name) => /^state_\d+\.sqlite$/.test(name))
     .sort((left, right) => Number(right.match(/\d+/)![0]) - Number(left.match(/\d+/)![0]))
     .map((name) => join(codexHome, name));

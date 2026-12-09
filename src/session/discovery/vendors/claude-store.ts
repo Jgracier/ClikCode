@@ -21,6 +21,7 @@ import { testedVersion, versionNumber } from './thread-writer-files.js';
 import { claudeProjectDirectoryName, claudeThreadJsonl } from './claude-thread.js';
 import { placeArtifact } from '../../carry-artifact.js';
 import { atomicWriteFile } from '../../store/files.js';
+import { fallback } from '../../../runtime/lifecycle-log.js';
 
 const CLAUDE_TESTED_VERSIONS = ['2.1.288'] as const;
 
@@ -59,7 +60,7 @@ export const claudeSessionStore: NativeSessionStore = {
   async locate(root: string, nativeId: string, workspace: string): Promise<NativeSessionFile | undefined> {
     for (const name of claudeProjectDirectoryNames(workspace)) {
       const path = join(root, name, `${nativeId}.jsonl`);
-      if (await stat(path).then(() => true, () => false)) return { path, root };
+      if (await stat(path).then(() => true, fallback('session/discovery/vendors/claude-store', false))) return { path, root };
     }
     return undefined;
   },
@@ -76,7 +77,7 @@ export const claudeSessionStore: NativeSessionStore = {
     const targetChildren = target.slice(0, -'.jsonl'.length);
     // Stage the children first. If that copy fails, do not publish a parent
     // transcript which appears resumable while its child artifacts are absent.
-    if (await stat(sourceChildren).then((entry) => entry.isDirectory(), () => false)) {
+    if (await stat(sourceChildren).then((entry) => entry.isDirectory(), fallback('session/discovery/vendors/claude-store', false))) {
       if (!await placeArtifact(sourceChildren, targetChildren)) return false;
     }
     return placeArtifact(source.path, target);

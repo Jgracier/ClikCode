@@ -7,7 +7,7 @@ import { readlinkSync } from 'node:fs';
 import { link, open, readdir, readFile, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { ensurePrivateDirectory } from './files.js';
 import { stateDirectory } from './paths.js';
 
@@ -160,7 +160,7 @@ export async function breakStaleLock(lockPath: string, observedRaw: string, stil
  * never touches one in use. */
 async function sweepOrphanTemps(lockPath: string): Promise<void> {
   const prefix = `${basename(lockPath)}.`;
-  const names = await readdir(dirname(lockPath)).catch(() => [] as string[]);
+  const names = await readdir(dirname(lockPath)).catch(fallback('session/store/locks', [] as string[]));
   await Promise.all(names.filter((name) => name.startsWith(prefix) && /\.\d+\.[0-9a-f]+\.(new|stale)$/.test(name)).map(async (name) => {
     const path = join(dirname(lockPath), name);
     const age = await stat(path).then((info) => Date.now() - info.mtimeMs).catch(quiet('session/store/locks'));
@@ -309,7 +309,7 @@ async function takeTicket(lockPath: string, mine: string): Promise<string> {
 async function firstInLine(ticket: string): Promise<boolean> {
   const queue = dirname(ticket);
   const own = basename(ticket);
-  const names = (await readdir(queue).catch(() => [] as string[])).filter((name) => name < own).sort();
+  const names = (await readdir(queue).catch(fallback('session/store/locks', [] as string[]))).filter((name) => name < own).sort();
   for (const name of names) {
     const path = join(queue, name);
     const raw = await readFile(path, 'utf8').catch(quiet('session/store/locks'));

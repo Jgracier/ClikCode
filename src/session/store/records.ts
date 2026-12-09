@@ -6,7 +6,7 @@
  * chat it refers into is deleted (transcripts.ts says why). Listing and the
  * per-process caches of both formats are here too. */
 
-import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { quiet, swallowed, fallback } from '../../runtime/lifecycle-log.js';
 import { readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chatLogId, resetChatLogCache, type PendingTurn, type TranscriptMessage } from './chat-log.js';
@@ -231,7 +231,7 @@ export async function removeLegacyFiles(id: string): Promise<void> {
   turnCache.delete(sessionTurnPath(id));
   await removeIfThere(sessionFilePath(id));
   await removeIfThere(sessionTurnPath(id));
-  for (const name of await readdir(sessionsDirectory()).catch(() => [] as string[])) {
+  for (const name of await readdir(sessionsDirectory()).catch(fallback('session/store/records', [] as string[]))) {
     if (isLegacyBackupOf(id, name)) await removeIfThere(join(sessionsDirectory(), name));
   }
 }
@@ -251,7 +251,7 @@ const DIGEST_STEM = /^h-[0-9a-f]{64}$/;
 
 /** Every stored session's id, in either format. */
 export async function listStoredSessionIds(): Promise<string[]> {
-  const names = await readdir(sessionsDirectory()).catch(() => [] as string[]);
+  const names = await readdir(sessionsDirectory()).catch(fallback('session/store/records', [] as string[]));
   const ids = new Set<string>();
   for (const name of names) {
     const suffix = name.endsWith('.json') ? '.json' : name.endsWith('.jsonl') ? '.jsonl' : undefined;
