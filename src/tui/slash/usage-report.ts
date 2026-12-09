@@ -257,7 +257,7 @@ function accountName(state: Pick<HarnessState, 'accounts'>, accountId: string, p
 
 /** Per account: this hour, today, this week, this month, this year and everything recorded, then
  * what auto-tune saved over the turns it was measured on. */
-export function usageTotalsText(state: HarnessState, options: { now?: number; providerName?: (provider: string) => string } = {}): string {
+function usageTotalsText(state: HarnessState, options: { now?: number; providerName?: (provider: string) => string } = {}): string {
   const now = new Date(options.now ?? Date.now());
   const name = options.providerName ?? ((provider: string) => provider);
   const periods: Array<[UsagePeriod | 'all', string]> = [['hour', 'hour'], ['day', 'today'], ['week', 'week'], ['month', 'month'], ['year', 'year'], ['all', 'all']];

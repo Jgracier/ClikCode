@@ -30,7 +30,7 @@ export type ArrowSource = 'key' | 'swipe';
 type Deliver = (key: string, source: ArrowSource) => void;
 
 /** Whether a swipe can reach this program as arrow keys at all (the second case above). */
-export function swipeArrowsPossible(env: NodeJS.ProcessEnv = process.env): boolean {
+function swipeArrowsPossible(env: NodeJS.ProcessEnv = process.env): boolean {
   return !wheelWanted(env) && !inlineHistoryMode(env);
 }
 
