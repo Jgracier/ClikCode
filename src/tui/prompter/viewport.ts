@@ -32,7 +32,7 @@ export function onResize(this: TerminalHarnessPrompter): void {
   if (this.closed) return;
   logCursorEvent(`resize screen=${output.columns}x${output.rows} raw=${terminalModes.rawMode} alternate=${terminalModes.alternateScreen}`);
   // The rows a phone covers at the top are so many points, so a change of size (its text made larger, the phone turned) changes how many.
-  askCoveredTop();
+  askCoveredTop(this.screen);
   this.requestRedraw('resize');
   const first = !this.resizePaintTimer;
   // The settle timer runs from here, so the first size's frame knows it is not the settled one (it does not clear).

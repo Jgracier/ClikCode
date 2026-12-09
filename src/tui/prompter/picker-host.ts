@@ -40,7 +40,7 @@ export async function board(this: TerminalHarnessPrompter, settings: Conversatio
   // The screen changes places in one step: the page is told the new anchor and says how many rows it covers for it BEFORE anything is
   // drawn for the history (drawn at the old cover and again at the new, it was seen at two places, and a surface that was already the
   // history's drew an empty one meanwhile). The chat stays as it was until then.
-  const forward = anchorScreen(true);
+  const forward = anchorScreen(this.screen, true);
   if (forward) await forward;
   this.surface = 'history';
   // Held since the turn was left (leaveTurn): the board's first frame replaces the chat.
@@ -51,7 +51,7 @@ export async function board(this: TerminalHarnessPrompter, settings: Conversatio
     // And back: the conversation is drawn only once the page has answered for the bottom anchor. The surface reset is
     // unconditional (inner finally): a throw from the board or from the wait must not leave the history as the surface.
     try {
-      const back = anchorScreen(false);
+      const back = anchorScreen(this.screen, false);
       if (back) await back;
     } finally {
       this.surface = 'conversation';

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { boardCapacity } from './conversation-board.js';
 import { KEEP_STDIN_FLOWING, TerminalInputDecoder } from './input-decoder.js';
 import { paletteDisplayRows, type PaletteWindow } from './command-palette.js';
-import { anchorScreen, askCoveredTop, screenRows, asksCoveredTop, coveredTopKnown, noteProbeReply, terminalFacts, uncoveredRows } from './probe.js';
+import { anchorScreen, askCoveredTop, newScreenState, screenRows, asksCoveredTop, coveredTopKnown, noteProbeReply, terminalFacts, uncoveredRows } from './probe.js';
 import { TerminalHarnessPrompter } from './prompter.js';
 import { terminalModes } from './restore.js';
 
@@ -65,28 +65,59 @@ describe('a terminal that covers its top rows', () => {
       for (const arg of rest) if (typeof arg === 'function') (arg as () => void)();
       return true;
     }) as typeof process.stdout.write;
+    const screen = newScreenState();
     const real = process.env.CLIKDEPLOY_CLIENT;
     process.env.CLIKDEPLOY_CLIENT = 'mobile';
     const raw = terminalModes.rawMode;
     terminalModes.rawMode = true;
     try {
       const anchors = () => written.filter((w) => w.startsWith('\u001b]7703;'));
-      anchorScreen(false); // the default: nothing to say
+      anchorScreen(screen, false); // the default: nothing to say
       expect(anchors()).toEqual([]);
-      anchorScreen(true);
-      anchorScreen(true); // not twice
+      anchorScreen(screen, true);
+      anchorScreen(screen, true); // not twice
       expect(anchors()).toEqual(['\u001b]7703;top\u001b\\']);
-      askCoveredTop(); // a page that was reset forgot it
+      askCoveredTop(screen); // a page that was reset forgot it
       expect(anchors()).toEqual(['\u001b]7703;top\u001b\\', '\u001b]7703;top\u001b\\']);
-      anchorScreen(false);
+      anchorScreen(screen, false);
       expect(anchors().at(-1)).toBe('\u001b]7703;bottom\u001b\\');
-      askCoveredTop();
+      askCoveredTop(screen);
       expect(anchors()).toHaveLength(3); // the default is never repeated
     } finally {
       terminalModes.rawMode = raw;
       if (real === undefined) delete process.env.CLIKDEPLOY_CLIENT;
       else process.env.CLIKDEPLOY_CLIENT = real;
-      anchorScreen(false);
+      anchorScreen(screen, false);
+    }
+  });
+
+  it('after a bottom anchor timed out the page is still on top: asking again says bottom, not top', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const written: string[] = [];
+    const realWrite = process.stdout.write;
+    process.stdout.write = ((chunk: unknown) => { written.push(String(chunk)); return true; }) as typeof process.stdout.write;
+    const real = process.env.CLIKDEPLOY_CLIENT;
+    process.env.CLIKDEPLOY_CLIENT = 'mobile';
+    const raw = terminalModes.rawMode;
+    terminalModes.rawMode = true;
+    const screen = newScreenState();
+    try {
+      anchorScreen(screen, true);
+      noteProbeReply('\u001b]7701;0\u001b\\'); // the page took top
+      const back = anchorScreen(screen, false, 10);
+      vi.advanceTimersByTime(20); // never answered
+      void back;
+      expect(screen.anchor).toMatchObject({ requested: 'bottom', confirmed: 'top', timeouts: 1 });
+      written.length = 0;
+      askCoveredTop(screen);
+      expect(written.filter((w) => w.startsWith('\u001b]7703;'))).toEqual(['\u001b]7703;bottom\u001b\\']);
+      noteProbeReply('\u001b]7701;0\u001b\\');
+      expect(screen.anchor.confirmed).toBe('bottom');
+    } finally {
+      process.stdout.write = realWrite;
+      terminalModes.rawMode = raw;
+      if (real === undefined) delete process.env.CLIKDEPLOY_CLIENT; else process.env.CLIKDEPLOY_CLIENT = real;
+      vi.useRealTimers();
     }
   });
 

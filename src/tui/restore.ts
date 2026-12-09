@@ -50,13 +50,15 @@ export function reconcileScreen(handover: ReexecScreen | undefined, inline: bool
 
 /** The height every layout assumes while a pty reports none (early SSH, mid-resize). */
 export const DEFAULT_SCREEN_ROWS = 30;
+/** The rows the terminal announced (DEFAULT_SCREEN_ROWS while it reports none), never fewer than `min`. */
+export const announcedRows = (min: number): number => Math.max(min, output.rows || DEFAULT_SCREEN_ROWS);
 
 /** Take the alternate screen and clear it. A client that swallows the alternate screen (GNU screen) has none to take: what is on its one
  * screen (the shell's, or the conversation a suspend wrote) is scrolled into the saved lines with line feeds, not erased, and the screen
  * is then cleared the way that never copies it into saved lines (see CLEAR_SCREEN). */
 export function enterAlternateScreenSequence(): string {
   if (!swallowsAlternateScreen()) return '\u001b[?1049h\u001b[2J\u001b[H';
-  return `\u001b[?1049h${'\r\n'.repeat(Math.max(1, output.rows || DEFAULT_SCREEN_ROWS))}${CLEAR_SCREEN}`;
+  return `\u001b[?1049h${'\r\n'.repeat(announcedRows(1))}${CLEAR_SCREEN}`;
 }
 
 /** The conversation, to be written into the NORMAL screen whenever the alternate screen is left for good or for a while (exit, suspend,

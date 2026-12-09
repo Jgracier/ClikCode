@@ -2,7 +2,7 @@
  * times out is counted, and the surface comes back even when the board throws. */
 import { stdin } from 'node:process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { anchorInFlight, anchorScreen, noteProbeReply, onCoveredTopChange, terminalFacts } from './probe.js';
+import { anchorInFlight, anchorScreen, newScreenState, noteProbeReply, onCoveredTopChange, terminalFacts } from './probe.js';
 import { terminalModes } from './restore.js';
 import { TerminalHarnessPrompter } from './prompter.js';
 
@@ -21,6 +21,7 @@ const realTty = process.stdout.isTTY;
 const realWrite = process.stdout.write.bind(process.stdout);
 const realClient = process.env.CLIKDEPLOY_CLIENT;
 const raw = terminalModes.rawMode;
+let screen = newScreenState();
 
 describe('anchor change', () => {
   beforeEach(() => {
@@ -31,9 +32,10 @@ describe('anchor change', () => {
     terminalModes.rawMode = true;
     terminalFacts.coveredTopRows = 0;
     lifecycleCalls.length = 0;
+    screen = newScreenState();
   });
   afterEach(async () => {
-    const back = anchorScreen(false);
+    const back = anchorScreen(screen, false);
     if (back) { vi.advanceTimersByTime(300); await back; }
     process.stdout.write = realWrite;
     Object.assign(process.stdout, { isTTY: realTty });
@@ -44,21 +46,21 @@ describe('anchor change', () => {
 
   it('is in flight while the change listeners run for the answer, and over once the waiter is released', async () => {
     const seen: boolean[] = [];
-    const off = onCoveredTopChange(() => seen.push(anchorInFlight()));
-    const wait = anchorScreen(true);
-    expect(anchorInFlight()).toBe(true);
+    const off = onCoveredTopChange(() => seen.push(anchorInFlight(screen)));
+    const wait = anchorScreen(screen, true);
+    expect(anchorInFlight(screen)).toBe(true);
     noteProbeReply('\u001b]7701;9\u001b\\');
     expect(seen).toEqual([true]); // the redraw listener would have skipped
     await wait;
-    expect(anchorInFlight()).toBe(false);
+    expect(anchorInFlight(screen)).toBe(false);
     off();
   });
 
   it('a page that never answers is counted and logged, and the flag clears', async () => {
-    const wait = anchorScreen(true, 50);
+    const wait = anchorScreen(screen, true, 50);
     vi.advanceTimersByTime(60);
     await wait;
-    expect(anchorInFlight()).toBe(false);
+    expect(anchorInFlight(screen)).toBe(false);
     expect(lifecycleCalls.some(([event]) => event === 'anchor.timeout')).toBe(true);
   });
 

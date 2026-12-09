@@ -34,7 +34,7 @@ import type { DraftWithPastes } from './render/held-pastes.js';
 import { reducedMotion } from './capabilities.js';
 import { KEEP_STDIN_FLOWING, onTerminalFocus } from './input-decoder.js';
 import { sessionModesOn, setTerminalRawMode, type Redraw } from './modes.js';
-import { anchorInFlight, asksCoveredTop, coveredTopKnown, onCoveredTopChange, probeTerminal, screenRows } from './probe.js';
+import { anchorInFlight, asksCoveredTop, coveredTopKnown, newScreenState, onCoveredTopChange, probeTerminal, screenRows, type ScreenState } from './probe.js';
 import { PlanEntry } from './render/plan-block.js';
 import { type ComposerFrame, EMPTY_COMPOSER, type WaitingTurn } from './prompter/state.js';
 import { takeHistoryDump } from './prompter/history-dump.js';
@@ -75,7 +75,9 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
   history: string[] = [];
   currentSession?: HarnessSession;
   /** History borrows provider controls, but owns no conversation's live work. */
-  surface: 'conversation' | 'history' = 'conversation';
+  readonly screen: ScreenState = newScreenState();
+  get surface(): ScreenState['surface'] { return this.screen.surface; }
+  set surface(value: ScreenState['surface']) { this.screen.surface = value; }
   /** Where the open list's window starts, kept between frames so a change of height does not slide it (paletteDisplayRows). */
   paletteWindow: PaletteWindow = { key: '', start: 0 };
   /** The conversation's draft, at rest and while a turn runs (prompter/composer.ts): the one place it is kept. */
@@ -433,7 +435,7 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
         void coveredTopKnown().then(() => this.releasePaints('startup'));
       }
       // The terminal covers a different number of rows at the top than it did: the view is drawn for that.
-      onCoveredTopChange(() => { if (!this.closed && !this.suspended && !anchorInFlight()) this.redrawScreen(); });
+      onCoveredTopChange(() => { if (!this.closed && !this.suspended && !anchorInFlight(this.screen)) this.redrawScreen(); });
     }
     // The shell's own title is saved, to be put back on the way out; this
     // UI sets its own while it runs (syncTerminalSignals).
