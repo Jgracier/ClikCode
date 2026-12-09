@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { captchaCost, captchaTally, familyOf, heldOffHosts, recaptchaRefusedRecently, recordCaptcha, recordVotes, saveSamples, shouldHoldOff, stepOf, voterOrder, weakKinds } from './captcha-log.js';
+import { captchaCost, captchaTally, familyOf, heldOffHosts, holdOffReason, recaptchaRefusedRecently, recordCaptcha, recordVotes, saveSamples, shouldHoldOff, stepOf, voterOrder, weakKinds } from './captcha-log.js';
 
 describe('the captcha log', () => {
   it("remembers Google's reCAPTCHA refusal for six hours, on every site", async () => {
@@ -69,6 +69,18 @@ describe('the captcha log', () => {
     expect(await shouldHoldOff(dir, 'a.example', now + 31 * 60_000)).toBe(false);
     await run('a.example', 'cleared', 1);
     expect(await shouldHoldOff(dir, 'a.example', now)).toBe(false);
+  });
+
+  it('leaves a site alone at once after a run that ended on the typed sixteen-square verdict, so the same form is not tried again in a fresh profile', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-captcha-log-'));
+    const now = Date.parse('2026-12-09T12:00:00Z');
+    await recordCaptcha(dir, { at: new Date(now - 60_000).toISOString(), host: 'a.example', family: 'recaptcha', outcome: 'still-there', seconds: 25, steps: ['pictures'], routes: [{ route: 'grid', outcome: 'failed', reason: 'sixteen-only', seconds: 25, asks: 0 }] });
+    expect(await holdOffReason(dir, 'a.example', now)).toBe('sixteen-only');
+    expect(await holdOffReason(dir, 'b.example', now)).toBeUndefined();
+    // The held-off run that follows does not extend the hold, and the hold lapses by itself.
+    await recordCaptcha(dir, { at: new Date(now - 30_000).toISOString(), host: 'a.example', family: 'recaptcha', outcome: 'still-there', seconds: 0, steps: ['held-off'] });
+    expect(await holdOffReason(dir, 'a.example', now + 29 * 60_000)).toBe('sixteen-only');
+    expect(await holdOffReason(dir, 'a.example', now + 31 * 60_000)).toBeUndefined();
   });
 
   it('counts a held-off run in the tally, but not as one more refusal that would keep the site held off', async () => {
