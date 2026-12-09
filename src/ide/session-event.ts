@@ -4,6 +4,7 @@ import { sessionModelLabel } from '../harness/output.js';
 import type { HarnessSession } from '../session/model.js';
 import { GATEWAY_LABEL } from '../session/route.js';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
+import { contextGaugeInfo } from '../tui/render/context-gauge.js';
 import type { IdeEvent } from './protocol.js';
 
 /** What `choose provider` calls the provider a session runs on, and its
@@ -23,8 +24,9 @@ export function sessionEvent(session: HarnessSession, account?: string): Extract
   const model = automatic ? 'auto' : session.reported?.model ?? session.model ?? undefined;
   const label = model ? sessionModelLabel(session, model) : undefined;
   const provider = sessionProvider(session);
+  const context = contextGaugeInfo(session, model);
   return {
-    type: 'session', session, ...(account ? { account } : {}), ...(model && label ? { modelLabel: { model, label } } : {}),
+    type: 'session', session, ...(context ? { context } : {}), ...(account ? { account } : {}), ...(model && label ? { modelLabel: { model, label } } : {}),
     ...(provider.id ? { providerId: provider.id } : {}), ...(provider.name ? { providerName: provider.name } : {}),
   };
 }

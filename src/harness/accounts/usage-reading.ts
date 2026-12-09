@@ -70,7 +70,7 @@ export function usageWindow(name: string, usedPct: unknown, resetsAt?: unknown):
 
 /** A window's name as it reads on screen: "Monthly", "Weekly", "5h". The
  * stored name stays as the vendor path wrote it; only the label changes. */
-function usageWindowTitle(name: string): string {
+export function usageWindowTitle(name: string): string {
   return name ? name[0]!.toUpperCase() + name.slice(1) : name;
 }
 
@@ -119,11 +119,15 @@ export function usageResetLabel(windows: readonly UsageWindow[] | undefined, now
  * the date too once it is not today): the composer says it beside the
  * figure, so the reset is known before the window is spent. Advisory windows
  * stop nothing, so they are not the one to watch. */
-export function usageNextReset(windows: readonly UsageWindow[] | undefined, now: number = Date.now()): string | undefined {
-  const next = (windows ?? [])
+export function usageNextWindow(windows: readonly UsageWindow[] | undefined, now: number = Date.now()): UsageWindow | undefined {
+  return (windows ?? [])
     .filter((window) => !window.advisory && window.resetsAt !== undefined && Date.parse(window.resetsAt) > now)
     .sort((a, b) => windowSpent(a) && windowSpent(b)
       ? Date.parse(b.resetsAt!) - Date.parse(a.resetsAt!) : b.usedPct - a.usedPct)[0];
+}
+
+export function usageNextReset(windows: readonly UsageWindow[] | undefined, now: number = Date.now()): string | undefined {
+  const next = usageNextWindow(windows, now);
   return next ? `${usageWindowTitle(next.name)} resets ${quotaResetPhrase(new Date(next.resetsAt!), now)}` : undefined;
 }
 

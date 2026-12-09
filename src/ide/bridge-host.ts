@@ -1,6 +1,7 @@
 /** What the bridge offers the parts it is split into: the conversation it has
  * open, and the few operations that move or redraw it. */
 import type Conf from 'conf';
+import type { TurnUsage } from '../harness/protocol/turn-usage.js';
 import type { HarnessSession } from '../session/model.js';
 import type { IdePrompter, IdeChannel } from './prompter.js';
 import type { IdeFeature, IdeRequest, IdeTerminalSpec } from './protocol.js';
@@ -30,6 +31,8 @@ export interface BridgeHost {
   switchTo(id: string): Promise<void>;
   prepareRoute(): Promise<void>;
   refreshUsage(): Promise<void>;
+  /** The context gauge alone (a window that does not poll usage). */
+  emitContext(live?: TurnUsage): Promise<void>;
   scheduleDrain(): void;
   /** The open conversation was closed (`/exit`): the worker is let go and none is open. */
   closeConversation(): void;
