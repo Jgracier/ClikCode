@@ -1,6 +1,6 @@
 /** What the vendor says with no turn open (harness/transport/background-turn.ts OutOfTurnRelay):
  * streamed to every attached window as it arrives, and kept in the conversation once said. */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import { outOfTurnRecorder } from '../turn/out-of-turn-record.js';
 import { isVendorRefusalSaid } from '../turn/account-evidence.js';
 import { observeSessionAccount } from '../turn/vendor-process.js';
@@ -70,7 +70,7 @@ export function createOutOfTurnRelay(ctx: WorkerContext): OutOfTurn {
         if (ctx.observer.turnGeneration === shown.generation) {
           void ctx.io.currentSessionAndAccount().then(({ session, account }) => {
             if (ctx.observer.turnGeneration === shown.generation) ctx.observer.endTurn(session, account);
-          }, () => undefined);
+          }, fallback('worker/out-of-turn', undefined));
         }
       }
       void (async () => {

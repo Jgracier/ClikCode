@@ -13,7 +13,7 @@
  */
 import { backgroundWorkOf } from '../harness/protocol/background-agents.js';
 import type { HarnessQuestionResult } from '../harness/events/question.js';
-import { diagnostic, lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { diagnostic, lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
 import { commandDuringTurn, pickerLineDuringTurn } from '../tui/slash/queue.js';
 import type { TerminalHarnessPrompter } from '../tui/prompter.js';
@@ -444,7 +444,7 @@ async function driveWorkerTurn(
             // A terminal with no question surface cancels it, visibly: the worker's vendor never waits.
             const asked = rl.askQuestions ? rl.askQuestions(event.request, closing.signal)
               : Promise.resolve<HarnessQuestionResult>({ kind: 'cancelled' }).then((result) => { diagnostic('terminal.question-declined', event.request.title); return result; });
-            void asked.catch((): HarnessQuestionResult => ({ kind: 'cancelled' })).then((result) => {
+            void asked.catch(fallback<HarnessQuestionResult>('worker/turn-bridge', { kind: 'cancelled' })).then((result) => {
               openPrompts.delete(event.id);
               if (!closing.signal.aborted) { rl.markDrawn?.(`outcome:${event.id}`); client.send({ type: 'question-response', id: event.id, result }); }
             });

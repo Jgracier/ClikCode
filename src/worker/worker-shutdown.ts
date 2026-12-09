@@ -1,7 +1,7 @@
 /** The worker's shutdown: what it stops, and the successor it may start. */
 import { spawn } from 'node:child_process';
 import { unlink } from 'node:fs/promises';
-import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { startsSuccessor } from './idle-decisions.js';
 import { closePersistentTransport, runningVendorAgents } from '../turn/vendor-process.js';
 import { recordInterruptedAgents } from './handed-off-work.js';
@@ -31,7 +31,7 @@ const SHUTDOWN_CEILING_MS = 90_000;
 export async function boundedStep(step: string, work: () => Promise<unknown> | undefined, ms = STEP_MS): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   const stalled = new Promise<void>((resolve) => { timer = setTimeout(() => { lifecycle('worker.shutdown.stalled', { step, afterMs: ms }); resolve(); }, ms); timer.unref(); });
-  try { await Promise.race([Promise.resolve(work()).then(() => undefined, () => undefined), stalled]); } finally { clearTimeout(timer); }
+  try { await Promise.race([Promise.resolve(work()).then(() => undefined, fallback('worker/worker-shutdown', undefined)), stalled]); } finally { clearTimeout(timer); }
 }
 
 export function createShutdown(ctx: WorkerContext) {

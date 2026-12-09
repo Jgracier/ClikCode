@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existingSessionAgents } from '../agent/background-agents.js';
 import { isClikCodeAgent } from '../session/route.js';
 import type { Socket } from 'node:net';
-import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { consumeSessionTurn, enqueueSessionTurn } from '../turn/checkpoint.js';
@@ -192,7 +192,7 @@ export function createLiveCommands(ctx: WorkerContext) {
       try {
         // The background commands go by pid, with their process groups: closing the vendor alone left a spinning
         // command running for hours (2026-10-30). What was ended is logged and said.
-        const reaped = await reapPersistentCommands(sessionId, 'all', 'stopped by the user').catch(() => []);
+        const reaped = await reapPersistentCommands(sessionId, 'all', 'stopped by the user').catch(fallback('worker/worker-live-commands', []));
         lifecycle('worker.cancel', { ...originFields(command), stopped: 'vendor background work', killed: reaped.map(({ command: item, kill }) => `${item.pid} (${kill.how}) ${item.label}`.slice(0, 200)).join(' | ') || 'no commands' });
         if (reaped.length) note(stoppedCommandsNote(reaped.map(({ command: item }) => item)));
         await Promise.all([closePersistentTransport(sessionId), stopHeldVendorProcess(sessionId)]);
@@ -236,7 +236,7 @@ export function createLiveCommands(ctx: WorkerContext) {
       try {
         // `/send queue` is the user's choice, read as the message arrives so a change mid-turn applies to the next one typed. The
         // window that typed it says its own (`mode`), which a chat on another machine needs: the setting here is this machine's.
-        const machine = command.mode ? undefined : await readState({ transcripts: [] }).then((state) => state.globalSettings, () => undefined);
+        const machine = command.mode ? undefined : await readState({ transcripts: [] }).then((state) => state.globalSettings, fallback('worker/worker-live-commands', undefined));
         const result = await deliverTyped(liveInput, command.text, command.id, typedSettings(command.mode, machine));
         answer(result.disposition === 'steered' ? 'steered' : 'queued');
         // Every window shows the queue, not only the one that typed it.

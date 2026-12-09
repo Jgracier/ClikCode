@@ -113,20 +113,6 @@ const FALLBACKS_LEFT: Readonly<Record<string, number>> = {
   'tui/pickers/native-discovery.ts': 1,
   'tui/slash/handlers/model.ts': 1,
   'tui/slash/workspace.ts': 3,
-  'worker/cache-keepwarm.ts': 1,
-  'worker/out-of-turn.ts': 1,
-  'worker/own-scope.ts': 1,
-  'worker/read-subagent.ts': 2,
-  'worker/registry.ts': 8,
-  'worker/scripted-send.ts': 1,
-  'worker/state-sweep.ts': 1,
-  'worker/subagent-recovery.ts': 3,
-  'worker/turn-bridge.ts': 1,
-  'worker/worker-commands.ts': 1,
-  'worker/worker-live-commands.ts': 2,
-  'worker/worker-queue.ts': 1,
-  'worker/worker-shutdown.ts': 1,
-  'worker/worker-turn.ts': 2,
 };
 
 function sources(directory: string): string[] {

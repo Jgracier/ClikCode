@@ -24,7 +24,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { constants, homedir, setPriority, totalmem } from 'node:os';
 import { join } from 'node:path';
-import { lifecycle } from '../runtime/lifecycle-log.js';
+import { lifecycle, fallback } from '../runtime/lifecycle-log.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { divideScope } from './command-groups.js';
 import { sleep } from '../runtime/sleep.js';
@@ -179,7 +179,7 @@ export function agentSliceDirectory(cgroup: string): string | undefined {
 }
 
 async function ownCgroup(): Promise<string> {
-  return readFile('/proc/self/cgroup', 'utf8').catch(() => '');
+  return readFile('/proc/self/cgroup', 'utf8').catch(fallback('worker/own-scope', ''));
 }
 
 function busctl(args: string[]): Promise<boolean> {

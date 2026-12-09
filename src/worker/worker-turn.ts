@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { isTurnCancelled, turnCancelledError } from '../agent/cancellation.js';
 import chalk from 'chalk';
 import { failureText } from '../harness/protocol/stderr-line.js';
-import { diagnostic, lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { diagnostic, lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { turnModelFields } from './turn-model-line.js';
 import { beginTurnClock, endTurnClock, markTurn } from '../runtime/turn-latency.js';
 import { isUsageExhaustedMessage } from '../turn/usage-exhausted.js';
@@ -106,7 +106,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     // is kept like an answer, not discarded with the turn.
     const steered = await pendingSteerCount(sessionId) > 0;
     const answered = observer.turnHasAnswer || steered;
-    const heldBack = await takeUnsentHeldSteers(sessionId).catch(() => []);
+    const heldBack = await takeUnsentHeldSteers(sessionId).catch(fallback('worker/worker-turn', []));
     // The draft goes back to the window that took it back, and only
     // there: every other window is only told the turn stopped.
     const restoreTo = answered ? undefined : ctx.activeRestoreDraft;
@@ -126,7 +126,7 @@ export function createTurnRunner(ctx: WorkerContext) {
   /** A turn that failed: journaled as failed, told to the windows, and its queue entry taken out. */
   const settleFailedTurn = async (command: SubmitCommand, error: unknown, resumed: boolean): Promise<void> => {
     const message = error instanceof Error ? error.message : String(error);
-    const heldBack = await takeUnsentHeldSteers(sessionId).catch(() => []);
+    const heldBack = await takeUnsentHeldSteers(sessionId).catch(fallback('worker/worker-turn', []));
     if (heldBack.length) observer.broadcast({ type: 'restore-draft', text: heldBack.join('\n') });
     await markFailedTurn(sessionId, command.text).catch((saveError: unknown) => {
       lifecycle('worker.turn.failed-journal-error', { message: saveError instanceof Error ? saveError.message : String(saveError) });

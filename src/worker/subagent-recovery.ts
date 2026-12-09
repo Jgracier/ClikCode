@@ -13,6 +13,7 @@ import type { HarnessSession } from '../session/model.js';
 import { nativeProfileEnvironment } from '../harness/transport/profile-environment.js';
 import { claudeSessionStore } from '../session/discovery/vendors/claude-store.js';
 import { placeArtifact } from '../session/carry-artifact.js';
+import { fallback } from '../runtime/lifecycle-log.js';
 
 /** Where Claude saved this agent's own history (`agent-<id>.jsonl` under its conversation), or undefined where there is none to
  * resume: not a Claude conversation, no such file, or an id that is not a plain agent id. */
@@ -24,7 +25,7 @@ export async function locateAgentTranscript(work: Pick<EndedWork, 'id' | 'native
   const parent = await claudeSessionStore.locate!(root, work.nativeSessionId ?? session.nativeSessionId, session.workspace, environment);
   if (!parent) return undefined;
   const file = join(parent.path.slice(0, -'.jsonl'.length), 'subagents', `agent-${work.id}.jsonl`);
-  return await stat(file).then((entry) => entry.isFile(), () => false) ? file : undefined;
+  return await stat(file).then((entry) => entry.isFile(), fallback('worker/subagent-recovery', false)) ? file : undefined;
 }
 
 export async function carryBlockedSubagent(
@@ -45,10 +46,10 @@ export async function carryBlockedSubagent(
   const sourceDir = join(parent.path.slice(0, -'.jsonl'.length), 'subagents');
   const targetDir = join(targetRoot, relative(sourceRoot, dirname(parent.path)), session.nativeSessionId, 'subagents');
   const transcript = `agent-${work.id}.jsonl`;
-  if (!await stat(join(sourceDir, transcript)).then((entry) => entry.isFile(), () => false)) return false;
+  if (!await stat(join(sourceDir, transcript)).then((entry) => entry.isFile(), fallback('worker/subagent-recovery', false))) return false;
   // The identity sidecar is optional in old Claude versions.
   const metadata = `agent-${work.id}.meta.json`;
-  if (await stat(join(sourceDir, metadata)).then((entry) => entry.isFile(), () => false)) {
+  if (await stat(join(sourceDir, metadata)).then((entry) => entry.isFile(), fallback('worker/subagent-recovery', false))) {
     await placeArtifact(join(sourceDir, metadata), join(targetDir, metadata));
   }
   return placeArtifact(join(sourceDir, transcript), join(targetDir, transcript));

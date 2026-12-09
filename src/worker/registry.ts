@@ -7,7 +7,7 @@
  * assumption explicit instead of coordinated by convention. It also means a
  * worker can crash without taking any other open conversation down with it.
  */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, readFileSync, statSync, watch, writeSync } from 'node:fs';
 import { link, mkdir, readdir, readFile, stat, unlink, utimes, writeFile } from 'node:fs/promises';
@@ -212,7 +212,7 @@ export async function listWorkerRecords(): Promise<WorkerRuntimeRecord[]> {
  * readers still never see a torn one. Two fsyncs per rewrite, on every turn
  * edge and background change of every worker, were disk waits for nothing. */
 export async function writeWorkerRecord(record: WorkerRuntimeRecord, options: { existing?: boolean } = {}): Promise<void> {
-  if (options.existing && !await stat(recordPath(record.sessionId)).then(() => true, () => false)) return;
+  if (options.existing && !await stat(recordPath(record.sessionId)).then(() => true, fallback('worker/registry', false))) return;
   await atomicWriteFile(recordPath(record.sessionId), `${JSON.stringify(record, null, 2)}\n`, { durable: false });
 }
 
@@ -220,12 +220,12 @@ export async function writeWorkerRecord(record: WorkerRuntimeRecord, options: { 
  * ended, an approval or background work came or went -- when it was last
  * used, without a write of its own for that. */
 export async function workerRecordWrittenAt(sessionId: string): Promise<number | undefined> {
-  return stat(recordPath(sessionId)).then((info) => info.mtimeMs, () => undefined);
+  return stat(recordPath(sessionId)).then((info) => info.mtimeMs, fallback('worker/registry', undefined));
 }
 
 /** How many worker records there are, from one directory read (no record read). */
 export async function workerRecordCount(): Promise<number> {
-  return (await readdir(workersDirectory()).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).length;
+  return (await readdir(workersDirectory()).catch(fallback('worker/registry', [] as string[]))).filter((name) => name.endsWith('.json')).length;
 }
 
 export function generateWorkerToken(): string {
@@ -379,7 +379,7 @@ function parseOwner(raw: string): ConversationOwner | undefined {
 }
 
 async function ownerIsLive(sessionId: string, owner: ConversationOwner | undefined, path = ownerPath(sessionId), socketPath = socketPathFor(sessionId)): Promise<boolean> {
-  const modified = await stat(path).then((info) => info.mtimeMs, () => undefined);
+  const modified = await stat(path).then((info) => info.mtimeMs, fallback('worker/registry', undefined));
   if (modified === undefined) return false;
   const fresh = Date.now() - modified < OWNER_STALE_MS;
   // A holder between create and write, or another machine's (a shared
@@ -448,9 +448,9 @@ const START_LOG_MAX_AGE_MS = 10 * 60_000;
  * record, lease, socket -- stays. Returns how many entries went. */
 export async function sweepWorkersDirectory(now = Date.now()): Promise<number> {
   const directory = workersDirectory();
-  const names = await readdir(directory).catch(() => [] as string[]);
+  const names = await readdir(directory).catch(fallback('worker/registry', [] as string[]));
   let removed = 0;
-  const ageOf = (path: string): Promise<number | undefined> => stat(path).then((info) => now - info.mtimeMs, () => undefined);
+  const ageOf = (path: string): Promise<number | undefined> => stat(path).then((info) => now - info.mtimeMs, fallback('worker/registry', undefined));
   const remove = async (path: string): Promise<void> => {
     await unlink(path).then(() => { removed += 1; }, quiet('worker/registry'));
   };
@@ -477,7 +477,8 @@ export async function sweepWorkersDirectory(now = Date.now()): Promise<number> {
       if (age === undefined || age < OWNER_STALE_MS || await ownerIsLive('', parseOwner(raw), path, socket)) continue;
       // Re-judged in breakStaleLock's turn: a holder that refreshed or replaced it meanwhile keeps it.
       await breakStaleLock(path, raw, async (current) => !await ownerIsLive('', parseOwner(current), path, socket));
-      if (!await stat(path).then(() => true, () => false)) removed += 1;
+      // Counted only when it is gone: a stat that fails otherwise is unknown, not a removal.
+      if (await stat(path).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT' || fallback('worker/registry', false)(error))) removed += 1;
     } else if (name.endsWith('.sock') && !liveSockets.has(path)) {
       const age = await ageOf(path);
       if (age !== undefined && age > WORKER_LEFTOVER_MS && !await workerIsReachable(path, 200)) await remove(path);
@@ -530,7 +531,7 @@ export async function takeConversation(
  * records do not count: it asks who ELSE is showing a chat. */
 export async function liveOpenConversations(): Promise<(sessionId: string) => boolean> {
   const keys = new Set<string>();
-  const names = await readdir(workersDirectory()).catch(() => [] as string[]);
+  const names = await readdir(workersDirectory()).catch(fallback('worker/registry', [] as string[]));
   await Promise.all(names.filter((name) => name.endsWith('.open')).map(async (name) => {
     const path = join(workersDirectory(), name);
     const raw = await readFile(path, 'utf8').catch(quiet('worker/registry'));

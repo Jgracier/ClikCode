@@ -1,5 +1,5 @@
 /** Subagent history belongs to the conversation worker, shared by every UI. */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import type { HarnessSession } from '../session/model.js';
 import type { AiHarnessAccount } from '../harness/definition.js';
 import { readTurnActivities } from '../turn/turn-activities.js';
@@ -38,12 +38,12 @@ export async function readConversationSubagent(session: HarnessSession, account:
     const held = persistentTransports.get(session.id);
     if (held?.transport === 'codex-app-server') {
       if (threadId) {
-        const rows = await (held.session as CodexSession).readSubagentThread(threadId).catch(() => []);
+        const rows = await (held.session as CodexSession).readSubagentThread(threadId).catch(fallback('worker/read-subagent', []));
         if (rows.length) return rows;
       }
     }
     if (threadId) {
-      const messages = await readCodexFsTranscript(threadId, session.workspace ?? '', nativeProfileEnvironment(account?.nativeProfile)).catch(() => []);
+      const messages = await readCodexFsTranscript(threadId, session.workspace ?? '', nativeProfileEnvironment(account?.nativeProfile)).catch(fallback('worker/read-subagent', []));
       if (messages.length) return [
         ...messages.map((message): SubAgentRow => ({ kind: message.role === 'user' ? 'prompt' : 'text', text: message.content })),
         ...(frames.length ? [{ kind: 'text', text: 'Recorded tool activity:' } as const, ...frames] : []),
