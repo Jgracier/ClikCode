@@ -77,7 +77,7 @@ export function ptyCommand(
 }
 
 /** How long script(1) gets to end on SIGTERM before SIGKILL (see stop). */
-const STOP_KILL_MS = 250;
+export const STOP_KILL_MS = 250;
 
 interface PtyResult {
   /** False when this platform has no `script` (Windows); the caller runs the

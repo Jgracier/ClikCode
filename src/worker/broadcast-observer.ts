@@ -387,23 +387,32 @@ export class BroadcastObserver implements TurnObserver {
   }
 
   /** A hard Stop: nothing the turn asked is answered any more. */
-  rejectPendingRequests(): void { this.dropPending(); }
+  /** `reason`: a typed reason the sign-ins it ends carry on their `needs-sign-in` (`worker-exit`); none for a turn's end. */
+  rejectPendingRequests(reason?: string): void { this.dropPending(reason); }
+
+  /** The worker is going: everything pending ends (rejectPendingRequests, `reason` on each sign-in), and this resolves once
+   * every login it ran has wound down -- its vendor process gone -- so none outlives the worker. */
+  async endPendingRequests(reason: string): Promise<void> {
+    const logins = [...this.pendingSignIns.values()].flatMap((pending) => (pending.owned ? [pending.owned.login] : []));
+    this.dropPending(reason);
+    await Promise.all(logins.map((login) => login.settled().catch(() => undefined)));
+  }
 
   /** A turn's end, whatever it was: nobody is left to answer what it asked. */
-  private dropPending(): void {
+  private dropPending(reason?: string): void {
     const hadApprovals = this.pendingApprovals.size > 0 || this.pendingQuestions.size > 0;
     // A sign-in this worker runs ends as cancelled, its own final state saying so (settleSignIn, from its onChange).
-    for (const pending of [...this.pendingSignIns.values()]) pending.owned?.login.cancel();
+    for (const pending of [...this.pendingSignIns.values()]) pending.owned?.login.cancel(reason);
     // A sign-in too: the window running it takes it down, and none still holds it.
     for (const id of [...this.pendingApprovals.keys(), ...this.pendingQuestions.keys(), ...this.pendingSignIns.keys()]) this.broadcast({ type: 'request-closed', id });
-    for (const pending of this.pendingSignIns.values()) this.broadcast(needsSignIn(pending.event, false, { outcome: 'cancelled' }));
+    for (const pending of this.pendingSignIns.values()) this.broadcast(needsSignIn(pending.event, false, { outcome: 'cancelled', ...(reason ? { reason } : {}) }));
     for (const pending of this.pendingApprovals.values()) pending.resolve(false);
     this.pendingApprovals.clear();
     for (const pending of this.pendingQuestions.values()) pending.resolve({ kind: 'cancelled' });
     this.pendingQuestions.clear();
     this.awaitingSince.clear();
     if (hadApprovals) this.announceAwaiting();
-    for (const pending of this.pendingSignIns.values()) { pending.unwatch(); pending.reject(new SignInEnded('the turn ended', 'cancelled')); }
+    for (const pending of this.pendingSignIns.values()) { pending.unwatch(); pending.reject(new SignInEnded(reason === 'worker-exit' ? 'the worker stopped' : 'the turn ended', 'cancelled')); }
     this.pendingSignIns.clear();
     this.turnSender = undefined;
     this.userWaitChanged();

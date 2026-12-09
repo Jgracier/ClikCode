@@ -7,7 +7,7 @@ vi.mock('../agent/session-state.js', () => ({ disposeSessionState: () => undefin
 vi.mock('../agent/background-agents.js', () => ({ existingSessionAgents: () => undefined }));
 vi.mock('../session/store/paths.js', () => ({ stateDirectory: () => '/nonexistent' }));
 vi.mock('../agent/lsp/servers.js', () => ({ shutdownLanguageServers: async () => undefined }));
-vi.mock('../agent/computer/browser.js', () => ({ closeComputerPage: async () => undefined }));
+vi.mock('../agent/computer/browser.js', () => ({ closeComputerPage: async () => undefined, closeAllOwnedPages: async () => undefined }));
 vi.mock('./registry.js', () => ({ removeWorkerRecord: async () => undefined }));
 
 const { boundedStep, createShutdown } = await import('./worker-shutdown.js');
@@ -27,7 +27,7 @@ describe('shutdown is bounded', () => {
   it('a vendor close and an out-of-turn settle that never finish do not stop the worker exiting', async () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const ctx = {
-      observer: { attachedCount: 0 }, sessionId: 's', token: 't', hold: { held: async () => false, release: async () => undefined }, socketPath: '/nonexistent',
+      observer: { attachedCount: 0, endPendingRequests: async () => undefined }, sessionId: 's', token: 't', hold: { held: async () => false, release: async () => undefined }, socketPath: '/nonexistent',
       connections: new Map(), turnRunning: false, agentSession: {}, outOfTurn: { settle: () => new Promise<void>(() => undefined) },
       server: { close: () => undefined }, recordWrite: Promise.resolve(), resumeWaiter: { stop: () => undefined, pending: false },
     };
@@ -38,5 +38,23 @@ describe('shutdown is bounded', () => {
     expect(exit).toHaveBeenCalledWith(0);
     const steps = log.lines.filter(([event]) => event === 'worker.shutdown.stalled').map(([, data]) => (data as { step: string }).step);
     expect(steps).toEqual(['out-of-turn settle', 'vendor close']);
+  });
+
+  it('ends the sign-ins it runs first, as a worker exit, before any window is told it is going', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const order: string[] = [];
+    const connection = { destroyed: false, writableFinished: true, writableLength: 0, write: (frame: string) => { order.push(`frame:${(JSON.parse(frame) as { type: string }).type}`); return true; }, end: () => undefined, once: () => undefined };
+    const ctx = {
+      observer: { attachedCount: 1, endPendingRequests: async (reason: string) => { order.push(`end:${reason}`); } },
+      sessionId: 's', token: 't', hold: { held: async () => false, release: async () => undefined }, socketPath: '/nonexistent',
+      connections: new Map([[connection, {}]]), turnRunning: false, agentSession: {}, outOfTurn: { settle: async () => undefined },
+      server: { close: () => undefined }, recordWrite: Promise.resolve(), resumeWaiter: { stop: () => undefined, pending: false },
+    };
+    const done = createShutdown(ctx as never)('idle timeout');
+    await vi.advanceTimersByTimeAsync(60_000);
+    await done;
+    expect(exit).toHaveBeenCalledWith(0);
+    expect(order[0]).toBe('end:worker-exit');
+    expect(order).toContain('frame:shutdown');
   });
 });
