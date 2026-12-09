@@ -67,17 +67,32 @@ export function askCoveredTop(): void {
 const ANCHOR_TOP = '\u001b]7703;top\u001b\\';
 const ANCHOR_BOTTOM = '\u001b]7703;bottom\u001b\\';
 let anchoredTop = false;
-export function anchorScreen(top: boolean): void {
-  if (anchoredTop === top) return;
+/** Resolves when the page has answered for the new anchor (it says how many rows it covers for that screen, at once, in the step it takes the
+ * anchor), or after `ms`. The screen is not drawn before that: drawn at the old cover and again at the new, it was seen at two places. A
+ * terminal that does not ask, or an anchor that did not change, has nothing to wait for (undefined: carry on in the same step). */
+export function anchorScreen(top: boolean, ms = 200): Promise<void> | undefined {
+  if (anchoredTop === top) return undefined;
   anchoredTop = top;
-  if (!output.isTTY || !terminalModes.rawMode || !asksCoveredTop()) return;
+  if (!output.isTTY || !terminalModes.rawMode || !asksCoveredTop()) return undefined;
+  const answered = new Promise<void>((resolve) => {
+    const off = onCoverAnswer(() => { clearTimeout(timer); off(); resolve(); });
+    const timer = setTimeout(() => { off(); resolve(); }, ms);
+    timer.unref?.();
+  });
   output.write(top ? ANCHOR_TOP : ANCHOR_BOTTOM);
+  return answered;
 }
 
 const MODE_REPORT = /^\u001b\[\?(\d+);(\d)\$y$/;
 const PRIMARY_DA = /^\u001b\[\?[0-9;]*c$/;
 const waiting = new Set<() => void>();
 const coveredTopListeners = new Set<() => void>();
+const coverAnswerListeners = new Set<() => void>();
+/** Called on every cover answer, changed or not. */
+function onCoverAnswer(listener: () => void): () => boolean {
+  coverAnswerListeners.add(listener);
+  return () => coverAnswerListeners.delete(listener);
+}
 let coveredTopHeard = false;
 /** Called when the terminal says it covers a different number of rows: the view is drawn again for it. */
 export function onCoveredTopChange(listener: () => void): () => void {
@@ -95,6 +110,7 @@ export function noteProbeReply(key: string): boolean {
   const covered = COVERED_TOP_REPLY.exec(key);
   if (covered) {
     const rows = Number(covered[1]);
+    for (const answered of [...coverAnswerListeners]) answered();
     if (rows !== terminalFacts.coveredTopRows || !coveredTopHeard) {
       coveredTopHeard = true;
       terminalFacts.coveredTopRows = rows;

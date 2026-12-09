@@ -35,17 +35,25 @@ export function select<T>(
     .finally(() => lifecycle('window.picker.close', { title: title.slice(0, 80) }));
 }
 
-export function board(this: TerminalHarnessPrompter, settings: ConversationBoardSettings): Promise<BoardResult | undefined> {
+export async function board(this: TerminalHarnessPrompter, settings: ConversationBoardSettings): Promise<BoardResult | undefined> {
   lifecycle('window.board.open');
+  // The screen changes places in one step: the page is told the new anchor and says how many rows it covers for it BEFORE anything is
+  // drawn for the history (drawn at the old cover and again at the new, it was seen at two places, and a surface that was already the
+  // history's drew an empty one meanwhile). The chat stays as it was until then.
+  const forward = anchorScreen(true);
+  if (forward) await forward;
   this.surface = 'history';
-  anchorScreen(true);
   // Held since the turn was left (leaveTurn): the board's first frame replaces the chat.
   this.dropPaintHold('turn');
-  return runConversationBoard(this.pickerHost(), settings).finally(() => {
+  try {
+    return await runConversationBoard(this.pickerHost(), settings);
+  } finally {
+    // And back: the conversation is drawn only once the page has answered for the bottom anchor.
+    const back = anchorScreen(false);
+    if (back) await back;
     this.surface = 'conversation';
-    anchorScreen(false);
     lifecycle('window.board.close');
-  });
+  }
 }
 
 export function pickerHost(this: TerminalHarnessPrompter): OptionPickerHost {
