@@ -59,6 +59,8 @@ export async function agentRun(flags: AgentRunFlags): Promise<void> {
 export interface ComputerMcpFlags { tab: string; maxCalls?: string; activity?: string; egress?: string; blockUrl?: string[]; blockMessage?: string }
 export async function computerMcp(flags: ComputerMcpFlags, signal: AbortSignal): Promise<void> {
   const { serveComputerMcp, maxCallsFromEnv } = await import('../agent/headless/computer-mcp.js');
+  // The captcha log names the tab of each run (captcha-log.ts `tab`): a connector loop's tab is `loop-<vendor id>`.
+  if (flags.tab) process.env.CLIKCODE_COMPUTER_TAB = flags.tab;
   await serveComputerMcp({
     tab: tabOf(flags.tab, ''), maxCalls: whole(flags.maxCalls, 'max-calls', 1, 5000) ?? maxCallsFromEnv() ?? 200,
     ...(flags.activity ? { activity: flags.activity } : {}), ...(flags.egress ? { egress: flags.egress } : {}),
