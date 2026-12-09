@@ -28,6 +28,8 @@ import { pinDraft, unpinDraft } from '../session/ephemeral.js';
 import { synchronizeNativeTranscript } from '../turn/handoff.js';
 import { nativeUsageReading, recheckRecoveredAccounts } from '../harness/accounts/account-usage.js';
 import { gatewayCreditLabel } from '../gateway/credit-label.js';
+import type { TurnUsage } from '../harness/protocol/turn-usage.js';
+import { usageInfo, type IdeUsageInfo } from './usage-info.js';
 import { usageNextReset, usageResetLabel, usageWindowsDetail } from '../harness/accounts/usage-reading.js';
 import { resumeWaitLabel } from '../turn/usage-exhausted.js';
 import { signInCancelledLine } from '../commands/account.js';
@@ -148,6 +150,7 @@ export class IdeBridge {
       switchTo: (id) => bridge.switchTo(id),
       prepareRoute: () => bridge.prepareRoute(),
       refreshUsage: () => bridge.refreshUsage(),
+      emitContext: () => bridge.emitContext(),
       scheduleDrain: () => bridge.scheduleDrain(),
       closeConversation: () => { bridge.link.detach(); bridge.sessionId = undefined; },
       setSearchKey: (answer) => { bridge.searchKey = answer; },
@@ -483,7 +486,8 @@ export class IdeBridge {
   private async emitSession(): Promise<void> {
     if (!this.sessionId) return;
     const { session, account } = await this.current();
-    this.channel.send(sessionEvent(session, account));
+    // The usage the editor was last sent rides on the snapshot, so a window that reads only it has the label too.
+    this.channel.send({ ...sessionEvent(session, account), ...(this.lastUsageInfo ? { usage: this.lastUsageInfo } : {}) });
     // A command here changed what the chat runs on: every other window
     // attached to its worker (a terminal, another editor) re-renders.
     const key = shownSettingsKey(session);
@@ -587,10 +591,26 @@ export class IdeBridge {
     const chatCost = conversationCost(state, session.id);
     const next = usageNextReset(reading?.windows);
     const detail = usageWindowsDetail(reading?.windows);
+    const info = usageInfo(reading?.label, reading?.windows);
+    this.lastUsageInfo = info;
+    const context = sessionEvent(session).context;
     this.channel.send({
       type: 'usage', ...(reading?.label ? { label: reading.label } : {}), ...(reset ? { reset } : {}),
       ...(next ? { next } : {}), ...(detail ? { detail } : {}), ...(chatCost !== undefined ? { chatCost } : {}),
+      ...(info ? { usage: info } : {}), ...(context ? { context } : {}),
     });
+  }
+
+  /** The usage the editor was last sent (refreshUsage). */
+  private lastUsageInfo: IdeUsageInfo | undefined;
+
+  /** The context gauge, sent alone: a turn ended on a window that is not polling usage (the canvas's), so nothing else would tell it. */
+  async emitContext(live?: TurnUsage): Promise<void> {
+    if (!this.sessionId) return;
+    const { session } = await this.current();
+    // Mid-turn, the vendor's own reading on top of the saved one, as the terminal's gauge takes it (TuiPrompter.setTurnUsage).
+    const context = sessionEvent(live ? { ...session, lastUsage: { ...session.lastUsage, ...live, at: new Date().toISOString() } } : session).context;
+    if (context) this.channel.send({ type: 'context', context });
   }
 
   /** The conversation's route is ready before the first message: MCP servers

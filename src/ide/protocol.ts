@@ -21,6 +21,7 @@ import type { PeerMachine } from '../remote/peer.js';
 import type { ConversationSection, TurnFacts } from '../session/conversation-state.js';
 import type { HarnessSession } from '../session/model.js';
 import type { WorkerEvent } from '../worker/protocol.js';
+import type { IdeUsageInfo } from './usage-info.js';
 import type { MoveRequest } from '../session/move-chat.js';
 
 export type { WorkerEvent };
@@ -332,6 +333,9 @@ export type IdeChoice =
    * ClikDeploy -- and move the chat onto it. The editor asks `hosted-plan` first and shows the size or price. */
   | { kind: 'hosted'; row: HostedRow };
 
+/** The context gauge as numbers (tui/render/context-gauge.ts contextGaugeInfo). `limit`/`pct` absent when no limit is known. */
+export interface IdeContext { used: number; limit?: number; pct?: number; model?: string }
+
 export type IdeEvent =
   /** `protocol` is IDE_PROTOCOL.version (protocol-version.ts); a ClikCode
    * from before it sends none. `revision` is IDE_PROTOCOL.revision: which
@@ -341,7 +345,11 @@ export type IdeEvent =
    * after anything that changed it outside a turn. `messagesFrom` (the
    * `session-delta` feature): `session.messages` is only the messages from
    * that index on; the editor keeps the first `messagesFrom` it holds. */
-  | { type: 'session'; session: HarnessSession; account?: string; modelLabel?: IdeModelLabel; providerId?: string; providerName?: string; messagesFrom?: number }
+  | { type: 'session'; session: HarnessSession; account?: string; modelLabel?: IdeModelLabel; providerId?: string; providerName?: string; messagesFrom?: number;
+      /** The context gauge as numbers (the same reading as the terminal's `41k/100k`): tokens held, the limit it is measured against, its percent, the model. */
+      context?: IdeContext;
+      /** The account usage label as data, as last read (a `usage` event follows each change). */
+      usage?: IdeUsageInfo }
   /** `level`: how a `note` event reads (red, yellow or plain in the terminal),
    * so the editor need not parse the colour back out of its text.
    * `messagesFrom`: as on `session`, for a `snapshot`'s session. */
@@ -381,7 +389,9 @@ export type IdeEvent =
   | { type: 'open-file'; path: string }
   /** `chatCost`: this conversation's dollars so far (/usage's "This chat"), the total
    * of whatever was used, absent when no turn reported a cost. */
-  | { type: 'usage'; label?: string; reset?: string; next?: string; detail?: string; chatCost?: number }
+  | { type: 'usage'; label?: string; reset?: string; next?: string; detail?: string; chatCost?: number; usage?: IdeUsageInfo; context?: IdeContext }
+  /** The context gauge moved (a turn ended) on a window that is not polling usage; same shape as `session.context`. */
+  | { type: 'context'; context?: IdeContext }
   /** /copy: put this on the editor's clipboard (`copy` feature). */
   | { type: 'copy'; text: string }
   /** /search walking mentions (`search-walk` feature): show this one;

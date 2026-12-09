@@ -22,7 +22,7 @@ export class WorkerLink {
    * shows, and taken down when it stops showing it or the request closes. */
   readonly signIns = new WindowSignIns();
 
-  constructor(private readonly host: Pick<BridgeHost, 'channel' | 'prompter' | 'sessionId' | 'closed' | 'shown' | 'enqueue' | 'report' | 'refreshUsage' | 'scheduleDrain' | 'features'>) {}
+  constructor(private readonly host: Pick<BridgeHost, 'channel' | 'prompter' | 'sessionId' | 'closed' | 'shown' | 'enqueue' | 'report' | 'refreshUsage' | 'emitContext' | 'scheduleDrain' | 'features'>) {}
 
   async workerFor(sessionId: string): Promise<WorkerClient> {
     if (this.worker?.sessionId === sessionId) return this.worker.client;
@@ -119,6 +119,10 @@ export class WorkerLink {
           cancel: () => client.send({ type: 'sign-in-cancel', id: event.id }),
         });
         return;
+      case 'usage':
+        // The vendor's reading mid-turn: the gauge moves with it, as the terminal's does.
+        void this.host.emitContext(event.usage).catch(quiet('ide/bridge-worker'));
+        return;
       case 'request-closed':
         // Answered in another window, or the turn ended: taken down here.
         this.signIns.withdraw(event.id);
@@ -134,6 +138,7 @@ export class WorkerLink {
         this.turnWaiter = undefined;
         // The turn's cost is on the conversation's figure now.
         if (this.host.shown) void this.host.refreshUsage().catch(quiet('ide/bridge-worker'));
+        else void this.host.emitContext().catch(quiet('ide/bridge-worker'));
         if (waiter) (waiter.error ? waiter.reject(waiter.error) : waiter.resolve());
         // A turn this editor only followed (a terminal's, or one the worker
         // started) ended: what was queued behind it is this client's to send.

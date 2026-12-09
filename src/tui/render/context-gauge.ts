@@ -9,13 +9,31 @@ import { contextThreshold } from '../../turn/context-tune.js';
 import { knownVendorMeasures } from '../../turn/vendor-floors.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
 
-export function contextGaugeLabel(session: HarnessSession | undefined): string | undefined {
+/** What the gauge measures: tokens held, against `limit` (where it compacts, else the model's window; absent when neither is known). */
+export function contextGaugeReading(session: HarnessSession | undefined): { used: number; limit?: number } | undefined {
   const usage = session?.lastUsage;
   const used = contextTokens(usage);
   if (!session || used === undefined) return undefined;
   const window = usage?.contextWindow && usage.contextWindow > 0 ? usage.contextWindow : undefined;
-  const of = compactPoint(session, window) ?? window;
-  return of ? `${count(used)}/${count(of)}` : `${count(used)} context`;
+  const limit = compactPoint(session, window) ?? window;
+  return { used, ...(limit ? { limit } : {}) };
+}
+
+export function contextGaugeLabel(session: HarnessSession | undefined): string | undefined {
+  const reading = contextGaugeReading(session);
+  if (!reading) return undefined;
+  return reading.limit ? `${count(reading.used)}/${count(reading.limit)}` : `${count(reading.used)} context`;
+}
+
+/** The gauge as numbers, for a surface that draws its own (the canvas): the same reading the label is made from. */
+export function contextGaugeInfo(session: HarnessSession | undefined, model?: string): { used: number; limit?: number; pct?: number; model?: string } | undefined {
+  const reading = contextGaugeReading(session);
+  if (!reading) return undefined;
+  return {
+    used: reading.used,
+    ...(reading.limit ? { limit: reading.limit, pct: Math.min(100, Math.round(reading.used / reading.limit * 100)) } : {}),
+    ...(model ? { model } : {}),
+  };
 }
 
 /** `1M`, not `1.0M`. */
