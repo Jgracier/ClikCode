@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import type { LoginLink, SignInScreen } from '../gateway/login/vendor-sign-in.js';
 import { redactForLog } from '../runtime/redact.js';
+import { swallowed } from '../runtime/lifecycle-log.js';
 import { pickSignInMethod } from '../gateway/login/method.js';
 
 export type LoginState = 'starting' | 'installing' | 'awaiting-user' | 'awaiting-input' | 'connected' | 'failed' | 'timeout';
@@ -124,7 +125,8 @@ export class ServiceLogin {
   }
 
   private changed(): void {
-    try { this.onChange?.(this.view()); } catch { /* fail-open-ok: a listener that throws must not stop the vendor's login */ }
+    // A listener that throws must not stop the vendor's login, but it is a fault (the worker's settles the request): logged.
+    try { this.onChange?.(this.view()); } catch (error) { swallowed('service/logins', error); }
   }
 
   /** The question an answer goes to: the vendor's own first, else the key field beside its link. */

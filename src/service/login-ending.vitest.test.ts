@@ -1,7 +1,10 @@
 /** loginEnding: how a sign-in ended, from its final state -- the one derivation the login's view, the worker's
  * needs-sign-in and the panel's card all use. */
-import { describe, expect, it } from 'vitest';
-import { loginEnding } from './logins.js';
+import { describe, expect, it, vi } from 'vitest';
+import { loginEnding, ServiceLogin } from './logins.js';
+
+const swallowed = vi.hoisted(() => vi.fn());
+vi.mock('../runtime/lifecycle-log.js', async (original) => ({ ...(await original<object>()), swallowed }));
 
 describe('loginEnding', () => {
   it('connected is signed-in, with no reason', () => {
@@ -19,5 +22,15 @@ describe('loginEnding', () => {
   it('a final state that already says its outcome is taken as it is', () => {
     expect(loginEnding({ state: 'failed', outcome: 'cancelled', reason: 'worker-exit' })).toEqual({ outcome: 'cancelled', reason: 'worker-exit' });
     expect(loginEnding({ state: 'connected', outcome: 'signed-in' })).toEqual({ outcome: 'signed-in' });
+  });
+});
+
+describe('a login whose change listener throws', () => {
+  it('still ends, and the listener\'s fault is logged rather than dropped', () => {
+    const login = new ServiceLogin('claude');
+    login.onChange = () => { throw new Error('listener broke'); };
+    login.cancel();
+    expect(login.view()).toMatchObject({ state: 'failed', outcome: 'cancelled' });
+    expect(swallowed).toHaveBeenCalledWith('service/logins', expect.objectContaining({ message: 'listener broke' }));
   });
 });
