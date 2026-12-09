@@ -26,10 +26,19 @@ vi.mock('../harness/transport/native/login.js', async () => {
     loginNativeHarness: vi.fn(async (_harness: unknown, environment: Readonly<Record<string, string>>) => vendor.login(environment, screens.getStore())),
   };
 });
+/** Checks made to throw, to see a failed check read as unknown. */
+const broken = vi.hoisted(() => ({ inspect: false, signedOut: false }));
 vi.mock('../harness/transport/native/inspect.js', () => ({
-  inspectNativeHarnessForPicker: async () => ({ installed: true }),
+  inspectNativeHarnessForPicker: async () => { if (broken.inspect) throw new Error('inspect failed'); return { installed: true }; },
   ensureNativeHarness: async () => false,
 }));
+vi.mock('../commands/account.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../commands/account.js')>();
+  return { ...actual, accountSignedOutOnDisk: async (account: Parameters<typeof actual.accountSignedOutOnDisk>[0]) => {
+    if (broken.signedOut) throw new Error('keychain read failed');
+    return actual.accountSignedOutOnDisk(account);
+  } };
+});
 vi.mock('../turn/session-turn.js', () => ({
   runSessionTurn: vi.fn(async (_config: unknown, id: string, prompt: string, _signal: AbortSignal, run: TurnRunOptions) => vendor.turn(id, prompt, run)),
 }));
@@ -43,10 +52,11 @@ const codexAuth = (email: string): string =>
  * then timed out under load -- and a timed-out test's body runs on into the next test's home (its sign-in wrote
  * the state the next test had just set up, so that one failed with "No such account"). */
 let machineBackend: typeof import('./backend.js').machineBackend;
+let backendCheckErrors: typeof import('./backend.js').backendCheckErrors;
 let readState: typeof import('../session/state/read.js').readState;
 let writeState: typeof import('../session/state/write.js').writeState;
 beforeAll(async () => {
-  ({ machineBackend } = await import('./backend.js'));
+  ({ machineBackend, backendCheckErrors } = await import('./backend.js'));
   ({ readState } = await import('../session/state/read.js'));
   ({ writeState } = await import('../session/state/write.js'));
 }, 120_000);
@@ -58,6 +68,8 @@ beforeEach(async () => {
   process.env.CLIKCODE_HOME = root;
 });
 afterEach(async () => {
+  broken.inspect = false;
+  broken.signedOut = false;
   if (previousHome === undefined) delete process.env.CLIKCODE_HOME;
   else process.env.CLIKCODE_HOME = previousHome;
   await rm(root, { recursive: true, force: true });
@@ -161,5 +173,34 @@ describe('the machine backend', () => {
     await machineBackend({} as Conf).runTurn({ accountId: 'out', messages: [{ role: 'user', content: 'x' }] }, (event) => events.push(event), new AbortController().signal);
     expect(events).toEqual([{ type: 'error', reason: 'needs-login', message: expect.any(String) }]);
     expect((await machineBackend({} as Conf).accounts())[0]).toMatchObject({ id: 'out', status: 'needs-login' });
+  });
+
+  it('reads a check that throws as unknown, counted: its sign-in offered, its install offered, no turn run', async () => {
+    const profile = join(root, 'profiles', 'codex', 'acct');
+    await mkdir(profile, { recursive: true });
+    await writeFile(join(profile, 'auth.json'), codexAuth('person@example.com'));
+    const state = await readState();
+    // Usage just asked: the list starts no probe of its own to write behind the test.
+    state.accounts.push({ id: 'acct', provider: 'openai', label: 'person@example.com', authKind: 'vendor-cli', models: [], status: 'ready', usageCheckedAt: new Date().toISOString(), credentialRef: 'native:codex', nativeProfile: { env: 'CODEX_HOME', path: profile } });
+    await writeState(state);
+    const backend = machineBackend({} as Conf);
+    expect((await backend.accounts())[0]).toMatchObject({ id: 'acct', status: 'connected' });
+
+    broken.signedOut = true;
+    const before = { ...backendCheckErrors };
+    expect((await backend.accounts())[0]).toMatchObject({ id: 'acct', status: 'needs-login', detail: 'its sign-in could not be checked' });
+    vendor.turn = async () => { throw new Error('must not run'); };
+    const events: TurnEvent[] = [];
+    await backend.runTurn({ accountId: 'acct', messages: [{ role: 'user', content: 'x' }] }, (event) => events.push(event), new AbortController().signal);
+    expect(events).toEqual([{ type: 'error', reason: 'needs-login', message: expect.stringContaining('could not be checked') }]);
+    expect(backendCheckErrors.signedOut).toBe(before.signedOut + 2);
+
+    broken.inspect = true;
+    const fresh = machineBackend({} as Conf);
+    expect((await fresh.providers()).find((provider) => provider.harness === 'codex')).toMatchObject({ installed: false, status: 'not-installed' });
+    expect(backendCheckErrors.installed).toBeGreaterThan(before.installed);
+    // Not kept for the minute: once the check works, the next list says installed.
+    broken.inspect = false;
+    expect((await fresh.providers()).find((provider) => provider.harness === 'codex')).toMatchObject({ installed: true });
   });
 });
