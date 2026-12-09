@@ -34,7 +34,7 @@ import type { DraftWithPastes } from './render/held-pastes.js';
 import { reducedMotion } from './capabilities.js';
 import { KEEP_STDIN_FLOWING, onTerminalFocus } from './input-decoder.js';
 import { sessionModesOn, setTerminalRawMode, type Redraw } from './modes.js';
-import { asksCoveredTop, coveredTopKnown, onCoveredTopChange, probeTerminal } from './probe.js';
+import { anchorInFlight, asksCoveredTop, coveredTopKnown, onCoveredTopChange, probeTerminal, screenRows } from './probe.js';
 import { PlanEntry } from './render/plan-block.js';
 import { type ComposerFrame, EMPTY_COMPOSER, type WaitingTurn } from './prompter/state.js';
 import { takeHistoryDump } from './prompter/history-dump.js';
@@ -60,6 +60,7 @@ import { paint } from './prompter/paint/frame.js';
 import { contextGaugeLabel } from './render/context-gauge.js';
 import type { TurnUsage } from '../harness/protocol/turn-usage.js';
 
+export type PaintHoldOwner = 'startup' | 'follow' | 'leave' | 'remote-open';
 /** Who has the screen (see TerminalHarnessPrompter.screenOwner). */
 type ScreenOwner = 'chat' | 'picker' | 'held' | 'suspended' | 'closed';
 /** Rows of the live conversation with their group tags. */
@@ -409,7 +410,7 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
       // The terminal is made to match THIS process's screen model, whatever the predecessor drew with (restore.ts reconcileScreen).
       // Inline: the shell's own screen stays; screen and saved lines are cleared once and the first frame starts on the LAST row so
       // the composer sits at the bottom edge with the conversation printed above it.
-      output.write(reconcileScreen(handover, inlineHistoryMode(), output.rows || 24).write);
+      output.write(reconcileScreen(handover, inlineHistoryMode(), screenRows()).write);
       if (!inlineHistoryMode()) terminalModes.alternateScreen = true;
       // Asked for: bracketed paste, because pasted text must not be read as
       // keystrokes; the mouse, because that is how the transcript is read
@@ -432,7 +433,7 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
         void coveredTopKnown().then(() => this.releasePaints('startup'));
       }
       // The terminal covers a different number of rows at the top than it did: the view is drawn for that.
-      onCoveredTopChange(() => { if (!this.closed && !this.suspended) this.redrawScreen(); });
+      onCoveredTopChange(() => { if (!this.closed && !this.suspended && !anchorInFlight()) this.redrawScreen(); });
     }
     // The shell's own title is saved, to be put back on the way out; this
     // UI sets its own while it runs (syncTerminalSignals).
@@ -694,15 +695,16 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
   /** True from a window starting to join a running turn until the turn is drawn. Every step of a
    * join (the prompt, the history, the live text, the calls) used to paint as it went, so the
    * screen showed the chat built up in pieces, each one moving the rows already there. Held, the
-   * join paints once, with all of it. */
-  /** Who holds paints back, by name: the startup wait for the phone's covered rows ('startup') and a window joining or leaving a turn
-   * ('turn', the default). One owner's release ends only its own hold, so the startup timer cannot paint a half-built join. */
-  private readonly paintHolds = new Set<string>();
+   * join paints once, with all of it. Holds are by owner: paints are held back by name, one name per place that holds: 'startup' (the phone's covered rows), 'follow' (joining a running
+   * turn), 'leave' (stepping out of a turn to the board), 'remote-open' (opening a remote chat). One owner's release ends only its
+   * own hold, so no other holder's release paints a half-built screen. No default owner: a shared name is what let one release
+   * clear every holder. */
+  private readonly paintHolds = new Set<PaintHoldOwner>();
   get paintsHeld(): boolean { return this.paintHolds.size > 0; }
-  holdPaints(owner = 'turn'): void { this.paintHolds.add(owner); }
+  holdPaints(owner: PaintHoldOwner): void { this.paintHolds.add(owner); }
   /** Ends `owner`'s hold without painting (the caller paints its own screen next). */
-  dropPaintHold(owner = 'turn'): void { this.paintHolds.delete(owner); }
-  releasePaints(owner = 'turn'): void {
+  dropPaintHold(owner: PaintHoldOwner): void { this.paintHolds.delete(owner); }
+  releasePaints(owner: PaintHoldOwner): void {
     if (!this.paintHolds.delete(owner) || this.paintHolds.size > 0) return;
     this.paintCurrent();
   }

@@ -26,7 +26,7 @@ describe('screen owner', () => {
       expect(rl.screenOwner).toBe('picker');
       expect(rl.canPaint()).toBe(false);
       expect(rl.canPaint('picker')).toBe(true);
-      rl.holdPaints();
+      rl.holdPaints('follow');
       expect(rl.screenOwner).toBe('held');
       expect(rl.canPaint('picker')).toBe(false);
       rl.suspended = true;
@@ -39,7 +39,7 @@ describe('screen owner', () => {
     const rl = new TerminalHarnessPrompter();
     try {
       rl.render(session);
-      rl.holdPaints();
+      rl.holdPaints('follow');
       const paint = vi.spyOn(rl, 'paint');
       const frames = vi.fn();
       const flush = vi.spyOn(rl, 'flushFrame').mockImplementation(frames);
@@ -50,7 +50,7 @@ describe('screen owner', () => {
       expect(frames).not.toHaveBeenCalled();
       expect(paint).not.toHaveBeenCalled();
       flush.mockRestore();
-      rl.releasePaints();
+      rl.releasePaints('follow');
       expect(paint).toHaveBeenCalledTimes(1);
     } finally { rl.close(); }
   });

@@ -239,7 +239,7 @@ export class ChatLoop {
    * over the conversation, then the answer. `resendText` is what running
    * out of usage offers to send again. */
   private async followRunning(terminal: TerminalHarnessPrompter, latest: HarnessSession, account: string | undefined, prompt: string | undefined, resendText: string | undefined): Promise<void> {
-    terminal.holdPaints();
+    terminal.holdPaints('follow');
     terminal.submitted(prompt);
     terminal.render(latest, account, { running: true, ...(prompt !== undefined ? { prompt } : {}) });
     let left = false;
@@ -251,8 +251,9 @@ export class ChatLoop {
       await this.handleTurnFailure(error, { line: resendText });
     } finally {
       // Normally released once the turn is drawn (followWorkerTurn); this is for a follow that never
-      // got there. Not when it was left for the board: that hold is the board's to end (leaveTurn).
-      if (!left) terminal.releasePaints();
+      // got there. When it was left for the board, the follow's own hold is dropped without painting
+      // (the 'leave' hold is the board's to end, picker-host.ts).
+      if (left) terminal.dropPaintHold('follow'); else terminal.releasePaints('follow');
     }
   }
 
