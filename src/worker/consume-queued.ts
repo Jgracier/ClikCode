@@ -26,7 +26,7 @@ export async function consumeQueuedTurn(
     try {
       const state = await io.readState(sessionId);
       const found = state.sessions.find((item) => item.id === sessionId);
-      if (!found || !consumeSessionTurn(found, queuedTurnId)) return 'gone';
+      if (!found || !consumeSessionTurn(found, queuedTurnId, 'started')) return 'gone';
       await io.writeState(state);
       return 'consumed';
     } catch (error) {

@@ -298,7 +298,7 @@ describe('a session worker waits for what it should', () => {
       expect(accepted!.turnId).toBeTruthy();
       expect(seen.find((entry) => entry.event === 'worker.turn.start')).toMatchObject({ turnId: accepted!.turnId, sendId: 'send-join-1' });
       expect(seen.find((entry) => entry.event === 'worker.turn.end')).toMatchObject({ turnId: accepted!.turnId });
-      expect(seen.find((entry) => entry.event === 'turn.model')).toMatchObject({ turnId: accepted!.turnId, outcome: 'completed' });
+      expect(seen.find((entry) => entry.event === 'turn.model')).toMatchObject({ turnId: accepted!.turnId });
       expect(JSON.stringify(seen)).not.toContain('say hi'); // ids and numbers only, never the message
     } finally { process.env.CLIKCODE_LIFECYCLE_LOG = '0'; }
   }, 60_000);

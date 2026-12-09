@@ -48,7 +48,7 @@ async function takeUnsentHeldSteers(sessionId: string): Promise<string[]> {
   if (!state || !session) return [];
   const held = (session.queuedTurns ?? []).filter((entry) => entry.steer === true && entry.kind !== 'command' && entry.kind !== 'notification');
   if (!held.length) return [];
-  for (const entry of held) consumeSessionTurn(session, entry.id);
+  for (const entry of held) consumeSessionTurn(session, entry.id, 'returned-to-composer');
   await writeState(state);
   return held.map((entry) => entry.text);
 }
@@ -203,7 +203,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     observer.endTurn(ended?.session, ended?.account, turnOutcome === 'cancelled');
     lifecycle('worker.turn.end', { turnId, outcome: turnOutcome, ms: Date.now() - turnStarted });
     // The one model line for this turn: which model, how long, what it used (turn-model-line.ts).
-    lifecycle('turn.model', turnModelFields(ended?.session, turnId, Date.now() - turnStarted, turnOutcome));
+    lifecycle('turn.model', turnModelFields(ended?.session, turnId, turnStarted, turnOutcome));
     // Only a completed Claude Code turn refreshes its prompt cache window.
     void ctx.keepWarm?.turnEnded(turnOutcome === 'completed' ? lastHarness : undefined).catch(quiet('worker/worker-turn'));
     // Its new messages, embedded for search by meaning (search/hybrid.ts); in the background, never failing the turn.
@@ -243,7 +243,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     const turnId = command.turnId ?? randomUUID();
     lifecycle('worker.turn.start', { turnId, queued: Boolean(command.queuedTurnId), clients: observer.attachedCount, ...(command.sendId ? { sendId: command.sendId } : {}), ...(command.queuedTurnId ? { queuedTurnId: command.queuedTurnId } : {}) });
     // The join: the id the window gave the message, and the turn it became.
-    if (command.sendId) lifecycle('turn.accepted', { sendId: command.sendId, turnId });
+    lifecycle('turn.accepted', { turnId, ...(command.sendId ? { sendId: command.sendId } : { source: command.queuedTurnId ? 'queue' : 'worker' }) });
     beginTurnClock({ turnId, ...(command.submittedAt !== undefined ? { startedAt: command.submittedAt } : {}) });
     if (command.submittedAt === undefined) markTurn('submit');
     markTurn('accepted', { queued: Boolean(command.queuedTurnId) });

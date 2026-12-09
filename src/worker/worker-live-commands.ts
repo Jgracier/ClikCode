@@ -65,7 +65,7 @@ export function createLiveCommands(ctx: WorkerContext) {
       } else {
         const state = await readState({ transcripts: [sessionId] });
         const found = state.sessions.find((item) => item.id === sessionId);
-        if (!found || !consumeSessionTurn(found, command.id)) { answer('gone'); return; }
+        if (!found || !consumeSessionTurn(found, command.id, 'taken-back')) { answer('gone'); return; }
         await writeState(state);
       }
     } catch (error) {
