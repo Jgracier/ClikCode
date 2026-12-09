@@ -390,10 +390,11 @@ export type IdeEvent =
   | { type: 'provider-switch'; sessionId: string; provider: string; name: string; status: 'ready' | 'not-installed' | 'not-signed-in'; compat?: true; signedIn: boolean; outcome: 'switched' | 'unchanged' | 'signed-in' | 'sign-in-cancelled' | 'sign-in-failed'; error?: string }
   | { type: 'open-file'; path: string }
   /** `chatCost`: this conversation's dollars so far (/usage's "This chat"), the total
-   * of whatever was used, absent when no turn reported a cost. */
-  | { type: 'usage'; label?: string; reset?: string; next?: string; detail?: string; chatCost?: number; usage?: IdeUsageInfo; context?: IdeContext }
-  /** The context gauge moved (a turn ended) on a window that is not polling usage; same shape as `session.context`. */
-  | { type: 'context'; context?: IdeContext }
+   * of whatever was used, absent when no turn reported a cost. `sessionId`: the conversation the reading is for (additive; absent from an
+   * older ClikCode) -- an editor drops one that is not for the chat it shows. */
+  | { type: 'usage'; sessionId?: string; label?: string; reset?: string; next?: string; detail?: string; chatCost?: number; usage?: IdeUsageInfo; context?: IdeContext }
+  /** The context gauge moved (a turn ended) on a window that is not polling usage; same shape as `session.context`. `sessionId` as on `usage`. */
+  | { type: 'context'; sessionId?: string; context?: IdeContext }
   /** /copy: put this on the editor's clipboard (`copy` feature). */
   | { type: 'copy'; text: string }
   /** /search walking mentions (`search-walk` feature): show this one;
