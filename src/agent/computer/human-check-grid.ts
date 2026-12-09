@@ -3,7 +3,7 @@
 import { fetchAsTab } from './tab-fetch.js';
 import type { Frame, Page } from 'playwright-core';
 import { cleanTranscript } from './captcha-model.js';
-import { toTarget, visitorClick, type Asks, type Box, type Hands } from './human-check-hands.js';
+import { forgetRecaptchaMemory, toTarget, visitorClick, type Asks, type Box, type Hands } from './human-check-hands.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
 import { tapKey } from './human-input.js';
 import type { RouteReason, RouteTracker } from './captcha-routes.js';
@@ -179,6 +179,28 @@ async function afterReplacement(frame: Frame, box: Box, before: PuzzleLayout, cl
   return last;
 }
 
+/** Press the widget's own "get a new challenge" button and wait for the squares to hold new pictures. reCAPTCHA gets its cookie memory cleared
+ * first (forgetRecaptchaMemory). A press that brings no new pictures is pressed once more where the button is now (the footer moves 30 px when
+ * the widget shows an error line), and a challenge that still did not change is said in the trace and the record ('refresh-stuck'): 17 "fire hydrant" rounds
+ * in a row on weatherads ended at the ask limit with nothing to show whether the button had worked. */
+async function newChallenge(hands: Hands, frame: Frame, box: Box, before: PuzzleLayout): Promise<boolean> {
+  const { page, random, sleep, trace } = hands;
+  if (before.tileSelector === 'td.rc-imageselect-tile') await forgetRecaptchaMemory(page, trace);
+  const pictures = (layout: PuzzleLayout): string => layout.tiles.map(tile => tile.key).join('\n');
+  for (let press = 0; press < 2; press++) {
+    const at = press === 0 ? before.reload : (await readLayout(frame, box))?.reload;
+    if (!at) break;
+    await visitorClick(page.mouse, toTarget(at), random, sleep);
+    for (let waited = 0; waited < 6_000; waited += 500) {
+      await sleep(500);
+      const now = await readLayout(frame, box);
+      if (now && pictures(now) !== pictures(before)) { await sleep(500 + random() * 500); return true; }
+    }
+  }
+  trace?.('the new challenge did not come: the squares still hold the same pictures');
+  return false;
+}
+
 /** Challenges swapped for another, per run, before a sixteen-square grid is answered. */
 export const MAX_SWAPS = 12;
 
@@ -186,19 +208,22 @@ export const MAX_SWAPS = 12;
  * "click until none are left" grid replaces), and say where the Verify button is. `reloaded`: the widget had said a matching square was
  * left out and no voter could find one, so pressing Verify again could only be refused: a fresh challenge was asked for instead.
  * Undefined when the challenge's layout could not be read. */
-export async function gridRound(hands: Hands, frame: Frame, box: Box, swaps?: { refreshed: number }): Promise<{ confirm: { x: number; x2: number; y: number; y2: number } } | 'reloaded' | 'swapped' | undefined> {
+export async function gridRound(hands: Hands, frame: Frame, box: Box, swaps?: { refreshed: number }): Promise<{ confirm: { x: number; x2: number; y: number; y2: number } } | 'reloaded' | 'swapped' | 'sixteen-only' | undefined> {
   const { page, random, sleep, trace, asks } = hands;
   const layout = await readLayout(frame, box);
   if (!layout) return undefined;
   // reCAPTCHA's sixteen-square grid is one picture cut in four rows, and an object spreads over several squares that a voter sees one at a
   // time: 15 of 1,331 such rounds cleared (1%) against 33 of 449 for the nine-square kind (captcha-log 2026-12-08/09), at three voters
   // and 16 asks a round. A fresh challenge costs no ask and often is the nine-square kind, so it is asked for first (the same twelve swaps
-  // hCaptcha has; past them the sixteen are answered).
-  if (swaps && layout.tileSelector === 'td.rc-imageselect-tile' && layout.tiles.length === 16 && !layout.dynamic && layout.reload && swaps.refreshed < MAX_SWAPS) {
+  // hCaptcha has; past them the run ends: 'sixteen-only').
+  const sixteen = swaps && layout.tileSelector === 'td.rc-imageselect-tile' && layout.tiles.length === 16 && !layout.dynamic;
+  // The twelve swaps all came back sixteen-square (367 of 374 swaps did, captcha-log 2026-12-08/09): answering that kind cleared 1% of rounds
+  // and ended every such run at the time or ask limit after 3-4 minutes. The run ends here, typed, and the caller takes another route.
+  if (sixteen && swaps.refreshed >= MAX_SWAPS) return 'sixteen-only';
+  if (sixteen && layout.reload && swaps.refreshed < MAX_SWAPS) {
     swaps.refreshed++;
+    await newChallenge(hands, frame, box, layout);
     trace?.(`16 squares, "${layout.instruction}": asking for another challenge (swap ${swaps.refreshed} of ${MAX_SWAPS})`);
-    await visitorClick(page.mouse, toTarget(layout.reload), random, sleep);
-    await sleep(2_000 + random() * 1_000);
     return 'swapped';
   }
   // "Please select all matching images": the voters' majority left a matching square out last time. This round one voter seeing the target
@@ -233,8 +258,7 @@ export async function gridRound(hands: Hands, frame: Frame, box: Box, swaps?: { 
   }
   if (lenient && !picked && layout.reload) {
     trace?.('the widget wants another square and no voter sees one: asking for a new challenge');
-    await visitorClick(page.mouse, toTarget(layout.reload), random, sleep);
-    await sleep(2_000 + random() * 1_000);
+    await newChallenge(hands, frame, box, layout);
     return 'reloaded';
   }
   const verify = (await readLayout(frame, box))?.verify ?? layout.verify;

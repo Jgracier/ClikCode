@@ -6,7 +6,7 @@ export type RouteOutcome = 'cleared' | 'failed' | 'refused' | 'timeout' | 'cappe
 /** Why a route ended the way it did. Every failed route carries one. */
 export type RouteReason =
   | 'audio-refused-automated-queries' | 'audio-not-offered' | 'audio-clip-unfetched' | 'stt-nothing-heard' | 'stt-mismatch'
-  | 'escalated-grids' | 'ask-cap' | 'deadline' | 'voter-latency' | 'voters-unavailable' | 'no-clear-after-cutoff' | 'switched-to-audio' | 'other';
+  | 'escalated-grids' | 'sixteen-only' | 'ask-cap' | 'deadline' | 'voter-latency' | 'voters-unavailable' | 'no-clear-after-cutoff' | 'switched-to-audio' | 'other';
 
 export interface RouteRecord {
   route: RouteName;
@@ -61,6 +61,7 @@ export class RouteTracker {
       if (cleared) this.end('cleared');
       else if (unavailable) this.end('failed', 'voters-unavailable');
       else if (askStop && /limit of/.test(askStop)) this.end('capped', 'ask-cap');
+      else if (/sixteen-square grid/.test(seen ?? '')) this.end('failed', 'sixteen-only');
       else if (/time for the check ran out|out of time/i.test(seen ?? '')) this.end('timeout', this.open.route === 'grid' && this.open.waitMax >= SLOW_VOTE_S ? 'voter-latency' : 'deadline');
       else this.end('failed', this.open.route === 'grid' ? 'escalated-grids' : 'stt-mismatch');
     }
