@@ -7,6 +7,7 @@ import { writeState } from '../state/write.js';
 import { resetHarnessStateCaches } from '../state/index-file.js';
 import type { HarnessSession } from '../model.js';
 import { readTranscriptAt, transcriptPosition } from './transcripts.js';
+import { DurableTurnCheckpoint } from '../../turn/turn-journal.js';
 
 describe('where a history stands in its log', () => {
   it('names exactly the messages a snapshot held, and nothing after a rewind and a new turn with the same count', async () => {
@@ -37,6 +38,43 @@ describe('where a history stands in its log', () => {
       const now2 = (await readState({ transcripts: ['s'] })).sessions.find((item) => item.id === 's')!.messages!;
       expect(now2).toHaveLength(held.length);
       expect((await readTranscriptAt('s', transcriptPosition(now2)!))?.map((message) => message.content)).toEqual(['one', 'second answer']);
+    } finally {
+      if (previous === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = previous;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('places a turn\'s own history, folded from an unfinished turn and stored as the baseline\'s copy, by the conversation', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'clikcode-position-'));
+    const previous = process.env.CLIKCODE_HOME;
+    process.env.CLIKCODE_HOME = root;
+    try {
+      const now = new Date().toISOString();
+      let state = await readState();
+      state.sessions.push({
+        id: 't', route: 'gateway', accountId: null, provider: 'gateway', model: null, effort: 'platform-managed', permissionMode: 'bypass',
+        createdAt: now, updatedAt: now, status: 'active', messages: [{ role: 'user', content: 'one' }, { role: 'assistant', content: 'first answer' }],
+        pendingTurn: { prompt: 'two', response: 'cut short', startedAt: now, updatedAt: now, outputStarted: true },
+      } as HarnessSession);
+      await writeState(state);
+      resetHarnessStateCaches();
+      state = await readState({ transcripts: ['t'] });
+      const session = state.sessions.find((item) => item.id === 't')!;
+      // A turn starting on it: the unfinished one is folded into a new array, which the turn holds.
+      const started = await DurableTurnCheckpoint.start(state, session, 'three');
+      await started.persistNow();
+      const held = session.messages!;
+      expect(held.map((message) => message.content)).toEqual(['one', 'first answer', 'two', 'cut short']);
+      // The write stored a copy of it: the array itself is known to no write.
+      expect(transcriptPosition(held)).toBeUndefined();
+      // Read again (as a window attaching does first), it is placed by the conversation, and names exactly it.
+      await readState({ transcripts: ['t'] });
+      const at = transcriptPosition(held, 't');
+      expect(at).toMatchObject({ end: 4 });
+      expect((await readTranscriptAt('t', at!))?.map((message) => message.content)).toEqual(['one', 'first answer', 'two', 'cut short']);
+      // A history the log does not hold is not placed.
+      expect(transcriptPosition([...held.slice(0, 3), { role: 'assistant', content: 'something else' }], 't')).toBeUndefined();
+      expect(transcriptPosition([...held, { role: 'user', content: 'not stored yet' }], 't')).toBeUndefined();
     } finally {
       if (previous === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = previous;
       await rm(root, { recursive: true, force: true });

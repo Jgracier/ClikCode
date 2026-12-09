@@ -14,6 +14,7 @@ import { normalizeActivityEvent } from '../harness/protocol/activity-normalize.j
 import { mergeBackgroundWork, type BackgroundWork } from '../harness/protocol/background-agents.js';
 import type { HarnessQuestionRequest, HarnessQuestionResult } from '../harness/events/question.js';
 import { setUserWaiting } from '../turn/user-wait.js';
+import { lifecycle } from '../runtime/lifecycle-log.js';
 import { ToolCalls } from './computer-tool-calls.js';
 import { randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
@@ -61,17 +62,41 @@ export function windowReadsSaved(socket: Socket): void {
  * memory before its write landed -- is sent whole. */
 function forWindow(socket: Socket, event: WorkerEvent): WorkerEvent {
   if (event.type !== 'snapshot' || !event.session.messages || !readsSaved.has(socket)) return event;
-  const at = transcriptPosition(event.session.messages);
+  const at = transcriptPosition(event.session.messages, event.session.id);
   if (!at) return event;
   const { messages, ...rest } = event.session;
   return { ...event, session: rest as HarnessSession, saved: { count: messages.length, ...at } };
 }
 
+/** Bytes of the last snapshot a window was sent. A snapshot that carries the
+ * whole conversation (one this worker cannot place in the log, or a window
+ * that does not read it) is queued in one write; on a long conversation it
+ * alone is past MAX_UNREAD_BYTES, and the very next event -- the running
+ * turn's next delta, a fraction of a second later -- dropped a window that
+ * had not fallen behind at all, before it could read the answer to its
+ * attach. Behind is what it has not read beyond that snapshot. */
+const snapshotBytes = new WeakMap<Socket, number>();
+
+/** A snapshot this large sent whole is said, with whether the window reads the saved conversation. */
+const LARGE_SNAPSHOT_BYTES = 4 * 1024 * 1024;
+
 /** Writes one event to one window, unless that window is too far behind. */
 export function sendEvent(socket: Socket, event: WorkerEvent): void {
   if (socket.destroyed) return;
-  if (socket.writableLength > MAX_UNREAD_BYTES) { socket.destroy(); return; }
-  socket.write(encodeFrame(forWindow(socket, event)));
+  const unread = socket.writableLength;
+  if (unread > MAX_UNREAD_BYTES + (snapshotBytes.get(socket) ?? 0)) {
+    lifecycle('worker.client.dropped', { unreadBytes: unread, snapshotBytes: snapshotBytes.get(socket) ?? 0 });
+    socket.destroy();
+    return;
+  }
+  const sent = forWindow(socket, event);
+  const frame = encodeFrame(sent);
+  if (sent.type === 'snapshot') {
+    const bytes = Buffer.byteLength(frame);
+    snapshotBytes.set(socket, bytes);
+    if (bytes >= LARGE_SNAPSHOT_BYTES) lifecycle('worker.snapshot.whole', { bytes, messages: sent.session.messages?.length ?? 0, readsSaved: readsSaved.has(socket) });
+  }
+  socket.write(frame);
 }
 
 /** Where a request was asked, and what it was about: its settled row goes

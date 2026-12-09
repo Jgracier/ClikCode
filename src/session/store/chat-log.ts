@@ -84,6 +84,12 @@ const STATS = { fullReads: 0, tailReads: 0, appends: 0, rewrites: 0, bytesRead: 
 export function chatLogStats(): Readonly<typeof STATS> { return STATS; }
 
 const cache = new Map<string, ChatLog>();
+
+/** The log of `id` as this process last read it, without reading: possibly
+ * behind the file (an append since), never ahead of it within its generation. */
+export function cachedChatLog(id: string): ChatLog | undefined {
+  return cache.get(sessionLogPath(id));
+}
 export function resetChatLogCache(): void {
   cache.clear();
   pendingCache.clear();
