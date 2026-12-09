@@ -54,7 +54,11 @@ export type ClientCommand =
       /** This window attaches again by itself when it next needs the worker (a terminal: its next
        * message starts one): the worker may retire under it when too many are running (worker-idle.ts
        * leaveIfOverCap). A window without it holds the worker as before. */
-      reattaches?: true }
+      reattaches?: true;
+      /** This window draws a sign-in the worker itself runs (`sign-in-state`) and answers it with `sign-in-input` / `sign-in-cancel`: a
+       * window that is one call long (the canvas's ide-bridge) cannot own a login that must outlive the call. Absent: the window runs
+       * the sign-in on its own screen (`sign-in-request`), as a terminal does. */
+      signInStates?: true }
   /** `turnId` and `submittedAt` (the window's wall clock at Enter) carry the
    * turn's latency marks across the two processes (runtime/turn-latency.ts);
    * a client without them gets a turn the worker times from its own start. */
@@ -100,6 +104,10 @@ export type ClientCommand =
    * it. The first claim of a sign-in no window runs is answered with its
    * `sign-in-request`; any other is ignored. */
   | { type: 'sign-in-claim'; id: string }
+  /** What a window typed into a worker-run sign-in (`sign-in-state`): a code, a key, or the number of a choice. */
+  | { type: 'sign-in-input'; id: string; text: string }
+  /** The user cancelled a worker-run sign-in. Only this ends it before it finishes: a window leaving does not. */
+  | { type: 'sign-in-cancel'; id: string }
   /** The window running a sign-in no longer shows its conversation: taken
    * down unanswered, for a window that does (or this one on its return). */
   | { type: 'sign-in-release'; id: string }
@@ -278,6 +286,13 @@ export type WorkerEvent =
    * showing it claims it (`sign-in-claim`); one showing another keeps the id,
    * to claim it when it opens this conversation. `request-closed` ends it. */
   | { type: 'sign-in-pending'; id: string; name: string }
+  /** A sign-in the WORKER runs (it outlives any window's call): its link, code and question as they stand, sent on every change and to
+   * a window that attaches meanwhile. Ended by `request-closed`. Sent only to windows that attached with `signInStates`. */
+  | { type: 'sign-in-state'; id: string; name: string; state: 'starting' | 'installing' | 'awaiting-user' | 'awaiting-input' | 'connected' | 'failed' | 'timeout';
+      verificationUrl?: string; userCode?: string; prompt?: string; choices?: string[]; secret?: boolean; acceptsInput?: boolean; error?: string }
+  /** The turn is parked waiting for a sign-in (`pending: true`, sent to every window, and to one attaching meanwhile) or no longer is
+   * (`pending: false`). For a surface that shows "needs sign-in" without running it. */
+  | { type: 'needs-sign-in'; id: string; pending: boolean; name: string; provider?: string; harness?: string }
   /** `said`: the turn's own note already carries the failure's line. */
   | { type: 'turn-error'; message: string; said?: true; reason?: 'not-signed-in'; provider?: string; harness?: string; name?: string }
   /** A cancelled turn that produced nothing worth keeping is discarded

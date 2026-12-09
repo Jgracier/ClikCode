@@ -80,6 +80,6 @@ export class SignInEnded extends Error {
  * `name`: what the user is signing in to (`Hermes › nous`). */
 export type SignInRequest =
   /** A vendor's own login. `command`: the harness, resolved again where it runs. */
-  | { kind?: 'vendor'; command: string; argv: readonly string[]; environment: Record<string, string>; name: string }
+  | { kind?: 'vendor'; command: string; argv: readonly string[]; environment: Record<string, string>; name: string; provider?: string }
   /** The Gateway's device sign-in (gateway/sign-in-for-turn.ts). */
   | { kind: 'gateway'; name: string };

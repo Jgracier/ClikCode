@@ -57,6 +57,7 @@ export function createCommandHandler(ctx: WorkerContext) {
     // Before any snapshot: the first one is already the slim kind.
     if (command.readsSaved) windowReadsSaved(socket);
     connection.reattaches = command.reattaches === true;
+    if (command.signInStates) observer.windowDrawsSignIns(socket);
     // Read first, then join the broadcast and send the snapshot in the same
     // tick. Joined before the read, the window was sent every delta that
     // streamed during it AND a snapshot whose text already held them, and
@@ -230,6 +231,8 @@ export function createCommandHandler(ctx: WorkerContext) {
     }
     if (command.type === 'computer-tool') { runComputerTool(socket, command, connection); return; }
     if (command.type === 'sign-in-response') { observer.answerSignIn(command.id, socket, command); return; }
+    if (command.type === 'sign-in-input') { observer.inputSignIn(command.id, command.text); return; }
+    if (command.type === 'sign-in-cancel') { observer.cancelOwnedSignIn(command.id); return; }
     if (command.type === 'sign-in-claim') { observer.claimSignIn(command.id, socket); return; }
     if (command.type === 'sign-in-release') { observer.releaseSignIn(command.id, socket); return; }
     if (command.type === 'refresh') {

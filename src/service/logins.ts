@@ -75,6 +75,8 @@ export class ServiceLogin {
   finishedAt?: number;
   private installing = false;
   private timer?: NodeJS.Timeout;
+  /** Told, with the view as it now stands, each time the link, the question or the state changes (a worker that draws it for its windows). */
+  onChange?: (view: LoginView) => void;
 
   constructor(readonly provider: string) {}
 
@@ -93,6 +95,10 @@ export class ServiceLogin {
       ...(this.accountId ? { accountId: this.accountId } : {}),
       ...(this.error ? { error: this.error } : {}),
     };
+  }
+
+  private changed(): void {
+    try { this.onChange?.(this.view()); } catch { /* fail-open-ok: a listener that throws must not stop the vendor's login */ }
   }
 
   /** The question an answer goes to: the vendor's own first, else the key field beside its link. */
@@ -120,10 +126,12 @@ export class ServiceLogin {
       const at = choiceIndex(target.choices, text);
       if (at === undefined) {
         this.pending.push(target);
+        this.changed();
         throw new LoginError('invalid-choice', `Answer with one of: ${target.choices.map((choice, index) => `${index + 1}`).join(', ')}.`);
       }
       target.answer(String(at));
     } else target.answer(text);
+    this.changed();
     return this.view();
   }
 
@@ -139,6 +147,7 @@ export class ServiceLogin {
     try {
       if (await driver.needsInstall(command)) {
         this.installing = true;
+        this.changed();
         await driver.install(command);
         this.installing = false;
       }
@@ -160,6 +169,7 @@ export class ServiceLogin {
     for (const item of this.pending.splice(0)) item.answer('');
     // Stops the vendor (runVendorSignIn listens on the screen's signal).
     if (state !== 'connected') this.controller.abort();
+    this.changed();
   }
 
   /** An error without anything that was typed into the sign-in, nor anything shaped like a credential. */
@@ -180,11 +190,12 @@ export class ServiceLogin {
         item.answer('');
       }
       this.pending.push({ prompt, secret, alongside, ...(choices ? { choices } : {}), answer: resolve });
+      this.changed();
     });
     return {
       signal: this.signal,
-      show: (link) => { this.link = link; },
-      hide: () => { this.link = undefined; },
+      show: (link) => { this.link = link; this.changed(); },
+      hide: () => { this.link = undefined; this.changed(); },
       ask: (prompt, secret, _optional, alongside) => ask(prompt, secret, Boolean(alongside)),
       choose: async (title, choices, selected) => {
         // No browser callback reaches a container: a device or headless sign-in is the one that can finish (pickSignInMethod).

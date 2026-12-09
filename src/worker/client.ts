@@ -397,7 +397,7 @@ function tellWorker(record: WorkerRuntimeRecord, command: ClientCommand): Promis
   });
 }
 
-interface AttachOptions { reattaches?: boolean }
+interface AttachOptions { reattaches?: boolean; /** Draws sign-ins the worker runs (`sign-in-state`). */ signInStates?: boolean }
 
 /** A worker took the connection and never answered the attach. */
 class WorkerSilent extends Error {
@@ -565,7 +565,7 @@ export class WorkerClient extends EventEmitter {
     const client = new WorkerClient(socket);
     lifecycle('client.worker.connect', { worker: record.sessionId, workerPid: record.pid });
     // This window reads the saved conversation itself (saved-conversation.ts).
-    client.send({ type: 'attach', token: record.token, readsSaved: true, ...(options.reattaches ? { reattaches: true as const } : {}) });
+    client.send({ type: 'attach', token: record.token, readsSaved: true, ...(options.reattaches ? { reattaches: true as const } : {}), ...(options.signInStates ? { signInStates: true as const } : {}) });
     // A worker that took the connection and says nothing is not waited on for ever.
     const initial = await Promise.race([
       client.initialSnapshot,
