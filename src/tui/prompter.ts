@@ -60,7 +60,7 @@ import { paint } from './prompter/paint/frame.js';
 import { contextGaugeLabel } from './render/context-gauge.js';
 import type { TurnUsage } from '../harness/protocol/turn-usage.js';
 
-export type PaintHoldOwner = 'startup' | 'follow' | 'leave' | 'remote-open';
+type PaintHoldOwner = 'startup' | 'follow' | 'leave' | 'remote-open';
 /** Who has the screen (see TerminalHarnessPrompter.screenOwner). */
 type ScreenOwner = 'chat' | 'picker' | 'held' | 'suspended' | 'closed';
 /** Rows of the live conversation with their group tags. */

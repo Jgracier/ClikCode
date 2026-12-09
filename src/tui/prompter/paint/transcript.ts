@@ -61,7 +61,7 @@ type TranscriptInput = {
 
 /** What turns a saved message into rows at one width: the row builders, its saved calls, and settled blocks. `claim`: the activity
  * between messages is being written for good, each entry once (the transcript); unset, it is only being drawn again (history). */
-export type MessageKit = {
+type MessageKit = {
   builders: RowBuilders;
   claim?: boolean;
   savedTools: ReturnType<typeof createTurnTools>['savedTools'];
