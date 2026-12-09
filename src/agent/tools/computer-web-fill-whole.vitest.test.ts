@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { computerPage, ownedPages, targetIdOf } from '../computer/browser.js';
+import { browserLane } from '../computer/browser-lane.js';
 import { sharedState } from '../computer/shared-state.js';
 import { readTabRecords, writeTabRecord } from '../computer/tab-registry.js';
 import { fillWhole } from './computer-web.js';
@@ -75,7 +76,7 @@ it('restores a named profile independently of an old shared-browser egress bindi
   const page = await context.newPage();
   const tab = 'restored';
   const key = `${stateDir}\u0000${tab}`;
-  const runKey = `${stateDir}\u0000\u0000profile:signup`;
+  const runKey = `${stateDir}\u0000\u0000profile:${browserLane()}:signup`;
   const running = sharedState('browser-running', () => new Map());
   const profiles = sharedState('browser-profile-owners', () => new Map<string, string>());
   const egress = sharedState('browser-egress-owners', () => new Map<string, string>());
