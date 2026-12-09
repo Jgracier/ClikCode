@@ -2,6 +2,7 @@
  * terminal's picker ends in. A setting that can change mid-turn does so
  * (commandDuringTurn). A provider or account change is recorded the same way:
  * the call already started finishes, and the next model call moves. One module per kind family. */
+import { ProviderSignInError } from '../commands/ai/provider-switch.js';
 import { catalogModel, resolveLocalModelId } from '../local-models/catalog.js';
 import { GATEWAY_ID } from '../session/picker-rows.js';
 import { aiSessionCommand } from '../tui/slash/handlers.js';
@@ -36,7 +37,11 @@ export async function routedChoice(host: BridgeHost, choice: IdeChoice): Promise
 
 export async function choose(host: BridgeHost, requestId: string, choice: IdeChoice): Promise<void> {
   const done = (data?: unknown): void => host.channel.send({ type: 'result', requestId, ok: true, ...(data === undefined ? {} : { data }) });
-  const failed = (error: unknown): void => host.channel.send({ type: 'result', requestId, ok: false, error: messageOf(error) });
+  const failed = (error: unknown): void => host.channel.send({
+    type: 'result', requestId, ok: false, error: messageOf(error),
+    // A switch stopped by its sign-in says so as data too (the same fields as the `provider-switch` event).
+    ...(error instanceof ProviderSignInError ? { data: { providerSwitch: error.detail } } : {}),
+  });
   const quietly = <T>(job: () => Promise<T>): Promise<T> => host.quietly(job);
   const setting = async (line: string): Promise<void> => {
     const id = host.requireSession();

@@ -279,7 +279,7 @@ export type WorkerEvent =
    * to claim it when it opens this conversation. `request-closed` ends it. */
   | { type: 'sign-in-pending'; id: string; name: string }
   /** `said`: the turn's own note already carries the failure's line. */
-  | { type: 'turn-error'; message: string; said?: true }
+  | { type: 'turn-error'; message: string; said?: true; reason?: 'not-signed-in'; provider?: string; harness?: string; name?: string }
   /** A cancelled turn that produced nothing worth keeping is discarded
    * outright (see worker-turn.ts's runTurn) -- but the words the user
    * actually typed are still theirs, so the client's own composer gets them

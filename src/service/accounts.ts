@@ -14,6 +14,9 @@ export interface ServiceProvider {
   name: string;
   loginKinds: LoginKind[];
   installed: boolean;
+  /** session/provider-status.ts; added when the backend reads it. */
+  status?: 'ready' | 'not-installed' | 'not-signed-in';
+  compat?: true;
 }
 
 export type AccountStatus = 'connected' | 'needs-login' | 'expired' | 'revoked' | 'limited' | 'unknown';
@@ -46,9 +49,10 @@ export function loginKinds(harness: Pick<AiLocalHarnessDefinition, 'loginArgv' |
 /** Every provider ClikCode can sign in to headlessly and run a turn on. */
 export function serviceProviders(
   harnesses: readonly AiLocalHarnessDefinition[], canRunTurns: (harness: AiLocalHarnessDefinition) => boolean, installed: (harness: AiLocalHarnessDefinition) => boolean,
+  standing?: (harness: AiLocalHarnessDefinition) => { status: ServiceProvider['status']; compat?: true },
 ): ServiceProvider[] {
   return harnesses.filter((harness) => canRunTurns(harness) && (harness.loginArgv !== undefined || harness.loginKeyCommand))
-    .map((harness) => ({ provider: harness.provider, harness: harness.command, name: harness.displayName, loginKinds: loginKinds(harness), installed: installed(harness) }))
+    .map((harness) => ({ provider: harness.provider, harness: harness.command, name: harness.displayName, loginKinds: loginKinds(harness), installed: installed(harness), ...standing?.(harness) }))
     .filter((provider) => provider.loginKinds.length > 0);
 }
 

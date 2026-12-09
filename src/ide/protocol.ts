@@ -180,6 +180,11 @@ export interface IdeProvider {
   integration?: string;
   /** A ready account, a credential the vendor keeps on disk, or a Gateway key. */
   signedIn: boolean;
+  /** The one status (session/provider-status.ts): `signedIn` also counts a ready account whose credential is gone, this does not.
+   * Absent from a bridge before it; the Gateway and ClikCode Local are `ready` or `not-signed-in` (the Gateway key). */
+  status?: 'ready' | 'not-installed' | 'not-signed-in';
+  /** Runs only through the macOS legacy shim (`claude` on a Mac older than its build). Still `ready` when signed in. */
+  compat?: true;
   current: boolean;
   /** Whether it has a model list to choose from. */
   choosesModel: boolean;
@@ -368,6 +373,11 @@ export type IdeEvent =
    * instead, offered as a row on the card (answered by `sign-in-answer`) --
    * the terminal's hint line under the link, never a sheet over it. */
   | { type: 'sign-in-link'; id: string; name: string; url?: string; code?: string; done?: boolean; ask?: { prompt: string; secret?: boolean } }
+  /** A provider switch (`choose` kind `provider`) ended: the target's status as chosen (`ready`, `not-installed`, `not-signed-in`),
+   * `compat` when `claude` runs through the macOS legacy shim, `signedIn` after the switch, and `outcome`. A signed-out target
+   * signs in at once, on a `sign-in-link` card, before the chat moves; `sign-in-cancelled` / `sign-in-failed` mean it did NOT
+   * move (still on its previous provider; `error` says why). Counts only -- never message text. */
+  | { type: 'provider-switch'; sessionId: string; provider: string; name: string; status: 'ready' | 'not-installed' | 'not-signed-in'; compat?: true; signedIn: boolean; outcome: 'switched' | 'unchanged' | 'signed-in' | 'sign-in-cancelled' | 'sign-in-failed'; error?: string }
   | { type: 'open-file'; path: string }
   /** `chatCost`: this conversation's dollars so far (/usage's "This chat"), the total
    * of whatever was used, absent when no turn reported a cost. */

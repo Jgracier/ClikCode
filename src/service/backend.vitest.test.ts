@@ -70,7 +70,7 @@ describe('the machine backend', () => {
     };
     const { machineBackend } = await import('./backend.js');
     const backend = machineBackend({} as Conf);
-    expect((await backend.providers()).find((provider) => provider.harness === 'codex')).toMatchObject({ provider: 'openai', loginKinds: expect.arrayContaining(['device']), installed: true });
+    expect((await backend.providers()).find((provider) => provider.harness === 'codex')).toMatchObject({ provider: 'openai', loginKinds: expect.arrayContaining(['device']), installed: true, status: expect.stringMatching(/^(ready|not-signed-in)$/) });
 
     const login = backend.logins.start({ provider: 'openai' });
     const waiting = await settle(() => login.view(), (view) => view.state === 'awaiting-input');

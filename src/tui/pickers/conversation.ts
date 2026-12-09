@@ -9,6 +9,7 @@ import { writeState } from '../../session/state/write.js';
 import { synchronizeNativeTranscript } from '../../turn/handoff.js';
 import { TerminalHarnessPrompter } from '../prompter.js';
 import { moveToProvider, turnIsRunning } from '../../commands/ai/conversations.js';
+import type { ProviderSwitch } from '../../commands/ai/provider-switch.js';
 import { leaveProvider, parkNativeThread } from '../../session/native-thread.js';
 import { applyClikCodeAgentSessionPolicy } from '../../commands/ai/sessions.js';
 import { chooseOption } from './choose.js';
@@ -72,10 +73,10 @@ export async function putOnAgentRoute(id: string, route: 'gateway' | 'clikcode-l
   await writeState(state);
 }
 
-export async function selectProviderConversation(config: Conf, rl: HarnessPrompter, id: string, selected: string, options: { offerLocal?: boolean } = {}): Promise<string> {
+export async function selectProviderConversation(config: Conf, rl: HarnessPrompter, id: string, selected: string, options: { offerLocal?: boolean; onSwitch?: (result: ProviderSwitch) => void } = {}): Promise<string> {
   if (selected === '__gateway__') return moveToAgentRoute(config, rl, id, 'gateway', options.offerLocal === true);
   if (selected === '__clikcode_local__') return moveToAgentRoute(config, rl, id, 'clikcode-local');
   // A provider that has to be downloaded first is, in the background (commands/ai/harness.ts).
-  await moveToProvider(id, selected, { prompter: rl, background: true });
+  options.onSwitch?.(await moveToProvider(id, selected, { prompter: rl, background: true }));
   return id;
 }

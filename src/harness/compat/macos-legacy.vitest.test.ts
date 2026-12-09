@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, rm, stat, writeFile, mkdir, readdir } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { activateMacosCompat, compareVersions, prepareMacosCompat, readMachO, runningMacos, stripCodeSignature, type CompatDeps } from './macos-legacy.js';
+import { activateMacosCompat, compareVersions, macosCompatActive, prepareMacosCompat, readMachO, runningMacos, stripCodeSignature, type CompatDeps } from './macos-legacy.js';
 
 /** A small 64-bit Intel Mach-O: header, a data segment, __LINKEDIT, LC_BUILD_VERSION and (optionally) the code signature at the very end. */
 function machO(options: { minos?: number; signed?: boolean; cpu?: number } = {}): Buffer {
@@ -133,7 +133,9 @@ describe('preparing a program', () => {
   it('puts the launcher first on PATH once and points the chat adapter at it', async () => {
     const { deps } = await setup();
     const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin' };
+    expect(macosCompatActive()).toBe(false);
     const launch = await activateMacosCompat(env, deps);
+    expect(macosCompatActive()).toBe(true);
     expect(env.PATH).toBe(`${launch!.directory}:/usr/bin:/bin`);
     expect(env.CLAUDE_CODE_EXECUTABLE).toBe(launch!.launcher);
     await activateMacosCompat(env, deps);

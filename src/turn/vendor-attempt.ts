@@ -1,4 +1,5 @@
 /** One attempt of a vendor turn: run it on its transport. */
+import { NotSignedInError } from './not-signed-in.js';
 import { harnessCommand } from '../session/state/paths.js';
 import { adoptListedNativeId } from '../session/discovery/cli-listing.js';
 import { sessionTurnTransport } from '../harness/transport/select.js';
@@ -49,7 +50,7 @@ async function prepareAttempt(ctx: VendorTurnContext) {
   // -- here, as its turn starts -- never when it is merely chosen (opening
   // ClikCode picks one without asking anything).
   if (ctx.account.status === 'needs_login' && !ctx.attempt.authRetried && !await signInForTurn(ctx, environment)) {
-    throw new Error(`${harness.displayName} is not signed in. Run \`${harnessCommand()} accounts login ${harness.command}\`.`);
+    throw new NotSignedInError(`${harness.displayName} is not signed in. Run \`${harnessCommand()} accounts login ${harness.command}\`.`, harness.command, harness.provider, harness.displayName);
   }
   // Goose resumes by its own id what was created under ClikCode's name.
   if (await adoptListedNativeId(harness, session, environment)) await ctx.checkpoint.persistNow();
