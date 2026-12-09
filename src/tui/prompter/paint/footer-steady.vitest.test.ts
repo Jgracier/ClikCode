@@ -1,5 +1,6 @@
-/** The footer is one height from before a turn to after it: a thought, a notice, the background-terminals
- * count and a plan come and go without the composer or the chat moving a row. */
+/** The footer is one height for the whole of a turn: a thought, a notice, the background-terminals count and a plan come and go without the
+ * composer or the chat moving a row. At rest it is one row shorter (the status row is not held back as a second blank between the last
+ * answer and the composer): the composer, anchored to the bottom, stays where it is and the chat comes down a row when the turn ends. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerminalHarnessPrompter } from '../../prompter.js';
 
@@ -59,7 +60,8 @@ describe('the footer keeps its height', () => {
     rl.setPlan([{ content: 'one', status: 'completed' }, { content: 'two', status: 'in_progress' }] as never);
     const planShrunk = settle();
     expect(planShrunk).toBe(withPlan);
-    for (const [name, height] of heights) expect(height, name).toBe(resting);
+    for (const [name, height] of heights) expect(height, name).toBe(heights.get('started'));
+    expect(heights.get('started')).toBe(resting + 1);
     rl.stopWaiting(true);
     expect(settle()).toBe(resting);
   });
