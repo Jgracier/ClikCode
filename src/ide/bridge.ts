@@ -150,7 +150,7 @@ export class IdeBridge {
       switchTo: (id) => bridge.switchTo(id),
       prepareRoute: () => bridge.prepareRoute(),
       refreshUsage: () => bridge.refreshUsage(),
-      emitContext: () => bridge.emitContext(),
+      emitContext: (live) => bridge.emitContext(live),
       scheduleDrain: () => bridge.scheduleDrain(),
       closeConversation: () => { bridge.link.detach(); bridge.sessionId = undefined; },
       setSearchKey: (answer) => { bridge.searchKey = answer; },
