@@ -24,7 +24,7 @@
  * keeps a sweep from running twice within the hour. */
 import { lstat, readdir, readlink, rm, utimes, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
-import { lifecycle } from '../runtime/lifecycle-log.js';
+import { lifecycle, fallback } from '../runtime/lifecycle-log.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { sweepWorkersDirectory } from './registry.js';
 
@@ -127,7 +127,7 @@ export async function sweepState(options: SweepOptions = {}): Promise<{ ran: boo
     } catch { /* fail-open-ok: this kind of state was never written */ }
   }
 
-  removed += await sweepWorkersDirectory(now).catch(() => 0);
+  removed += await sweepWorkersDirectory(now).catch(fallback('worker/state-sweep', 0));
 
   lifecycle('state.sweep', { removed });
   return { ran: true, removed };

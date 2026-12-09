@@ -10,7 +10,7 @@
  * work) has an owner after this process exits: its exit reaches the model,
  * and nothing is orphaned. Only when no worker can start does it run here,
  * holding the conversation so none starts mid-turn. */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import type Conf from 'conf';
 import { stdout as output } from 'node:process';
 import { WorkerClient } from './client.js';
@@ -50,7 +50,7 @@ export async function sendScriptedTurn(config: Conf, sessionId: string, prompt: 
   for (;;) {
     if (signal?.aborted) throw turnCancelledError();
     const client = await WorkerClient.attachExisting(sessionId).catch(quiet('worker/scripted-send'))
-      ?? (spawnFailed ? undefined : await WorkerClient.attach(sessionId).catch(() => { spawnFailed = true; return undefined; }));
+      ?? (spawnFailed ? undefined : await WorkerClient.attach(sessionId).catch((error: unknown) => { spawnFailed = true; return fallback('worker/scripted-send', undefined)(error); }));
     if (client) {
       try {
         if (await turnThroughWorker(client, sessionId, text, signal)) return;

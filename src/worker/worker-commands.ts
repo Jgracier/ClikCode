@@ -2,7 +2,7 @@
 import type { Socket } from 'node:net';
 import { readConversationSubagent } from './read-subagent.js';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
-import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { persistentWorkRunning } from '../turn/vendor-process.js';
 import { isClikCodeAgent, isGatewayService } from '../session/route.js';
 import { gatewayModels } from '../gateway/models.js';
@@ -250,7 +250,7 @@ export function createCommandHandler(ctx: WorkerContext) {
     if (command.type === 'settings-changed') { ctx.liveSettings.apply(command.settings); return; }
     if (command.type === 'read-subagent') {
       const { session, nativeAccount } = await currentSessionAndAccount();
-      const rows = await readConversationSubagent(session, nativeAccount, command.parentId).catch(() => []);
+      const rows = await readConversationSubagent(session, nativeAccount, command.parentId).catch(fallback('worker/worker-commands', []));
       const mode = isClikCodeAgent(session) ? 'direct' : session.nativeHarness ? localHarnessForCommand(session.nativeHarness)?.subagents?.steer : 'none';
       sendEvent(socket, { type: 'subagent', id: command.id, rows, steer: mode === 'direct' ? 'direct' : mode === 'relay' ? 'relay' : 'none' });
       return;

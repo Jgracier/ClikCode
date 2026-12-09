@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { diagnostic, lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { diagnostic, lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { locateNativeSessionFile } from '../session/discovery/registry.js';
@@ -178,7 +178,7 @@ async function ping(sessionId: string, signal: AbortSignal): Promise<boolean> {
 
 /** What the vendor kept beside the copy (its todos, session state): every entry named after it. */
 async function removeNamed(root: string, id: string, depth: number): Promise<void> {
-  for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+  for (const entry of await readdir(root, { withFileTypes: true }).catch(fallback('worker/cache-keepwarm', []))) {
     const path = join(root, entry.name);
     if (entry.name.includes(id)) await rm(path, { recursive: true, force: true });
     else if (entry.isDirectory() && depth > 1) await removeNamed(path, id, depth - 1);

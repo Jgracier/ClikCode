@@ -5,7 +5,7 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { enqueueSessionTurn } from '../turn/checkpoint.js';
 import { takeShellNotifications } from '../agent/session-state.js';
-import { diagnostic } from '../runtime/lifecycle-log.js';
+import { diagnostic, fallback } from '../runtime/lifecycle-log.js';
 import { turnNeedsWindow } from '../session/queue-next.js';
 import { consumeQueuedTurn } from './consume-queued.js';
 import { sendEvent } from './broadcast-observer.js';
@@ -107,7 +107,7 @@ export function createWorkerQueue(ctx: WorkerContext) {
     // what streamed during that read reached this window as events already,
     // and a snapshot older than them took them back off its screen.
     const follow = (): void => {
-      void currentSessionAndAccount().then(({ session: current, account }) => observer.snapshotFor(socket, current, account), () => undefined);
+      void currentSessionAndAccount().then(({ session: current, account }) => observer.snapshotFor(socket, current, account), fallback('worker/worker-queue', undefined));
     };
     if (command.queuedTurnId) {
       if (command.queuedTurnId === ctx.stalledQueuedTurnId) {
