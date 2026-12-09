@@ -16,6 +16,7 @@ import { askingStopped, DEAD_QUESTIONS, newMeter, type AskOptions } from './capt
 import { arkoseAudio, playArkose } from './human-check-arkose.js';
 import { GEETEST_STATE, geetestStep } from './human-check-geetest.js';
 import { gridRound, readLayout, solveRecaptchaAudio } from './human-check-grid.js';
+import { GRID_CUTOFF_MS, RouteTracker, STT_USD_PER_CLIP, type RouteReason } from './captcha-routes.js';
 import { boxOf, clearMarks, fitPuzzle, frameShot, subscriptionAsks, restoreViewport, spot, visitorClick, within, type Asks, type Box, type Hands, type ViewportMemo } from './human-check-hands.js';
 import { hcaptchaRound, type HcaptchaMemo } from './human-check-hcaptcha.js';
 import { HOLD_BUTTON, KNOWN_BOX, POW_STATE, SLIDER, TEXT_CAPTCHA, markGone, solveChallengeBox, solvePressHold, solveSlider, solveTextCaptcha, waitProofOfWork } from './human-check-inpage.js';
@@ -404,6 +405,8 @@ export interface SolveDeps {
   trace?: (line: string) => void;
   /** `refused`: Google refused the reCAPTCHA spoken clip on this connection lately, so it is not asked for (captcha-log recaptchaRefusedRecently). */
   audio?: 'untried' | 'refused';
+  /** Which route (grid, audio) the run is on and how each ended; solveHumanCheck keeps it for the captcha log. */
+  routes?: RouteTracker;
 }
 
 const budgetFor = (deps: SolveDeps): Budget => deps.budget ?? budgetOf(deps.waitMs ?? 240_000, deps.sleep ?? realSleep, deps.signal, deps.now);
@@ -468,12 +471,18 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
   // ends the widget. After one such refusal the clip is not asked for again for a while: the pictures alone keep the widget alive.
   const egress = egressOfPage(page);
   const audio = await log.recaptchaRefusedRecently(deps.stateDir, Date.now(), egress) ? 'refused' as const : 'untried' as const;
-  const result = await solveShownCheck(page, { ...deps, budget, audio, trace: line => { const step = log.stepOf(line); if (step && steps.at(-1) !== step && steps.length < 12) steps.push(step); if (rounds.length < 24 && /squares,|after verify|audio:|reload|refus/i.test(line)) rounds.push(line.slice(0, 170)); deps.trace?.(line); } }, memo, { meter, order });
+  const routes = new RouteTracker(() => meter.asks);
+  const result = await solveShownCheck(page, { ...deps, budget, audio, routes, trace: line => { const step = log.stepOf(line); if (step && steps.at(-1) !== step && steps.length < 12) steps.push(step); if (rounds.length < 24 && /squares,|after verify|audio:|reload|refus/i.test(line)) rounds.push(line.slice(0, 170)); deps.trace?.(line); } }, memo, { meter, order });
   const family = log.familyOf(result.widget, steps);
+  const routeRecords = routes.finish(result.outcome === 'cleared', result.seen, askingStopped(meter), result.failure === 'solver-unavailable');
+  // The spoken clip was not asked for because Google refused it on this connection lately: said in the record, not left out of it.
+  if (audio === 'refused' && result.widget === 'recaptcha' && !routeRecords.some(route => route.route === 'audio')) { routeRecords.push({ route: 'audio', outcome: 'refused', reason: 'audio-refused-automated-queries', seconds: 0, asks: 0 }); deps.trace?.('audio: not asked, Google refused it on this connection lately'); }
+  const clips = routeRecords.reduce((n, route) => n + (route.clips ?? 0), 0);
+  const tab = process.env.CLIKCODE_COMPUTER_TAB;
   // A `none` with nothing asked and nothing done is "no check was on the page", not a run of a family: recording it
   // as one made the tally count pages the solver never saw a check on (23 of 29 "unknown" runs were these).
   if (result.outcome === 'none' && !steps.length) return result;
-  await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family, outcome: result.outcome, seconds: Math.round((Date.now() - began) / 1000), steps, ...(result.outcome === 'still-there' && result.seen ? { seen: result.seen.slice(0, 160) } : {}), ...(memo.kinds.length ? { kinds: memo.kinds } : {}), ...(meter.asks ? { asks: meter.asks, models: meter.models } : {}), ...(rounds.length ? { rounds } : {}), ...(egress ? { egress } : {}) });
+  await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family, outcome: result.outcome, seconds: Math.round((Date.now() - began) / 1000), steps, ...(result.outcome === 'still-there' && result.seen ? { seen: result.seen.slice(0, 160) } : {}), ...(memo.kinds.length ? { kinds: memo.kinds } : {}), ...(meter.asks ? { asks: meter.asks, models: meter.models } : {}), ...(rounds.length ? { rounds } : {}), ...(egress ? { egress } : {}), ...(routeRecords.length ? { routes: routeRecords } : {}), ...(clips ? { sttUsd: Math.round(clips * STT_USD_PER_CLIP * 10_000) / 10_000 } : {}), ...(tab ? { tab } : {}) });
   // What the site accepted is the nearest thing to a marked answer sheet: the voters are scored on it.
   if (result.outcome === 'cleared') await log.recordVotes(deps.stateDir, meter.votes);
   await log.saveSamples(deps.stateDir, result.outcome, family, meter.samples);
@@ -569,7 +578,7 @@ async function answerShownCheck(page: Page, deps: SolveDeps & { budget: Budget }
   const { budget } = deps;
   const sleep = budget.sleep;
   const random = deps.random ?? Math.random;
-  const hands: Hands = { page, random, sleep, asks: { ...subscriptionAsks(budget.signal, asking), ...deps.asks }, ...(deps.trace ? { trace: deps.trace } : {}) };
+  const hands: Hands = { page, random, sleep, asks: { ...subscriptionAsks(budget.signal, asking), ...deps.asks }, ...(deps.trace ? { trace: deps.trace } : {}), ...(deps.routes ? { routes: deps.routes } : {}) };
   let widget: HumanCheckWidget | undefined;
   /** How the run ends; a run that did not clear says why (traced, and kept in the tally's `seen`), so no failure is silent. */
   const ended = (outcome: HumanCheckResult['outcome'], why?: string): HumanCheckResult => {
@@ -597,7 +606,7 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
   let repressed = 0, arkoseStuck = 0, unread = 0, verifyWaited = false;
   /** What the widget last said of itself after a press that did not clear (Turnstile's own words), for the result. */
   let widgetSaid = '';
-  let pictureRounds = 0, audio: 'untried' | 'on' | 'refused' = deps.audio ?? 'untried';
+  let pictureRounds = 0, audioTyped = 0, audio: 'untried' | 'on' | 'refused' = deps.audio ?? 'untried';
   const giveUp = (why: string): HumanCheckResult => ended('still-there', why);
   while (!budget.over()) {
     const found = await findPuzzle(page);
@@ -672,10 +681,22 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
     // With the pictures stopped (captcha-model askingStopped) the spoken clip, which asks no voter, is still tried.
     const spent = stopped();
     const transcribe = hands.asks.transcribe;
-    if (transcribe && found.widget === 'recaptcha' && (recaptchaAudioTurn(audio, pictureRounds, budget.left()) || (spent !== undefined && audio !== 'refused'))) {
-      const heard = await solveRecaptchaAudio(page, found.frame, found.box, transcribe, random, sleep, deps.trace);
-      if (heard === 'refused') { audio = 'refused'; await sleep(1_000); continue; }
-      audio = 'on';
+    const routes = deps.routes;
+    if (found.widget === 'recaptcha') routes?.begin(audio === 'on' ? 'audio' : 'grid');
+    // The pictures get GRID_CUTOFF_MS: past it the widget keeps sending fresh grids and none was ever cleared late (captcha-log 2026-12-08).
+    const gridLate = routes?.current === 'grid' && routes.openFor() > GRID_CUTOFF_MS && pictureRounds > 0;
+    if (transcribe && found.widget === 'recaptcha' && audio !== 'refused' && (recaptchaAudioTurn(audio, pictureRounds, budget.left()) || spent !== undefined || gridLate)) {
+      routes?.begin('audio', spent !== undefined && /limit of/.test(spent) ? 'ask-cap' : gridLate ? 'no-clear-after-cutoff' : 'switched-to-audio');
+      let reason: RouteReason | undefined;
+      const heard = await solveRecaptchaAudio(page, found.frame, found.box, transcribe, random, sleep, deps.trace, audioTyped, code => { reason = code; }, routes);
+      if (heard === 'refused') {
+        audio = 'refused';
+        routes?.end(reason === 'audio-refused-automated-queries' ? 'refused' : 'failed', reason ?? 'audio-not-offered');
+        routes?.begin('grid', 'other');
+        deps.trace?.(`audio fell back to the pictures: ${reason ?? 'audio-not-offered'}`);
+        await sleep(1_000); continue;
+      }
+      audio = 'on'; audioTyped++; routes?.clipTyped();
       for (let waited = 0; waited < 8_000; waited += 500) { await sleep(500); if (await humanCheckAnswered(page)) return ended('cleared'); if (!await findPuzzle(page)) break; }
       continue;
     }

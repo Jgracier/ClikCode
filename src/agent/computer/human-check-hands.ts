@@ -19,7 +19,7 @@ export interface Asks {
   drags(image: ImageInput, instruction: string): Promise<NumberedDrag[] | undefined>;
   pick(images: ImageInput[], instruction: string): Promise<number | undefined>;
   text(image: ImageInput): Promise<string | undefined>;
-  transcribe?(audio: Buffer, mimeType: string): Promise<string | undefined>;
+  transcribe?(audio: Buffer, mimeType: string, rejected?: number, trace?: (line: string) => void): Promise<string | undefined>;
 }
 
 export function subscriptionAsks(signal?: AbortSignal, more: Pick<AskOptions, 'meter' | 'order'> = {}): Asks {
@@ -39,11 +39,12 @@ export function subscriptionAsks(signal?: AbortSignal, more: Pick<AskOptions, 'm
     drags: (image, instruction) => model().then(m => m.askDrags(image, instruction, options)),
     pick: (images, instruction) => model().then(m => m.askPick(images, instruction, options)),
     text: image => model().then(m => m.askCaptchaText(image, options)),
+    transcribe: (audio, mimeType, rejected, trace) => model().then(m => m.askTranscript(audio, mimeType, { ...(signal ? { signal } : {}), ...(rejected ? { rejected } : {}), ...(trace ? { trace } : {}) })),
   };
 }
 
 /** What a family's solver works with: the tab, the pacing, where to say what it did, and the model asks. */
-export interface Hands { page: Page; random: () => number; sleep: (ms: number) => Promise<void>; trace?: (line: string) => void; asks: Asks }
+export interface Hands { page: Page; random: () => number; sleep: (ms: number) => Promise<void>; trace?: (line: string) => void; asks: Asks; /** The route tracker of the run (grid / audio), when it keeps one. */ routes?: import('./captcha-routes.js').RouteTracker }
 
 export async function boxOf(frame: Frame): Promise<Box | undefined> {
   try { return (await (await frame.frameElement()).boundingBox()) ?? undefined; }

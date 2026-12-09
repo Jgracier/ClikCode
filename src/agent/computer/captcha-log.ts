@@ -3,6 +3,8 @@
  * the outcome and the time taken -- never page text, an answer or a secret. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { lifecycle } from '../../runtime/lifecycle-log.js';
+import type { RouteRecord } from './captcha-routes.js';
 
 export interface CaptchaRecord {
   at: string;
@@ -28,6 +30,12 @@ export interface CaptchaRecord {
   seen?: string;
   /** The way out the page's traffic left through (egress.ts); absent for home, this computer's own connection. */
   egress?: string;
+  /** The tab the run worked in (`loop-<connector id>` for a connector run: the loop links the record to the vendor by it). */
+  tab?: string;
+  /** reCAPTCHA: the routes tried in order (grid, audio), each with its typed outcome and reason, seconds, asks, speech model. */
+  routes?: RouteRecord[];
+  /** Estimated cost of the speech-to-text clips (Cartesia Ink at its metered rate); the vision asks are in `asks`/`models`. */
+  sttUsd?: number;
 }
 
 export function captchaLogPath(stateDir: string): string { return path.join(stateDir, 'computer', 'captcha-log.jsonl'); }
@@ -42,7 +50,23 @@ export async function recordCaptcha(stateDir: string, record: CaptchaRecord, now
     await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     await fs.appendFile(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
     if ((await fs.stat(file)).size > CAPTCHA_LOG_MAX_BYTES) await rotate(file, now);
-  } catch { /* fail-open-ok: a log that cannot be written never fails a sign-up */ }
+  } catch (error) { await logFailed(stateDir, error); /* a log that cannot be written never fails a sign-up, but it is counted */ }
+}
+
+/** A record that could not be written is counted (computer/captcha-log-failures.json, shown by `computer captcha stats`) and put in the lifecycle log. */
+async function logFailed(stateDir: string, error: unknown): Promise<void> {
+  const message = error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160);
+  lifecycle('captcha.log.failed', { error: message });
+  try {
+    const file = path.join(stateDir, 'computer', 'captcha-log-failures.json');
+    const before = await fs.readFile(file, 'utf8').then(text => JSON.parse(text) as { count?: number }, () => ({} as { count?: number }));
+    await fs.writeFile(file, JSON.stringify({ count: (before.count ?? 0) + 1, last: new Date().toISOString(), error: message }), { mode: 0o600 });
+  } catch { /* fail-open-ok: the lifecycle line above is the record when even the counter cannot be written */ }
+}
+
+/** How many captcha records could not be written, ever (0 when none). */
+export async function logFailures(stateDir: string): Promise<number> {
+  try { return (JSON.parse(await fs.readFile(path.join(stateDir, 'computer', 'captcha-log-failures.json'), 'utf8')) as { count?: number }).count ?? 0; } catch { return 0; }
 }
 
 /** Keeps the last 30 days (and, of those, no more than half the size limit, newest kept), written aside and moved into place. */
@@ -209,6 +233,24 @@ export async function captchaTally(stateDir: string, days = 30, now = Date.now()
     byFamily.set(record.family, tally);
   }
   return [...byFamily.values()].sort((a, b) => b.runs - a.runs);
+}
+
+export interface RouteTally { route: string; runs: number; cleared: number; seconds: number; asks: number; reasons: Record<string, number> }
+/** Per route (grid, audio): how often it was tried, cleared, the seconds and asks it took, and why the others failed. Records older than the
+ * routes (before 2026-12-09) are not counted. */
+export async function routeTally(stateDir: string, days = 30, now = Date.now(), connector?: string): Promise<RouteTally[]> {
+  const by = new Map<string, RouteTally>();
+  for (const record of await recordsSince(stateDir, now - days * 86_400_000)) {
+    if (connector && record.tab !== connector) continue;
+    for (const route of record.routes ?? []) {
+      const tally = by.get(route.route) ?? { route: route.route, runs: 0, cleared: 0, seconds: 0, asks: 0, reasons: {} };
+      tally.runs++; tally.seconds += route.seconds; tally.asks += route.asks;
+      if (route.outcome === 'cleared') tally.cleared++;
+      else { const key = `${route.outcome}:${route.reason ?? 'other'}`; tally.reasons[key] = (tally.reasons[key] ?? 0) + 1; }
+      by.set(route.route, tally);
+    }
+  }
+  return [...by.values()].sort((a, b) => b.runs - a.runs);
 }
 
 /** The short step word for a solver trace line. */

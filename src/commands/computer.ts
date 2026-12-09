@@ -49,12 +49,17 @@ export async function computerUnattended(setting: string | undefined): Promise<v
 export async function computerCaptcha(setting: string | undefined): Promise<void> {
   const dir = stateDirectory();
   if (setting === 'stats') {
-    const { captchaTally, captchaCost, heldOffHosts, weakKinds, voterScores } = await import('../agent/computer/captcha-log.js');
-    const [tally, cost, heldOff, skipped, voters] = await Promise.all([captchaTally(dir), captchaCost(dir), heldOffHosts(dir), weakKinds(dir).then(kinds => [...kinds].sort()), voterScores(dir)]);
-    if (isJsonDefaultMode()) return emitResult({ computer: { captchaTally: tally, captchaCost: cost, heldOff, skippedKinds: skipped, voters } });
+    const { captchaTally, captchaCost, heldOffHosts, weakKinds, voterScores, routeTally, logFailures } = await import('../agent/computer/captcha-log.js');
+    const [tally, cost, heldOff, skipped, voters, routes, logFailed] = await Promise.all([captchaTally(dir), captchaCost(dir), heldOffHosts(dir), weakKinds(dir).then(kinds => [...kinds].sort()), voterScores(dir), routeTally(dir), logFailures(dir)]);
+    if (isJsonDefaultMode()) return emitResult({ computer: { captchaTally: tally, routes, logFailures: logFailed, captchaCost: cost, heldOff, skippedKinds: skipped, voters } });
     if (!tally.length) { process.stdout.write('No human checks have been met in the last 30 days.\n'); return; }
     process.stdout.write('Human checks met in the last 30 days (family: cleared of runs, average seconds):\n');
     for (const row of tally) process.stdout.write(`  ${row.family}: ${row.cleared} of ${row.runs}, ${Math.round(row.seconds / row.runs)}s\n`);
+    if (routes.length) {
+      process.stdout.write('reCAPTCHA routes (cleared of tried, average seconds and asks; why the others ended):\n');
+      for (const row of routes) process.stdout.write(`  ${row.route}: ${row.cleared} of ${row.runs}, ${Math.round(row.seconds / row.runs)}s, ${Math.round(row.asks / row.runs)} asks; ${Object.entries(row.reasons).sort((a, b) => b[1] - a[1]).map(([why, n]) => `${why} ${n}`).join(', ') || 'none failed'}\n`);
+    }
+    if (logFailed) process.stdout.write(`Captcha records that could not be written: ${logFailed}.\n`);
     if (cost.asks) process.stdout.write(`Model asks: ${cost.asks} (${cost.subscription} on your own subscription, the rest on Gateway credit). Most asked: ${cost.models.slice(0, 5).map(row => `${row.model} ${row.asks}`).join(', ')}.\n`);
     if (voters.length) { process.stdout.write('Voters, by how often they sided with an accepted answer:\n'); for (const row of voters) process.stdout.write(`  ${row.roster}: ${row.model} ${Math.round(100 * row.right / row.asked)}% of ${row.asked}\n`); }
     if (heldOff.length) process.stdout.write(`Left alone for now (three refusals in a row): ${heldOff.join(', ')}.\n`);

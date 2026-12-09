@@ -518,6 +518,65 @@ export async function askCaptchaText(image: ImageInput, options: AskOptions = {}
 
 // ── listening ───────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** Speech-to-text models for the spoken challenge, by the Gateway's own /v1/audio/transcriptions. Cartesia Ink (ink-whisper, the batch-capable
+ * Ink) hears the clip first; after an answer the widget rejected, the next clip goes to a second opinion from another vendor (whisper-large-v3,
+ * then scribe_v2), alternating. Fixed order, no setting: the subscription holds Ink at no per-clip cost to the run. */
+export const TRANSCRIBE_FIRST = 'ink-whisper';
+export const TRANSCRIBE_SECOND = ['whisper-large-v3', 'scribe_v2'] as const;
+const TRANSCRIBE_MS = 30_000;
+
+/** The models to ask, in order, when `rejected` clips in this run were typed and refused: Ink alone at first, then the second opinions
+ * (each ahead of Ink in turn), Ink last. */
+export function transcribeOrder(rejected: number): string[] {
+  if (rejected <= 0) return [TRANSCRIBE_FIRST, ...TRANSCRIBE_SECOND];
+  const second = TRANSCRIBE_SECOND[(rejected - 1) % TRANSCRIBE_SECOND.length]!;
+  return [second, TRANSCRIBE_FIRST, ...TRANSCRIBE_SECOND.filter(model => model !== second)];
+}
+
+export interface TranscriptOptions { signal?: AbortSignal; fetchImpl?: typeof fetch; connection?: { baseUrl: string; apiKey: string };
+  /** Clips of this run the widget has already refused: 0 asks Ink; more asks a second opinion first. */ rejected?: number;
+  /** Where a model that failed and the one that took over are said (a counted, visible fallback). */ trace?: (line: string) => void }
+
+/** The words spoken in an audio challenge clip, through the account's Gateway. Ink first; the next model only when the one before gave an
+ * error or no words, and each such step is said in `trace`. Never throws. `lastModel` of the options' result is reported via trace. */
+export async function askTranscript(audio: Buffer, mimeType: string, options: TranscriptOptions = {}): Promise<string | undefined> {
+  let connection = options.connection;
+  try {
+    if (!connection) {
+      const { gatewayConnection } = await import('../models/for-session.js');
+      const Conf = (await import('conf')).default;
+      connection = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
+    }
+  } catch (error) {
+    options.trace?.(`audio: no Gateway connection to transcribe with (${error instanceof Error ? error.message : String(error)})`);
+    return undefined;
+  }
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const name = /wav/i.test(mimeType) ? 'clip.wav' : /ogg/i.test(mimeType) ? 'clip.ogg' : 'clip.mp3';
+  const order = transcribeOrder(options.rejected ?? 0);
+  for (const [index, model] of order.entries()) {
+    if (options.signal?.aborted) return undefined;
+    let why = 'no words';
+    try {
+      const form = new FormData();
+      form.append('model', model);
+      form.append('language', 'en');
+      form.append('file', new Blob([new Uint8Array(audio)], { type: mimeType }), name);
+      const timeout = AbortSignal.timeout(TRANSCRIBE_MS);
+      const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+      const response = await fetchImpl(`${connection.baseUrl}/v1/audio/transcriptions`, { method: 'POST', headers: { authorization: `Bearer ${connection.apiKey}` }, body: form, signal });
+      if (response.ok) {
+        const text = String(((await response.json()) as { text?: unknown }).text ?? '').trim();
+        if (text) { options.trace?.(`audio: ${model} heard "${text.slice(0, 80)}"${index > 0 || (options.rejected ?? 0) > 0 ? ` (${index > 0 ? 'fallback after ' + order[index - 1] + ' failed' : 'second opinion after a refused answer'})` : ''}`); return text; }
+      } else why = `HTTP ${response.status}`;
+    } catch (error) {
+      why = error instanceof Error ? error.message.slice(0, 80) : String(error).slice(0, 80);
+    }
+    options.trace?.(`audio: ${model} gave nothing (${why})`);
+  }
+  return undefined;
+}
+
 /** What gets typed for an audio challenge: lower case, no punctuation, single spaces. */
 export function cleanTranscript(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9\s']/g, ' ').replace(/\s+/g, ' ').trim();

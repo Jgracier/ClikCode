@@ -6,6 +6,7 @@ import { cleanTranscript } from './captcha-model.js';
 import { toTarget, visitorClick, type Asks, type Box, type Hands } from './human-check-hands.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
 import { tapKey } from './human-input.js';
+import type { RouteReason, RouteTracker } from './captcha-routes.js';
 
 /** A challenge as the widget itself lays it out: the instruction, the target word, each square's place on the page
  * (frame offset added), a key per square that changes when the widget swaps its picture, and the confirm button. */
@@ -113,7 +114,7 @@ export async function matchingTiles(frame: Frame, layout: PuzzleLayout, indices:
 
 /** reCAPTCHA's audio challenge: switch to it, fetch the clip, have it transcribed, type the words, verify.
  * `refused` means Google would not serve audio here (or it could not be heard) and the pictures are back. */
-export async function solveRecaptchaAudio(page: Page, frame: Frame, box: Box, transcribe: (audio: Buffer, mimeType: string) => Promise<string | undefined>, random: () => number, sleep: (ms: number) => Promise<void>, trace?: (line: string) => void): Promise<'typed' | 'refused'> {
+export async function solveRecaptchaAudio(page: Page, frame: Frame, box: Box, transcribe: NonNullable<Asks['transcribe']>, random: () => number, sleep: (ms: number) => Promise<void>, trace?: (line: string) => void, rejected = 0, fail: (reason: RouteReason) => void = () => undefined, routes?: RouteTracker): Promise<'typed' | 'refused'> {
   const READ = `(() => {
     const r = el => { if (!el) return null; const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 ? { x: b.x, y: b.y, width: b.width, height: b.height } : null; };
     const source = document.querySelector('#audio-source');
@@ -131,20 +132,20 @@ export async function solveRecaptchaAudio(page: Page, frame: Frame, box: Box, tr
   // The widget's word on the last clip typed ("Multiple correct solutions required - please solve more"), for the trace.
   if (state.field && state.said.trim()) trace?.(`audio: the widget said "${state.said.trim().slice(0, 100)}"`);
   if (!state.field) {
-    if (!state.toAudio) return 'refused';
+    if (!state.toAudio) { fail(state.refused ? 'audio-refused-automated-queries' : 'audio-not-offered'); return 'refused'; }
     trace?.('audio: switching to the spoken challenge');
     await visitorClick(page.mouse, inPage(state.toAudio), random, sleep);
     // The spoken challenge takes a moment to load; a refusal shows at once.
     for (let waited = 0; waited < 7_000; waited += 700) { await sleep(700); state = await read(); if (!state || state.refused || (state.field && state.src)) break; }
   }
-  if (!state || state.refused || !state.field || !state.src) { trace?.(`audio: not offered here${state?.refused ? ' (Google refused it)' : ''}`); return backToPictures(state); }
+  if (!state || state.refused || !state.field || !state.src) { fail(state?.refused ? 'audio-refused-automated-queries' : 'audio-not-offered'); trace?.(`audio: not offered here${state?.refused ? ' (Google refused it)' : ''}`); return backToPictures(state); }
   let clip: Buffer | undefined;
   // As the tab (tab-fetch.ts): on an egress the clip leaves through the same way out, with the same cookies, as the challenge.
   try { const res = await fetchAsTab(page, state.src, { timeoutMs: 15_000, frame }); if (res.ok) clip = res.body; } catch { clip = undefined; }
-  if (!clip || clip.length < 1_000) { trace?.('audio: the clip could not be fetched'); return backToPictures(state); }
-  const heard = await transcribe(clip, 'audio/mpeg');
+  if (!clip || clip.length < 1_000) { fail('audio-clip-unfetched'); trace?.('audio: the clip could not be fetched'); return backToPictures(state); }
+  const heard = await transcribe(clip, 'audio/mpeg', rejected, line => { trace?.(line); const model = /^audio: (\S+) heard/.exec(line)?.[1]; if (model) routes?.sttHeard(model); });
   const words = heard ? cleanTranscript(heard) : '';
-  if (words.length < 3) { trace?.('audio: nothing could be made out'); return backToPictures(state); }
+  if (words.length < 3) { fail('stt-nothing-heard'); trace?.('audio: nothing could be made out'); return backToPictures(state); }
   trace?.(`audio: typing ${words.split(' ').length} words`);
   await visitorClick(page.mouse, inPage(state.field), random, sleep);
   // A field still holding the last clip's words would get these appended to them.
@@ -198,6 +199,7 @@ export async function gridRound(hands: Hands, frame: Frame, box: Box): Promise<{
     const hits = await matchingTiles(frame, current, pending, asks.tile, timing, lenient && pass === 0);
     picked += hits.length;
     trace?.(`${current.tiles.length} squares, "${current.instruction}" pass ${pass + 1}${lenient && pass === 0 ? ' (a match was left out: one voter is enough)' : ''}: asked ${pending.length} [${pending.join(',')}], picked [${hits.join(',')}] (pictures ${Math.round(timing.shotsMs / 100) / 10}s, answers ${Math.round(timing.asksMs / 100) / 10}s)`);
+    hands.routes?.voteWaited(timing.asksMs / 1000);
     for (const index of hits) { const at = current.tiles[index]; if (at) await visitorClick(page.mouse, toTarget(at), random, sleep); }
     if (!hits.length) break;
     // A "click until none are left" grid does not keep a clicked square selected: it marks it as waiting and fades a new picture into it.
