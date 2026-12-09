@@ -60,6 +60,8 @@ export interface AccountFacts {
   harness?: string;
   /** Recorded as signed in, but its credential is gone from its profile. */
   signedOutOnDisk: boolean;
+  /** The check of its profile threw: not known to be signed in, so its sign-in is offered again. */
+  signInUnchecked?: true;
   /** accountCanTakeTurn: signed in, verified, usage left. */
   canTakeTurn: boolean;
   /** When an account out of usage is back (accountBackAt). */
@@ -78,8 +80,10 @@ export function serviceAccountView(account: AiHarnessAccount, facts: AccountFact
   const usage = usageSummary(facts.windows, facts.backAt);
   const withUsage = usage ? { usage } : {};
   if (!facts.harness) return { ...base, status: 'unknown', detail: `${account.provider} is no longer a supported tool` };
-  if (account.status === 'needs_login' || facts.signedOutOnDisk) {
-    return { ...base, status: 'needs-login', ...(account.neverSignedIn ? { detail: 'never signed in' } : facts.signedOutOnDisk ? { detail: 'its sign-in is gone from its profile' } : {}) };
+  if (account.status === 'needs_login' || facts.signedOutOnDisk || facts.signInUnchecked) {
+    const detail = account.neverSignedIn ? 'never signed in' : facts.signedOutOnDisk ? 'its sign-in is gone from its profile'
+      : facts.signInUnchecked && account.status !== 'needs_login' ? 'its sign-in could not be checked' : undefined;
+    return { ...base, status: 'needs-login', ...(detail ? { detail } : {}) };
   }
   if (account.status === 'offline') return { ...base, status: 'unknown', detail: 'offline', ...withUsage };
   if (account.verification) {

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type Conf from 'conf';
-import { quiet, lifecycle } from '../runtime/lifecycle-log.js';
+import { quiet, lifecycle, swallowed } from '../runtime/lifecycle-log.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { deleteConversations } from '../session/state/deletions.js';
@@ -31,6 +31,28 @@ import { serviceAccountView, serviceProviders, type ServiceAccount } from './acc
 import { LoginRegistry, type LoginDriver } from './logins.js';
 import type { ServiceBackend } from './server.js';
 import { DEFAULT_TURN_TIMEOUT_MS, EventObserver, errorReason, retryAfterSeconds, safeMessage, turnPrompt, type TurnEvent, type TurnRequest } from './turns.js';
+
+/** Checks that threw, by which: each is counted and logged, and read as unknown -- a CLI not known to be installed is
+ * offered its install (ensureNativeHarness checks again), and a sign-in not known to be there is offered again rather
+ * than a turn run on a credential that may be gone. */
+export const backendCheckErrors = { installed: 0, signedOut: 0 };
+
+/** A failed check: counted, logged (ids and errno only, never the credential), and answered with `unknown`. */
+const checkFailed = <T>(which: keyof typeof backendCheckErrors, unknown: T) => (error: unknown): T => {
+  backendCheckErrors[which] += 1;
+  swallowed(`service/backend.${which}`, error);
+  return unknown;
+};
+
+/** Whether `account`'s credential is gone from its profile: true, false, or 'unknown' when the check threw. */
+async function signedOutOnDisk(account: AiHarnessAccount): Promise<boolean | 'unknown'> {
+  return accountSignedOutOnDisk(account).catch(checkFailed('signedOut', 'unknown' as const));
+}
+
+/** Whether `harness`'s CLI is on disk; undefined (unknown) when the check threw. */
+async function installedOrUnknown(harness: Parameters<typeof inspectNativeHarnessForPicker>[0]): Promise<boolean | undefined> {
+  return inspectNativeHarnessForPicker(harness).then((inspection) => inspection.installed, checkFailed('installed', undefined));
+}
 
 /** The harness behind a provider id or a harness command, when ClikCode can sign in to it here. */
 function signInHarness(provider: string) {
@@ -67,8 +89,8 @@ export async function preinstallSignInTools(signal: AbortSignal, log: (line: str
   for (const harness of builtInHarnesses()) {
     if (signal.aborted) return;
     if (!signInHarness(harness.command)) continue;
-    const before = await inspectNativeHarnessForPicker(harness).catch(() => ({ installed: false }));
-    if (before.installed) continue;
+    // Unknown is tried: ensureNativeHarness checks again and installs only what is missing.
+    if (await installedOrUnknown(harness) === true) continue;
     const started = Date.now();
     try {
       await ensureNativeHarness(harness);
@@ -86,9 +108,11 @@ function vendorAccounts(state: HarnessState): AiHarnessAccount[] {
 async function accountView(account: AiHarnessAccount, state: HarnessState): Promise<ServiceAccount> {
   const harness = localHarnessForProvider(account.provider);
   const reading = await accountUsageReading(account, state, { cachedOnly: true }).catch(quiet('service/backend'));
+  const signedOut = await signedOutOnDisk(account);
   return serviceAccountView(account, {
     ...(harness ? { harness: harness.command } : {}),
-    signedOutOnDisk: await accountSignedOutOnDisk(account).catch(() => false),
+    signedOutOnDisk: signedOut === true,
+    ...(signedOut === 'unknown' ? { signInUnchecked: true as const } : {}),
     canTakeTurn: accountCanTakeTurn(account),
     ...(accountBackAt(account) ? { backAt: accountBackAt(account)! } : {}),
     ...(reading?.windows ? { windows: reading.windows } : {}),
@@ -111,7 +135,12 @@ export function machineBackend(config: Conf): ServiceBackend {
   let installedRead: { at: number; read: Promise<Map<string, boolean>> } | undefined;
   const installedNow = (harnesses: ReturnType<typeof builtInHarnesses>) => {
     if (!installedRead || Date.now() - installedRead.at > INSTALLED_MS) {
-      const read = Promise.all(harnesses.map(async (harness) => [harness.command, (await inspectNativeHarnessForPicker(harness).catch(() => ({ installed: false }))).installed] as const)).then((pairs) => new Map(pairs));
+      // Unknown is said as not installed (its install is offered, and needsInstall checks again), and not kept: the next list asks again.
+      const read = Promise.all(harnesses.map(async (harness) => [harness.command, await installedOrUnknown(harness)] as const))
+        .then((pairs) => {
+          if (pairs.some(([, installed]) => installed === undefined)) installedRead = undefined;
+          return new Map(pairs.map(([command, installed]) => [command, installed === true]));
+        });
       installedRead = { at: Date.now(), read };
     }
     return installedRead.read;
@@ -175,8 +204,10 @@ export async function runServiceTurn(config: Conf, request: TurnRequest, emit: (
   if (!account) { emit({ type: 'error', reason: 'needs-login', message: 'No such account.' }); return; }
   const harness = localHarnessForProvider(account.provider);
   if (!harness || !harnessCanRunTurns(harness)) { emit({ type: 'error', reason: 'crashed', message: `${account.provider} cannot run turns here.` }); return; }
-  if (account.status === 'needs_login' || await accountSignedOutOnDisk(account).catch(() => false)) {
-    emit({ type: 'error', reason: 'needs-login', message: `${account.label} needs a sign-in.` });
+  const signedOut = account.status === 'needs_login' || await signedOutOnDisk(account);
+  if (signedOut) {
+    // Unknown is not run: its sign-in is offered again, as provider-status does, rather than a turn on a credential that may be gone.
+    emit({ type: 'error', reason: 'needs-login', message: signedOut === 'unknown' ? `${account.label}'s sign-in could not be checked; sign in again.` : `${account.label} needs a sign-in.` });
     return;
   }
   if (account.verification) { emit({ type: 'error', reason: 'revoked', message: `${harness.displayName} will not serve ${account.label} until it is verified.` }); return; }
