@@ -181,6 +181,19 @@ describe('a terminal that covers its top rows', () => {
     } finally { rl.close(); }
   });
 
+  it('the chat history draws no context gauge: it belongs to the chat that was open, and the history is outside any chat', () => {
+    terminalFacts.coveredTopRows = 4;
+    const rl = conversation(30);
+    try {
+      rl.setContextGauge('41k/100k');
+      rl.flushPaint();
+      expect(rl.alternatePrevious.some((row) => row.includes('41k/100k'))).toBe(true);
+      rl.surface = 'history';
+      rl.paintCurrent();
+      expect(rl.alternatePrevious.some((row) => row.includes('41k/100k'))).toBe(false);
+    } finally { rl.close(); }
+  });
+
   it('the chat history is pinned to the top: its first row is on the same screen row at every screen height, however few chats it lists', () => {
     terminalFacts.coveredTopRows = 4;
     const firstRow = (screenRows: number): number => {
