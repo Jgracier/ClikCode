@@ -29,7 +29,7 @@ import type { ApprovalPreview } from '../tui/render/approval-block.js';
 import type { LiveTurnInputResult } from '../turn/live-input.js';
 import { SignInEnded, type SignInOutcome, type SignInRequest, type TurnObserver } from '../turn/observer.js';
 import { ownedSignIn, ownedSignInKey, signInStateEvent } from './owned-sign-in.js';
-import type { ServiceLogin } from '../service/logins.js';
+import type { LoginOutcome, ServiceLogin } from '../service/logins.js';
 import { SubagentFeed } from './subagent-feed.js';
 import type { SubAgentRow } from '../harness/subagent-read.js';
 import { encodeFrame, isTranscriptActivity, type LiveActivity, type LiveThought, type LiveTurn, type WorkerEvent } from './protocol.js';
@@ -392,9 +392,11 @@ export class BroadcastObserver implements TurnObserver {
   /** A turn's end, whatever it was: nobody is left to answer what it asked. */
   private dropPending(): void {
     const hadApprovals = this.pendingApprovals.size > 0 || this.pendingQuestions.size > 0;
+    // A sign-in this worker runs ends as cancelled, its own final state saying so (settleSignIn, from its onChange).
+    for (const pending of [...this.pendingSignIns.values()]) pending.owned?.login.cancel();
     // A sign-in too: the window running it takes it down, and none still holds it.
     for (const id of [...this.pendingApprovals.keys(), ...this.pendingQuestions.keys(), ...this.pendingSignIns.keys()]) this.broadcast({ type: 'request-closed', id });
-    for (const pending of this.pendingSignIns.values()) { this.broadcast(needsSignIn(pending.event, false)); pending.owned?.login.cancel(); }
+    for (const pending of this.pendingSignIns.values()) { this.broadcast(needsSignIn(pending.event, false, { outcome: 'cancelled' })); pending.owned?.login.cancel(); }
     for (const pending of this.pendingApprovals.values()) pending.resolve(false);
     this.pendingApprovals.clear();
     for (const pending of this.pendingQuestions.values()) pending.resolve({ kind: 'cancelled' });
@@ -766,18 +768,27 @@ export class BroadcastObserver implements TurnObserver {
     this.pendingSignIns.delete(id);
     pending.unwatch();
     this.userWaitChanged();
+    // A worker-run login still going (Stop) ends first: its final state goes out before the request closes, and is how it ended.
+    pending.owned?.login.cancel();
+    const view = pending.owned?.login.view();
+    const ending: SignInEnding = view?.outcome ? { outcome: view.outcome, ...(view.reason ? { reason: view.reason } : {}) }
+      : !failure ? { outcome: 'signed-in' }
+      : { outcome: failure.outcome === 'cancelled' ? 'cancelled' : 'failed', ...(failure.outcome === 'cancelled' ? {} : { reason: `sign-in-${failure.outcome}` }) };
     // Every other window attached asked the same question: it is over for them too.
     this.broadcast({ type: 'request-closed', id });
-    this.broadcast(needsSignIn(pending.event, false));
-    pending.owned?.login.cancel();
+    this.broadcast(needsSignIn(pending.event, false, ending));
     if (failure) pending.reject(failure);
     else pending.resolve();
   }
 }
 
-const needsSignIn = (event: { id: string; name: string } & Partial<{ command: string; provider: string }>, pending: boolean): WorkerEvent => ({
+/** How a sign-in ended, on its `needs-sign-in pending:false`: for a worker-run one, its login's final state (LoginView). */
+type SignInEnding = { outcome: LoginOutcome; reason?: string };
+
+const needsSignIn = (event: { id: string; name: string } & Partial<{ command: string; provider: string }>, pending: boolean, ending?: SignInEnding): WorkerEvent => ({
   type: 'needs-sign-in', id: event.id, pending, name: event.name,
   ...(event.provider ? { provider: event.provider } : {}), ...(event.command ? { harness: event.command } : {}),
+  ...(ending ? { outcome: ending.outcome, ...(ending.reason ? { reason: ending.reason } : {}) } : {}),
 });
 
 const signInPending = (event: { id: string; name: string }): WorkerEvent => ({ type: 'sign-in-pending', id: event.id, name: event.name });

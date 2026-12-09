@@ -49,5 +49,7 @@ export function signInStateEvent(id: string, name: string, view: LoginView): Wor
     ...(view.secret ? { secret: true } : {}),
     ...(view.acceptsInput ? { acceptsInput: true } : {}),
     ...(view.error ? { error: view.error } : {}),
+    ...(view.outcome ? { outcome: view.outcome } : {}),
+    ...(view.reason ? { reason: view.reason } : {}),
   };
 }

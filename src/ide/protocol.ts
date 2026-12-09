@@ -379,8 +379,10 @@ export type IdeEvent =
    * link, and offer `sign-in-cancel`. Sent again if the code arrives later;
    * `done` when it is over, however it ended. `ask`: a key it takes
    * instead, offered as a row on the card (answered by `sign-in-answer`) --
-   * the terminal's hint line under the link, never a sheet over it. */
-  | { type: 'sign-in-link'; id: string; name: string; url?: string; code?: string; done?: boolean; ask?: { prompt: string; secret?: boolean } }
+   * the terminal's hint line under the link, never a sheet over it. With `done`, a worker-run sign-in's `outcome` (from its final
+   * state) and, when `failed`, `reason`: a typed reason such as `signed-in-but-not-stored:keychain-unavailable`, never secrets. */
+  | { type: 'sign-in-link'; id: string; name: string; url?: string; code?: string; done?: boolean; ask?: { prompt: string; secret?: boolean };
+      outcome?: 'signed-in' | 'failed' | 'cancelled'; reason?: string }
   /** A provider switch (`choose` kind `provider`) ended: the target's status as chosen (`ready`, `not-installed`, `not-signed-in`),
    * `compat` when `claude` runs through the macOS legacy shim, `signedIn` after the switch, and `outcome`. A signed-out target
    * signs in at once, on a `sign-in-link` card, before the chat moves; `sign-in-cancelled` / `sign-in-failed` mean it did NOT
