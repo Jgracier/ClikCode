@@ -79,6 +79,8 @@ export class ServiceLogin {
   private accountId?: string;
   private error?: string;
   private reason?: string;
+  /** It was cancelled (cancel()): typed, not read back out of its (scrubbed) error text. */
+  private cancelled = false;
   private readonly controller = new AbortController();
   finishedAt?: number;
   private installing = false;
@@ -109,7 +111,7 @@ export class ServiceLogin {
   /** How it ended, from its final state: the one source every surface reads. */
   private ending(): { outcome: LoginOutcome; reason?: string } {
     if (this.state === 'connected') return { outcome: 'signed-in' };
-    if (this.error === 'cancelled') return { outcome: 'cancelled' };
+    if (this.cancelled) return { outcome: 'cancelled' };
     return { outcome: 'failed', reason: this.reason ?? 'login-error' };
   }
 
@@ -153,6 +155,7 @@ export class ServiceLogin {
 
   cancel(): void {
     if (this.finishedAt) return;
+    this.cancelled = true;
     this.finish('failed', { error: 'cancelled' });
   }
 

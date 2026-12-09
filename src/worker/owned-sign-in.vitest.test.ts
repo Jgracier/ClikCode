@@ -11,6 +11,7 @@ vi.mock('../harness/transport/native/login.js', async (original) => ({
 
 import { BroadcastObserver } from './broadcast-observer.js';
 import { SignedInButNotStored } from '../harness/accounts/auth-files.js';
+import { ServiceLogin } from '../service/logins.js';
 import type { WorkerEvent } from './protocol.js';
 
 const request = { command: 'claude', argv: ['auth', 'login'], environment: { CLAUDE_CONFIG_DIR: '/p/a' }, name: 'Claude Code', provider: 'anthropic' };
@@ -161,5 +162,50 @@ describe('a sign-in the worker owns', () => {
     turn.rejectPendingRequests();
     await dropped;
     expect(ending.events.filter((event) => event.type === 'needs-sign-in' && !event.pending)).toEqual([expect.objectContaining({ outcome: 'cancelled' })]);
+  });
+
+  it('a vendor error that only reads "cancelled" is a failure, not a cancel: cancelled is typed on the login', async () => {
+    login.calls.length = 0;
+    const observer = new BroadcastObserver();
+    const bridge = window(observer, true);
+    const outcome = observer.signIn({ ...request, environment: { CLAUDE_CONFIG_DIR: '/p/j' } }).then(() => 'signed in', (error: { outcome?: string }) => error.outcome);
+    await settle();
+    login.calls[0]!.fail(new Error('cancelled'));
+    expect(await outcome).toBe('failed');
+    expect(ends(bridge.events).needs).toMatchObject({ pending: false, outcome: 'failed', reason: 'login-error' });
+  });
+
+  it('a cancel stays a cancel when its error text is scrubbed (the user typed the word)', async () => {
+    const owned = new ServiceLogin('anthropic');
+    const asked: Array<Promise<string>> = [];
+    void owned.run({
+      resolve: () => undefined, needsInstall: async () => false, install: async () => undefined,
+      signIn: async (_command, _options, screen) => { asked.push(screen.ask('Paste code', false)); await new Promise(() => undefined); return { id: 'x' }; },
+    }, 'claude', {});
+    await settle();
+    expect(owned.view().state).toBe('awaiting-input');
+    owned.input('cancelled');
+    owned.cancel();
+    expect(owned.view()).toMatchObject({ outcome: 'cancelled', error: '[hidden]' });
+  });
+
+  it('the turn ending closes a worker-run and a window-run sign-in once each, as cancelled', async () => {
+    login.calls.length = 0;
+    const observer = new BroadcastObserver();
+    const canvas = window(observer, true);
+    const terminal = window(observer, false);
+    observer.noteTurnSender(canvas.socket);
+    const owned = observer.signIn({ ...request, environment: { CLAUDE_CONFIG_DIR: '/p/k' } }).catch((error: { outcome?: string }) => error.outcome);
+    observer.noteTurnSender(terminal.socket);
+    const windowRun = observer.signIn({ ...request, environment: { CLAUDE_CONFIG_DIR: '/p/l' } }).catch((error: { outcome?: string }) => error.outcome);
+    await settle();
+    expect(login.calls).toHaveLength(1);
+    observer.rejectPendingRequests();
+    expect(await owned).toBe('cancelled');
+    expect(await windowRun).toBe('cancelled');
+    const closed = terminal.events.filter((event) => event.type === 'needs-sign-in' && !event.pending);
+    expect(closed).toHaveLength(2);
+    expect(new Set(closed.map((event) => (event as { id: string }).id)).size).toBe(2);
+    for (const event of closed) expect(event).toMatchObject({ outcome: 'cancelled' });
   });
 });
