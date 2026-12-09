@@ -179,14 +179,28 @@ async function afterReplacement(frame: Frame, box: Box, before: PuzzleLayout, cl
   return last;
 }
 
+/** Challenges swapped for another, per run, before a sixteen-square grid is answered. */
+export const MAX_SWAPS = 12;
+
 /** One round of the picture grid: ask about every unselected square, click the matches (again for the squares a
  * "click until none are left" grid replaces), and say where the Verify button is. `reloaded`: the widget had said a matching square was
  * left out and no voter could find one, so pressing Verify again could only be refused: a fresh challenge was asked for instead.
  * Undefined when the challenge's layout could not be read. */
-export async function gridRound(hands: Hands, frame: Frame, box: Box): Promise<{ confirm: { x: number; x2: number; y: number; y2: number } } | 'reloaded' | undefined> {
+export async function gridRound(hands: Hands, frame: Frame, box: Box, swaps?: { refreshed: number }): Promise<{ confirm: { x: number; x2: number; y: number; y2: number } } | 'reloaded' | 'swapped' | undefined> {
   const { page, random, sleep, trace, asks } = hands;
   const layout = await readLayout(frame, box);
   if (!layout) return undefined;
+  // reCAPTCHA's sixteen-square grid is one picture cut in four rows, and an object spreads over several squares that a voter sees one at a
+  // time: 15 of 1,331 such rounds cleared (1%) against 33 of 449 for the nine-square kind (captcha-log 2026-12-08/09), at three voters
+  // and 16 asks a round. A fresh challenge costs no ask and often is the nine-square kind, so it is asked for first (the same twelve swaps
+  // hCaptcha has; past them the sixteen are answered).
+  if (swaps && layout.tileSelector === 'td.rc-imageselect-tile' && layout.tiles.length === 16 && !layout.dynamic && layout.reload && swaps.refreshed < MAX_SWAPS) {
+    swaps.refreshed++;
+    trace?.(`16 squares, "${layout.instruction}": asking for another challenge (swap ${swaps.refreshed} of ${MAX_SWAPS})`);
+    await visitorClick(page.mouse, toTarget(layout.reload), random, sleep);
+    await sleep(2_000 + random() * 1_000);
+    return 'swapped';
+  }
   // "Please select all matching images": the voters' majority left a matching square out last time. This round one voter seeing the target
   // is enough (the squares already selected stay as they are).
   const lenient = layout.said === 'more';
