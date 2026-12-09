@@ -45,6 +45,20 @@ export interface LoginView {
 
 export type LoginOutcome = 'signed-in' | 'failed' | 'cancelled';
 
+/** How a sign-in ended: its `outcome`, and the typed `reason` (LoginView's). */
+export interface LoginEnding { outcome: LoginOutcome; reason?: string }
+
+/** How a sign-in ended, from its final state: the one derivation every surface uses (a login's view, the worker's
+ * `needs-sign-in` for a sign-in a window ran or a turn dropped, the panel's card for an older worker's state). A final
+ * state that already says its `outcome` (a newer worker's) is taken as it is. `state` is a final one (connected,
+ * failed, timeout); `cancelled`: something stopped it rather than it failing. */
+export function loginEnding(final: { state: string; outcome?: LoginOutcome; cancelled?: boolean; reason?: string }): LoginEnding {
+  if (final.outcome) return { outcome: final.outcome, ...(final.reason ? { reason: final.reason } : {}) };
+  if (final.state === 'connected') return { outcome: 'signed-in' };
+  if (final.cancelled) return { outcome: 'cancelled', ...(final.reason ? { reason: final.reason } : {}) };
+  return { outcome: 'failed', reason: final.reason ?? 'login-error' };
+}
+
 /** What a login needs from the machine: everything vendor-specific. The
  * service's real one is service/backend.ts; tests give a fake harness. */
 export interface LoginDriver {
@@ -105,15 +119,8 @@ export class ServiceLogin {
       ...(beside ? { prompt: describe(beside), acceptsInput: true } : {}),
       ...(this.accountId ? { accountId: this.accountId } : {}),
       ...(this.error ? { error: this.error } : {}),
-      ...(this.finishedAt ? this.ending() : {}),
+      ...(this.finishedAt ? loginEnding({ state: this.state, cancelled: this.cancelled, ...(this.reason ? { reason: this.reason } : {}) }) : {}),
     };
-  }
-
-  /** How it ended, from its final state: the one source every surface reads. */
-  private ending(): { outcome: LoginOutcome; reason?: string } {
-    if (this.state === 'connected') return { outcome: 'signed-in' };
-    if (this.cancelled) return { outcome: 'cancelled', ...(this.reason ? { reason: this.reason } : {}) };
-    return { outcome: 'failed', reason: this.reason ?? 'login-error' };
   }
 
   private changed(): void {

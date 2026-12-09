@@ -13,6 +13,7 @@ import type { HarnessPrompter, PickerOption, PickerSettings } from '../harness/p
 import type { HarnessSession } from '../session/model.js';
 import type { IdeEvent, IdePickItem, IdeUiRequest, IdeUiResult } from './protocol.js';
 import { sessionEvent } from './session-event.js';
+import { loginEnding, type LoginEnding, type LoginOutcome } from '../service/logins.js';
 
 export interface IdeChannel {
   send(event: IdeEvent): void;
@@ -113,11 +114,12 @@ export class IdePrompter implements HarnessPrompter {
 
   /** The card of a sign-in the worker runs, as it now stands: the link and code, the key row while it asks, gone when it ended.
    * Its Cancel and typed text go back through `hooks` -- this screen only draws it, so closing it ends nothing. */
-  workerSignIn(state: { id: string; name: string; state: string; verificationUrl?: string; userCode?: string; prompt?: string; secret?: boolean; acceptsInput?: boolean; outcome?: 'signed-in' | 'failed' | 'cancelled'; reason?: string }, hooks: { cancel: () => void; answer: (text: string) => void }): void {
+  workerSignIn(state: { id: string; name: string; state: string; verificationUrl?: string; userCode?: string; prompt?: string; secret?: boolean; acceptsInput?: boolean; outcome?: LoginOutcome; reason?: string }, hooks: { cancel: () => void; answer: (text: string) => void }): void {
     const { id, name } = state;
     if (state.state === 'connected' || state.state === 'failed' || state.state === 'timeout') {
-      // How it ended is the final state's own (`outcome`, `reason`); an older worker's has none, read from the state alone.
-      const outcome = state.outcome ?? (state.state === 'connected' ? 'signed-in' : 'failed');
+      // How it ended is the final state's own (`outcome`); an older worker's has none, and loginEnding reads it from the
+      // state alone. The card names only a reason the worker gave, and only for a failure.
+      const { outcome } = loginEnding(state);
       this.closeWorkerSignIn(id, { outcome, ...(outcome === 'failed' && state.reason ? { reason: state.reason } : {}) });
       return;
     }
@@ -139,7 +141,7 @@ export class IdePrompter implements HarnessPrompter {
   }
 
   /** The worker's sign-in ended (or its request closed): the card goes, saying how it ended when its final state did. */
-  closeWorkerSignIn(id: string, ending?: { outcome: 'signed-in' | 'failed' | 'cancelled'; reason?: string }): void {
+  closeWorkerSignIn(id: string, ending?: LoginEnding): void {
     const shown = this.workerSignIns.get(id);
     if (!shown) return;
     this.workerSignIns.delete(id);
