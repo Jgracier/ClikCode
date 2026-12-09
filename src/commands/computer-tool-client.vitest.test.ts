@@ -23,8 +23,9 @@ let server: Server;
 let connections: Socket[];
 let received: ClientCommand[];
 
-/** A worker; `answers` false is one from before calls without an attach (it ignores them). */
-function worker(answers: boolean): Promise<void> {
+/** A worker; `answers` false is one from before calls without an attach (it ignores them); 'takes' takes each call and
+ * never finishes it (a call waiting on a person). */
+function worker(answers: boolean | 'takes'): Promise<void> {
   connections = [];
   received = [];
   server = createServer((socket) => {
@@ -36,6 +37,7 @@ function worker(answers: boolean): Promise<void> {
         received.push(command);
         if (!answers || command.type !== 'computer-tool' || command.token !== 'tok') continue;
         socket.write(encodeFrame({ type: 'computer-tool-started', id: command.id }));
+        if (answers === 'takes') continue;
         socket.write(encodeFrame({ type: 'computer-tool-result', id: command.id, ok: true, output: `did ${command.tool}` }));
       }
     });
@@ -104,6 +106,56 @@ describe('the computer tools\' connection to the worker', () => {
       // The second went straight to the old way: the line was not asked again.
       expect(received).toHaveLength(1);
       expect(fake.attach).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  // 2026-12-09: the call was given up here after ten minutes but the line stayed open for the other calls, so the
+  // worker never heard it: the call (a login question) ran on and the chat's finished turn waited on it for ever.
+  it('tells the worker when it gives a taken call up after ten minutes, on the line it keeps open', async () => {
+    await worker('takes');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const given = call('browser_use');
+      const settled = given.catch((error: unknown) => error);
+      await vi.waitFor(() => expect(received).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(await settled).toMatchObject({ message: 'The tool did not finish in time.' });
+      const id = (received[0] as { id: string }).id;
+      await vi.waitFor(() => expect(received).toContainEqual({ type: 'computer-tool-cancel', id, token: 'tok' }));
+      expect(connections[0]!.destroyed).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('tells the worker when the agent withdraws a taken call', async () => {
+    await worker('takes');
+    const withdraw = new AbortController();
+    const given = callWorkerTool({ chat: 'chat-1', tool: 'browser_use', args: {}, signal: withdraw.signal }).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20)); // the worker said it took the call
+    withdraw.abort();
+    expect(await given).toMatchObject({ message: 'Stopped.' });
+    const id = (received[0] as { id: string }).id;
+    await vi.waitFor(() => expect(received).toContainEqual({ type: 'computer-tool-cancel', id, token: 'tok' }));
+  });
+
+  it('does not give up a call the worker has not yet said it took: it is asked again under the same id', async () => {
+    await worker(false);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fake.attach.mockImplementation(async () => {
+        const client = Object.assign(new EventEmitter(), {
+          send: (command: ClientCommand) => {
+            if (command.type === 'computer-tool') queueMicrotask(() => client.emit('event', { type: 'computer-tool-result', id: command.id, ok: true, output: 'ok' }));
+          },
+          close: vi.fn(),
+        });
+        return client;
+      });
+      const first = call('a');
+      await vi.waitFor(() => expect(received).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(5_000);
+      await first;
+      expect(received.map((command) => command.type)).toEqual(['computer-tool']);
     } finally { vi.useRealTimers(); }
   });
 });

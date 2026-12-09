@@ -164,6 +164,11 @@ export function createCommandHandler(ctx: WorkerContext) {
       runComputerTool(socket, command, connection);
       return;
     }
+    // Only ever this connection's own wait on the call: a call another caller still waits on runs on.
+    if (command.type === 'computer-tool-cancel') {
+      if (command.token !== undefined ? command.token === token : connection.attached) toolCalls.release(socket, command.id);
+      return;
+    }
     if (connection.attaching) await connection.attaching.catch(quiet('worker/worker-commands'));
     if (!connection.attached) return;
     if (command.type === 'submit') {

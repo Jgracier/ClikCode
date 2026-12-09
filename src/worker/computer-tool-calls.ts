@@ -10,10 +10,12 @@ export interface ToolCallResult { ok: boolean; output: string }
 /** How long a finished call's result is kept for a late repeat. */
 const KEEP_MS = 10 * 60_000;
 
-interface Entry { waiters: Set<Socket>; result?: ToolCallResult; controller: AbortController }
+/** `ended`: the run finished, or every caller gave it up (its result can reach nobody, so nothing waits on it). */
+interface Entry { waiters: Set<Socket>; result?: ToolCallResult; controller: AbortController; ended: Promise<void>; abandon: () => void }
 
 export class ToolCalls {
-  private readonly running = new Set<Promise<void>>();
+  /** Calls whose run has not finished. */
+  private readonly running = new Set<Entry>();
   private readonly entries = new Map<string, Entry>();
   constructor(private readonly send: (socket: Socket, event: { type: 'computer-tool-started'; id: string } | ({ type: 'computer-tool-result'; id: string } & ToolCallResult)) => void, private readonly keepMs = KEEP_MS) {}
 
@@ -27,7 +29,9 @@ export class ToolCalls {
       else this.wait(known, socket);
       return;
     }
-    const entry: Entry = { waiters: new Set(), controller: new AbortController() };
+    let abandon!: () => void;
+    const abandoned = new Promise<void>((resolve) => { abandon = resolve; });
+    const entry: Entry = { waiters: new Set(), controller: new AbortController(), ended: abandoned, abandon };
     this.entries.set(id, entry);
     this.wait(entry, socket);
     const running = run(entry.controller.signal).catch((error: unknown) => ({ ok: false, output: error instanceof Error ? error.message : String(error) })).then((result) => {
@@ -37,14 +41,33 @@ export class ToolCalls {
       const timer = setTimeout(() => { if (this.entries.get(id) === entry) this.entries.delete(id); }, this.keepMs);
       timer.unref?.();
     }).catch(quiet('worker/computer-tool-calls'));
-    this.running.add(running);
-    void running.then(() => this.running.delete(running));
+    entry.ended = Promise.race([running, abandoned]);
+    this.running.add(entry);
+    void running.then(() => this.running.delete(entry));
+  }
+
+  /** `socket` no longer waits for call `id` (`computer-tool-cancel`): its own time limit passed, or its agent withdrew the
+   * call. The caller's connection stays open for its other calls, so this, not its closing, is what lets the run go. */
+  release(socket: Socket, id: string): void {
+    const entry = this.entries.get(id);
+    if (!entry || entry.result || !entry.waiters.delete(socket)) return;
+    this.giveUpIfUnwanted(entry);
+  }
+
+  /** A run nobody waits on any more is stopped (a private prompt it holds closes with it) and is no longer waited on. */
+  private giveUpIfUnwanted(entry: Entry): void {
+    if (entry.result || entry.waiters.size) return;
+    entry.controller.abort();
+    entry.abandon();
   }
 
   /** A model's final answer is not completion of tools it left awaiting human input.
-   * Wait through the result (including saving it), unless the user stops the turn. */
+   * Wait through the result (including saving it), unless the user stops the turn.
+   * Only calls someone still waits on: one every caller gave up (timed out, withdrawn) can deliver its result to
+   * nobody, and waiting on it held the finished turn open for ever (2026-12-09: 'login.amd.com details', 1 h 6 min). */
   async settled(signal?: AbortSignal): Promise<void> {
-    if (!this.running.size) return;
+    const awaited = (): Entry[] => [...this.running].filter((entry) => !entry.controller.signal.aborted);
+    if (!awaited().length) return;
     let abort!: () => void;
     const cancelled = new Promise<never>((_, reject) => {
       abort = () => reject(turnCancelledError());
@@ -52,7 +75,7 @@ export class ToolCalls {
       if (signal?.aborted) abort();
     });
     try {
-      while (this.running.size) await Promise.race([Promise.all([...this.running]), cancelled]);
+      for (let open = awaited(); open.length; open = awaited()) await Promise.race([Promise.all(open.map((entry) => entry.ended)), cancelled]);
     } finally {
       signal?.removeEventListener('abort', abort);
     }
@@ -61,8 +84,7 @@ export class ToolCalls {
   private wait(entry: Entry, socket: Socket): void {
     entry.waiters.add(socket);
     socket.once('close', () => {
-      entry.waiters.delete(socket);
-      if (!entry.result && !entry.waiters.size) entry.controller.abort();
+      if (entry.waiters.delete(socket)) this.giveUpIfUnwanted(entry);
     });
   }
 }

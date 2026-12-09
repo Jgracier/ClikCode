@@ -96,6 +96,10 @@ export type ClientCommand =
   /** `token`: sent without an attach, on a connection that is not a window
    * (the MCP server's one connection to its chat). Absent: from an attached client. */
   | { type: 'computer-tool'; id: string; tool: string; args: Record<string, unknown>; token?: string }
+  /** The caller stopped waiting for call `id` (its own time limit, or the agent withdrew the call). The connection it
+   * sent the call on stays open for its other calls, so its closing cannot say so: without this the call ran on, a
+   * private prompt it held stayed open, and the finished turn waited on it for ever (computer-tool-calls.ts). */
+  | { type: 'computer-tool-cancel'; id: string; token?: string }
   /** The vendor sign-in a `sign-in-request` asked for has finished, on the
    * client's own terminal. `error` when it did not sign in, with how it ended
    * (`outcome`; a client from before it is taken as `failed`). */

@@ -96,6 +96,12 @@ class ToolLine {
     };
   }
 
+  /** Tells the worker this process stopped waiting for call `id`: the line stays open for the other calls, so its
+   * closing cannot say it, and the call ran on without anyone to hear it (computer-tool-calls.ts release). */
+  cancel(id: string): void {
+    if (!this.closed) this.socket.write(encodeFrame({ type: 'computer-tool-cancel', id, token: this.record.token }));
+  }
+
   close(): void { this.socket.destroy(); }
 }
 
@@ -119,24 +125,27 @@ async function toolLine(sessionId: string): Promise<ToolLine> {
 
 type Outcome = { ok: boolean; output: string };
 
-/** Waits for one call's answer: taken within STARTED_MS, finished within ten minutes. */
+/** Waits for one call's answer: taken within STARTED_MS, finished within ten minutes. A call given up once
+ * taken (the ten minutes passed, or `signal`: the agent withdrew it) is given up in the worker too (`giveUp`):
+ * a call still waiting there on a private prompt held the chat's finished turn open for ever. */
 function awaitCall(
   signal: AbortSignal | undefined,
   start: (call: Call) => () => void,
   notTaken: () => Error,
+  giveUp: () => void,
 ): Promise<Outcome> {
   return new Promise<Outcome>((resolve, reject) => {
     let forget: () => void = () => undefined;
     let timer = setTimeout(() => { done(); reject(notTaken()); }, STARTED_MS);
     const done = (): void => { clearTimeout(timer); forget(); signal?.removeEventListener('abort', onAbort); };
-    const onAbort = (): void => { done(); reject(new Error('Stopped.')); };
+    const onAbort = (): void => { done(); giveUp(); reject(new Error('Stopped.')); };
     signal?.addEventListener('abort', onAbort, { once: true });
     forget = start({
       onClose: () => { done(); reject(new Error('The ClikCode chat disconnected.')); },
       onEvent: (event) => {
         if (event.type === 'computer-tool-started') {
           clearTimeout(timer);
-          timer = setTimeout(() => { done(); reject(new Error('The tool did not finish in time.')); }, TEN_MINUTES);
+          timer = setTimeout(() => { done(); giveUp(); reject(new Error('The tool did not finish in time.')); }, TEN_MINUTES);
           return;
         }
         if (event.type !== 'computer-tool-result') return;
@@ -158,7 +167,7 @@ export async function callWorkerTool(input: {
   const id = randomUUID();
   if (!attachOnly.has(line.record.pid)) {
     try {
-      return await awaitCall(input.signal, (call) => line.send(id, input.tool, input.args, call), () => new NotTaken());
+      return await awaitCall(input.signal, (call) => line.send(id, input.tool, input.args, call), () => new NotTaken(), () => line.cancel(id));
     } catch (error) {
       if (!(error instanceof NotTaken)) throw error;
       // Said nothing: a worker from before calls without an attach. Asked the old way from now on.
@@ -178,7 +187,7 @@ async function callAttached(sessionId: string, id: string, input: { tool: string
       client.on('close', call.onClose);
       client.send({ type: 'computer-tool', id, tool: input.tool, args: input.args });
       return () => { client.off('event', onEvent); client.off('close', call.onClose); };
-    }, () => new Error(OLDER_WORKER));
+    }, () => new Error(OLDER_WORKER), () => client.send({ type: 'computer-tool-cancel', id }));
   } finally { client.close(); }
 }
 
