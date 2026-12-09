@@ -357,6 +357,31 @@ describe('a window that stops reading', () => {
     observer.response('more');
     expect(written.length).toBe(before);
   });
+
+  it('is not let go for the snapshot it was just sent: a whole long conversation, then the running turn\'s next delta', () => {
+    const observer = new BroadcastObserver();
+    let destroyed = false;
+    const joining = {
+      writableLength: 0,
+      get destroyed() { return destroyed; },
+      write(frame: string) { this.writableLength += Buffer.byteLength(frame); return false; },
+      destroy() { destroyed = true; },
+    };
+    windowReadsSaved(joining as unknown as Socket);
+    observer.attach(joining as unknown as Socket);
+    // A history this worker cannot place (a turn's own): sent whole, past the window's limit on its own.
+    const messages = Array.from({ length: 20 }, () => ({ role: 'assistant', content: 'x'.repeat(1024 * 1024) }));
+    unplaced.add(messages);
+    observer.render({ id: 's', messages } as never);
+    expect(joining.writableLength).toBeGreaterThan(16 * 1024 * 1024);
+    observer.startTurn('working');
+    observer.response('next words');
+    expect(destroyed).toBe(false);
+    // Behind by more than the limit beyond that snapshot, it is let go as before.
+    const chunk = 'y'.repeat(1024 * 1024);
+    for (let index = 0; index < 20; index += 1) observer.response(chunk);
+    expect(destroyed).toBe(true);
+  });
 });
 
 describe('an approval another process can see', () => {

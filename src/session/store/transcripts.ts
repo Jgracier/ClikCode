@@ -86,7 +86,7 @@ import { dirname, join } from 'node:path';
 import type { HarnessSession } from '../model.js';
 import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import {
-  appendChatLog, chatLogText, hadLog, loadChatLog, loadPendingFile, markLogged, unmarkLogged, parseChatLog, removeChatLog, removePendingFile, storePendingFile, writeChatLog,
+  appendChatLog, cachedChatLog, chatLogText, hadLog, loadChatLog, loadPendingFile, markLogged, unmarkLogged, parseChatLog, removeChatLog, removePendingFile, storePendingFile, writeChatLog,
   type ChatLog, type LegacyBase, type LogRecord, type PendingTurn, type TranscriptMessage,
 } from './chat-log.js';
 import { cloneData, sameData } from './data.js';
@@ -345,12 +345,44 @@ export async function readSessionTranscript(id: string): Promise<SessionTranscri
   };
 }
 
+/** Messages of a history compared in full against the log when placing it
+ * (placeInLog): the ones that are not the log's own objects. A turn's history
+ * is the log's frozen messages plus the few it folded in; past this many it is
+ * not one the log holds, and comparing more would cost the conversation's size. */
+const PLACE_COMPARED_MESSAGES = 256;
+
 /** Where a history read or written by this process stands in its log
  * (generation, and how many messages): what a snapshot names so a window reads
- * exactly those messages. Undefined for one this process cannot place. */
-export function transcriptPosition(messages: readonly TranscriptMessage[]): { gen: string; end: number } | undefined {
+ * exactly those messages. Undefined for one this process cannot place.
+ *
+ * `id`: the conversation, so a history known to no write can still be placed
+ * against the log as last read. A turn's working history is one: a turn that
+ * starts on a conversation with an unfinished turn folds that turn into a new
+ * array, and the write that stores it registers the baseline's copy
+ * (merge.ts baselineList), never the array the turn and its snapshots hold.
+ * Unplaced, every snapshot for the whole turn carried the whole conversation,
+ * and on a long one that was what got the window dropped (broadcast-observer.ts). */
+export function transcriptPosition(messages: readonly TranscriptMessage[], id?: string): { gen: string; end: number } | undefined {
   const at = positions.get(messages);
-  return at && at.end === messages.length ? { ...at } : undefined;
+  if (at && at.end === messages.length) return { ...at };
+  return id === undefined ? undefined : placeInLog(id, messages);
+}
+
+/** `messages` as the first messages of the log of `id` last read here, or
+ * undefined when they are not exactly those. Mostly an identity check: a
+ * history built on a read shares the log's frozen messages. */
+function placeInLog(id: string, messages: readonly TranscriptMessage[]): { gen: string; end: number } | undefined {
+  const log = cachedChatLog(id);
+  if (!log || log.foreign || !log.hasMessages || !messages.length || log.messages.length < messages.length) return undefined;
+  let compared = 0;
+  for (let index = 0; index < messages.length; index += 1) {
+    const mine = messages[index];
+    const theirs = log.messages[index];
+    if (mine === theirs) continue;
+    compared += 1;
+    if (compared > PLACE_COMPARED_MESSAGES || !sameMessage(mine, theirs)) return undefined;
+  }
+  return { gen: log.gen, end: messages.length };
 }
 
 /** The first `at.end` messages of the log of generation `at.gen`: exactly
