@@ -396,7 +396,7 @@ export class BroadcastObserver implements TurnObserver {
     for (const pending of [...this.pendingSignIns.values()]) pending.owned?.login.cancel();
     // A sign-in too: the window running it takes it down, and none still holds it.
     for (const id of [...this.pendingApprovals.keys(), ...this.pendingQuestions.keys(), ...this.pendingSignIns.keys()]) this.broadcast({ type: 'request-closed', id });
-    for (const pending of this.pendingSignIns.values()) { this.broadcast(needsSignIn(pending.event, false, { outcome: 'cancelled' })); pending.owned?.login.cancel(); }
+    for (const pending of this.pendingSignIns.values()) this.broadcast(needsSignIn(pending.event, false, { outcome: 'cancelled' }));
     for (const pending of this.pendingApprovals.values()) pending.resolve(false);
     this.pendingApprovals.clear();
     for (const pending of this.pendingQuestions.values()) pending.resolve({ kind: 'cancelled' });
@@ -719,7 +719,7 @@ export class BroadcastObserver implements TurnObserver {
       login.onChange = (view) => {
         for (const window of this.signInStateWindows) sendEvent(window, signInStateEvent(id, request.name, view));
         if (view.state === 'connected') this.settleSignIn(id);
-        else if (view.state === 'failed' || view.state === 'timeout') this.settleSignIn(id, new SignInEnded(view.error ?? 'the sign-in did not finish', view.error === 'cancelled' ? 'cancelled' : 'failed'));
+        else if (view.state === 'failed' || view.state === 'timeout') this.settleSignIn(id, new SignInEnded(view.error ?? 'the sign-in did not finish', view.outcome === 'cancelled' ? 'cancelled' : 'failed'));
       };
     });
     this.pendingSignIns.get(id)!.owned!.promise = promise;
