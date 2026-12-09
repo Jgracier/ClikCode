@@ -25,7 +25,7 @@ import { extractTags } from '../render/row-tags.js';
 import type { TerminalHarnessPrompter } from '../prompter.js';
 import { createRowBuilders, createToolRows, createTurnTools } from './paint/rows.js';
 import { blankCollapser, makeRenderBlocks, savedMessageRows } from './paint/transcript.js';
-import { safeRow } from './frame-flush.js';
+import { safeRow } from './frame-rows.js';
 import { RowSums } from './row-sums.js';
 
 /** The longest one frame spends rendering older messages. A batch is a few messages, so it overshoots by about one of them. */
