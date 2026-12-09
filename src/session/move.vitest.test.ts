@@ -19,9 +19,10 @@ import { completeTurnCheckpoint } from '../turn/turn-journal.js';
 import { normalizeImportedTranscript } from '../turn/failover-prompt.js';
 
 // The worker side of a move: started warm where it arrives, retired where it left (worker/client.ts).
-const workers = vi.hoisted(() => ({ warmed: [] as string[], retired: [] as string[] }));
+const workers = vi.hoisted(() => ({ warmed: [] as string[], retired: [] as string[], warmNever: false }));
 vi.mock('../worker/client.js', () => ({
-  warmSessionWorker: async (id: string) => { workers.warmed.push(id); },
+  // `warmNever`: a worker that is still starting (a loaded machine) -- the ask never completes.
+  warmSessionWorker: async (id: string) => { workers.warmed.push(id); if (workers.warmNever) await new Promise<void>(() => undefined); },
   retireMovedWorker: async (id: string) => { workers.retired.push(id); },
   runningWorker: async () => false,
 }));
@@ -83,7 +84,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'cc-move-home-'));
   vi.spyOn(process, 'getuid').mockReturnValue(1000);
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); for (const key of Object.keys(machines)) delete machines[key]; workers.warmed = []; workers.retired = []; });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); for (const key of Object.keys(machines)) delete machines[key]; workers.warmed = []; workers.retired = []; workers.warmNever = false; });
 
 describe('what the machine it goes to keeps', () => {
   it('keeps everything it can, and says nothing when nothing changes', async () => {
@@ -207,6 +208,19 @@ describe('a move between two machines', () => {
     await expect(exportChat('s1')).rejects.toThrow(/moved to clikdeploy-prod/);
     const { runSessionTurn } = await import('../turn/session-turn.js');
     await expect(runSessionTurn({} as never, 's1', 'go on')).rejects.toThrow('This chat moved to clikdeploy-prod; continue it there.');
+  });
+
+  it('answers the import without waiting for the chat\'s worker to finish starting: the sender is waiting, with a deadline', async () => {
+    on('e');
+    await writeState(state([chat({ id: 's9', conversationId: 'c9' })], [account({ id: 'mine', label: 'user@example.com' })]));
+    on('f');
+    await writeState(state([], [account({ label: 'user@example.com' })]));
+    vi.stubEnv('HOME', home);
+    workers.warmNever = true;
+    // Were the worker's start waited on, this would never settle (the test's own timeout is the failure).
+    const outcome = await moveChat(end('e', 'linux'), end('f', 'clikdeploy-prod'), 's9');
+    expect(outcome).toMatchObject({ moved: true, sessionId: 's9' });
+    expect(workers.warmed).toEqual(['s9']);
   });
 
   it('asks nothing when something changes: it moves, keeping what that machine allows', async () => {

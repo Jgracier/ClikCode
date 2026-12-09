@@ -22,7 +22,12 @@ import { encodeFrame, FrameDecoder, type ClientCommand, type WorkerEvent } from 
 import { withSavedConversation } from './saved-conversation.js';
 import { sleep } from '../runtime/sleep.js';
 
-const SPAWN_TIMEOUT_MS = 5_000;
+/** How long a worker this window started has to say it is listening. The wait is woken by the worker's own readiness
+ * pipe, by its record and by its exit (a worker that dies at startup is reported at once, with what it wrote), so this
+ * deadline only decides when a worker that is alive and silent is given up on. It must be sized for a slow or busy
+ * machine, where loading the build alone can take many seconds: at 5 s a loaded host reported "did not start in time"
+ * for workers that came up a moment later (seen on the publish host and under a CPU-saturated test run). */
+const SPAWN_TIMEOUT_MS = 30_000;
 const HANDOFF_START_TIMEOUT_MS = 30_000;
 /** A worker this window started says when it is listening, over a pipe it
  * inherits (launchWorker), and a record written wakes the wait too
@@ -195,9 +200,10 @@ async function waitForSpawnedWorker(
 /** How long to wait for a retired worker to actually let go of its socket.
  * It shuts down gracefully (session-worker.ts) -- telling its clients,
  * removing its record, unlinking the socket -- and that is fast, but it is
- * not instant and spawning a replacement onto a path still held is the one
- * way this can go wrong. */
-const RETIRE_TIMEOUT_MS = 3_000;
+ * not instant (on a loaded machine it takes seconds) and spawning a replacement
+ * onto a path still held is the one way this can go wrong. The wait polls, so
+ * a worker that lets go quickly costs nothing. */
+const RETIRE_TIMEOUT_MS = 15_000;
 
 async function socketReleased(record: WorkerRuntimeRecord): Promise<boolean> {
   const deadline = Date.now() + RETIRE_TIMEOUT_MS;
@@ -210,8 +216,12 @@ async function socketReleased(record: WorkerRuntimeRecord): Promise<boolean> {
 
 /** How long a worker has to answer `retire` before it is kept as it is. A
  * worker answers within milliseconds even mid-turn, and a message sent right
- * after switching waits on it. */
-const RETIRE_ANSWER_MS = 500;
+ * after switching waits on it -- but only a worker that answers nothing pays
+ * this wait (the answer, or the connection ending, ends it at once), while one
+ * judged silent on a loaded machine is kept on its old build, which is the
+ * wrong outcome for a worker that was merely slow. CLIKCODE_RETIRE_ANSWER_MS
+ * shortens it for the test of a worker that never answers. */
+const RETIRE_ANSWER_MS = Number(process.env.CLIKCODE_RETIRE_ANSWER_MS) > 0 ? Number(process.env.CLIKCODE_RETIRE_ANSWER_MS) : 5_000;
 /** How long a window waits for a worker's first reply (its snapshot). CLIKCODE_ATTACH_ANSWER_MS shortens it for tests. */
 const ATTACH_ANSWER_MS = Number(process.env.CLIKCODE_ATTACH_ANSWER_MS) > 0 ? Number(process.env.CLIKCODE_ATTACH_ANSWER_MS) : 30_000;
 

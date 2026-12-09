@@ -56,12 +56,11 @@ const recorded = (end: MoveEnd): MoveEnd => ({
     return end.call<T>(request);
   },
 });
-const until = async <T>(check: () => Promise<T | undefined | false>, ms = 20_000): Promise<T> => {
-  const end = Date.now() + ms;
+const until = async <T>(check: () => Promise<T | undefined | false>): Promise<T> => {
+  // No bound of its own: how long a worker takes to come up is the machine's, and the test's timeout is the limit.
   for (;;) {
     const value = await check();
     if (value) return value;
-    if (Date.now() > end) throw new Error('timed out');
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 };

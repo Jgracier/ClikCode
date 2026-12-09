@@ -163,9 +163,16 @@ export async function reclaimMovedChat(id: string): Promise<string> {
   session.updatedAt = new Date().toISOString();
   forgetNativeThread(session);
   await writeState(state);
-  const { warmSessionWorker } = await import('../worker/client.js');
-  await warmSessionWorker(id).catch(quiet('session/move'));
+  await warmInBackground(id);
   return id;
+}
+
+/** Warms the chat's worker, and returns once that is asked: the machine that sent the chat is waiting for the answer
+ * (a request with a deadline), and starting a worker is as slow as the machine is busy (a process start and its build load,
+ * seconds on a loaded host). The worker is the chat's own, detached process; what this starts is only the ask. */
+async function warmInBackground(id: string): Promise<void> {
+  const { warmSessionWorker } = await import('../worker/client.js');
+  void warmSessionWorker(id).catch(quiet('session/move'));
 }
 
 // ---- the machine it goes to --------------------------------------------------
@@ -363,8 +370,7 @@ export async function importChat(chat: ChatExport, names: MoveNames, facts: Move
     await aiHarnessSelect(session.nativeHarness, id, { emit: false, signIn: false }).catch(quiet('session/move'));
   }
   // Warm here now, so the first reply comes at warm speed (turn/vendor-warm.ts).
-  const { warmSessionWorker } = await import('../worker/client.js');
-  await warmSessionWorker(id).catch(quiet('session/move'));
+  await warmInBackground(id);
   return { sessionId: id, changes: planned.changes, folder: planned.folder, installationId: state.installationId };
 }
 

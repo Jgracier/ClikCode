@@ -44,9 +44,7 @@ describe('a worker that fails as it starts', () => {
     state.sessions.push(session);
     forceStoreSession(session.id);
     await writeState(state);
-    const started = Date.now();
+    // Said by the exit, not by the deadline ("did not start in time"): the message is the proof, whatever the machine's speed.
     await expect(WorkerClient.attach(session.id)).rejects.toThrow(/exited \(code 3\) before it started:[\s\S]*could not load its build/);
-    // Well inside the 5 s a worker is given to start.
-    expect(Date.now() - started).toBeLessThan(3_000);
   });
 });

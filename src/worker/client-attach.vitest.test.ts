@@ -9,6 +9,9 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+
+// A worker that never answers `retire` is given this long before it is kept (client.ts RETIRE_ANSWER_MS).
+vi.hoisted(() => { process.env.CLIKCODE_RETIRE_ANSWER_MS = '300'; });
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import type { HarnessSession } from '../session/model.js';
@@ -140,12 +143,10 @@ describe('asking a worker on another build to retire', () => {
       if (command.type === 'retire') socket.destroy();
       if (command.type === 'attach') socket.write(snapshot(id));
     }, 'a-different-build');
-    const started = Date.now();
     const client = (await WorkerClient.attachExisting(id))!;
     clients.push(client);
     await client.initialSnapshot;
-    // Read as "retired" it waited out RETIRE_TIMEOUT_MS (3 s) for a socket that never went.
-    expect(Date.now() - started).toBeLessThan(1_500);
+    // Read as "retired" it waited out RETIRE_TIMEOUT_MS for a socket that never went: far past this test's own timeout.
     expect(worker.connections()).toBe(2);
   });
 
