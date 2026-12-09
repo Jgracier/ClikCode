@@ -185,3 +185,15 @@ describe('the spoken challenge is heard by Cartesia Ink first', () => {
     expect(lines.join('\n')).toMatch(/whisper-large-v3 heard.*fallback after ink-whisper failed/);
   });
 });
+
+describe('a tile vote does not wait behind a slow Gateway voter', () => {
+  const slow = (ms: number, text: string) => ({ name: 'slow', key: 'gateway:slow', client: { step: async () => { await new Promise(r => setTimeout(r, ms)); return { text }; } } as unknown as ModelClient });
+  const quick = (name: string, text: string) => ({ name, key: `gateway:${name}`, client: { step: async () => ({ text }) } as unknown as ModelClient });
+  const question = { image: { mimeType: 'image/png', data: 'x' }, instruction: 'Select all squares with buses', target: 'buses', size: 4 };
+  it('settles on the two quick voters that match while the third is still thinking', async () => {
+    const { askTileMatch } = await import('./captcha-model.js');
+    const began = Date.now();
+    expect(await askTileMatch(question, { voters: async () => [slow(3_000, 'no'), quick('a', 'yes'), quick('b', 'yes')] })).toBe(true);
+    expect(Date.now() - began).toBeLessThan(1_500);
+  });
+});
