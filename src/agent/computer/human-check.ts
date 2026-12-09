@@ -702,7 +702,9 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
     }
     if (spent) return giveUp(spent);
     pictureRounds++;
-    const grid = await gridRound(hands, found.frame, found.box);
+    const grid = await gridRound(hands, found.frame, found.box, hcaptcha);
+    // A swapped grid was not answered: it does not count toward the rounds after which the spoken clip is asked for.
+    if (grid === 'swapped') { pictureRounds--; continue; }
     if (grid === 'reloaded') continue;
     if (grid) confirm = grid.confirm;
     else if (found.widget === 'hcaptcha') {

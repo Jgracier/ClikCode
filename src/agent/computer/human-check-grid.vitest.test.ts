@@ -11,8 +11,8 @@ type Tile = PuzzleLayout['tiles'][number];
 
 /** A nine-square grid. `swapAfterReads`: how many layout reads a clicked "none left" square stays marked as waiting for its picture.
  * Each picture taken says which square was outlined and which picture it held, so the fake voters can answer by picture. */
-function fakeGrid(options: { dynamic: boolean; said?: 'more' | 'wrong'; swapAfterReads?: number; selected?: number[]; selectionUnread?: boolean }) {
-  const tiles: Tile[] = Array.from({ length: 9 }, (_, i) => ({ x: 10 + (i % 3) * 100, y: 100 + Math.floor(i / 3) * 100, width: 100, height: 100, key: `k${i}`, selected: options.selected?.includes(i) ?? false }));
+function fakeGrid(options: { dynamic: boolean; said?: 'more' | 'wrong'; swapAfterReads?: number; selected?: number[]; selectionUnread?: boolean; squares?: 9 | 16 }) {
+  const tiles: Tile[] = Array.from({ length: options.squares ?? 9 }, (_, i) => { const row = (options.squares ?? 9) === 16 ? 4 : 3; return { x: 10 + (i % row) * 100, y: 100 + Math.floor(i / row) * 100, width: 100, height: 100, key: `k${i}`, selected: options.selected?.includes(i) ?? false }; });
   const swapping = new Map<number, number>();
   const state = { reads: 0, reloads: 0, verifyAt: undefined as undefined | { x: number; y: number }, mouse: { x: 0, y: 0 }, outlined: -1, clicked: [] as number[] };
   const layout = (): PuzzleLayout => {
@@ -103,5 +103,29 @@ describe('a grid that keeps its squares', () => {
     const grid = fakeGrid({ dynamic: false, selectionUnread: true });
     expect(await gridRound(hands(grid.page, voters(['k6', 'k7', 'k6*', 'k7*'])), grid.frame, box)).toMatchObject({ confirm: { x: 300 } });
     expect(grid.state.clicked).toEqual([6, 7]);
+  });
+});
+
+describe('a sixteen-square grid', () => {
+  it('is swapped for another challenge without a single ask, up to the swap limit, then answered', async () => {
+    const grid = fakeGrid({ dynamic: false, squares: 16 });
+    const seen: TileQuestion[] = [];
+    const swaps = { refreshed: 0 };
+    const lines: string[] = [];
+    expect(await gridRound(hands(grid.page, voters(['k5'], seen), lines), grid.frame, box, swaps)).toBe('swapped');
+    expect(seen).toHaveLength(0);
+    expect(grid.state.reloads).toBe(1);
+    expect(lines.at(-1)).toMatch(/another challenge \(swap 1 of 12\)/);
+    swaps.refreshed = 12;
+    expect(await gridRound(hands(grid.page, voters(['k5'], seen)), grid.frame, box, swaps)).toMatchObject({ confirm: { x: 300 } });
+    expect(seen).toHaveLength(16);
+    expect(grid.state.reloads).toBe(1);
+  });
+
+  it('leaves the nine-square grid to be answered', async () => {
+    const grid = fakeGrid({ dynamic: false });
+    const seen: TileQuestion[] = [];
+    expect(await gridRound(hands(grid.page, voters([], seen)), grid.frame, box, { refreshed: 0 })).toMatchObject({ confirm: { x: 300 } });
+    expect(seen).toHaveLength(9);
   });
 });
