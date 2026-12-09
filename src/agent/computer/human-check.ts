@@ -22,6 +22,7 @@ import { hcaptchaRound, type HcaptchaMemo } from './human-check-hcaptcha.js';
 import { HOLD_BUTTON, KNOWN_BOX, POW_STATE, SLIDER, TEXT_CAPTCHA, markGone, solveChallengeBox, solvePressHold, solveSlider, solveTextCaptcha, waitProofOfWork } from './human-check-inpage.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
 import { egressOfPage } from './egress.js';
+import { pageProfileFacts } from './browser.js';
 
 export type HumanCheckWidget = 'recaptcha' | 'turnstile' | 'hcaptcha' | 'text' | 'slider' | 'hold' | 'geetest' | 'arkose' | 'pow' | 'box' | 'awswaf';
 export interface HumanCheckResult {
@@ -483,10 +484,11 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
   if (audio === 'refused' && result.widget === 'recaptcha' && !routeRecords.some(route => route.route === 'audio')) { routeRecords.push({ route: 'audio', outcome: 'refused', reason: 'audio-refused-automated-queries', seconds: 0, asks: 0 }); deps.trace?.('audio: not asked, Google refused it on this connection lately'); }
   const clips = routeRecords.reduce((n, route) => n + (route.clips ?? 0), 0);
   const tab = process.env.CLIKCODE_COMPUTER_TAB;
+  const facts = await pageProfileFacts(page);
   // A `none` with nothing asked and nothing done is "no check was on the page", not a run of a family: recording it
   // as one made the tally count pages the solver never saw a check on (23 of 29 "unknown" runs were these).
   if (result.outcome === 'none' && !steps.length) return result;
-  await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family, outcome: result.outcome, seconds: Math.round((Date.now() - began) / 1000), steps, ...(result.outcome === 'still-there' && result.seen ? { seen: result.seen.slice(0, 160) } : {}), ...(memo.kinds.length ? { kinds: memo.kinds } : {}), ...(meter.asks ? { asks: meter.asks, models: meter.models } : {}), ...(rounds.length ? { rounds } : {}), ...(egress ? { egress } : {}), ...(routeRecords.length ? { routes: routeRecords } : {}), ...(clips ? { sttUsd: Math.round(clips * STT_USD_PER_CLIP * 10_000) / 10_000 } : {}), ...(tab ? { tab } : {}) });
+  await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family, outcome: result.outcome, seconds: Math.round((Date.now() - began) / 1000), steps, ...(result.outcome === 'still-there' && result.seen ? { seen: result.seen.slice(0, 160) } : {}), ...(memo.kinds.length ? { kinds: memo.kinds } : {}), ...(meter.asks ? { asks: meter.asks, models: meter.models } : {}), ...(rounds.length ? { rounds } : {}), ...(egress ? { egress } : {}), ...(routeRecords.length ? { routes: routeRecords } : {}), ...(clips ? { sttUsd: Math.round(clips * STT_USD_PER_CLIP * 10_000) / 10_000 } : {}), ...(tab ? { tab } : {}), ...(facts.isolated ? { isolated: true } : {}), ...(facts.googleSignedIn !== undefined ? { googleSignedIn: facts.googleSignedIn } : {}) });
   // What the site accepted is the nearest thing to a marked answer sheet: the voters are scored on it.
   if (result.outcome === 'cleared') await log.recordVotes(deps.stateDir, meter.votes);
   await log.saveSamples(deps.stateDir, result.outcome, family, meter.samples);
