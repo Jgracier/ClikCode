@@ -129,10 +129,18 @@ export async function weakKinds(stateDir: string, now = Date.now()): Promise<Set
 /** A site that has just refused three answers in a row is left alone for half an hour: every further failed try
  * there lowers how much the site (and its captcha vendor) trusts this browser. Says whether to hold off. */
 export async function shouldHoldOff(stateDir: string, host: string, now = Date.now()): Promise<boolean> {
-  if (!host) return false;
+  return (await holdOffReason(stateDir, host, now)) !== undefined;
+}
+
+/** Why a site is left alone right now: `sixteen-only` (its last run ended on the typed sixteen-square verdict: the same key serves the same grid
+ * to a fresh profile or a second try, measured 1 of 23 cleared in a separate profile, 65 s each, so the retry is not run), or `refused`
+ * (three answers in a row refused). Undefined when the site is not held off. */
+export async function holdOffReason(stateDir: string, host: string, now = Date.now()): Promise<'sixteen-only' | 'refused' | undefined> {
+  if (!host) return undefined;
   // A run that was itself held off is not a refusal: counting it would keep a site held off for good.
   const recent = (await recordsSince(stateDir, now - 30 * 60_000)).filter(record => record.host === host && record.outcome !== 'none' && !record.steps.includes('held-off') && !record.steps.includes('site-fault'));
-  return recent.length >= 3 && recent.slice(-3).every(record => record.outcome === 'still-there');
+  if (recent.at(-1)?.routes?.some(route => route.route === 'grid' && route.reason === 'sixteen-only')) return 'sixteen-only';
+  return recent.length >= 3 && recent.slice(-3).every(record => record.outcome === 'still-there') ? 'refused' : undefined;
 }
 
 /** How long the reCAPTCHA spoken clip is left alone after Google refused it ("Try again later"). */

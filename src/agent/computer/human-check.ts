@@ -456,10 +456,11 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
     await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family: 'recaptcha', outcome: 'still-there', seconds: 0, steps: ['site-fault'], seen, ...(egressOfPage(page) ? { egress: egressOfPage(page) } : {}) });
     return { outcome: 'still-there', widget: 'recaptcha', seen };
   }
-  if (await log.shouldHoldOff(deps.stateDir, host)) {
+  const heldFor = await log.holdOffReason(deps.stateDir, host);
+  if (heldFor) {
     // Counted like any run, with its reason: the hold-off used to return with no record and no reason, so a site left alone looked like
     // nothing happened. Its records do not extend the hold-off (captcha-log shouldHoldOff skips them).
-    const seen = `held off: ${host} refused the last three answers within half an hour`;
+    const seen = heldFor === 'sixteen-only' ? SIXTEEN_ONLY : `held off: ${host} refused the last three answers within half an hour`;
     deps.trace?.(seen);
     const widget = (await detectHumanCheck(page).catch(quiet('agent/computer/human-check')))?.widget;
     await log.recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family: widget ?? 'unknown', outcome: 'still-there', seconds: 0, steps: ['held-off'], seen, ...(egressOfPage(page) ? { egress: egressOfPage(page) } : {}) });
