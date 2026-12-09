@@ -61,3 +61,18 @@ describe('paintUsageRule with a gauge', () => {
     expect(strip(paintUsageRule(40, '5h 96% left'))).toMatch(/5h 96% left$/);
   });
 });
+
+describe('contextGaugeInfo: the gauge as numbers, from the same reading as its label', () => {
+  it('carries used, limit, pct and the model, matching the label', async () => {
+    const { contextGaugeInfo } = await import('./context-gauge.js');
+    noteCompactAt({ compactAt: 'auto' });
+    expect(contextGaugeLabel(session())).toBe('41k/125k');
+    expect(contextGaugeInfo(session(), 'claude-haiku-5-5')).toEqual({ used: 41_000, limit: 125_000, pct: 33, model: 'claude-haiku-5-5' });
+  });
+
+  it('has no limit or percent when the gauge has none, and nothing without a reading', async () => {
+    const { contextGaugeInfo } = await import('./context-gauge.js');
+    expect(contextGaugeInfo({ id: 's', lastUsage: { contextUsed: 5_000, at: 'x' } } as HarnessSession)).toEqual({ used: 5_000 });
+    expect(contextGaugeInfo({ id: 's' } as HarnessSession)).toBeUndefined();
+  });
+});
