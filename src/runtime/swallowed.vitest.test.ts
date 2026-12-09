@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { diagnostic, lifecycleLogPath, observeChildProcesses, quiet, swallowed } from './lifecycle-log.js';
+import { diagnostic, fallback, fallbackCounts, lifecycleLogPath, observeChildProcesses, quiet, swallowed } from './lifecycle-log.js';
 
 describe('errors that are swallowed on purpose', () => {
   let home: string;
@@ -34,6 +34,15 @@ describe('errors that are swallowed on purpose', () => {
       ['swallowed', 'worker/state-sweep', undefined, undefined],
       ['swallowed', 'worker/state-sweep', 'ENOSPC', 4],
     ]);
+  });
+
+  it('answers a fallback value, counting and writing a real failure and neither for a benign one', async () => {
+    vi.setSystemTime(new Date('2026-10-26T12:00:00Z'));
+    expect(await Promise.reject(Object.assign(new Error('permission denied'), { code: 'EACCES' })).catch(fallback('test/fallback', [] as string[]))).toEqual([]);
+    expect(await Promise.reject(Object.assign(new Error('no such file'), { code: 'ENOENT' })).catch(fallback('test/fallback-benign', false))).toBe(false);
+    expect(fallbackCounts.get('test/fallback')).toBe(1);
+    expect(fallbackCounts.get('test/fallback-benign')).toBeUndefined();
+    expect(records().map((record) => [record.event, record.area, record.errno])).toEqual([['swallowed', 'test/fallback', 'EACCES']]);
   });
 
   it('keeps one area from hiding another, and leaves out what is never news', () => {
