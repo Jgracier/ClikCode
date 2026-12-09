@@ -554,6 +554,8 @@ export class IdeBridge {
       await this.leave(previous);
     }
     this.sessionId = id;
+    // The previous chat's usage (perhaps another account's) must not ride on this chat's snapshot; refreshUsage below reads this one's.
+    if (previous !== id) this.lastUsageInfo = undefined;
     pinDraft(id);
     setLifecycleSession(id);
     lifecycle('bridge.conversation');
@@ -575,9 +577,10 @@ export class IdeBridge {
    * event that can change the Gateway's credit -- a turn ended, the account or conversation
    * changed, the window appeared -- and reads it fresh; a poll shows the last reading. */
   async refreshUsage(poll = false): Promise<void> {
-    if (!this.sessionId) return;
+    const sessionId = this.sessionId;
+    if (!sessionId) return;
     const state = await readState({ transcripts: [] });
-    const session = state.sessions.find((item) => item.id === this.sessionId);
+    const session = state.sessions.find((item) => item.id === sessionId);
     if (!session) return;
     // The other accounts too, as the terminal does: one whose quota may have
     // come back is re-read, so failover and the picker see it.
@@ -592,10 +595,12 @@ export class IdeBridge {
     const next = usageNextReset(reading?.windows);
     const detail = usageWindowsDetail(reading?.windows);
     const info = usageInfo(reading?.label, reading?.windows);
+    // The chat changed while this read: its figures are the other chat's (or account's), so they are not shown.
+    if (this.sessionId !== sessionId) return this.dropStale('usage');
     this.lastUsageInfo = info;
     const context = sessionEvent(session).context;
     this.channel.send({
-      type: 'usage', ...(reading?.label ? { label: reading.label } : {}), ...(reset ? { reset } : {}),
+      type: 'usage', sessionId, ...(reading?.label ? { label: reading.label } : {}), ...(reset ? { reset } : {}),
       ...(next ? { next } : {}), ...(detail ? { detail } : {}), ...(chatCost !== undefined ? { chatCost } : {}),
       ...(info ? { usage: info } : {}), ...(context ? { context } : {}),
     });
@@ -606,11 +611,21 @@ export class IdeBridge {
 
   /** The context gauge, sent alone: a turn ended on a window that is not polling usage (the canvas's), so nothing else would tell it. */
   async emitContext(live?: TurnUsage): Promise<void> {
-    if (!this.sessionId) return;
-    const { session } = await this.current();
+    const sessionId = this.sessionId;
+    if (!sessionId) return;
+    const { session } = await this.current(sessionId);
+    if (this.sessionId !== sessionId) return this.dropStale('context');
     // Mid-turn, the vendor's own reading on top of the saved one, as the terminal's gauge takes it (TuiPrompter.setTurnUsage).
     const context = sessionEvent(live ? { ...session, lastUsage: { ...session.lastUsage, ...live, at: new Date().toISOString() } } : session).context;
-    if (context) this.channel.send({ type: 'context', context });
+    if (context) this.channel.send({ type: 'context', sessionId, context });
+  }
+
+  /** Readings dropped because the chat changed while they were read, by kind. */
+  readonly staleReadings = { usage: 0, context: 0 };
+
+  private dropStale(kind: 'usage' | 'context'): void {
+    this.staleReadings[kind] += 1;
+    lifecycle('bridge.stale-reading', { kind, dropped: this.staleReadings[kind] });
   }
 
   /** The conversation's route is ready before the first message: MCP servers
