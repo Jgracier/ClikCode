@@ -63,7 +63,7 @@ export interface Voter { name: string; key?: string; client: ModelClient }
 /** qwen4-max leads (595 of 595 grid squares with the agreed answer, 2026-12-06; dearer and slower than the rest), then low-cost Gateway vision models that answered every picture question they were asked (captcha-samples, 2026-11-14 to 12-06; none declined)
  * and that the Gateway serves without OpenRouter (probed 2026-12-06; nemotron-3.5-super-vl is served only by OpenRouter, so it cannot sit).
  * The first three by measured score vote, the others stand in for one that fails. CLIKCODE_CAPTCHA_GATEWAY_VOTERS names others (comma list); an empty value turns the seats off. */
-export const GATEWAY_VOTERS = ['qwen4-max', 'gemma-4-26b-a4b', 'qwen3.6-35b-a3b', 'glm-5.3-flash', 'mimo-v2.6-flash', 'hy4-flash'] as const;
+export const GATEWAY_VOTERS = ['qwen4-max', 'gemma-4-26b-a4b', 'qwen3.6-35b-a3b', 'gpt-4.1-mini', 'glm-5.3-flash', 'mimo-v2.6-flash', 'hy4-flash'] as const;
 /** Never served by OpenRouter: its free daily allowance is for agents and chat, which one captcha run drained (2026-11-26). */
 const IGNORED_PROVIDERS = ['openrouter'] as const;
 const gatewayClients = new Map<string, Promise<ModelClient>>();
@@ -217,7 +217,9 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
   };
   const enough = question.enough;
   const done = (got: Array<T | undefined>): boolean => voting.length > 1 && !!enough && enough(got);
-  const lead = !options.modelClientsOf && question.lead ? question.lead : voting.length;
+  // Only a voter that is slow or costs the chat's own plan waits behind the leaders: when the next seat is a Gateway model, all three are asked
+  // at once and the first two that match decide (measured 2026-12-09: one voter's 12 s tail held a vote that the other two had half settled at 2 s).
+  const lead = !options.modelClientsOf && question.lead && !voting[question.lead]?.key?.startsWith('gateway:') ? question.lead : voting.length;
   const asks = voting.slice(0, lead).map(ask);
   if (lead < voting.length) {
     // The reserve is released when the leaders have answered without settling it, when they are slow, or when the vote ends.
