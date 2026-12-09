@@ -4,7 +4,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type Conf from 'conf';
 import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
 import type { TurnRunOptions } from '../turn/session-turn.js';
@@ -38,6 +38,19 @@ vi.mock('../turn/session-turn.js', () => ({
 const codexAuth = (email: string): string =>
   JSON.stringify({ tokens: { id_token: `h.${Buffer.from(JSON.stringify({ email })).toString('base64url')}.s`, access_token: 'token-value' } });
 
+/** The backend and the state store, loaded once before any test: the backend's module graph (~560 files) takes
+ * seconds to load cold, more on a loaded host. Loaded inside the first test, it ate most of that test's 5 s, which
+ * then timed out under load -- and a timed-out test's body runs on into the next test's home (its sign-in wrote
+ * the state the next test had just set up, so that one failed with "No such account"). */
+let machineBackend: typeof import('./backend.js').machineBackend;
+let readState: typeof import('../session/state/read.js').readState;
+let writeState: typeof import('../session/state/write.js').writeState;
+beforeAll(async () => {
+  ({ machineBackend } = await import('./backend.js'));
+  ({ readState } = await import('../session/state/read.js'));
+  ({ writeState } = await import('../session/state/write.js'));
+}, 120_000);
+
 const previousHome = process.env.CLIKCODE_HOME;
 let root: string;
 beforeEach(async () => {
@@ -68,7 +81,6 @@ describe('the machine backend', () => {
       await mkdir(environment.CODEX_HOME!, { recursive: true });
       await writeFile(join(environment.CODEX_HOME!, 'auth.json'), codexAuth('person@example.com'));
     };
-    const { machineBackend } = await import('./backend.js');
     const backend = machineBackend({} as Conf);
     expect((await backend.providers()).find((provider) => provider.harness === 'codex')).toMatchObject({ provider: 'openai', loginKinds: expect.arrayContaining(['device']), installed: true, status: expect.stringMatching(/^(ready|not-signed-in)$/) });
 
@@ -95,15 +107,12 @@ describe('the machine backend', () => {
   });
 
   it('runs a turn pinned to its account, in a conversation it does not keep, and says a refusal\'s reason', async () => {
-    const { readState } = await import('../session/state/read.js');
-    const { writeState } = await import('../session/state/write.js');
     const profile = join(root, 'profiles', 'codex', 'acct');
     await mkdir(profile, { recursive: true });
     await writeFile(join(profile, 'auth.json'), codexAuth('person@example.com'));
     const state = await readState();
     state.accounts.push({ id: 'acct', provider: 'openai', label: 'person@example.com', authKind: 'vendor-cli', models: [], status: 'ready', credentialRef: 'native:codex', nativeProfile: { env: 'CODEX_HOME', path: profile } });
     await writeState(state);
-    const { machineBackend } = await import('./backend.js');
     const backend = machineBackend({} as Conf);
 
     const seen: { session?: unknown; prompt?: string; run?: TurnRunOptions } = {};
@@ -144,13 +153,10 @@ describe('the machine backend', () => {
   });
 
   it('refuses a turn on an account that needs a sign-in without running it', async () => {
-    const { readState } = await import('../session/state/read.js');
-    const { writeState } = await import('../session/state/write.js');
     const state = await readState();
     state.accounts.push({ id: 'out', provider: 'openai', label: 'gone@example.com', authKind: 'vendor-cli', models: [], status: 'needs_login', credentialRef: 'native:codex' });
     await writeState(state);
     vendor.turn = async () => { throw new Error('must not run'); };
-    const { machineBackend } = await import('./backend.js');
     const events: TurnEvent[] = [];
     await machineBackend({} as Conf).runTurn({ accountId: 'out', messages: [{ role: 'user', content: 'x' }] }, (event) => events.push(event), new AbortController().signal);
     expect(events).toEqual([{ type: 'error', reason: 'needs-login', message: expect.any(String) }]);
