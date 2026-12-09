@@ -93,10 +93,11 @@ export function buildFooter(this: TerminalHarnessPrompter, input: FooterInput): 
   }
   if (statusBlank !== undefined) footer.push(statusBlank);
   if (statusRow !== undefined) footer.push(statusRow);
+  // The chat history is outside any chat: the context gauge is the open chat's, so it is not drawn there (the account's usage is).
   // Usage lives on the upper composer border, mirroring the title on the
   // lower border. A spent window replaces the percentage with the reset
   // itself (`Resets 5:34PM`); a spent balance says `Out Of Credits`.
-  const usageRule = paintUsageRule(rowWidth, composerUsageLabel(this.usageLabel, this.usageResetLabel), this.contextGauge);
+  const usageRule = paintUsageRule(rowWidth, composerUsageLabel(this.usageLabel, this.usageResetLabel), this.surface === 'history' ? undefined : this.contextGauge);
   footer.push(usageRule);
   let composerStart = footer.length;
   const composerFooter: string[] = [];
