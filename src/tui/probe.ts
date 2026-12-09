@@ -17,15 +17,18 @@
  * screen pushed there, and a terminal that ignores it merely keeps them (the matrix's `xterm-no3j` and tmux runs). */
 
 import { stdout as output } from 'node:process';
-import { terminalModes } from './restore.js';
+import { terminalModes, DEFAULT_SCREEN_ROWS } from './restore.js';
+import { lifecycle } from '../runtime/lifecycle-log.js';
 import { logCursorEvent } from './cursor-log.js';
 
 export const terminalFacts: {
-  syncOutput?: boolean; name?: string; answered: boolean;
+  syncOutput?: boolean;
   /** Rows at the top of the screen the terminal draws its own things over (ClikDeploy's phone page: the status bar, the Dynamic
    * Island, its tabs). The conversation is drawn under them, and its first line comes to rest below them. 0 until it says. */
   coveredTopRows: number;
-} = { answered: false, coveredTopRows: 0 };
+} = { coveredTopRows: 0 };
+/** The terminal's own name (XTVERSION), kept only for the probe's log line. */
+let terminalName: string | undefined;
 
 const PROBE_QUERY = '\u001b[?2026$p\u001b[>0q\u001b[c';
 
@@ -35,11 +38,11 @@ const PROBE_QUERY = '\u001b[?2026$p\u001b[>0q\u001b[c';
  * the text, so it is asked again whenever the screen changes size. Any other terminal is not asked. */
 const COVERED_TOP_QUERY = '\u001b]7701;?\u001b\\';
 const COVERED_TOP_REPLY = /^\u001b\]7701;(\d{1,3})(?:\u0007|\u001b\\)$/;
+/** The rows the screen announced, never fewer than five; DEFAULT_SCREEN_ROWS while a pty reports none (early SSH, mid-resize). The
+ * one default every layout uses, so the chat, the board and the lists never disagree about how tall the screen is. */
+export const screenRows = (): number => Math.max(5, output.rows || DEFAULT_SCREEN_ROWS);
 /** The rows of a screen `rows` tall that nothing of the terminal's own is drawn over: where everything but the conversation is
  * laid out (the chat history, a list, a card, the composer's block). Only the conversation itself runs under the covered rows. */
-/** The rows the screen announced, never fewer than five; 30 while a pty reports none (early SSH, mid-resize). The one default every
- * layout uses, so the chat, the board and the lists never disagree about how tall the screen is. */
-export const screenRows = (): number => Math.max(5, output.rows || 30);
 export const uncoveredRows = (rows: number): number => Math.max(5, rows - terminalFacts.coveredTopRows);
 
 export const asksCoveredTop = (env: NodeJS.ProcessEnv = process.env): boolean => env.CLIKDEPLOY_CLIENT === 'mobile';
@@ -67,6 +70,10 @@ export function askCoveredTop(): void {
 const ANCHOR_TOP = '\u001b]7703;top\u001b\\';
 const ANCHOR_BOTTOM = '\u001b]7703;bottom\u001b\\';
 let anchoredTop = false;
+let anchorsPending = 0;
+let anchorTimeouts = 0;
+/** True from an anchor change being sent until the page has answered (or the wait timed out): the screen is between surfaces. */
+export const anchorInFlight = (): boolean => anchorsPending > 0;
 /** Resolves when the page has answered for the new anchor (it says how many rows it covers for that screen, at once, in the step it takes the
  * anchor), or after `ms`. The screen is not drawn before that: drawn at the old cover and again at the new, it was seen at two places. A
  * terminal that does not ask, or an anchor that did not change, has nothing to wait for (undefined: carry on in the same step). */
@@ -74,9 +81,20 @@ export function anchorScreen(top: boolean, ms = 200): Promise<void> | undefined 
   if (anchoredTop === top) return undefined;
   anchoredTop = top;
   if (!output.isTTY || !terminalModes.rawMode || !asksCoveredTop()) return undefined;
+  // While this is set the screen's own redraw-on-cover-change stays out (anchorInFlight): the answer's change listeners run
+  // synchronously, before the caller resumes and sets the surface for the new anchor, and a redraw then drew the OLD surface at the
+  // NEW cover. The flag is cleared after those listeners have run (noteProbeReply), or when the wait times out.
+  anchorsPending++;
   const answered = new Promise<void>((resolve) => {
-    const off = onCoverAnswer(() => { clearTimeout(timer); off(); resolve(); });
-    const timer = setTimeout(() => { off(); resolve(); }, ms);
+    const settle = (): void => { clearTimeout(timer); off(); anchorsPending = Math.max(0, anchorsPending - 1); resolve(); };
+    const off = onCoverAnswer(settle);
+    const timer = setTimeout(() => {
+      // Counted, not silent: the page did not answer, so ClikCode's anchor and the page's may disagree until it next answers.
+      anchorTimeouts++;
+      lifecycle('anchor.timeout', { top, ms, timeouts: anchorTimeouts });
+      logCursorEvent(`anchor ${top ? 'top' : 'bottom'}: no answer from the page in ${ms} ms (timeout ${anchorTimeouts})`);
+      settle();
+    }, ms);
     timer.unref?.();
   });
   output.write(top ? ANCHOR_TOP : ANCHOR_BOTTOM);
@@ -110,29 +128,27 @@ export function noteProbeReply(key: string): boolean {
   const covered = COVERED_TOP_REPLY.exec(key);
   if (covered) {
     const rows = Number(covered[1]);
-    for (const answered of [...coverAnswerListeners]) answered();
     if (rows !== terminalFacts.coveredTopRows || !coveredTopHeard) {
       coveredTopHeard = true;
       terminalFacts.coveredTopRows = rows;
       logCursorEvent(`terminal covers the top ${rows} row(s)`);
       for (const changed of [...coveredTopListeners]) changed();
     }
+    // After the change listeners: the waiting caller resumes (and clears anchorInFlight) only once they have run.
+    for (const answered of [...coverAnswerListeners]) answered();
     return true;
   }
   const mode = MODE_REPORT.exec(key);
   if (mode) {
     if (mode[1] === '2026') terminalFacts.syncOutput = !(mode[2] === '0' || mode[2] === '4');
-    terminalFacts.answered = true;
     return true;
   }
   if (key.startsWith('\u001bP>|')) {
-    terminalFacts.name = key.slice(4, key.endsWith('\u001b\\') ? -2 : undefined).slice(0, 80);
-    terminalFacts.answered = true;
+    terminalName = key.slice(4, key.endsWith('\u001b\\') ? -2 : undefined).slice(0, 80);
     return true;
   }
   if (PRIMARY_DA.test(key)) {
-    terminalFacts.answered = true;
-    logCursorEvent(`terminal probe: name=${terminalFacts.name ?? '?'} sync2026=${terminalFacts.syncOutput ?? 'unknown'}`);
+    logCursorEvent(`terminal probe: name=${terminalName ?? '?'} sync2026=${terminalFacts.syncOutput ?? 'unknown'}`);
     for (const done of [...waiting]) done();
     return true;
   }

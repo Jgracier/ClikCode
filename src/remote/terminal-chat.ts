@@ -642,11 +642,11 @@ export async function runRemoteChat(
       if (kept && selection.chatId) bridge.preload(selection.chatId, kept.messages, kept.gen);
       // Nothing is painted until the open is in: the history, then the turn that is running (its calls, sub-agents, timer) arrive a
       // moment apart, and each paint of one moved the rows already there -- the jump on entering a chat. Held, it paints once, whole.
-      terminal.holdPaints();
+      terminal.holdPaints('remote-open');
       let opened: { sessionId?: string } | undefined;
       try {
         opened = await (selection.chatId ? bridge.resume(selection.chatId) : bridge.request<{ sessionId?: string } | undefined>({ type: 'open', mode: 'new', features: REMOTE_FEATURES }));
-      } finally { terminal.releasePaints(); }
+      } finally { terminal.releasePaints('remote-open'); }
       // A new chat there is that chat from here on: a rejoin resumes it.
       if (!selection.chatId && opened?.sessionId) choice = { ...selection, chatId: opened.sessionId };
       // After the open, whose chat clears the rows before it. Updated from here only by the

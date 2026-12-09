@@ -9,19 +9,19 @@ describe('holding paints back', () => {
     const rl = new TerminalHarnessPrompter();
     const paint = vi.spyOn(rl, 'paintCurrent').mockImplementation(() => {});
     rl.holdPaints('startup');
-    rl.holdPaints('turn'); // a window joining a running turn within the startup wait
+    rl.holdPaints('follow'); // a window joining a running turn within the startup wait
     rl.releasePaints('startup'); // the startup timer fires: the join is still half built
     expect(rl.paintsHeld).toBe(true);
     expect(paint).not.toHaveBeenCalled();
-    rl.releasePaints('turn');
+    rl.releasePaints('follow');
     expect(rl.paintsHeld).toBe(false);
     expect(paint).toHaveBeenCalledTimes(1);
   });
   it('a board opening drops the turn\'s hold alone', () => {
     const rl = new TerminalHarnessPrompter();
     rl.holdPaints('startup');
-    rl.holdPaints();
-    rl.dropPaintHold();
+    rl.holdPaints('follow');
+    rl.dropPaintHold('follow');
     expect(rl.paintsHeld).toBe(true);
   });
 });

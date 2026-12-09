@@ -44,15 +44,19 @@ export async function board(this: TerminalHarnessPrompter, settings: Conversatio
   if (forward) await forward;
   this.surface = 'history';
   // Held since the turn was left (leaveTurn): the board's first frame replaces the chat.
-  this.dropPaintHold('turn');
+  this.dropPaintHold('leave');
   try {
     return await runConversationBoard(this.pickerHost(), settings);
   } finally {
-    // And back: the conversation is drawn only once the page has answered for the bottom anchor.
-    const back = anchorScreen(false);
-    if (back) await back;
-    this.surface = 'conversation';
-    lifecycle('window.board.close');
+    // And back: the conversation is drawn only once the page has answered for the bottom anchor. The surface reset is
+    // unconditional (inner finally): a throw from the board or from the wait must not leave the history as the surface.
+    try {
+      const back = anchorScreen(false);
+      if (back) await back;
+    } finally {
+      this.surface = 'conversation';
+      lifecycle('window.board.close');
+    }
   }
 }
 

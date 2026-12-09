@@ -392,7 +392,7 @@ export function leaveTurn(this: TerminalHarnessPrompter): void {
   // composer first -- here, or a paint the turn had scheduled firing after it -- wiped the turn's
   // rows for a frame before the board replaced them.
   this.stopWaiting(false);
-  this.holdPaints();
+  this.holdPaints('leave');
 }
 
 /** The turn showing was stopped elsewhere -- from another window, or its

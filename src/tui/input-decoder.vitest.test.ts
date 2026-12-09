@@ -132,12 +132,11 @@ describe('private-mode reports are the terminal talking, never typing', () => {
       stdin.emit('data', Buffer.from('26;2$yb\u001b[?2026;2$yc\u001bP>|xterm.js(5)\u001b\\\u001b[?62;4c'));
       expect(keys).toEqual(['a', 'b', 'c']);
       expect(terminalFacts.syncOutput).toBe(true);
-      expect(terminalFacts.name).toBe('xterm.js(5)');
       stdin.emit('data', Buffer.from('\u001b[?2026;0$y'));
       expect(terminalFacts.syncOutput).toBe(false);
     } finally {
       stop();
-      terminalFacts.syncOutput = undefined; terminalFacts.name = undefined; terminalFacts.answered = false;
+      terminalFacts.syncOutput = undefined;
       stdin.off('data', KEEP_STDIN_FLOWING);
       stdin.pause();
     }

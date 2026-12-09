@@ -343,7 +343,7 @@ export async function followWorkerTurn(
     if (joined) rl.joinedWaiting(joined.startedAt, joined.activity);
     showLive(rl, tracker);
     // The first frame of a joined turn is the whole of it.
-    rl.releasePaints?.();
+    rl.releasePaints?.('follow');
   }, () => tracker.running);
 }
 
