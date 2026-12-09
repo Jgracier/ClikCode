@@ -10,6 +10,7 @@ import { readClaudeFsTranscriptForSync } from '../session/discovery/vendors/clau
 import { reconcileNativeTranscript } from '../session/discovery/transcript.js';
 import { nativeProfileEnvironment } from '../harness/transport/profile-environment.js';
 import { allLocalHarnesses, harnessSupportsEffort, harnessSupportsPermissionMode, localHarnessForCommand } from '../runtime/lazy-bridge.js';
+import { fallback } from '../runtime/lifecycle-log.js';
 
 /** (A target with no effort control gets none: '' is "the vendor's own
  * default", never an invented 'medium'.)
@@ -115,7 +116,7 @@ export async function synchronizeNativeTranscript(state: HarnessState, session: 
   const environment = nativeProfileEnvironment(account?.nativeProfile);
   const source = await (harness.command === 'claude'
     ? readClaudeFsTranscriptForSync(session.nativeSessionId, workspace, session.messages ?? [], environment)
-    : reader(harness, session.nativeSessionId, workspace, environment)).catch(() => []);
+    : reader(harness, session.nativeSessionId, workspace, environment)).catch(fallback('turn/handoff', []));
   const { messages: merged, appendedFrom } = reconcileNativeTranscript(session.messages ?? [], source);
   const cached = session.messages ?? [];
   if (merged.length === cached.length && merged.every((message, index) => message.role === cached[index]?.role && message.content === cached[index]?.content)) return false;

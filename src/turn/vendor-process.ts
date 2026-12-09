@@ -1,5 +1,5 @@
 /** Reusable vendor processes. */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import { createCodexSession } from '../harness/transport/codex-app-server.js';
 import { createAcpSession } from '../harness/transport/acp-client.js';
 import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../harness/definition.js';
@@ -182,7 +182,7 @@ export function persistentTransportFor(sessionId: string, transport: HarnessTurn
  * what a turn does on the same account, which the next turn's choice of account weighs
  * (account-burn.ts). */
 export async function runningAgentCount(sessionId: string): Promise<number> {
-  const work = await persistentTransports.get(sessionId)?.session.runningWork().catch(() => []);
+  const work = await persistentTransports.get(sessionId)?.session.runningWork().catch(fallback('turn/vendor-process', []));
   return (work ?? []).filter((item) => item.kind === 'agent').length;
 }
 
@@ -190,7 +190,7 @@ export async function runningAgentCount(sessionId: string): Promise<number> {
 export async function reapPersistentCommands(sessionId: string, which: 'stale' | 'all', reason: string): Promise<ReapedCommand[]> {
   const sessions = [persistentTransports.get(sessionId), ...retiredTransports.get(sessionId) ?? []];
   const reaped: ReapedCommand[] = [];
-  for (const transport of sessions) reaped.push(...await transport?.session.reapCommands?.(which, reason).catch(() => [] as ReapedCommand[]) ?? []);
+  for (const transport of sessions) reaped.push(...await transport?.session.reapCommands?.(which, reason).catch(fallback('turn/vendor-process', [] as ReapedCommand[])) ?? []);
   return reaped;
 }
 
@@ -207,7 +207,7 @@ async function retiredRunning(sessionId: string): Promise<PersistentTransport[]>
   if (!set) return [];
   const running: PersistentTransport[] = [];
   for (const retired of [...set]) {
-    if (await retired.session.backgroundWorkRunning().catch(() => false)) running.push(retired);
+    if (await retired.session.backgroundWorkRunning().catch(fallback('turn/vendor-process', false))) running.push(retired);
     else set.delete(retired);
   }
   if (!set.size) retiredTransports.delete(sessionId);
@@ -217,7 +217,7 @@ async function retiredRunning(sessionId: string): Promise<PersistentTransport[]>
 /** Whether work this session's vendors started is still running -- in the process the conversation
  * uses, or one it left: its worker stays up for it rather than ending it. */
 export async function persistentWorkRunning(sessionId: string): Promise<boolean> {
-  if (await persistentTransports.get(sessionId)?.session.backgroundWorkRunning?.().catch(() => false)) return true;
+  if (await persistentTransports.get(sessionId)?.session.backgroundWorkRunning?.().catch(fallback('turn/vendor-process', false))) return true;
   if (retiredHeldAgentCount(sessionId) > 0) return true;
   return (await retiredRunning(sessionId)).length > 0;
 }
@@ -247,12 +247,12 @@ export function retiredWorkChanged(sessionId: string): void {
 export async function runningVendorAgents(sessionId: string): Promise<RunningWork[]> {
   const live = persistentTransports.get(sessionId);
   if (!live) return [];
-  return (await live.session.runningWork().catch(() => [] as RunningWork[])).filter((work) => work.kind === 'agent');
+  return (await live.session.runningWork().catch(fallback('turn/vendor-process', [] as RunningWork[]))).filter((work) => work.kind === 'agent');
 }
 
 /** Retire `live` (persistent-session.ts retire) when it still runs work, else close it. */
 async function leaveTransport(sessionId: string, live: PersistentTransport): Promise<void> {
-  if (await live.session.retire().catch(() => false)) {
+  if (await live.session.retire().catch(fallback('turn/vendor-process', false))) {
     const set = retiredTransports.get(sessionId) ?? new Set<PersistentTransport>();
     set.add(live);
     retiredTransports.set(sessionId, set);
