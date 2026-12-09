@@ -14,6 +14,7 @@ import type { HarnessSession } from '../session/model.js';
 import type { IdeEvent, IdePickItem, IdeUiRequest, IdeUiResult } from './protocol.js';
 import { sessionEvent } from './session-event.js';
 import { loginEnding, type LoginEnding, type LoginOutcome } from '../service/logins.js';
+import { fallback } from '../runtime/lifecycle-log.js';
 
 export interface IdeChannel {
   send(event: IdeEvent): void;
@@ -177,7 +178,7 @@ export class IdePrompter implements HarnessPrompter {
     void filter.query(query).then((items) => {
       if (this.filters.get(id) !== filter || filter.revision !== revision) return;
       this.channel.send({ type: 'ui-update', id, items: pickItems(items) });
-    }, () => undefined);
+    }, fallback('ide/prompter', undefined));
   }
 
   /** Everything still open is cancelled -- the editor went away. */
@@ -228,7 +229,7 @@ export class IdePrompter implements HarnessPrompter {
             if (!this.pending.has(id)) return;
             current = settings.refreshedOptions!();
             this.channel.send({ type: 'ui-update', id, items: pickItems(current) });
-          }, () => undefined);
+          }, fallback('ide/prompter', undefined));
         }
       }
       const result = await answer;

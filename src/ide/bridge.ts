@@ -15,7 +15,7 @@ import { activityDetails } from './activity-details.js';
 import { IdeUploads, ideUploadLimits } from './upload.js';
 import { stripVTControlCharacters } from 'node:util';
 import { panelParts, renderPanelText } from '../harness/output.js';
-import { lifecycle, setLifecycleSession, quiet } from '../runtime/lifecycle-log.js';
+import { lifecycle, setLifecycleSession, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
 import type Conf from 'conf';
 import { CLIKCODE_VERSION } from '../version.js';
@@ -524,7 +524,7 @@ export class IdeBridge {
     // As a terminal does on open: a conversation with no provider gets the one
     // the user is signed in to, without asking; with none, the first message
     // or /provider asks.
-    if (!session.nativeHarness && !isClikCodeAgent(session)) await autoSelectSessionHarness(id).catch(() => false);
+    if (!session.nativeHarness && !isClikCodeAgent(session)) await autoSelectSessionHarness(id).catch(fallback('ide/bridge', false));
     await timed('modelMs', () => resolveSessionModel(id));
     await timed('switchMs', () => this.switchTo(id, steps));
     lifecycle('bridge.open', { ms: Date.now() - began, ...steps, messages: session.messages?.length ?? 0, running: this.link.worker !== undefined });

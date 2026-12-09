@@ -22,7 +22,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type Conf from 'conf';
-import { lifecycle, setLifecycleSessionSource, quiet } from '../runtime/lifecycle-log.js';
+import { lifecycle, setLifecycleSessionSource, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { setHarnessInstallReporter } from '../harness/transport/native/install.js';
 import { currentWorkerBuild } from '../worker/registry.js';
 import { CLIKCODE_COMMIT, CLIKCODE_VERSION } from '../version.js';
@@ -114,7 +114,7 @@ export class MultiplexHost {
     // The machine driving this one: it can be driven from here too.
     if (message.type === 'host-peer') {
       void import('../remote/peer.js').then(({ recordPeer }) => recordPeer(message.machine))
-        .then((outcome) => lifecycle('bridge.peer', { outcome, machine: message.machine?.name }), () => undefined);
+        .then((outcome) => lifecycle('bridge.peer', { outcome, machine: message.machine?.name }), fallback('ide/bridge-mux', undefined));
       return;
     }
     if (message.type === 'chat') {
@@ -185,7 +185,7 @@ export async function runMultiplexedBridge(config: Conf, send: NonNullable<typeo
   // Which installation this is (ClikCode Remote tells machines apart by it): the index only.
   // Never long: an editor waits on host-ready, and a state lock held elsewhere must not hold it.
   const installationId = await Promise.race([
-    readState({ transcripts: [] }).then((state) => state.installationId, () => undefined),
+    readState({ transcripts: [] }).then((state) => state.installationId, fallback('ide/bridge-mux', undefined)),
     new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2000).unref()),
   ]);
   const build = currentWorkerBuild();
