@@ -136,14 +136,15 @@ export class WorkerLink {
         this.stopped = event.stopped === true;
         const waiter = this.turnWaiter;
         this.turnWaiter = undefined;
-        // The turn's cost is on the conversation's figure now.
-        if (this.host.shown) void this.host.refreshUsage().catch(quiet('ide/bridge-worker'));
-        else void this.host.emitContext().catch(quiet('ide/bridge-worker'));
+        // The turn is settled first: its end must not hang on the gauge below.
         if (waiter) (waiter.error ? waiter.reject(waiter.error) : waiter.resolve());
         // A turn this editor only followed (a terminal's, or one the worker
         // started) ended: what was queued behind it is this client's to send.
         // Its own turn's caller drains once the turn returns.
         else this.host.scheduleDrain();
+        // The turn's cost is on the conversation's figure now. Started on a later tick, so even a synchronous throw is a
+        // logged rejection rather than an exception out of the socket's event handler.
+        void Promise.resolve().then(() => (this.host.shown ? this.host.refreshUsage() : this.host.emitContext())).catch(quiet('ide/bridge-worker'));
         return;
       }
       case 'queue-changed':
