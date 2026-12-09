@@ -196,7 +196,7 @@ describe('answering an approval', () => {
     process.stdout.write = realWrite;
   });
 
-  type Window = TerminalHarnessPrompter & { key(k: string): void; screen(): string; status(): string };
+  type Window = TerminalHarnessPrompter & { key(k: string): void; shown(): string; status(): string };
   /** A prompter on a 100x30 screen, with `onWaitingKey` and what has been written so far. */
   function window(): Window {
     const written: string[] = [];
@@ -211,7 +211,7 @@ describe('answering an approval', () => {
     rl.startWaiting('thinking', () => undefined, async () => ({ kind: 'sent' }) as never);
     const inner = rl as unknown as { onWaitingKey(k: string): void; turn: unknown; waitingLine(turn: unknown, width: number): string };
     rl.key = (k) => inner.onWaitingKey(k);
-    rl.screen = () => strip(written.join(''));
+    rl.shown = () => strip(written.join(''));
     rl.status = () => strip(inner.waitingLine(inner.turn, 100));
     return rl;
   }
@@ -231,8 +231,8 @@ describe('answering an approval', () => {
       rl.key('y');
       await expect(second).resolves.toBe(true);
       after(100);
-      expect(rl.screen()).toContain('✗ denied make clean');
-      expect(rl.screen()).toContain('✓ approved make build');
+      expect(rl.shown()).toContain('✗ denied make clean');
+      expect(rl.shown()).toContain('✓ approved make build');
     } finally { rl.close(); }
   });
 
@@ -247,7 +247,7 @@ describe('answering an approval', () => {
       rl.key('\r');
       await expect(asked).resolves.toEqual({ told: 'use pnpm instead' });
       after(100);
-      expect(rl.screen()).toContain('↳ told: use pnpm instead');
+      expect(rl.shown()).toContain('↳ told: use pnpm instead');
     } finally { rl.close(); }
   });
 

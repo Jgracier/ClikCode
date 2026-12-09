@@ -1,6 +1,5 @@
 /** The anchor change on the phone page: the screen is not redrawn between the page's answer and the surface changing, a wait that
  * times out is counted, and the surface comes back even when the board throws. */
-import { stdin } from 'node:process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { anchorInFlight, anchorScreen, newScreenState, noteProbeReply, onCoveredTopChange, terminalFacts } from './probe.js';
 import { terminalModes } from './restore.js';
