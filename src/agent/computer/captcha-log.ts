@@ -36,6 +36,10 @@ export interface CaptchaRecord {
   routes?: RouteRecord[];
   /** Estimated cost of the speech-to-text clips (Cartesia Ink at its metered rate); the vision asks are in `asks`/`models`. */
   sttUsd?: number;
+  /** The tab ran in a separate profile's own Chrome (true; absent for the shared one), and whether that browser held a Google sign-in:
+   * reCAPTCHA serves the easy nine-square grid far more often to a Google-signed-in browser (2026-12-09), so the log says which this was. */
+  isolated?: boolean;
+  googleSignedIn?: boolean;
 }
 
 export function captchaLogPath(stateDir: string): string { return path.join(stateDir, 'computer', 'captcha-log.jsonl'); }

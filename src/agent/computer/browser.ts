@@ -300,6 +300,15 @@ const profilePages = sharedState('browser-profile-pages', () => new WeakMap<Page
 /** Record `page` as one of separate profile `name`'s: its requests are then made by that profile's Chrome (tab-fetch.ts). */
 function markProfilePage(page: Page, name: string): void { profilePages.set(page, name); ownChromePages.add(page); }
 
+/** Whether `page` is in a separate profile's own Chrome (true) or the shared one (false), and whether its context holds a Google sign-in
+ * (cookie names only, never values). Measured 2026-12-09: reCAPTCHA's demo gave nine-square grids on 20 of 20 loads to a Chrome signed in to
+ * Google and on 1 of 12 to a fresh profile with no sign-in, so the captcha log records both. */
+export async function pageProfileFacts(page: Page): Promise<{ isolated: boolean; googleSignedIn?: boolean }> {
+  // Unreadable (a closed page): left out of the record, not recorded as signed out.
+  const googleSignedIn = await page.context().cookies('https://www.google.com').then(list => list.some(c => c.name === 'SAPISID' || c.name === '__Secure-1PSID'), () => undefined);
+  return { isolated: profilePages.has(page), googleSignedIn };
+}
+
 /** The separate profile this chat's tab lives in, if any. */
 export function tabProfile(stateDir: string, tab?: string): string | undefined { return profileOwners.get(ownerKey(stateDir, tab)); }
 
