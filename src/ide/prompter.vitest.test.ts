@@ -153,4 +153,22 @@ describe('terminal spec', () => {
     // Sign-ins never run in an editor terminal any more.
     expect(() => decodeTerminalSpec(Buffer.from('{"command":"claude","mode":"login","argv":[]}').toString('base64url'))).toThrow();
   });
+
+  it('closes a worker-run sign-in card saying how it ended: its own outcome, or from the state for an older worker', () => {
+    const hooks = { cancel: () => undefined, answer: () => undefined };
+    const done = (events: IdeEvent[]) => events.filter((event) => event.type === 'sign-in-link' && event.done);
+    const cases: Array<[Record<string, string>, Record<string, string>]> = [
+      [{ state: 'connected' }, { outcome: 'signed-in' }],
+      [{ state: 'failed' }, { outcome: 'failed' }],
+      [{ state: 'timeout' }, { outcome: 'failed' }],
+      [{ state: 'failed', outcome: 'failed', reason: 'timeout' }, { outcome: 'failed', reason: 'timeout' }],
+      [{ state: 'failed', outcome: 'cancelled', reason: 'worker-exit' }, { outcome: 'cancelled' }],
+    ];
+    for (const [final, expected] of cases) {
+      const { prompter, events } = harness();
+      prompter.workerSignIn({ id: 'x', name: 'Claude', state: 'awaiting-user', verificationUrl: 'https://example.test' }, hooks);
+      prompter.workerSignIn({ id: 'x', name: 'Claude', ...final } as Parameters<IdePrompter['workerSignIn']>[0], hooks);
+      expect(done(events)).toEqual([{ type: 'sign-in-link', id: 'x', name: 'Claude', done: true, ...expected }]);
+    }
+  });
 });
