@@ -49,4 +49,21 @@ describe('a worker-run sign-in in the canvas bridge', () => {
     link.onWorkerEvent('s1', client, state({ state: 'connected' }));
     expect(prompter.openCount).toBe(0);
   });
+
+  it('the card\'s done carries how the sign-in ended, from its final state', () => {
+    const { link, client, sent } = setup();
+    link.onWorkerEvent('s1', client, state());
+    link.onWorkerEvent('s1', client, state({ state: 'failed', outcome: 'failed', reason: 'signed-in-but-not-stored:keychain-unavailable', error: 'x' }));
+    expect(sent).toContainEqual({ type: 'sign-in-link', id: 'w1', name: 'Claude Code', done: true, outcome: 'failed', reason: 'signed-in-but-not-stored:keychain-unavailable' });
+    link.onWorkerEvent('s1', client, state({ id: 'w2' }));
+    link.onWorkerEvent('s1', client, state({ state: 'failed', outcome: 'cancelled', error: 'cancelled', id: 'w2' }));
+    expect(sent).toContainEqual({ type: 'sign-in-link', id: 'w2', name: 'Claude Code', done: true, outcome: 'cancelled' });
+    link.onWorkerEvent('s1', client, state({ id: 'w3' }));
+    link.onWorkerEvent('s1', client, state({ state: 'connected', outcome: 'signed-in', id: 'w3' }));
+    expect(sent).toContainEqual({ type: 'sign-in-link', id: 'w3', name: 'Claude Code', done: true, outcome: 'signed-in' });
+    // An older worker's final state has no outcome: read from the state alone.
+    link.onWorkerEvent('s1', client, state({ id: 'w4' }));
+    link.onWorkerEvent('s1', client, state({ state: 'timeout', id: 'w4' }));
+    expect(sent).toContainEqual({ type: 'sign-in-link', id: 'w4', name: 'Claude Code', done: true, outcome: 'failed' });
+  });
 });

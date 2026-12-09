@@ -10,6 +10,7 @@ vi.mock('../harness/transport/native/login.js', async (original) => ({
 }));
 
 import { BroadcastObserver } from './broadcast-observer.js';
+import { SignedInButNotStored } from '../harness/accounts/auth-files.js';
 import type { WorkerEvent } from './protocol.js';
 
 const request = { command: 'claude', argv: ['auth', 'login'], environment: { CLAUDE_CONFIG_DIR: '/p/a' }, name: 'Claude Code', provider: 'anthropic' };
@@ -86,5 +87,79 @@ describe('a sign-in the worker owns', () => {
     await settle();
     expect(terminal.types()).toContain('sign-in-request');
     expect(login.calls).toHaveLength(0);
+  });
+
+  const ends = (events: WorkerEvent[]) => ({
+    state: events.filter((event) => event.type === 'sign-in-state').at(-1) as Extract<WorkerEvent, { type: 'sign-in-state' }>,
+    needs: events.filter((event) => event.type === 'needs-sign-in').at(-1) as Extract<WorkerEvent, { type: 'needs-sign-in' }>,
+  });
+
+  it('says how it ended on the final sign-in-state and needs-sign-in: signed in', async () => {
+    login.calls.length = 0;
+    const observer = new BroadcastObserver();
+    const bridge = window(observer, true);
+    const done = observer.signIn({ ...request, environment: { CLAUDE_CONFIG_DIR: '/p/d' } });
+    await settle();
+    login.calls[0]!.finish();
+    await done;
+    const { state, needs } = ends(bridge.events);
+    expect(state).toMatchObject({ state: 'connected', outcome: 'signed-in' });
+    expect(state.reason).toBeUndefined();
+    expect(needs).toMatchObject({ pending: false, outcome: 'signed-in' });
+    expect(needs.reason).toBeUndefined();
+  });
+
+  it('says how it ended: failed, with the typed reason and never the vendor text', async () => {
+    login.calls.length = 0;
+    const observer = new BroadcastObserver();
+    const bridge = window(observer, true);
+    const done = observer.signIn({ ...request, environment: { CLAUDE_CONFIG_DIR: '/p/e' } }).catch(() => undefined);
+    await settle();
+    login.calls[0]!.fail(new SignedInButNotStored('claude', 'keychain-unavailable'));
+    await done;
+    const { state, needs } = ends(bridge.events);
+    expect(state).toMatchObject({ state: 'failed', outcome: 'failed', reason: 'signed-in-but-not-stored:keychain-unavailable' });
+    expect(needs).toMatchObject({ pending: false, outcome: 'failed', reason: 'signed-in-but-not-stored:keychain-unavailable' });
+    // An error with no typed code: a generic reason, not its message.
+    const plain = new BroadcastObserver();
+    const other = window(plain, true);
+    const second = plain.signIn({ ...request, environment: { CLAUDE_CONFIG_DIR: '/p/f' } }).catch(() => undefined);
+    await settle();
+    login.calls[1]!.fail(new Error('sk-secret-ish vendor text'));
+    await second;
+    expect(ends(other.events).needs).toMatchObject({ outcome: 'failed', reason: 'login-error' });
+  });
+
+  it('says how it ended: cancelled by the user, by Stop, or by the turn ending; the final state goes before the request closes', async () => {
+    login.calls.length = 0;
+    const observer = new BroadcastObserver();
+    const bridge = window(observer, true);
+    const done = observer.signIn({ ...request, environment: { CLAUDE_CONFIG_DIR: '/p/g' } }).catch(() => undefined);
+    await settle();
+    const id = (bridge.events.find((event) => event.type === 'sign-in-state') as { id: string }).id;
+    observer.cancelOwnedSignIn(id);
+    await done;
+    expect(ends(bridge.events).state).toMatchObject({ outcome: 'cancelled' });
+    expect(ends(bridge.events).needs).toMatchObject({ pending: false, outcome: 'cancelled' });
+    expect(ends(bridge.events).needs.reason).toBeUndefined();
+
+    const stop = new AbortController();
+    const stopped = new BroadcastObserver();
+    const seen = window(stopped, true);
+    const ended = stopped.signIn({ ...request, environment: { CLAUDE_CONFIG_DIR: '/p/h' } }, stop.signal).catch(() => undefined);
+    await settle();
+    stop.abort();
+    await ended;
+    const types = seen.types();
+    expect(types.lastIndexOf('sign-in-state')).toBeLessThan(types.indexOf('request-closed'));
+    expect(ends(seen.events)).toMatchObject({ state: { outcome: 'cancelled' }, needs: { pending: false, outcome: 'cancelled' } });
+
+    const turn = new BroadcastObserver();
+    const ending = window(turn, true);
+    const dropped = turn.signIn({ ...request, environment: { CLAUDE_CONFIG_DIR: '/p/i' } }).catch(() => undefined);
+    await settle();
+    turn.rejectPendingRequests();
+    await dropped;
+    expect(ending.events.filter((event) => event.type === 'needs-sign-in' && !event.pending)).toEqual([expect.objectContaining({ outcome: 'cancelled' })]);
   });
 });

@@ -35,7 +35,14 @@ export interface LoginView {
   acceptsInput?: boolean;
   accountId?: string;
   error?: string;
+  /** Added: once it has ended, how -- `signed-in`, `failed` (a timeout too) or `cancelled`. Absent while it runs. */
+  outcome?: LoginOutcome;
+  /** Added: with `failed`, the typed reason (`timeout`, or the error's `code[:reason]`, e.g.
+   * `signed-in-but-not-stored:keychain-unavailable`; `login-error` when it has none). Never the vendor's text. */
+  reason?: string;
 }
+
+export type LoginOutcome = 'signed-in' | 'failed' | 'cancelled';
 
 /** What a login needs from the machine: everything vendor-specific. The
  * service's real one is service/backend.ts; tests give a fake harness. */
@@ -71,6 +78,7 @@ export class ServiceLogin {
   private readonly given: string[] = [];
   private accountId?: string;
   private error?: string;
+  private reason?: string;
   private readonly controller = new AbortController();
   finishedAt?: number;
   private installing = false;
@@ -94,7 +102,15 @@ export class ServiceLogin {
       ...(beside ? { prompt: describe(beside), acceptsInput: true } : {}),
       ...(this.accountId ? { accountId: this.accountId } : {}),
       ...(this.error ? { error: this.error } : {}),
+      ...(this.finishedAt ? this.ending() : {}),
     };
+  }
+
+  /** How it ended, from its final state: the one source every surface reads. */
+  private ending(): { outcome: LoginOutcome; reason?: string } {
+    if (this.state === 'connected') return { outcome: 'signed-in' };
+    if (this.error === 'cancelled') return { outcome: 'cancelled' };
+    return { outcome: 'failed', reason: this.reason ?? 'login-error' };
   }
 
   private changed(): void {
@@ -142,7 +158,7 @@ export class ServiceLogin {
 
   /** Runs the login with `driver`; resolves when it has ended, however it ends. */
   async run(driver: LoginDriver, command: string, options: { label?: string; accountId?: string }, timeoutMs = LOGIN_TIMEOUT_MS): Promise<void> {
-    this.timer = setTimeout(() => this.finish('timeout', { error: 'The sign-in was not finished in time.' }), timeoutMs);
+    this.timer = setTimeout(() => this.finish('timeout', { error: 'The sign-in was not finished in time.', reason: 'timeout' }), timeoutMs);
     this.timer.unref?.();
     try {
       if (await driver.needsInstall(command)) {
@@ -155,17 +171,18 @@ export class ServiceLogin {
       const account = await driver.signIn(command, options, this.screen());
       this.finish('connected', { accountId: account.id });
     } catch (error) {
-      this.finish('failed', { error: error instanceof Error ? error.message : String(error) });
+      this.finish('failed', { error: error instanceof Error ? error.message : String(error), reason: typedReason(error) });
     }
   }
 
-  private finish(state: 'connected' | 'failed' | 'timeout', outcome: { accountId?: string; error?: string }): void {
+  private finish(state: 'connected' | 'failed' | 'timeout', outcome: { accountId?: string; error?: string; reason?: string }): void {
     if (this.finishedAt) return;
     clearTimeout(this.timer);
     this.state = state;
     this.finishedAt = Date.now();
     if (outcome.accountId) this.accountId = outcome.accountId;
     if (outcome.error) this.error = this.scrub(outcome.error);
+    if (outcome.reason) this.reason = outcome.reason;
     for (const item of this.pending.splice(0)) item.answer('');
     // Stops the vendor (runVendorSignIn listens on the screen's signal).
     if (state !== 'connected') this.controller.abort();
@@ -211,6 +228,16 @@ export class ServiceLogin {
       withdraw: () => this.cancel(),
     };
   }
+}
+
+/** An error's typed reason: its `code`, and its own `reason` after a colon, when both are short identifiers -- never its message. */
+function typedReason(error: unknown): string | undefined {
+  const word = (value: unknown): string | undefined => typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value) ? value : undefined;
+  const fields = error && typeof error === 'object' ? error as { code?: unknown; reason?: unknown } : {};
+  const code = word(fields.code);
+  if (!code) return undefined;
+  const reason = word(fields.reason);
+  return reason ? `${code}:${reason}` : code;
 }
 
 export class LoginError extends Error {
