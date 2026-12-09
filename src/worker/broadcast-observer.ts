@@ -14,7 +14,7 @@ import { normalizeActivityEvent } from '../harness/protocol/activity-normalize.j
 import { mergeBackgroundWork, type BackgroundWork } from '../harness/protocol/background-agents.js';
 import type { HarnessQuestionRequest, HarnessQuestionResult } from '../harness/events/question.js';
 import { setUserWaiting } from '../turn/user-wait.js';
-import { lifecycle } from '../runtime/lifecycle-log.js';
+import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { ToolCalls } from './computer-tool-calls.js';
 import { randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
@@ -395,7 +395,7 @@ export class BroadcastObserver implements TurnObserver {
   async endPendingRequests(reason: string): Promise<void> {
     const logins = [...this.pendingSignIns.values()].flatMap((pending) => (pending.owned ? [pending.owned.login] : []));
     this.dropPending(reason);
-    await Promise.all(logins.map((login) => login.settled().catch(() => undefined)));
+    await Promise.all(logins.map((login) => login.settled().catch(quiet('worker/broadcast-observer'))));
   }
 
   /** A turn's end, whatever it was: nobody is left to answer what it asked. */

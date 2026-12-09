@@ -123,6 +123,20 @@ export function swallowed(area: string, error: unknown): undefined {
 /** `.catch(quiet('area'))`: swallowed(), as a promise's rejection handler. */
 export const quiet = (area: string) => (error: unknown): undefined => swallowed(area, error);
 
+/** Reads and checks that failed and were answered with a stand-in value, by area, in this process. A benign
+ * failure (the file that is not there, the process already gone) is the answer itself, not counted. */
+export const fallbackCounts = new Map<string, number>();
+
+/** A `.catch` handler that answers `value` when a read or check fails: counted (fallbackCounts) and written down
+ * (swallowed, so `clikcode logs check` reports an area that keeps failing), never silent. Pick `value` as the
+ * answer that is safe when the truth is unknown -- nothing listed, not signed in -- never one that reads as success. */
+export const fallback = <T>(area: string, value: T) => (error: unknown): T => {
+  const code = errnoOf(error);
+  if (!(code && BENIGN_CODES.has(code))) fallbackCounts.set(area, (fallbackCounts.get(area) ?? 0) + 1);
+  swallowed(area, error);
+  return value;
+};
+
 let childrenObserved = false;
 
 /** Every child process this one starts, by the runtime's own channel -- `spawn`, `execFile`, the
