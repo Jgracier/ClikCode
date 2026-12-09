@@ -208,4 +208,23 @@ describe('a sign-in the worker owns', () => {
     expect(new Set(closed.map((event) => (event as { id: string }).id)).size).toBe(2);
     for (const event of closed) expect(event).toMatchObject({ outcome: 'cancelled' });
   });
+
+  it('the worker exiting ends its own sign-in as cancelled (worker-exit), and waits for the vendor login to go', async () => {
+    login.calls.length = 0;
+    const observer = new BroadcastObserver();
+    const bridge = window(observer, true);
+    const outcome = observer.signIn({ ...request, environment: { CLAUDE_CONFIG_DIR: '/p/m' } }).then(() => 'signed in', (error: { outcome?: string }) => error.outcome);
+    await settle();
+    let ended = false;
+    const ending = observer.endPendingRequests('worker-exit').then(() => { ended = true; });
+    expect(await outcome).toBe('cancelled');
+    expect(ends(bridge.events).state).toMatchObject({ outcome: 'cancelled', reason: 'worker-exit' });
+    expect(ends(bridge.events).needs).toMatchObject({ pending: false, outcome: 'cancelled', reason: 'worker-exit' });
+    await settle();
+    // The vendor's process has not gone yet: the worker waits on it.
+    expect(ended).toBe(false);
+    login.calls[0]!.fail(new Error('stopped'));
+    await ending;
+    expect(ended).toBe(true);
+  });
 });

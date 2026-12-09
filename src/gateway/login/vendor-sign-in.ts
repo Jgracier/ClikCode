@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { spawnPortable as spawn, terminatePortable } from '../../harness/transport/spawn.js';
 import { BROWSER_OPENERS } from './link-info.js';
-import { runInPty, SIGN_IN_COLUMNS, SIGN_IN_ROWS } from './pty.js';
+import { runInPty, SIGN_IN_COLUMNS, SIGN_IN_ROWS, STOP_KILL_MS } from './pty.js';
 import { forwardParentSignals } from '../../harness/transport/parent-signals.js';
 import { Screen, type ScreenState } from './screen.js';
 import { completeLoginUrl, extractLoginUrl } from './url.js';
@@ -741,13 +741,20 @@ function failureReason(raw: string, secrets: readonly string[]): string {
 
 /** Where there is no script(1) (Windows): plain pipes. A vendor that
  * insists on a TTY fails here, and says so. */
-function runPiped(
+export function runPiped(
   binary: string, args: readonly string[], env: Record<string, string>, onOutput: (chunk: string) => void,
   onStdin: (send: (text: string) => void) => void, signal: AbortSignal,
 ): Promise<number | null> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, [...args], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
-    const abort = (): void => { terminatePortable(child, 'SIGTERM'); };
+    // A vendor that ignores SIGTERM is killed a moment later, as runInPty does: a stopped sign-in (Cancel, its worker exiting) leaves nothing running.
+    let kill: NodeJS.Timeout | undefined;
+    const abort = (): void => {
+      terminatePortable(child, 'SIGTERM');
+      kill ??= setTimeout(() => terminatePortable(child, 'SIGKILL'), STOP_KILL_MS);
+      kill.unref();
+    };
+    const done = (): void => { if (kill) clearTimeout(kill); signal.removeEventListener('abort', abort); };
     signal.addEventListener('abort', abort, { once: true });
     child.stdin?.on('error', () => { /* fail-open-ok: vendor already exited */ });
     onStdin((text) => { child.stdin?.write(text); });
@@ -755,7 +762,7 @@ function runPiped(
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', onOutput);
     child.stderr?.on('data', onOutput);
-    child.on('error', (error) => { signal.removeEventListener('abort', abort); reject(error); });
-    child.on('close', (code) => { signal.removeEventListener('abort', abort); resolve(code); });
+    child.on('error', (error) => { done(); reject(error); });
+    child.on('close', (code) => { done(); resolve(code); });
   });
 }

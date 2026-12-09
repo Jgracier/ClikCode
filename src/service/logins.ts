@@ -38,7 +38,8 @@ export interface LoginView {
   /** Added: once it has ended, how -- `signed-in`, `failed` (a timeout too) or `cancelled`. Absent while it runs. */
   outcome?: LoginOutcome;
   /** Added: with `failed`, the typed reason (`timeout`, or the error's `code[:reason]`, e.g.
-   * `signed-in-but-not-stored:keychain-unavailable`; `login-error` when it has none). Never the vendor's text. */
+   * `signed-in-but-not-stored:keychain-unavailable`; `login-error` when it has none). With `cancelled`, only when
+   * something other than the user cancelled it (`worker-exit`: the worker running it stopped). Never the vendor's text. */
   reason?: string;
 }
 
@@ -111,7 +112,7 @@ export class ServiceLogin {
   /** How it ended, from its final state: the one source every surface reads. */
   private ending(): { outcome: LoginOutcome; reason?: string } {
     if (this.state === 'connected') return { outcome: 'signed-in' };
-    if (this.cancelled) return { outcome: 'cancelled' };
+    if (this.cancelled) return { outcome: 'cancelled', ...(this.reason ? { reason: this.reason } : {}) };
     return { outcome: 'failed', reason: this.reason ?? 'login-error' };
   }
 
@@ -153,14 +154,25 @@ export class ServiceLogin {
     return this.view();
   }
 
-  cancel(): void {
+  /** `reason`: a typed reason when it is not the user's cancel (`worker-exit`). */
+  cancel(reason?: string): void {
     if (this.finishedAt) return;
     this.cancelled = true;
-    this.finish('failed', { error: 'cancelled' });
+    this.finish('failed', { error: 'cancelled', ...(reason ? { reason } : {}) });
   }
 
+  private running?: Promise<void>;
+
+  /** Resolves once its driver has returned (the vendor's process is gone), not just once its state is final. */
+  settled(): Promise<void> { return this.running ?? Promise.resolve(); }
+
   /** Runs the login with `driver`; resolves when it has ended, however it ends. */
-  async run(driver: LoginDriver, command: string, options: { label?: string; accountId?: string }, timeoutMs = LOGIN_TIMEOUT_MS): Promise<void> {
+  run(driver: LoginDriver, command: string, options: { label?: string; accountId?: string }, timeoutMs = LOGIN_TIMEOUT_MS): Promise<void> {
+    this.running = this.drive(driver, command, options, timeoutMs);
+    return this.running;
+  }
+
+  private async drive(driver: LoginDriver, command: string, options: { label?: string; accountId?: string }, timeoutMs: number): Promise<void> {
     this.timer = setTimeout(() => this.finish('timeout', { error: 'The sign-in was not finished in time.', reason: 'timeout' }), timeoutMs);
     this.timer.unref?.();
     try {

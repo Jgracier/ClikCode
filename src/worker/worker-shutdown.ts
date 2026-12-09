@@ -19,6 +19,8 @@ const FLUSH_WINDOWS_MS = 10_000;
 /** How long running agents get to commit their work when the worker must go. */
 const AGENT_WIND_DOWN_MS = 30_000;
 
+/** How long the worker's own vendor logins get to exit once stopped (SIGKILL follows SIGTERM after 250ms). */
+const SIGN_IN_END_MS = 5_000;
 /** Per step (out-of-turn settle, vendor close, language servers) before shutdown moves on. */
 const STEP_MS = 15_000;
 /** The whole shutdown: past this it exits whatever is still pending. */
@@ -69,6 +71,10 @@ export function createShutdown(ctx: WorkerContext) {
   };
   const shutdownOnce = async (reason: string): Promise<void> => {
     lifecycle('worker.shutdown', { reason, turnRunning: ctx.turnRunning, clients: observer.attachedCount });
+    // Sign-ins it runs end first, each window told how (`cancelled`, reason `worker-exit`) while it is still attached, and
+    // the vendor login each started is stopped and waited for (killed if it ignores SIGTERM): none outlives the worker.
+    currentStep = 'sign-ins';
+    await boundedStep(currentStep, () => observer.endPendingRequests('worker-exit'), SIGN_IN_END_MS);
     // A message the vendor was saying on its own is kept, not lost with the worker.
     currentStep = 'out-of-turn settle';
     await boundedStep(currentStep, () => ctx.outOfTurn?.settle());

@@ -2,7 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { builtForNewerMacos, terminalReplies, chooseLoginLink, choiceKeys, extractLoginCode, readScreenPrompt, runVendorSignIn, type LoginLink, type SignInUi } from './vendor-sign-in.js';
+import { builtForNewerMacos, terminalReplies, chooseLoginLink, choiceKeys, extractLoginCode, readScreenPrompt, runPiped, runVendorSignIn, type LoginLink, type SignInUi } from './vendor-sign-in.js';
 import { extractLoginUrl } from './url.js';
 
 describe('reading a link sign-in', () => {
@@ -366,5 +366,20 @@ describe.skipIf(process.platform === 'win32')('running a sign-in', () => {
     const started = Date.now();
     await expect(runVendorSignIn({ binary: vendor, args: [], env: {}, displayName: 'Example', local: false, ui: screen.value })).rejects.toThrow(/cancelled/);
     expect(Date.now() - started).toBeLessThan(10_000);
+  });
+});
+
+describe('a piped vendor login (no script(1)) that ignores SIGTERM', () => {
+  it('is killed once stopped, so it does not outlive the sign-in', async () => {
+    const stop = new AbortController();
+    const ignoring = 'process.on("SIGTERM", () => undefined); console.log("up"); setInterval(() => undefined, 1000);';
+    let up = (): void => undefined;
+    const started = new Promise<void>((resolve) => { up = resolve; });
+    const exited = runPiped(process.execPath, ['-e', ignoring], {}, (chunk) => { if (chunk.includes('up')) up(); }, () => undefined, stop.signal);
+    await started;
+    const at = Date.now();
+    stop.abort();
+    expect(await exited).toBeNull();
+    expect(Date.now() - at).toBeLessThan(5_000);
   });
 });
