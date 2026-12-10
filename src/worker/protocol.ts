@@ -307,8 +307,13 @@ export type WorkerEvent =
    * actually typed are still theirs, so the client's own composer gets them
    * back rather than losing them entirely. Sent only when the client's
    * `cancel` asked for it (restoreDraft: true) and there truly was nothing
-   * to preserve as an interrupted turn instead. */
-  | { type: 'restore-draft'; text: string }
+   * to preserve as an interrupted turn instead. Also: messages held to go into
+   * a turn that stopped or failed before they went in, to the window that sent them. */
+  | { type: 'restore-draft'; text: string;
+      /** The ids of the messages it carries (the `id` they were sent with: a `steer`'s, a submit's `sendId`), oldest first. It is sent to
+       * the window that sent them, or a surface of its kind when that one is gone (worker/returned-drafts.ts): a surface that keeps its
+       * own ids (the ClikDeploy canvas) takes back only those, so another's words never land in its composer. */
+      ids?: string[] }
   /** What happened to a message typed during a turn -- the worker's answer,
    * not the client's guess. The client used to assume "queued" for every one
    * and never learn otherwise, so a message steered straight into the answer
