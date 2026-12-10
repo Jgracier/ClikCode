@@ -66,7 +66,7 @@ export function routeMcpServers(session: HarnessSession, config: Conf, permissio
   try {
     const token = typeof config.get === 'function' ? config.get('adminMfaToken') : undefined;
     return [clikDeployMcpServer(gatewayConnection(config), typeof token === 'string' ? token : undefined, permissionMode)];
-  } catch {
+  } catch { /* fallback-ok: the turn's own gateway connection fails the same way and says so */
     // Not signed in: the turn itself says so; there is no account to control.
     return [];
   }

@@ -29,7 +29,7 @@ import { type HeadlessSlashHandler, saveSettings } from './shared.js';
 
 /** Whether `value` names one of this computer's own models (by id or label), as `/model <name>` takes it. */
 function isLocalModelName(value: string): boolean {
-  try { return Boolean(catalogModel(resolveLocalModelId(value))); } catch { return false; }
+  try { return Boolean(catalogModel(resolveLocalModelId(value))); } catch { return false; } // fallback-ok: a name that resolves to no local model is not one
 }
 
 /** Where a chat stands, for telling that the user moved it while a model downloaded. */
@@ -178,7 +178,7 @@ export const modelHandlers = {
       const chosen = selectedModel ? gatewayModelForWord(modelList.models, selectedModel) : undefined;
       if (chosen?.tags?.includes('uncensored')) {
         let failed: string | undefined;
-        const consent = await gatewayUncensoredConsent().catch((error: unknown) => { failed = error instanceof Error ? error.message : 'no answer'; return null; });
+        const consent = await gatewayUncensoredConsent().catch((error: unknown) => { failed = error instanceof Error ? error.message : 'no answer'; return null; }); // fallback-ok: the failure is said below and the pick stops
         if (failed !== undefined) {
           emitHarnessOutput({ panel: 'error', message: `Could not check the uncensored-model agreement (${failed}). Try /model again.` });
           return;

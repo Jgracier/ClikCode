@@ -99,8 +99,10 @@ export async function provisionTools(names: readonly ToolName[], deps: ToolboxDe
   const pin = MICROMAMBA[`${platform}-${deps.arch ?? process.arch}`];
   if (!pin) throw new Error(`ClikCode has no toolbox for ${platform} ${deps.arch ?? process.arch}; install ${names.join(', ')} yourself`);
   const binary = join(stateDirectory(), 'tools', 'micromamba');
-  const have = await readFile(binary).then((bytes) => createHash('sha256').update(bytes).digest('hex') === pin.sha256, () => false);
-  if (!have) {
+  // Not there: fetched. One that cannot be read is not removed and fetched over: the read's error stands.
+  const have = await check('runtime/toolbox', readFile(binary).then((bytes) => createHash('sha256').update(bytes).digest('hex') === pin.sha256), { absentAs: false });
+  if (!have.known) throw new Error(`${binary} could not be read: ${have.reason}`);
+  if (!have.value) {
     await rm(binary, { force: true });
     await download(`${MICROMAMBA_URL}/${MICROMAMBA_RELEASE}/${pin.asset}`, pin.sha256, binary);
   }

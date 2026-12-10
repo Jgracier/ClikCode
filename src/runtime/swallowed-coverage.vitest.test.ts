@@ -24,28 +24,11 @@ const TAG = /(?:fail-open-ok|fallback-ok):\s*\S/;
 /** Fallbacks not yet logged and counted, by file, outside the areas done (session, service, worker, ide, turn,
  * harness). A ratchet: a file may only go down, and one fixed comes off this list. */
 const FALLBACKS_LEFT: Readonly<Record<string, number>> = {
-  'gateway/agent-session.ts': 2,
-  'gateway/login/vendor-sign-in.ts': 2,
-  'runtime/toolbox.ts': 1,
-  'search/embedder.ts': 1,
-  'search/vectors.ts': 1,
-  'tui/pickers/native-discovery.ts': 1,
-  'tui/slash/handlers/model.ts': 1,
-  'tui/slash/workspace.ts': 3,
 };
 
 /** Catch clauses that answer something -- a value, a flag, a skip -- with no call and no rethrow, by file, as of
  * the day this rule came in. A ratchet: a file may only go down, and one fixed comes off this list. */
 const CATCHES_LEFT: Readonly<Record<string, number>> = {
-  'gateway/login/link-info.ts': 1,
-  'gateway/login/url.ts': 1,
-  'gateway/mcp.ts': 1,
-  'runtime/lifecycle-log.ts': 1,
-  'runtime/machine-folder.ts': 2,
-  'search/hybrid.ts': 1,
-  'search/vectors.ts': 1,
-  'tui/render/row-tags.ts': 1,
-  'tui/slash/handlers/model.ts': 1,
 };
 
 function sources(directory: string): string[] {

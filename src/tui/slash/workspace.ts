@@ -1,6 +1,6 @@
 /** The directories a session may read and write, and what changed in them. */
 
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../../runtime/lifecycle-log.js';
 import { stat } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import { spawnPortable as spawn } from '../../harness/transport/spawn.js';
@@ -34,13 +34,13 @@ function captureProcess(command: string, args: readonly string[], cwd?: string, 
  * which is said plainly, not as git's "unknown option `cached'". */
 export async function workspaceDiff(workspace: string): Promise<string | undefined> {
   const git = (args: readonly string[]): Promise<string> => captureProcess('git', args, workspace);
-  if (!await git(['rev-parse', '--is-inside-work-tree']).then((out) => out.trim() === 'true', () => false)) return undefined;
-  const hasHead = await git(['rev-parse', '--verify', '--quiet', 'HEAD']).then(() => true, () => false);
+  if (!await git(['rev-parse', '--is-inside-work-tree']).then((out) => out.trim() === 'true', () => false)) return undefined; // fallback-ok: display: git's failing exit is the answer
+  const hasHead = await git(['rev-parse', '--verify', '--quiet', 'HEAD']).then(() => true, () => false); // fallback-ok: probe: --verify exits 1 when there is no HEAD
   // A repository with no commit yet has no HEAD: everything staged is the change.
   const base = hasHead ? ['diff', '--no-ext-diff', 'HEAD'] : ['diff', '--no-ext-diff', '--cached'];
   const [stat, details, untracked] = await Promise.all([
     git([...base, '--stat', '--', '.']), git([...base, '--', '.']),
-    git(['ls-files', '--others', '--exclude-standard', '--', '.']).catch(() => ''),
+    git(['ls-files', '--others', '--exclude-standard', '--', '.']).catch(fallback('tui/slash/workspace', '')),
   ]);
   const untrackedFiles = untracked.split(/\r?\n/).filter(Boolean);
   const sections = [

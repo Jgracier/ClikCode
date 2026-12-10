@@ -4,7 +4,9 @@
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { machineName, spawnFailure } from './machine-folder.js';
+import { folderExists, machineName, spawnFailure } from './machine-folder.js';
+import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createAcpSession } from '../harness/transport/acp-client.js';
 import { classifyAccountFailure } from '../turn/failover.js';
 
@@ -49,5 +51,18 @@ describe('a child that failed to start', () => {
         environment: {}, permissionMode: 'ask',
       })).rejects.toThrow(`The folder ${missing} does not exist on ${machineName()}`);
     } finally { await session.close(); }
+  });
+});
+
+describe('folderExists', () => {
+  it('is false only for a folder that is not there; one that cannot be looked at is not "missing"', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'machine-folder-'));
+    try {
+      await mkdir(join(root, 'shut', 'inner'), { recursive: true });
+      expect(folderExists(join(root, 'shut', 'inner'))).toBe(true);
+      expect(folderExists(join(root, 'gone'))).toBe(false);
+      await chmod(join(root, 'shut'), 0o000);
+      try { expect(() => folderExists(join(root, 'shut', 'inner'))).toThrow(/could not be read/); } finally { await chmod(join(root, 'shut'), 0o700); }
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
 });

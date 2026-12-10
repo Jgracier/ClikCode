@@ -75,7 +75,7 @@ export function completeLoginUrl(value: string): boolean {
     return ['client_id', 'response_type', 'redirect_uri', 'scope'].every((key) => Boolean(url.searchParams.get(key)))
       && url.searchParams.get('response_type') === 'code'
       && url.searchParams.get('client_id')!.endsWith('.apps.googleusercontent.com');
-  } catch { return false; }
+  } catch { return false; } // fallback-ok: a link that does not parse is not a complete one
 }
 
 /** Where a sign-in can finish, said once for every caller (the screen, the login's own method order, the commands): whether its localhost

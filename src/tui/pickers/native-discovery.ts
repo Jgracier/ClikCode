@@ -95,7 +95,7 @@ async function discoverAdoptableSessions(
   // with it. They run together now, and the cache is flushed once when both
   // are done rather than relying on whichever vendor discoverer happened to
   // save it on the way past.
-  if (early) void Promise.all([seen, files]).then(async ([seenShell, fsDiscovered]) => early(await notAdopted([...seenShell, ...fsDiscovered])), () => undefined);
+  if (early) void Promise.all([seen, files]).then(async ([seenShell, fsDiscovered]) => early(await notAdopted([...seenShell, ...fsDiscovered])), quiet('tui/pickers/native-discovery'));
   const [shellDiscovered, fsDiscovered] = await Promise.all([shell, files]);
   await saveDiscoveryCache().catch(quiet('tui/pickers/session'));
   return notAdopted([...shellDiscovered, ...fsDiscovered]);
