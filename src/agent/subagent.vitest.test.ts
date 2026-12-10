@@ -122,6 +122,22 @@ describe('task sub-agents', () => {
     expect(await fs.readFile(path.join(cwd, 'a.txt'), 'utf8')).toBe('the answer is 42\n');
   });
 
+  it("runs the sub-agent's steps on the parent's client re-tagged as a sub-agent's (the Gateway's usage log), the parent's untouched", async () => {
+    const client = new RoutedModelClient({
+      [PARENT_PROMPT]: { script: [
+        { toolCalls: [{ id: 'tag-1', name: 'agent', args: { prompt: 'Read a.txt' } }] },
+        { text: 'Read.' },
+      ] },
+      'Read a.txt': { script: [{ text: 'It says 42.' }] },
+    });
+    const features: string[] = [];
+    const tagged = (feature: string): ModelClient => ({ step: (request) => { features.push(feature); return client.step(request); } });
+    const parent: ModelClient = { step: (request) => { features.push('chat'); return client.step(request); }, forFeature: tagged };
+    const { input } = turn(parent);
+    expect((await runAgentLoop(input)).stopReason).toBe('completed');
+    expect(features).toEqual(['chat', 'subagent', 'chat']);
+  });
+
   it('hands a steer typed during a foreground sub-agent to that sub-agent, and the main agent still hears it afterward', async () => {
     let steer: ((text: string) => Promise<boolean>) | undefined;
     let landed: Promise<boolean> | undefined;

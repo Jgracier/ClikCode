@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import type { ConversationItem, AgentTurnInput, AgentTurnResult, TokenUsage } from './model-client.js';
+import type { ConversationItem, AgentTurnInput, AgentTurnResult, TokenUsage, ModelClient } from './model-client.js';
 import { ConversationStore } from './conversation.js';
 import { disposeSessionState } from './session-state.js';
 import { toolOutputDir } from './security.js';
@@ -95,6 +95,14 @@ function answerFrom(result: AgentTurnResult, transcript: readonly ConversationIt
   return { output: final || assistantTexts(transcript).join('\n\n') || '(The sub-agent finished without writing an answer.)' };
 }
 
+/** What a sub-agent's model calls are for in the Gateway's usage log (gateway/feature-tag.ts): ClikCode's delegated work, not the user's chat. */
+export const SUBAGENT_FEATURE = 'subagent';
+
+/** The parent's client, its calls tagged as a sub-agent's where the client tags them at all. */
+function subagentClient(client: ModelClient): ModelClient {
+  return client.forFeature?.(SUBAGENT_FEATURE) ?? client;
+}
+
 export function createSubagentRunner(options: SubagentRunnerOptions): (request: SubagentRequest) => Promise<ToolRunResult> {
   const { parent } = options;
 
@@ -133,7 +141,7 @@ export function createSubagentRunner(options: SubagentRunnerOptions): (request: 
         ...(parent.sandbox ? { sandbox: parent.sandbox } : {}),
         ...(parent.currentSandbox ? { currentSandbox: parent.currentSandbox } : {}),
         ...(parent.currentPlanMode ? { currentPlanMode: parent.currentPlanMode } : {}),
-        modelClient: parent.modelClient,
+        modelClient: subagentClient(parent.modelClient),
         // A model change reaches the sub-agent at its next step, but the
         // conversation leaving this route does not stop it: it runs to its
         // answer, and the parent takes the switch at its own next step,
@@ -141,7 +149,7 @@ export function createSubagentRunner(options: SubagentRunnerOptions): (request: 
         ...(parent.modelClientForStep ? {
           modelClientForStep: async () => {
             const next = await parent.modelClientForStep!();
-            return next === 'switch' ? undefined : next;
+            return next === 'switch' || next === undefined ? undefined : subagentClient(next);
           },
         } : {}),
         ...(!worktree && parent.runMutation ? { runMutation: parent.runMutation } : {}),
