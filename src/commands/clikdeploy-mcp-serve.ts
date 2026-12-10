@@ -24,6 +24,8 @@ type Json = Record<string, any>;
 type Rpc = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Json };
 
 const AREA = 'commands/clikdeploy-mcp-serve';
+/** Claude Code's per-tool `_meta` key: a tool carrying it is in the first request, not behind ToolSearch. */
+const ALWAYS_LOAD = 'anthropic/alwaysLoad';
 export const CLIKDEPLOY_TOOL_PREFIX = 'clikdeploy_';
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const MODES = new Set(['ask', 'auto', 'bypass']);
@@ -132,7 +134,11 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
       await prepare(headers, connection);
       const listed = await transport.request('tools/list', {}, { timeoutMs: LIST_WAIT_MS });
       const tools = (Array.isArray(listed.tools) ? listed.tools : []) as Json[];
-      const core = tools.filter((tool) => CLIKDEPLOY_CORE_TOOLS.includes(String(tool.name)));
+      // A lean chat (the canvas bar's) is listed what the platform chose for it, every one loaded from the start: they are few and
+      // used on most turns. Any other chat has the everyday core, behind the harness's own tool search when it has one.
+      const core = connection.lean
+        ? tools.map((tool) => ({ ...tool, _meta: { ...tool._meta, [ALWAYS_LOAD]: true } }))
+        : tools.filter((tool) => CLIKDEPLOY_CORE_TOOLS.includes(String(tool.name)));
       // search_tools and call_tool are always there: a platform that left one out still gets the stable name.
       const missing = FALLBACK_TOOLS.filter((fallback) => !core.some((tool) => tool.name === fallback.name));
       return [...core, ...missing];

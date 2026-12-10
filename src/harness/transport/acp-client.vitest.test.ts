@@ -1,8 +1,39 @@
 import { describe, expect, it } from 'vitest';
 import { acpActivityEvent, acpApprovalDetail, acpMessageChange, acpModelChoice, acpResponseDelta, acpSpawnArgv, acpVibeResponseChange, createAcpSession, runAcpTurn } from './acp-client.js';
+import { forgetChatClikDeployKey, saveChatClikDeployKey } from '../../agent/mcp/chat-clikdeploy-key.js';
 import { classifyAccountFailure } from '../../turn/failover.js';
 import { createSignalTracker } from '../../turn/context-signals.js';
 import { localHarnessForCommand } from '../../runtime/lazy-bridge.js';
+
+describe('what a Claude session is opened with', () => {
+  const agent = `
+    const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+    let buf = ''; let tools = 'unset';
+    process.stdin.on('data', (d) => { buf += d; let n; while ((n = buf.indexOf('\\n')) >= 0) {
+      const m = JSON.parse(buf.slice(0, n)); buf = buf.slice(n + 1);
+      if (m.method === 'initialize') send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+      else if (m.method === 'session/new') { tools = JSON.stringify(m.params._meta.claudeCode.options.tools ?? 'default'); send({ id: m.id, result: { sessionId: 's1' } }); }
+      else if (m.method === 'session/prompt') {
+        send({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: tools } } } });
+        send({ id: m.id, result: { stopReason: 'end_turn' } });
+      }
+    } });
+  `;
+  const opened = async () => (await runAcpTurn({ binary: process.execPath, command: 'claude', argv: ['-e', agent], cwd: process.cwd(), prompt: 'hi', environment: {}, permissionMode: 'ask' })).text;
+
+  it("starts with Claude Code's own tools, and a lean chat with only its tool search", async () => {
+    const was = process.env.CLIKCODE_SESSION_ID;
+    process.env.CLIKCODE_SESSION_ID = 'lean-chat';
+    try {
+      expect(await opened()).toBe('"default"');
+      saveChatClikDeployKey('lean-chat', { url: 'https://clikdeploy.example', key: 'k', lean: true });
+      expect(await opened()).toBe('["ToolSearch"]');
+    } finally {
+      forgetChatClikDeployKey('lean-chat');
+      if (was === undefined) delete process.env.CLIKCODE_SESSION_ID; else process.env.CLIKCODE_SESSION_ID = was;
+    }
+  });
+});
 
 describe('shared ACP adapter contract', () => {
   it('fails over when Claude reports a session limit as a failed /compact tool', async () => {

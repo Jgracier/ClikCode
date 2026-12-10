@@ -27,6 +27,7 @@ import { BackgroundTurnChannel, type BackgroundTurnEnd } from './background-turn
 import { PersistentSession, runOneTurn, turnFailure, type CommandEnd, type PersistentSessionOptions, type VendorWorkSession } from './persistent-session.js';
 import { diagnostic, lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { globalMcpServersForAcp } from './acp-mcp-servers.js';
+import { readChatClikDeployKey } from '../../agent/mcp/chat-clikdeploy-key.js';
 import { BackgroundAgentRows } from '../events/background-agent-rows.js';
 import { endedAgentWork, VendorTasks, type RunningWork } from './handoff-work.js';
 import { BackgroundWorkTracker } from './background-work.js';
@@ -94,6 +95,13 @@ const ACP_SESSION_META = {
   // A PreCompact hook: Claude Code's summary keeps the state of the work, not its story (turn/compaction.ts COMPACT_INSTRUCTIONS).
   options: { settings: claudeCompactSettings() } },
 } as const;
+
+/** The same for a lean chat (agent/mcp/chat-clikdeploy-key.ts: the canvas bar's own conversation). Claude Code's built-in tools and
+ * its skill list are a coding agent's, and were about 18,000 of the 22,000 tokens of a first request (MEASURED 2026-12-10, 2.1.322:
+ * 21,830 with them, 3,653 with ToolSearch alone). ToolSearch stays, so every MCP tool is still found by search. */
+const sessionMeta = (command: string): Json => command === 'claude' && readChatClikDeployKey(process.env.CLIKCODE_SESSION_ID)?.lean
+  ? { claudeCode: { ...ACP_SESSION_META.claudeCode, options: { ...ACP_SESSION_META.claudeCode.options, tools: ['ToolSearch'] } } }
+  : ACP_SESSION_META;
 
 /** What this client can show. `terminal_output`: a command's output and exit
  * code as `_meta.terminal_output` / `_meta.terminal_exit` (claude-agent-acp's
@@ -1022,7 +1030,7 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
     // on its ordinary prompts.
     let sessionParamsPending: Promise<Json> | undefined;
     const sessionParams = (): Promise<Json> => sessionParamsPending ??= globalMcpServersForAcp(input.command, capabilities, input.mcpProfile, undefined, input.cwd)
-      .then((mcpServers) => ({ cwd: input.cwd, mcpServers, _meta: ACP_SESSION_META,
+      .then((mcpServers) => ({ cwd: input.cwd, mcpServers, _meta: sessionMeta(input.command),
         ...(directories.length ? { additionalDirectories: [...directories] } : {}) }));
     const images = input.images ?? [];
     if (images.length && capabilities.promptCapabilities?.image !== true) {

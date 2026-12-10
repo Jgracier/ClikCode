@@ -82,6 +82,8 @@ describe('a ClikDeploy key handed to one chat (the canvas turn running on this m
     expect(validChatClikDeployKey({ url: 'http://127.0.0.1:3000', key: 'k' })).toBeDefined();
     expect(validChatClikDeployKey({ url: 'https://a.example', key: '' })).toBeUndefined();
     expect(() => saveChatClikDeployKey('../escape', HANDED)).toThrow();
+    expect(validChatClikDeployKey({ ...HANDED, lean: true })).toEqual({ ...HANDED, lean: true });
+    expect(validChatClikDeployKey({ ...HANDED, lean: 'yes' })).toEqual(HANDED);
   });
 
   it('gives a chat ClikDeploy tools on a machine never signed in, running as the handed key', async () => {
@@ -93,6 +95,9 @@ describe('a ClikDeploy key handed to one chat (the canvas turn running on this m
     expect(JSON.stringify(spec)).not.toContain(HANDED.key);
     const connection = clikDeployConnection({ ...process.env, [CLIKDEPLOY_CHAT_ENV]: 'chat-1' });
     expect(connection).toMatchObject({ url: HANDED.url, key: HANDED.key, chat: true });
+    expect(connection.lean).toBeUndefined();
+    saveChatClikDeployKey('chat-1', { ...HANDED, lean: true });
+    expect(clikDeployConnection({ ...process.env, [CLIKDEPLOY_CHAT_ENV]: 'chat-1' }).lean).toBe(true);
   });
 
   it('wins over the machine sign-in for that chat only; other chats keep the machine sign-in', async () => {

@@ -23,8 +23,9 @@ export const CLIKCODE_CONFIG_DIR_ENV = 'CLIKCODE_GATEWAY_CONFIG_DIR';
 /** The chat whose own ClikDeploy key (chat-clikdeploy-key.ts) this proxy uses, when it was handed one. */
 export const CLIKDEPLOY_CHAT_ENV = 'CLIKCODE_CLIKDEPLOY_CHAT';
 
-/** `chat`: the key is one the chat was handed (the canvas turn's), not this machine's sign-in. */
-export interface ClikDeployConnection { url: string; key: string; config: Conf; codeConfig: Conf; chat?: true }
+/** `lean`: that chat starts with only what the platform lists for it (chat-clikdeploy-key.ts).
+ * `chat`: the key is one the chat was handed (the canvas turn's), not this machine's sign-in. */
+export interface ClikDeployConnection { url: string; key: string; config: Conf; codeConfig: Conf; chat?: true; lean?: true }
 
 const configAt = (projectName: string, cwd: string | undefined): Conf =>
   new Conf({ projectName, configFileMode: 0o600, ...(cwd ? { cwd } : {}) });
@@ -45,7 +46,7 @@ export function clikDeployConnectionCandidates(env: NodeJS.ProcessEnv = process.
   const out: ClikDeployConnection[] = [];
   const add = (connection: ClikDeployConnection) => { if (!out.some((known) => known.key === connection.key && known.url === connection.url)) out.push(connection); };
   const handed = readChatClikDeployKey(env[CLIKDEPLOY_CHAT_ENV]);
-  if (handed) add({ url: handed.url, key: handed.key, config: cli, codeConfig: code, chat: true });
+  if (handed) add({ url: handed.url, key: handed.key, config: cli, codeConfig: code, chat: true, ...(handed.lean ? { lean: true } : {}) });
   const cliUrl = (env.CLIKDEPLOY_API_URL_OVERRIDE || env.CLIKDEPLOY_API_URL || getApiUrl(cli)).replace(/\/+$/, '');
   const cliKey = getApiKeyForUrl(cli, cliUrl);
   if (cliKey) add({ url: cliUrl, key: cliKey, config: cli, codeConfig: code });
@@ -59,7 +60,7 @@ export function clikDeployConnection(env: NodeJS.ProcessEnv = process.env): Clik
   const cli = configAt('clikdeploy', env[CLIKDEPLOY_CONFIG_DIR_ENV]);
   const code = configAt('clikcode', env[CLIKCODE_CONFIG_DIR_ENV]);
   const handed = readChatClikDeployKey(env[CLIKDEPLOY_CHAT_ENV]);
-  if (handed) return { url: handed.url, key: handed.key, config: cli, codeConfig: code, chat: true };
+  if (handed) return { url: handed.url, key: handed.key, config: cli, codeConfig: code, chat: true, ...(handed.lean ? { lean: true } : {}) };
   const cliUrl = (env.CLIKDEPLOY_API_URL_OVERRIDE || env.CLIKDEPLOY_API_URL || getApiUrl(cli)).replace(/\/+$/, '');
   const config = getApiKeyForUrl(cli, cliUrl) ? cli : code;
   const url = config === cli ? cliUrl : getApiUrl(code);

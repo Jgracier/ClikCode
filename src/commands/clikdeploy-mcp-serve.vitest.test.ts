@@ -55,6 +55,12 @@ describe('the ClikDeploy proxy', () => {
     expect(seen.find((entry) => entry.method === 'tools/list')!.headers.authorization).toBe('Bearer k-1');
   });
 
+  it('lists a lean chat all the platform chose for it, each loaded from the start', async () => {
+    const tools = await list(createClikDeployProxy({ connection: () => ({ ...connection(), chat: true, lean: true }), permissionMode: async () => undefined }));
+    expect(tools.map((tool) => tool.name)).toEqual(['clikdeploy_list_apps', 'clikdeploy_search_tools', 'clikdeploy_call_tool', 'clikdeploy_some_pinned_extra']);
+    expect(tools.every((tool) => tool._meta?.['anthropic/alwaysLoad'] === true)).toBe(true);
+  });
+
   it('runs a call upstream under its own name, telling the platform the chat\'s mode as it is at that call', async () => {
     let mode = 'bypass';
     const proxy = createClikDeployProxy({ connection: () => connection(), permissionMode: async () => mode });
