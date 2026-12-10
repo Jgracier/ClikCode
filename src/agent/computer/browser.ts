@@ -98,7 +98,8 @@ export async function chromeIsOrphan(chromePid: number): Promise<boolean> {
 async function reclaimOrphanChrome(stateDir: string, signal?: AbortSignal): Promise<boolean> {
   const profile = computerProfile(stateDir);
   let pid = 0;
-  try { pid = Number((await fs.readlink(path.join(profile, 'SingletonLock'))).match(/-(\d+)$/)?.[1]); } catch { return true; }
+  // No lock: the profile is free. A lock that cannot be read is not known to be free.
+  try { pid = Number((await fs.readlink(path.join(profile, 'SingletonLock'))).match(/-(\d+)$/)?.[1]); } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
   if (!pid || !(await chromeIsOrphan(pid))) return false;
   signal?.throwIfAborted();
   lifecycle('browser.chrome.orphan_reclaimed', { pid });

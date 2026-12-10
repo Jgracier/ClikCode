@@ -218,6 +218,10 @@ describe('separate profiles', () => {
       expect(JSON.parse(await fs.readFile(prefs, 'utf8'))).toEqual({ profile: { name: 'x' }, webrtc: { multiple_routes_enabled: true, ip_handling_policy: 'disable_non_proxied_udp' } });
       await writeWebRtcPolicy(dir, false);
       expect(JSON.parse(await fs.readFile(prefs, 'utf8'))).toEqual({ profile: { name: 'x' }, webrtc: { multiple_routes_enabled: true } });
+      // There but unreadable: not rewritten as if empty (every other setting would go).
+      await fs.chmod(prefs, 0o200);
+      try { await expect(writeWebRtcPolicy(dir, true)).rejects.toThrow(/EACCES/); } finally { await fs.chmod(prefs, 0o600); }
+      expect(JSON.parse(await fs.readFile(prefs, 'utf8'))).toEqual({ profile: { name: 'x' }, webrtc: { multiple_routes_enabled: true } });
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   });
 });
