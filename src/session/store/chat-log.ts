@@ -144,7 +144,7 @@ function parseLine(line: string): Record<string, unknown> | undefined {
   try {
     const value = JSON.parse(line) as unknown;
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-  } catch {
+  } catch { /* fallback-ok: a line that is not JSON is not a record */
     return undefined;
   }
 }
@@ -311,7 +311,7 @@ export async function loadPendingFile(id: string): Promise<PendingTurn | undefin
     if (!turn || typeof turn !== 'object' || typeof turn.startedAt !== 'string') return undefined;
     pendingCache.set(path, { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, turn });
     return turn;
-  } catch {
+  } catch { /* fallback-ok: display: an unreadable streamed journal leaves the log's own pending turn standing; nothing is removed */
     return undefined;
   }
 }

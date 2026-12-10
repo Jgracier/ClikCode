@@ -42,7 +42,7 @@ export function jsonPartText(value: string): string | undefined {
     const parts = Array.isArray(parsed) ? parsed : [parsed];
     const part = parts.find((item) => (item as { type?: unknown })?.type === 'text' && typeof (item as { text?: unknown }).text === 'string');
     return (part as { text: string } | undefined)?.text;
-  } catch {
+  } catch { /* fallback-ok: display: a part that is not JSON has no text */
     return undefined;
   }
 }

@@ -25,7 +25,7 @@ export async function discoverCursorFsSessions(workspace: string, environment: N
     if (!projectDir.isDirectory()) continue;
     const projectPath = join(root, projectDir.name);
     let chatDirs;
-    try { chatDirs = await readdir(projectPath, { withFileTypes: true }); } catch { continue; }
+    try { chatDirs = await readdir(projectPath, { withFileTypes: true }); } catch { /* fallback-ok: listing: an unreadable project directory lists nothing */ continue; }
     for (const chatDir of chatDirs) {
       if (chatDir.isDirectory()) metaFiles.push({ chatId: chatDir.name, path: join(projectPath, chatDir.name, 'meta.json') });
     }
@@ -37,7 +37,7 @@ export async function discoverCursorFsSessions(workspace: string, environment: N
   const sessions: DiscoveredNativeSession[] = [];
   for (const { path, mtimeMs } of recent) {
     let meta: Record<string, unknown>;
-    try { meta = JSON.parse(await readFile(path, 'utf8')); } catch { continue; }
+    try { meta = JSON.parse(await readFile(path, 'utf8')); } catch { /* fallback-ok: listing: an unreadable or damaged chat meta is not listed */ continue; }
     if (workspace && typeof meta.cwd === 'string' && meta.cwd !== workspace) continue;
     const updatedAtMs = typeof meta.updatedAtMs === 'number' ? meta.updatedAtMs : mtimeMs;
     sessions.push({

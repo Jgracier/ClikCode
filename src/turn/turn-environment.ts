@@ -59,7 +59,7 @@ export function linkUserDirectories(profileHome: string, realHome: string): void
   // that failed attempt meant later turns never linked the user's folders.
   if (!existsSync(profileHome)) return;
   let entries: string[];
-  try { entries = readdirSync(realHome); } catch { return; }
+  try { entries = readdirSync(realHome); } catch { /* fallback-ok: retried next turn: the profile is not marked linked */ return; }
   let failed = false;
   for (const name of entries) {
     if (name.startsWith('.')) continue;
@@ -68,7 +68,7 @@ export function linkUserDirectories(profileHome: string, realHome: string): void
       if (!lstatSync(real).isDirectory()) continue;
       if (lstatSync(join(profileHome, name), { throwIfNoEntry: false })) continue;
       symlinkSync(real, join(profileHome, name));
-    } catch { failed = true; }
+    } catch { /* fallback-ok: retried next turn: the profile is not marked linked */ failed = true; }
   }
   for (const name of USER_TOOL_DIRECTORIES) {
     const real = join(realHome, name);
@@ -81,7 +81,7 @@ export function linkUserDirectories(profileHome: string, realHome: string): void
       // A copy the profile grew on its own is set aside, not deleted: it may be all there is of a nested run.
       if (have) renameSync(mine, freeName(`${mine}.before-link`));
       symlinkSync(real, mine);
-    } catch { failed = true; }
+    } catch { /* fallback-ok: retried next turn: the profile is not marked linked */ failed = true; }
   }
   if (!failed) linked.add(profileHome);
 }

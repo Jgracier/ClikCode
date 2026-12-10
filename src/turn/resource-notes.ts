@@ -14,7 +14,7 @@ function readNotes(sessionId: string): string[] {
   try {
     const value: unknown = JSON.parse(readFileSync(pathFor(sessionId), 'utf8'));
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
-  } catch { return []; }
+  } catch { /* fallback-ok: notes are a current measurement; a lost one is measured again */ return []; }
 }
 /** A warning is a current measurement, not a history of every crossing.
  * Keep the latest pending reading of each kind; actual stop notices remain

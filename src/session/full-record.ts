@@ -35,7 +35,7 @@ export async function writeFullRecord(session: HarnessSession, stateDir: string)
     await setAsideLongerRecord(path, session.id, recordTurns(markdown));
     await writeFile(path, markdown, { encoding: 'utf8', mode: 0o600 });
     return path;
-  } catch {
+  } catch { /* fallback-ok: the record is a convenience copy; no record path is returned and nothing else depends on it */
     return undefined;
   }
 }

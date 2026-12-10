@@ -136,7 +136,7 @@ export async function locateCodexRollout(root: string, nativeId: string): Promis
   }
   for await (const dir of codexDayDirectories(root)) {
     let names: string[];
-    try { names = await readdir(dir); } catch { continue; }
+    try { names = await readdir(dir); } catch { /* fallback-ok: listing: an unreadable day directory lists nothing; nothing is decided from its absence */ continue; }
     const name = names.find((candidate) => candidate.endsWith(`${nativeId}.jsonl`));
     if (name) {
       codexPathById.set(`${root}\u0000${nativeId}`, join(dir, name));

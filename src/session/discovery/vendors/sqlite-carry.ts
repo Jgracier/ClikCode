@@ -93,7 +93,7 @@ async function openCarryDatabase(path: string): Promise<CarryDb | undefined> {
   try {
     const sqlite = await import('node:sqlite') as unknown as { DatabaseSync: new (path: string) => CarryDb };
     return new sqlite.DatabaseSync(path);
-  } catch {
+  } catch { /* fallback-ok: no node:sqlite in this runtime: the carry declines, re-seeded instead */
     return undefined;
   }
 }
@@ -250,7 +250,7 @@ export async function carrySqliteSession(spec: SqliteCarrySpec, input: NativeSes
     }
     await swap?.commit().catch(quiet('session/discovery/vendors/sqlite-carry'));
     return true;
-  } catch {
+  } catch { /* fallback-ok: the carry declines (rolled back), re-seeded instead */
     return false;
   } finally {
     try { db.close(); } catch { /* fail-open-ok: the carry already decided. */ }

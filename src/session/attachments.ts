@@ -69,7 +69,7 @@ export function decodeAttachmentPath(input: string): string {
   const quoted = value.match(/^(?:"([\s\S]*)"|'([\s\S]*)')$/);
   if (quoted) value = quoted[1] ?? quoted[2] ?? '';
   if (value.startsWith('file://')) {
-    try { return fileURLToPath(value); } catch { return value; }
+    try { return fileURLToPath(value); } catch { /* fallback-ok: display: not a file URL, the text is used as typed */ return value; }
   }
   // Backslashes are path separators on Windows, but terminal escape
   // characters on the Unix platforms where drag-and-drop produces them.
