@@ -100,7 +100,7 @@ describe('the conversation list', () => {
 
   it('marks generating only from the transcript turn of a chat with a live worker', async () => {
     const now = new Date().toISOString();
-    const turn = { prompt: 'go', startedAt: now, updatedAt: now, outputStarted: true };
+    const turn = { prompt: 'fix the static', startedAt: now, updatedAt: now, outputStarted: true };
     const text = { messages: [{ role: 'user', content: 'go' }] };
     await home({
       sessions: [
@@ -124,6 +124,8 @@ describe('the conversation list', () => {
     expect(rows[0]?.id).toBe('running');
     // What the row's state is read from: the turn, not a pace word.
     expect(rows[0]).toMatchObject({ turn: { startedAt: now, activeAt: now } });
+    // Its request joins the messages only when the turn ends: until then the row still says it as the last thing asked.
+    expect(rows[0]?.preview).toBe('fix the static');
     expect(rows[0]).not.toHaveProperty('needsYou');
   });
 
