@@ -72,13 +72,14 @@ export interface Voter { name: string; key?: string; client: ModelClient }
 /** Every seat is served subsidized-only (X-ClikDeploy-Spend: subsidized): from provider credit, a subscription or a free tier, never a
  * metered key. The owner's rule: internal work spends no unsubsidized money. MEASURED 2026-12-09: qwen3.6-35b-a3b (Scaleway) and
  * gemma-4-26b-a4b (Scaleway, Cloudflare) made ~85k of the solver's calls in 3 days, metered ($22.65); they are off the roster.
- * Order is the measured tile score (captcha-voters.json, 2026-12-09) among models the Gateway lists on a subsidized source with vision:
- * qwen4-max 98.0% of 2,458 (OpenCode Go subscription; its weekly allowance runs out, then it sits out), gpt-5.2 96.3% of 828 and
- * gpt-4.1-mini 95.3% of 1,963 (Microsoft Foundry credit; p50 2.2 s and 2.5 s), nemotron-3.5-super-vl 96.5% of 12,322 (NVIDIA free tier),
- * gemma-4-31b (Google free tier; 8 of 8, slow: p50 22 s), glm-5.3-flash 97.2% of 4,301 (OpenCode Go, NVIDIA free).
- * The first three vote, the others stand in for one that fails. Others are chosen by `--captcha-voters`, CLIKCODE_CAPTCHA_GATEWAY_VOTERS
- * or the captchaVoters setting (gatewayVoterNames); `none` or an empty env value turns the seats off. */
-export const GATEWAY_VOTERS = ['qwen4-max', 'gpt-5.2', 'gpt-4.1-mini', 'nemotron-3.5-super-vl-120b-a12b', 'gemma-4-31b', 'glm-5.3-flash'] as const;
+ * Each one below read a stored text captcha through the Gateway with the header (2026-12-09, AiGatewayAttempt): gpt-4.1-mini on
+ * Microsoft Foundry credit (2.7 s; 95.3% of 1,963 tile votes), nemotron-3.5-super-vl-120b-a12b on NVIDIA's free tier (2.7 s; 96.5% of
+ * 12,322 as nemotron-3.5-super-vl), qwen4-35b-a3b on ModelScope's free tier (25 s with reasoning; listed without vision, yet read it),
+ * gemma-4-31b on Google's free tier (49 s: last). qwen4-max (98.0% of 2,458) and glm-5.3-flash (97.2% of 4,301) are on the OpenCode Go
+ * subscription, held until its weekly allowance resets; they sit out until then. gpt-5.2 (Foundry credit) declined the captcha.
+ * The first three that can answer vote, the others stand in for one that fails. Others are chosen by `--captcha-voters`,
+ * CLIKCODE_CAPTCHA_GATEWAY_VOTERS or the captchaVoters setting (gatewayVoterNames); `none` or an empty env value turns the seats off. */
+export const GATEWAY_VOTERS = ['qwen4-max', 'gpt-4.1-mini', 'nemotron-3.5-super-vl-120b-a12b', 'qwen4-35b-a3b', 'glm-5.3-flash', 'gemma-4-31b'] as const;
 /** Voters ask with X-ClikDeploy-Spend: subsidized. A refused voter (no subsidized source left) sits out an hour (benchFor), is counted
  * (unsubsidizedRefusals, the run's meter) and written to the lifecycle log, which `clikcode logs check` reports. Never a metered fallback. */
 export const CAPTCHA_SUBSIDIZED_ONLY = true;
@@ -163,13 +164,15 @@ const LONG_BENCH_MS = 60 * 60_000;
 /** How long a voter that failed with `error` sits out. */
 export function benchFor(error: unknown): number {
   const { kind, statusCode } = (error ?? {}) as { kind?: string; statusCode?: number };
-  return kind === 'quota' || statusCode === 402 || statusCode === 404 ? LONG_BENCH_MS : BENCH_MS;
+  return kind === 'quota' || statusCode === 402 || statusCode === 404 || isUnsubsidizedRefusal(error) ? LONG_BENCH_MS : BENCH_MS;
 }
 /** A subsidized-only voter the Gateway refused because no credit, subscription or free-tier source serves it now (404
  * no_provider_matches, or the refusal's own words). */
 export function isUnsubsidizedRefusal(error: unknown): boolean {
   const { statusCode, message } = (error ?? {}) as { statusCode?: number; message?: string };
-  return statusCode === 404 && /no_provider_matches|X-ClikDeploy-Spend|credit, a subscription or a free tier/i.test(message ?? '');
+  if (statusCode === 404 && /no_provider_matches|X-ClikDeploy-Spend|credit, a subscription or a free tier/i.test(message ?? '')) return true;
+  // Every subsidized source it has is out of credit (a free tier's allowance spent: electron-hub ':free' answered 402 on 2026-12-09).
+  return CAPTCHA_SUBSIDIZED_ONLY && statusCode === 503 && /out of credit/i.test(message ?? '');
 }
 /** Refusals of a subsidized-only voter in this process, by model: counted, never a metered fallback. */
 export const unsubsidizedRefusals = new Map<string, number>();
