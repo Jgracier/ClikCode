@@ -116,7 +116,7 @@ export async function captureSecret(input: {
     if (check.verdict === 'rejected' && !clicked) throw new LoginError(`Not saved: ${check.detail}. What was on the page is not a working key (it may be the key's id or another value).`);
     if (!alreadySavedAs) await saveNamedSecret(input.stateDir, input.name, value, input.meta);
     // Saved first: if a destination fails, the key is still safe in Secrets Manager and can be sent again.
-    const sent = input.sendTo?.length && check.verdict !== 'rejected' ? await sendToDestinations(input.stateDir, input.sendTo, value, input.signal) : [];
+    const sent = input.sendTo?.length && check.verdict !== 'rejected' ? await sendToDestinations(input.stateDir, input.sendTo, value, input.signal, input.meta?.owner ? { owner: input.meta.owner } : {}) : [];
     return { length: value.length, found, shape: describeShape(value), via, check, sent, ...(alreadySavedAs ? { alreadySavedAs } : {}) };
   } catch (error) {
     // The click may have made the site create a key: whoever reports the failure must be able to say so.
