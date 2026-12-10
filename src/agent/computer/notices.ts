@@ -11,7 +11,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { atomicWriteFile } from '../../session/store/files.js';
 import { desktopSession, remoteSession } from './browser-launch.js';
 
@@ -62,7 +62,8 @@ function checkUrl(url: string | undefined): string | undefined {
 }
 
 export async function listNotices(stateDir: string): Promise<Notice[]> {
-  const names = await fs.readdir(noticesDir(stateDir)).catch(() => [] as string[]);
+  // None posted yet: no notices. A folder that cannot be read is not "no notices": the error stands.
+  const names = await fs.readdir(noticesDir(stateDir)).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return [] as string[]; throw error; });
   const notices: Notice[] = [];
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
@@ -102,12 +103,14 @@ export async function postNotice(stateDir: string, input: { key: string; title: 
   }
   if (!created) {
     let before: Notice | undefined;
-    try { before = JSON.parse(await fs.readFile(file, 'utf8')) as Notice; } catch { before = undefined; }
+    // A damaged record starts over; one that cannot be read is not rewritten as new (its count and first time would go).
+    const text = await fs.readFile(file, 'utf8');
+    try { before = JSON.parse(text) as Notice; } catch { before = undefined; }
     const next: Notice = { ...fresh, ...(before && Number.isFinite(before.createdAt) ? { createdAt: before.createdAt, count: (before.count || 1) + 1, ...(before.desktopAt ? { desktopAt: before.desktopAt } : {}) } : {}) };
     await atomicWriteFile(file, JSON.stringify(next), { mode: 0o600, durable: false });
     return { delivered: 'deduped', key, notice: next };
   }
-  const shown = await (deps.desktop ?? desktopNotify)(title, url ? `${message}\n${url}` : message).catch(() => false);
+  const shown = await (deps.desktop ?? desktopNotify)(title, url ? `${message}\n${url}` : message).catch(fallback('agent/computer/notices', false));
   if (!shown) return { delivered: 'desk', key, notice: fresh };
   const next: Notice = { ...fresh, desktopAt: now };
   await atomicWriteFile(file, JSON.stringify(next), { mode: 0o600, durable: false }).catch(quiet('agent/computer/notices'));

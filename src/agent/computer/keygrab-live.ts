@@ -1,6 +1,6 @@
 /** The real port of keygrab: ClikCode's hidden browser through the `browser_use` tool (so its recorder saves the recipe as the actions
  * succeed) and a plain look at the page for what it shows. Nothing here prints or logs a key: capture is the tool's own unseen capture. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { check, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,7 +58,15 @@ const MAX_FRAMES = 6;
 /** What the page shows: its text, what can be pressed (with the address of a link), and the visible boxes by their label. The visible
  * controls and text of iframes (same-origin or not) are read too, so a sign-up form inside a frame is seen like any other. */
 export async function lookAt(page: Page): Promise<KeyView> {
-  const seen = await page.evaluate<PageView>(VIEW_SOURCE).catch(() => ({ text: '', controls: [] as KeyControl[], fields: [] as string[], hasPassword: false }));
+  // A page that cannot be read (mid-navigation) is looked at again, then the error stands: an empty view reads as a page with nothing
+  // on it, and keygrab would decide (no key page, nothing to press) on a page it never saw.
+  let read0 = await check('agent/computer/keygrab-live', page.evaluate<PageView>(VIEW_SOURCE));
+  for (let tries = 1; !read0.known && tries < 3 && !page.isClosed(); tries++) {
+    await page.waitForTimeout(500).catch(quiet('agent/computer/keygrab-live'));
+    read0 = await check('agent/computer/keygrab-live', page.evaluate<PageView>(VIEW_SOURCE));
+  }
+  if (!read0.known) throw new Error(`The page could not be read (${read0.reason.slice(0, 160)}).`);
+  const seen = read0.value;
   const controls = [...seen.controls];
   const fields = [...seen.fields];
   let text = seen.text, hasPassword = seen.hasPassword;
@@ -82,9 +90,9 @@ export async function lookAt(page: Page): Promise<KeyView> {
     } catch { /* fail-open-ok: a frame that went away or cannot be read is skipped */ }
   }
   // Whether a human check is in the way is the solver's own answer (every family it knows), not a second guess here.
-  const check = await (await import('./human-check.js')).detectHumanCheck(page).catch(quiet('agent/computer/keygrab-live'));
+  const humanCheck = await (await import('./human-check.js')).detectHumanCheck(page).catch(quiet('agent/computer/keygrab-live'));
   const untickedTerms = hasPassword ? (await page.evaluate<TermsBox>(UNTICKED_TERMS_FIND).catch(quiet('agent/computer/keygrab-live')))?.text : undefined;
-  return { url: page.url(), text, controls, fields, hasPassword, ...(check ? { captchaFrame: true } : {}), ...(untickedTerms ? { untickedTerms } : {}) };
+  return { url: page.url(), text, controls, fields, hasPassword, ...(humanCheck ? { captchaFrame: true } : {}), ...(untickedTerms ? { untickedTerms } : {}) };
 }
 
 /** The first visible, unticked checkbox that speaks of terms or privacy (or a required one with no label): its index among the page's
@@ -193,7 +201,7 @@ export async function liveKeygrabPort(options: LiveKeygrabOptions): Promise<Keyg
         const type = res.headers.get('content-type') ?? '';
         await res.body?.cancel().catch(quiet('agent/computer/keygrab-live'));
         return { html: /html/i.test(type), status: res.status, url: res.url || url };
-      } catch { return undefined; }
+      } catch { return undefined; } // fallback-ok: unknown: undefined is "could not be reached"
     },
     humanCheck: async () => {
       const { captchaSolvingAllowed } = await import('./settings.js');
@@ -201,7 +209,7 @@ export async function liveKeygrabPort(options: LiveKeygrabOptions): Promise<Keyg
       return passHumanCheck(await page(), { stateDir: options.stateDir, solve: await captchaSolvingAllowed(options.stateDir), ...(options.signal ? { signal: options.signal } : {}) });
     },
     screenshot: async () => {
-      try { const p = await page(); if (p.isClosed()) return undefined; const path = join(await shots(), `${options.id}.png`); await p.screenshot({ path, timeout: 10_000 }); return path; } catch { return undefined; }
+      try { const p = await page(); if (p.isClosed()) return undefined; const path = join(await shots(), `${options.id}.png`); await p.screenshot({ path, timeout: 10_000 }); return path; } catch { return undefined; } // fallback-ok: display: a stop without a picture
     },
     profileEmail: async () => (await profileEmail(options.stateDir)),
   };
@@ -214,7 +222,11 @@ interface KeygrabBudget { maxMs: number; alternates?: string[]; maxSteps?: numbe
 export async function liveKeygrab(options: { stateDir: string; signal?: AbortSignal; screenshotDir?: () => Promise<string>; tab?: string; keepBrowser?: boolean; delivery?: KeygrabDelivery }, id: string, url: string, budget: KeygrabBudget): Promise<DriveOutcome> {
   const [{ runKeygrab }, { listRecipes }, browser, recorder, park] = await Promise.all([import('./keygrab.js'), import('./signup-recipes.js'), import('./browser.js'), import('./recipe-recorder.js'), import('./keygrab-park.js')]);
   const { closeComputerPage, releaseComputerBrowser } = browser;
-  const stamp = async (): Promise<string> => (await listRecipes(options.stateDir).catch(() => [])).map(r => `${r.host}:${r.loginRoute}:${r.verifiedAt}`).sort().join('|');
+  // Recipes that cannot be listed are unknown: not "none" (every host would read as newly recorded), so the note does not say.
+  const stamp = async (): Promise<string | undefined> => {
+    const recipes = await check('agent/computer/keygrab-live', listRecipes(options.stateDir));
+    return recipes.known ? recipes.value.map(r => `${r.host}:${r.loginRoute}:${r.verifiedAt}`).sort().join('|') : undefined;
+  };
   /** The hosts whose recipe changed between two stamps (the key page is often on another host than the vendor's front page). */
   const changed = (a: string, b: string): string[] => b.split('|').filter(x => x && !a.split('|').includes(x)).map(x => x.split(':')[0]!);
   const before = await stamp();
@@ -249,8 +261,10 @@ export async function liveKeygrab(options: { stateDir: string; signal?: AbortSig
     if (done.ok) {
       await park.clearParked(options.stateDir, id);
       await browser.closeParkedPage(options.stateDir, marker).catch(quiet('agent/computer/keygrab-live'));
-      const hosts = [...new Set(changed(before, await stamp()))];
-      return { ok: true, note: `${done.note} (${done.steps} browser actions, signed in via ${done.route}; ${hosts.length ? `a recipe for ${hosts.join(', ')} was recorded` : 'no new recipe was recorded'})`, actions: done.steps, recipe: hosts.length > 0, ...(done.capturedOn ? { capturedOn: done.capturedOn } : {}) };
+      const after = await stamp();
+      const hosts = before === undefined || after === undefined ? undefined : [...new Set(changed(before, after))];
+      const recipeNote = !hosts ? 'whether a recipe was recorded is not known (the recipes could not be read)' : hosts.length ? `a recipe for ${hosts.join(', ')} was recorded` : 'no new recipe was recorded';
+      return { ok: true, note: `${done.note} (${done.steps} browser actions, signed in via ${done.route}; ${recipeNote})`, actions: done.steps, recipe: !!hosts?.length, ...(done.capturedOn ? { capturedOn: done.capturedOn } : {}) };
     }
     // Not finished: keep the hidden tab where it is. A tab parked earlier for this vendor is replaced (unless it is the one being resumed).
     if (!budget.resume) await browser.closeParkedPage(options.stateDir, marker).catch(quiet('agent/computer/keygrab-live'));
@@ -279,13 +293,13 @@ export async function liveKeygrab(options: { stateDir: string; signal?: AbortSig
 
 /** Key pages saved recipes recorded for the same site as these addresses, newest first. */
 export async function knownKeyPagesFor(stateDir: string, urls: readonly string[]): Promise<string[]> {
-  const sites = new Set(urls.flatMap(u => { try { return [siteOf(new URL(u).hostname)]; } catch { return []; } }));
+  const sites = new Set(urls.flatMap(u => { try { return [siteOf(new URL(u).hostname)]; } catch { return []; } })); // fallback-ok: not an address: no site
   if (!sites.size) return [];
   try {
     const { listRecipes } = await import('./signup-recipes.js');
     const pages = (await listRecipes(stateDir))
-      .filter(r => r.keyPage && sites.has(siteOf(r.host)) && (() => { try { return sites.has(siteOf(new URL(r.keyPage!).hostname)); } catch { return false; } })())
+      .filter(r => r.keyPage && sites.has(siteOf(r.host)) && (() => { try { return sites.has(siteOf(new URL(r.keyPage!).hostname)); } catch { return false; } })()) // fallback-ok: not an address: not this site's
       .sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt)).map(r => r.keyPage!);
     return [...new Set(pages)];
-  } catch { return []; }
+  } catch (error) { swallowed('agent/computer/keygrab-live', error); return []; } // hints only: the run looks for the key page itself
 }

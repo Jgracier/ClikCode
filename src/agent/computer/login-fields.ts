@@ -116,14 +116,12 @@ export function savedLoginValues(fields: readonly LoginField[], saved: Readonly<
  * secret in a field and so cannot be shown whole: the agent still needs to see what
  * it can press (Create, Regenerate, Copy). Names only, never values or email-like text. */
 export async function pageControls(page: Page): Promise<string[]> {
-  let names: string[];
-  try {
-    names = await page.locator('a:visible, button:visible, [role="button"]:visible, [role="link"]:visible').evaluateAll(
-      nodes => nodes.map(node => {
-        const element = node as unknown as { innerText?: string; getAttribute(name: string): string | null };
-        return (element.innerText || element.getAttribute('aria-label') || element.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
-      }));
-  } catch { return []; } // The page is navigating.
+  // A page that cannot be read (navigating) is not one with nothing to press: the error stands, as loginFields' does.
+  const names = await page.locator('a:visible, button:visible, [role="button"]:visible, [role="link"]:visible').evaluateAll(
+    nodes => nodes.map(node => {
+      const element = node as unknown as { innerText?: string; getAttribute(name: string): string | null };
+      return (element.innerText || element.getAttribute('aria-label') || element.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+    }));
   const seen = new Set<string>();
   const controls: string[] = [];
   for (const name of names) {

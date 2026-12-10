@@ -3,7 +3,7 @@
 import type { Page } from 'playwright-core';
 import { toTarget, visitorClick, visitorDrag, type Asks, type Box, type Hands } from './human-check-hands.js';
 import { fetchAsTab } from './tab-fetch.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 
 /** Where a jigsaw piece fits in its background, by pixels, not by asking a model: the piece's outline (from its
  * transparency) is slid across the background's edge map at the piece's own height, and the offset where the most
@@ -35,7 +35,7 @@ async function gapOffset(page: Page, background: Buffer, piece: Buffer, shown: {
       }
       return best < 0 ? null : best;
     })()`;
-    const found = await blank.evaluate(script).catch(() => null) as number | null;
+    const found = await blank.evaluate(script).catch(fallback('agent/computer/human-check-geetest', null)) as number | null;
     return typeof found === 'number' ? found : undefined;
   } finally { await blank.close().catch(quiet('agent/computer/human-check-geetest')); }
 }
@@ -51,14 +51,14 @@ async function solveGeetestSlide(page: Page, random: () => number, sleep: (ms: n
     const url = e => { const m = /url\\(["']?([^"')]+)["']?\\)/.exec(getComputedStyle(e).backgroundImage); return m ? m[1] : ''; };
     const r = e => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; };
     return { bgUrl: url(bg), sliceUrl: url(slice), bg: r(bg), slice: r(slice), btn: r(btn) };
-  })()`).catch(() => null) as { bgUrl: string; sliceUrl: string; bg: Box; slice: Box; btn: Box } | null;
+  })()`).catch(fallback('agent/computer/human-check-geetest', null)) as { bgUrl: string; sliceUrl: string; bg: Box; slice: Box; btn: Box } | null;
   if (!info || !info.bgUrl || !info.sliceUrl) return false;
   let background: Buffer, piece: Buffer;
   try {
     const [a, b] = await Promise.all([fetchAsTab(page, info.bgUrl, { timeoutMs: 10_000 }), fetchAsTab(page, info.sliceUrl, { timeoutMs: 10_000 })]);
     if (!a.ok || !b.ok) return false;
     background = a.body; piece = b.body;
-  } catch { return false; }
+  } catch (error) { swallowed('agent/computer/human-check-geetest', error); return false; }
   const gap = await gapOffset(page, background, piece, { width: info.bg.width, height: info.bg.height, pieceWidth: info.slice.width, pieceHeight: info.slice.height, pieceTop: info.slice.y - info.bg.y });
   if (gap === undefined) return false;
   const distance = gap - (info.slice.x - info.bg.x);
@@ -120,7 +120,7 @@ async function solveGeetestBoard(page: Page, random: () => number, sleep: (ms: n
     const cells = Array.from(game.querySelectorAll('[class*="geetest_item-"], [class*="geetest_img-"]')).filter(e => shown(e) && String(e.className).split(/\\s+/).some(c => token.test(c)))
       .map(e => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, kind: /geetest_isEmpty/.test(String(e.className)) ? null : url(e) }; });
     return { mode, cells };
-  })()`).catch(() => null) as { mode: 'lineup' | 'swap'; cells: Array<{ x: number; y: number; kind: string | null }> } | null;
+  })()`).catch(fallback('agent/computer/human-check-geetest', null)) as { mode: 'lineup' | 'swap'; cells: Array<{ x: number; y: number; kind: string | null }> } | null;
   if (!read || read.cells.length < 9) return false;
   // Rows and columns come from where the cells sit, not from their names (the two games number them differently).
   const rank = (values: number[]) => { const sorted = [...new Set(values.map(v => Math.round(v / 8)))].sort((a, b) => a - b); return (v: number) => sorted.indexOf(Math.round(v / 8)); };
@@ -152,10 +152,10 @@ async function solveGeetestIcons(page: Page, ordered: Asks['ordered'], random: (
     if (!game || !bg || !box || !asks.length) return null;
     const r = e => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; };
     return { count: new Set(asks).size, box: r(box), submit: submit ? r(submit) : null };
-  })()`).catch(() => null) as { count: number; box: Box; submit: Box | null } | null;
+  })()`).catch(fallback('agent/computer/human-check-geetest', null)) as { count: number; box: Box; submit: Box | null } | null;
   if (!info) return false;
   let picture: Buffer;
-  try { picture = await page.screenshot({ type: 'png', clip: info.box, timeout: 8_000 }); } catch { return false; }
+  try { picture = await page.screenshot({ type: 'png', clip: info.box, timeout: 8_000 }); } catch (error) { swallowed('agent/computer/human-check-geetest', error); return false; }
   const spots = await ordered({ mimeType: 'image/png', data: picture.toString('base64') });
   if (!spots || spots.length !== info.count) {
     trace?.(`GeeTest icons: no agreed answer for ${info.count} symbols, asking for another`);
@@ -173,7 +173,7 @@ async function solveGeetestIcons(page: Page, ordered: Asks['ordered'], random: (
 
 /** Ask GeeTest for another challenge (its refresh button), for when the shown one could not be answered. */
 async function refreshGeetest(page: Page, random: () => number, sleep: (ms: number) => Promise<void>): Promise<boolean> {
-  const refresh = await page.evaluate(`(() => { const b = Array.from(document.querySelectorAll('[class*="geetest_refresh"]')).find(e => { const r = e.getBoundingClientRect(); return r.width > 8 && r.width < 60 && r.bottom > 0 && r.top < innerHeight; }); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`).catch(() => null) as Box | null;
+  const refresh = await page.evaluate(`(() => { const b = Array.from(document.querySelectorAll('[class*="geetest_refresh"]')).find(e => { const r = e.getBoundingClientRect(); return r.width > 8 && r.width < 60 && r.bottom > 0 && r.top < innerHeight; }); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`).catch(fallback('agent/computer/human-check-geetest', null)) as Box | null;
   if (!refresh) return false;
   await visitorClick(page.mouse, toTarget(refresh), random, sleep);
   await sleep(2_500);
@@ -208,7 +208,7 @@ export async function cleanPicture(page: Page, picture: Buffer, mimeType: string
       const big = document.createElement('canvas'); big.width = W * scale; big.height = H * scale;
       const bx = big.getContext('2d'); bx.imageSmoothingEnabled = true; bx.imageSmoothingQuality = 'high'; bx.drawImage(c, 0, 0, big.width, big.height);
       return big.toDataURL('image/png').split(',')[1];
-    })()`).catch(() => null) as string | null;
+    })()`).catch(fallback('agent/computer/human-check-geetest', null)) as string | null;
     return cleaned ? { mimeType: 'image/png', data: cleaned } : given;
   } finally { await blank.close().catch(quiet('agent/computer/human-check-geetest')); }
 }
@@ -223,26 +223,26 @@ async function solveGeetestMatch(page: Page, likeExample: Asks['likeExample'], r
     if (!ex || !grid) return null;
     const r = grid.getBoundingClientRect();
     return { src: ex.src, grid: { x: r.x, y: r.y, width: r.width, height: r.height }, text: tips ? tips.textContent.trim() : '' };
-  })()`).catch(() => null) as { src: string; grid: Box; text: string } | null;
+  })()`).catch(fallback('agent/computer/human-check-geetest', null)) as { src: string; grid: Box; text: string } | null;
   if (!info) return false;
   let example: Buffer | undefined;
   try {
     if (info.src.startsWith('data:')) example = Buffer.from(info.src.slice(info.src.indexOf(',') + 1), 'base64');
     else { const res = await fetchAsTab(page, info.src, { timeoutMs: 10_000 }); if (res.ok) example = res.body; }
-  } catch { example = undefined; }
+  } catch (error) { swallowed('agent/computer/human-check-geetest', error); example = undefined; }
   if (!example) return false;
   const mime = /\.png(?:$|\?)/i.test(info.src) || example[0] === 0x89 ? 'image/png' : 'image/jpeg';
   const want = Math.max(1, Number(/(\d+)/.exec(info.text)?.[1] ?? 1));
   const w = info.grid.width / 3, h = info.grid.height / 3;
   const cells = Array.from({ length: 9 }, (_, i) => ({ x: info.grid.x + (i % 3) * w, y: info.grid.y + Math.floor(i / 3) * h, width: w, height: h }));
   let grid: Buffer;
-  try { grid = await page.screenshot({ type: 'png', clip: info.grid, timeout: 8_000 }); } catch { return false; }
+  try { grid = await page.screenshot({ type: 'png', clip: info.grid, timeout: 8_000 }); } catch (error) { swallowed('agent/computer/human-check-geetest', error); return false; }
   const picked = await likeExample(await cleanPicture(page, example, mime), { mimeType: 'image/png', data: grid.toString('base64') }, want);
   if (picked?.length !== want) { trace?.(`GeeTest match ("${info.text}"): the voters did not agree on ${want}, asking for another`); return refreshGeetest(page, random, sleep); }
   trace?.(`GeeTest match ("${info.text}"): clicking square ${picked.join(', ')}`);
   for (const square of picked) await visitorClick(page.mouse, toTarget(cells[square - 1]!), random, sleep);
   await sleep(400);
-  const submit = await page.evaluate(`(() => { const b = Array.from(document.querySelectorAll('[class*="geetest_submit"]')).find(e => { const r = e.getBoundingClientRect(); return r.width > 10 && r.height > 10 && r.bottom > 0 && r.top < innerHeight; }); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`).catch(() => null) as Box | null;
+  const submit = await page.evaluate(`(() => { const b = Array.from(document.querySelectorAll('[class*="geetest_submit"]')).find(e => { const r = e.getBoundingClientRect(); return r.width > 10 && r.height > 10 && r.bottom > 0 && r.top < innerHeight; }); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`).catch(fallback('agent/computer/human-check-geetest', null)) as Box | null;
   if (submit) await visitorClick(page.mouse, toTarget(submit), random, sleep);
   return true;
 }
@@ -263,13 +263,13 @@ export const GEETEST_STATE = `(() => {
  * Says whether it did anything. */
 export async function geetestStep(hands: Hands): Promise<boolean> {
   const { page, random, sleep, trace, asks } = hands;
-  let state = await page.evaluate(GEETEST_STATE).catch(() => null) as { state: 'done' | 'challenge' | 'button'; trigger?: Box } | null;
+  let state = await page.evaluate(GEETEST_STATE).catch(fallback('agent/computer/human-check-geetest', null)) as { state: 'done' | 'challenge' | 'button'; trigger?: Box } | null;
   if (!state || state.state === 'done') return false;
   if (state.state === 'button' && state.trigger) {
     trace?.('GeeTest: pressing its button');
     await visitorClick(page.mouse, toTarget(state.trigger), random, sleep);
     await sleep(3_000);
-    state = await page.evaluate(GEETEST_STATE).catch(() => null) as typeof state;
+    state = await page.evaluate(GEETEST_STATE).catch(fallback('agent/computer/human-check-geetest', null)) as typeof state;
     // The button alone can be enough: GeeTest passes a visitor it trusts without a challenge.
     if (!state || state.state !== 'challenge') return true;
   }

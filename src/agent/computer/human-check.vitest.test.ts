@@ -13,6 +13,7 @@ function fakePage(frames: FakeFrame[], onClick: (state: { frames: FakeFrame[]; a
   const state = { frames, answered: false, url: 'https://vendor.example/signup', clicks: [] as Array<[number, number]> };
   const page = {
     url: () => state.url,
+    title: async () => '',
     frames: () => state.frames.map(frame => ({ url: () => frame.src, evaluate: async () => null, frameElement: async () => ({ boundingBox: async () => frame.box }) })),
     evaluate: async () => state.answered,
     mouse: clickingMouse((x: number, y: number) => { state.clicks.push([x, y]); onClick(state); }),
@@ -39,6 +40,7 @@ describe('the human-check checkbox', () => {
       let answered = false;
       const page = {
         url: () => 'https://vendor.example/signup',
+        title: async () => '',
         frames: () => [anchor()].map(frame => ({ url: () => frame.src, evaluate: async () => null, frameElement: async () => ({ boundingBox: async () => frame.box }) })),
         evaluate: async () => answered,
         mouse: { move: async (x: number, y: number) => { moves.push({ x, y, at: clock }); }, down: async () => { downAt = clock; }, up: async () => { held = clock - downAt; answered = true; }, click: async () => { throw new Error('a zero-length click'); } },
@@ -107,6 +109,7 @@ function solverPage(frames: SolverFrame[], onConfirm: (state: { frames: SolverFr
   const state = { frames, answered: false, url: 'https://vendor.example/signup', clicks: [] as Array<[number, number]>, moves: [] as Array<[number, number]>, downs: 0 };
   const page = {
     url: () => state.url,
+    title: async () => '',
     frames: () => state.frames.map(frame => ({ url: () => frame.src, frameElement: async () => ({ boundingBox: async () => frame.box, screenshot: async () => (frame.shot ? frame.shot() : Buffer.from('jpeg-bytes')) }) })),
     evaluate: async () => state.answered,
     mouse: {
@@ -202,7 +205,7 @@ describe('the puzzle solver', () => {
     // The widget frame shows Google's message to the site owner, with no box to tick (markup as Google draws it).
     const anchor = { url: () => 'https://www.google.com/recaptcha/api2/anchor?k=bad', evaluate: async (script: string) => (/rc-anchor-error-message\b/.test(String(script)) ? 'ERROR for site owner: Invalid site key' : null), frameElement: async () => ({ boundingBox: async () => ({ x: 10, y: 10, width: 304, height: 78 }) }) };
     let clicked = 0, asked = 0;
-    const page = { url: () => 'https://vendor.example/register', frames: () => [anchor], evaluate: async () => null, mouse: clickingMouse(() => { clicked++; }) } as unknown as Page;
+    const page = { url: () => 'https://vendor.example/register', title: async () => '', frames: () => [anchor], evaluate: async () => null, mouse: clickingMouse(() => { clicked++; }) } as unknown as Page;
     const result = await solveHumanCheck(page, { ...noWait, stateDir: dir, asks: { tile: async () => { asked++; return false; }, points: async () => { asked++; return undefined; } } });
     expect(result).toEqual({ outcome: 'still-there', widget: 'recaptcha', seen: "the site's own reCAPTCHA is broken on the site (ERROR for site owner: Invalid site key): no answer can pass it" });
     expect([clicked, asked]).toEqual([0, 0]);
@@ -230,6 +233,7 @@ describe('the puzzle solver', () => {
 describe('what is in the way', () => {
   const pageWith = (frames: FakeFrame[], drawn: string | null, answered = false) => ({
     url: () => 'https://vendor.example/signup',
+    title: async () => '',
     frames: () => frames.map(frame => ({ url: () => frame.src, parentFrame: () => null, evaluate: async () => null, frameElement: async () => ({ boundingBox: async () => frame.box }) })),
     evaluate: async (script: unknown) => typeof script === 'string' ? drawn : answered,
   }) as unknown as Page;
@@ -245,7 +249,7 @@ describe('what is in the way', () => {
   it('names a challenge by its markup when the frame is served from another domain', async () => {
     // Onfleet got hCaptcha's challenge in a frame under the customer's domain: the URL says nothing, the markup does.
     const frame = { url: () => 'https://onfleet.com/challenge', parentFrame: () => null, evaluate: async (script: unknown) => String(script).includes('task-image') ? 'hcaptcha' : null, frameElement: async () => ({ boundingBox: async () => puzzle().box }) };
-    const page = { url: () => 'https://onfleet.com/signup', frames: () => [frame], evaluate: async () => false } as unknown as Page;
+    const page = { url: () => 'https://onfleet.com/signup', title: async () => '', frames: () => [frame], evaluate: async () => false } as unknown as Page;
     expect(await detectHumanCheck(page)).toEqual({ widget: 'hcaptcha', stage: 'puzzle' });
   });
 
@@ -280,6 +284,7 @@ describe('AWS WAF CAPTCHA', () => {
   /** A page that is AWS WAF's own challenge: it answers the widget's one in-page look with the state given. */
   const wafPage = (state: unknown) => ({
     url: () => 'https://vendor.example/signup',
+    title: async () => '',
     frames: () => [],
     mainFrame: () => ({ url: () => 'https://vendor.example/signup' }),
     evaluate: async (script: unknown) => typeof script === 'string' && script.includes('amzn-captcha-root') ? state : null,
@@ -296,6 +301,7 @@ describe('AWS WAF CAPTCHA', () => {
     let pressed = false;
     const page = {
       url: () => 'https://vendor.example/signup',
+      title: async () => '',
       frames: () => [],
       mainFrame: () => ({ url: () => 'https://vendor.example/signup' }),
       evaluate: async (script: unknown) => typeof script === 'string' && script.includes('amzn-captcha-root')
@@ -464,6 +470,21 @@ describe('whether the page is past the check', () => {
     expect(result).toEqual({ outcome: 'still-there', widget: 'turnstile', seen: 'the turnstile check is asking again' });
   });
 
+  it('is never past a page whose own document cannot be read for a check: unknown is not "no check"', async () => {
+    // The whole-page look reads, the in-page finders' look fails every time (a context destroyed): no look counts as clean.
+    const page = {
+      url: () => 'https://pay.example/checkout', title: async () => 'Checkout', frames: () => [], mainFrame: () => ({}),
+      evaluate: async (script: unknown) => {
+        if (typeof script !== 'string') return false;
+        if (script.includes('_cf_chl_opt')) return 'page:ready';
+        if (script.includes('amzn-captcha-root')) return null;
+        throw new Error('Execution context was destroyed');
+      },
+    } as unknown as Page;
+    expect(await settledPast(page, instant)).toEqual({ past: 'blocked', seen: 'the page could not be read' });
+    await expect(detectHumanCheck(page)).rejects.toThrow(/could not be read/);
+  });
+
   it('is not past an embedded widget that reported success and then lost its answer', async () => {
     const { page } = scriptedPage(look => ({ box: true, answered: look <= 3 }));
     expect(await settledPast(page, instant)).toEqual({ past: 'challenge', seen: 'the turnstile check is asking again' });
@@ -614,6 +635,7 @@ describe('a checkbox scrolled out of view', () => {
     let answered = false;
     const page = {
       url: () => 'https://vendor.example/signup',
+      title: async () => '',
       frames: () => [{ url: () => frame.src, evaluate: async () => null, frameElement: async () => ({ boundingBox: async () => frame.box, evaluate: async () => { frame.box = { ...frame.box!, y: 300 }; return 'scrolled'; } }) }],
       evaluate: async () => answered,
       mouse: clickingMouse((x: number, y: number) => { clicks.push([x, y]); answered = true; }),
@@ -634,6 +656,7 @@ describe('the answer field', () => {
   };
   const pageWith = (frames: Array<{ url: string; fields: Record<string, string> }>) => ({
     url: () => 'https://vendor.example/signup',
+    title: async () => '',
     evaluate: async () => false,
     mainFrame: () => undefined,
     frames: () => frames.map(frame => ({ url: () => frame.url, evaluate: (fn: () => boolean) => withDocument(frame.fields, async () => fn()) })),
@@ -748,6 +771,7 @@ describe("Turnstile's own word", () => {
   const ax = (nodes: Array<[string, string]>) => ({ nodes: nodes.map(([role, name]) => ({ ignored: false, role: { value: role }, name: { value: name } })) });
   const turnstilePage = (tree: ReturnType<typeof ax>) => ({
     url: () => 'https://vendor.example/signup',
+    title: async () => '',
     mainFrame: () => undefined,
     frames: () => [{ url: () => 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/f/av0/rch/x' }],
     evaluate: async () => false,

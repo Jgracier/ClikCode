@@ -4,6 +4,7 @@
  * button. The grid is read and answered by the same square-by-square voting as reCAPTCHA's (human-check-grid.ts);
  * this file only says where the widget is. Measured live on onfleet.com/signup (answered with `x-amzn-waf-action: captcha`). */
 import type { Page } from 'playwright-core';
+import { fallback } from '../../runtime/lifecycle-log.js';
 import type { Box } from './human-check-hands.js';
 
 /** Runs in the page: where AWS WAF's Begin button or picture grid is, or null when this page has neither. */
@@ -22,6 +23,7 @@ const AWS_WAF_STATE = `(() => {
 export type AwsWafState = { stage: 'begin'; begin: Box } | { stage: 'grid'; region: Box };
 
 export async function awsWafState(page: Page): Promise<AwsWafState | undefined> {
-  const state = await page.evaluate(AWS_WAF_STATE).catch(() => null) as AwsWafState | null;
+  // A probe looked at again by every caller; a main document that cannot be read is caught by detectHumanCheck's own look.
+  const state = await page.evaluate(AWS_WAF_STATE).catch(fallback('agent/computer/human-check-awswaf', null)) as AwsWafState | null;
   return state ?? undefined;
 }

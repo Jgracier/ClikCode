@@ -2,7 +2,7 @@
  * (picked if there are several), email, password, then a one-time code.
  * Answers stay in this worker, and a new login is saved only after the
  * browser has moved past sign-in. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { check, quiet, type Check } from '../../runtime/lifecycle-log.js';
 import type { ElementHandle, Page } from 'playwright-core';
 import { loginLabel, sameSite, saveLoginFields, savedLoginFields, savedLoginsForSite, setLoginRejected } from './credential-vault.js';
 import { LoginError } from './login-error.js';
@@ -53,14 +53,15 @@ function signature(url: string, fields: readonly LoginField[]): string {
   return `${url}\n${fields.map(field => `${field.index}:${field.key}:${field.label}`).join('|')}`;
 }
 
-async function visible(page: Page): Promise<LoginField[]> {
-  try { return await loginFields(page); }
-  catch { return []; } // A navigation can temporarily destroy the old DOM.
+/** The sign-in fields shown. A navigation can destroy the old DOM for a moment: unknown, never "no form" (which reads as signed in)
+ * or "the password box is gone". */
+async function visible(page: Page): Promise<Check<LoginField[]>> {
+  return check('agent/computer/login-page', loginFields(page));
 }
 
 async function loading(page: Page): Promise<boolean> {
   try { return await page.evaluate(() => (globalThis as unknown as { document: { readyState: string } }).document.readyState !== 'complete'); }
-  catch { return false; } // Mid-navigation the old document is gone; the signature check sees the change.
+  catch { return false; } // fallback-ok: probe: mid-navigation the old document is gone; the signature check sees the change
 }
 
 /** Waits for the page to move on. A slow site is given more time while it is
@@ -72,7 +73,9 @@ async function progress(page: Page, before: string, signal?: AbortSignal, nudge?
   for (let poll = 0; poll < Math.min(deadline, MAX_POLLS); poll++) {
     if (signal?.aborted) throw new LoginError('Private login cancelled.');
     await page.waitForTimeout(250);
-    if (signature(page.url(), await visible(page)) !== before) return true;
+    // A form that cannot be read is not a change: looked at again.
+    const fields = await visible(page);
+    if (fields.known && signature(page.url(), fields.value) !== before) return true;
     if (!nudged && poll >= NUDGE_POLLS && !await loading(page)) { nudged = true; await nudge!().catch(quiet('agent/computer/login-page')); }
     if (poll + 1 >= deadline && deadline < MAX_POLLS && await loading(page)) deadline += 20;
   }
@@ -82,7 +85,7 @@ async function progress(page: Page, before: string, signal?: AbortSignal, nudge?
 /** The visible words of the sign-in page (never a typed value: those are not part of a page's text). Undefined when unreadable. */
 async function pageWords(page: Page): Promise<string | undefined> {
   try { return await (await loginScope(page)).locator('body').innerText({ timeout: 2_000 }); }
-  catch { return undefined; } // Mid-navigation, or a page that cannot be read: not known to be unchanged, so nothing is pressed.
+  catch { return undefined; } // fallback-ok: unknown: mid-navigation, or a page that cannot be read: not known to be unchanged, so nothing is pressed
 }
 
 type ButtonNode = {
@@ -140,7 +143,7 @@ export function wantsAuthenticatorCode(pageText: string): boolean {
 async function asksForAuthenticator(page: Page): Promise<boolean> {
   // A page whose words cannot be read is not assumed to want the authenticator: the person is asked, as before.
   let text: string;
-  try { text = await page.locator('body').innerText({ timeout: 3_000 }); } catch { return false; }
+  try { text = await page.locator('body').innerText({ timeout: 3_000 }); } catch { return false; } // fallback-ok: unknown asks the person
   return !!text.trim() && wantsAuthenticatorCode(text.slice(0, 20_000));
 }
 
@@ -199,11 +202,18 @@ export async function loginComputerPage(input: {
   let usedAuthenticator = false;
   let announcedVerification = false;
   let waited = 0;
+  let unread = 0;
 
   for (let step = 0; step < 10; step++) {
     if (input.signal?.aborted) throw new LoginError('Private login cancelled.');
     const url = input.page.url();
-    const fields = await visible(input.page);
+    const read = await visible(input.page);
+    // Unreadable (mid-navigation) is looked at again; a page that stays unreadable is said so, never taken as signed in.
+    if (!read.known) {
+      if (unread++ >= 24) throw new LoginError(`The sign-in page could not be read (${read.reason.slice(0, 120)}). Nothing more was typed.`);
+      await input.page.waitForTimeout(500); step--; continue;
+    }
+    const fields = read.value;
     if (fields.filter(field => field.kind === 'password').length > 1) throw new LoginError('Several password fields are visible. Use handoff.');
     if (fields.filter(field => field.transient).length > 1) throw new LoginError('This page asks for a code in several boxes. Use handoff.');
     if (!fields.length) {
@@ -223,7 +233,8 @@ export async function loginComputerPage(input: {
         if (input.signal?.aborted) throw new LoginError('Private login cancelled.');
         await input.page.waitForTimeout(1_000);
         const nextFields = await visible(input.page);
-        if (nextFields.length || leftSignIn(startUrl, input.page.url())) break;
+        if (!nextFields.known) continue;
+        if (nextFields.value.length || leftSignIn(startUrl, input.page.url())) break;
         if (poll === VERIFY_POLLS - 1) return 'verification_needed';
       }
       step--; // Resume the same flow after an MFA or loading page.
@@ -234,13 +245,17 @@ export async function loginComputerPage(input: {
     // form. Never keep submitting the same secret into an account lockout.
     if (submittedPassword && fields.some(field => field.kind === 'password')) {
       // A page that is still redrawing after the password (a phone prompt on its way) shows the old form for a moment.
-      let gone = false;
+      // A form that cannot be read is neither gone nor still there; one never read again is no refusal of the saved password.
+      let gone = false, stillThere = false;
       for (let poll = 0; poll < 32 && !gone; poll++) {
         await input.page.waitForTimeout(250);
-        gone = !(await visible(input.page)).some(field => field.kind === 'password');
+        const now = await visible(input.page);
+        if (!now.known) continue;
+        gone = !now.value.some(field => field.kind === 'password');
+        stillThere = !gone;
       }
       if (gone) { step--; continue; }
-      return refused();
+      return stillThere ? refused() : 'unverified';
     }
     if (codeAttempts >= CODE_ATTEMPTS && fields.some(field => field.transient)) return 'unverified';
     if (!accountChosen) {
@@ -325,7 +340,11 @@ export async function loginComputerPage(input: {
     }
     if (fields.some(field => field.transient)) codeAttempts++;
     // Nothing changed after the saved password was sent and the password box is still there: the site said no in place.
-    if (!await progress(input.page, before, input.signal, nudge)) return refused(sentSaved && (await visible(input.page)).some(field => field.kind === 'password'));
+    if (!await progress(input.page, before, input.signal, nudge)) {
+      // The saved password counts as refused only on a form read and still asking for it.
+      const after = await visible(input.page);
+      return refused(sentSaved && after.known && after.value.some(field => field.kind === 'password'));
+    }
   }
   return 'unverified';
 }

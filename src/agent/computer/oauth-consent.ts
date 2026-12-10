@@ -6,7 +6,7 @@
  * vendor's word for it: the platform's own callback page must be reached and the platform must then show an active connection.
  * Nothing is granted on a page that does not name the client being granted, and no authorization URL is opened unless it is
  * https (loopback excepted) and sends its answer back to the platform's own callback. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { check, fallback, knownAs, quiet, type Check } from '../../runtime/lifecycle-log.js';
 import type { Page } from 'playwright-core';
 import { scrubSecrets } from './secret-scrubber.js';
 import { detectBlocker } from './signup-recipes.js';
@@ -143,7 +143,7 @@ type PressPhase = 'account' | 'notice' | 'grant' | 'sign-in';
 type GoogleStep = 'chooser' | 'warning' | 'identity' | 'consent' | 'challenge' | 'error';
 export function googleStep(url: string, pageText: string): GoogleStep | undefined {
   let path = '';
-  try { path = new URL(url).pathname; } catch { return undefined; }
+  try { path = new URL(url).pathname; } catch { return undefined; } // fallback-ok: an address that does not parse is no step of Google's
   if (/\/signin\/oauth\/error\b/.test(path)) return 'error';
   if (/\/signin\/challenge\b|\/challenge\//.test(path)) return 'challenge';
   if (/\/signin\/oauth\/warning\b/.test(path) || /hasn.t verified this app/i.test(pageText)) return 'warning';
@@ -212,9 +212,9 @@ export function stopReason(pageText: string, hasPasswordBox: boolean, hasCodeBox
  * redirect_uri only a callback path on an origin the platform owns counts: a vendor's own /callback page is not the landing. */
 export function callbackState(url: string, redirectUri: string | undefined, pageText: string, ownsCallback: (url: URL) => boolean = () => false): 'connected' | 'problem' | 'waiting' | 'elsewhere' {
   let here: URL;
-  try { here = new URL(url); } catch { return 'elsewhere'; }
+  try { here = new URL(url); } catch { return 'elsewhere'; } // fallback-ok: an address that does not parse is not the callback
   let target: URL | undefined;
-  try { target = redirectUri ? new URL(redirectUri) : undefined; } catch { target = undefined; }
+  try { target = redirectUri ? new URL(redirectUri) : undefined; } catch { target = undefined; } // fallback-ok: no redirect to match; the platform's own callback decides
   const onCallback = target ? here.origin === target.origin && here.pathname === target.pathname : ownsCallback(here) && /\/oauth\/callback\b|\/callback\b/.test(here.pathname);
   if (!onCallback) return 'elsewhere';
   if (/\b(error|denied|failed|invalid|expired|not connected|something went wrong)\b/i.test(pageText) && !/\bconnected\b/i.test(pageText.replace(/not connected/gi, ''))) return 'problem';
@@ -243,48 +243,58 @@ export async function readControls(page: Page): Promise<Control[]> {
 
 const PLACEHOLDER = /^(?:select|choose|pick|-+|—|–)\b|^$/i;
 
-/** Reads the choices a consent page asks for (native selects and listbox comboboxes). A combobox is opened to read its options, then closed. */
-async function readSelectors(page: Page): Promise<Selector[]> {
+/** Reads the choices a consent page asks for (native selects and listbox comboboxes). A combobox is opened to read its options, then closed.
+ * A read that fails is unknown, never "no choices" (consent would be pressed past a choice it never saw) or "no options". */
+async function readSelectors(page: Page): Promise<Check<Selector[]>> {
+  const AREA = 'agent/computer/oauth-consent';
   const found: Selector[] = [];
-  const natives = await page.evaluate(() => {
+  const read = await check(AREA, page.evaluate(() => {
     const doc = (globalThis as unknown as { document: { querySelectorAll(s: string): ArrayLike<Record<string, any>> } }).document;
     return Array.from(doc.querySelectorAll('select')).filter(n => n.getClientRects().length).map(n => {
       const label = (n.getAttribute('aria-label') || n.labels?.[0]?.textContent || '').replace(/\s+/g, ' ').trim();
       const options = Array.from(n.options as ArrayLike<Record<string, any>>).map(o => ({ text: String(o.textContent ?? '').replace(/\s+/g, ' ').trim(), value: String(o.value ?? ''), selected: !!o.selected, disabled: !!o.disabled }));
       return { label, options };
     });
-  }).catch(() => []);
-  for (const n of natives) {
+  }));
+  if (!read.known) return read;
+  for (const n of read.value) {
     const real = n.options.filter(o => o.value !== '' && !o.disabled && !PLACEHOLDER.test(o.text));
     const chosen = n.options.find(o => o.selected && o.value !== '' && !PLACEHOLDER.test(o.text));
     found.push({ label: n.label, options: real.map(o => o.text), ...(chosen ? { selected: chosen.text } : {}) });
   }
   const boxes = page.locator('[role=combobox]:visible, button[aria-haspopup=listbox]:visible');
-  const count = Math.min(await boxes.count().catch(() => 0), 4);
-  for (let i = 0; i < count; i++) {
+  const counted = await check(AREA, boxes.count());
+  if (!counted.known) return counted;
+  for (let i = 0; i < Math.min(counted.value, 4); i++) {
     const box = boxes.nth(i);
-    const shown = ((await box.innerText({ timeout: 1_000 }).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
-    const label = ((await box.getAttribute('aria-label').catch(() => '')) || '').trim();
+    // Not shown: the box is opened to read its options, which is the read that decides.
+    const shown = ((await box.innerText({ timeout: 1_000 }).catch(fallback(AREA, ''))) || '').replace(/\s+/g, ' ').trim();
+    const label = ((await box.getAttribute('aria-label').catch(fallback(AREA, ''))) || '').trim();
     if (shown && !PLACEHOLDER.test(shown)) { found.push({ label, options: [shown], selected: shown }); continue; }
     await box.click({ timeout: 2_000 }).catch(quiet('agent/computer/oauth-consent'));
-    const options = (await page.locator('[role=option]:visible').allInnerTexts().catch(() => [] as string[])).map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t && !PLACEHOLDER.test(t));
+    const options = await check(AREA, page.locator('[role=option]:visible').allInnerTexts());
     await page.keyboard.press('Escape').catch(quiet('agent/computer/oauth-consent'));
-    found.push({ label: label || shown, options });
+    if (!options.known) return options;
+    found.push({ label: label || shown, options: options.value.map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t && !PLACEHOLDER.test(t)) });
   }
-  return found;
+  return knownAs(found);
 }
 
-/** Makes the only available choice on a consent page, or returns why it cannot (several options: never a guess). */
-async function settleSelectors(page: Page): Promise<string | undefined> {
+/** Makes the only available choice on a consent page, or returns why it cannot (several options: never a guess). `unread`: the
+ * choices could not be read, so nothing is pressed this round. */
+async function settleSelectors(page: Page): Promise<string | { unread: string } | undefined> {
   const selectors = await readSelectors(page);
-  const plan = decideSelectors(selectors);
+  if (!selectors.known) return { unread: selectors.reason };
+  const plan = decideSelectors(selectors.value);
   if ('stop' in plan) return plan.stop;
   for (const { selector, option } of plan.choose) {
     const native = page.locator('select:visible');
-    const n = await native.count().catch(() => 0);
-    const chosen = selector < n
-      ? await native.nth(selector).selectOption({ label: option }, { timeout: 3_000 }).then(() => true, () => false)
-      : await clickNode(page.locator('[role=combobox]:visible, button[aria-haspopup=listbox]:visible').nth(selector - n)) && await clickNode(page.getByRole('option', { name: option }).first());
+    // Natives come first in the numbering: a count that cannot be read could press the wrong box.
+    const n = await check('agent/computer/oauth-consent', native.count());
+    if (!n.known) return `The consent page's only choice (${option}) could not be selected (its boxes could not be counted). Nothing was pressed.`;
+    const chosen = selector < n.value
+      ? await native.nth(selector).selectOption({ label: option }, { timeout: 3_000 }).then(() => true, () => false) // fallback-ok: a select that fails is reported as not selected
+      : await clickNode(page.locator('[role=combobox]:visible, button[aria-haspopup=listbox]:visible').nth(selector - n.value)) && await clickNode(page.getByRole('option', { name: option }).first());
     if (!chosen) return `The consent page's only choice (${option}) could not be selected. Nothing was pressed.`;
   }
   return undefined;
@@ -321,14 +331,14 @@ async function readScopeBoxes(page: Page): Promise<ScopeBox[]> {
 /** One real click on a node: scrolled into view, the node itself, then (if the page ignored it) the same click from inside the page. */
 async function clickNode(node: ReturnType<Page['locator']>, timeout = 3_000): Promise<boolean> {
   await node.scrollIntoViewIfNeeded({ timeout: 1_500 }).catch(quiet('agent/computer/oauth-consent'));
-  if (await node.click({ timeout }).then(() => true, () => false)) return true;
-  if (await node.click({ timeout: 1_500, force: true }).then(() => true, () => false)) return true;
-  return node.evaluate(n => { (n as unknown as { click(): void }).click(); return true; }).catch(() => false);
+  if (await node.click({ timeout }).then(() => true, () => false)) return true; // fallback-ok: a click that fails is tried the next way
+  if (await node.click({ timeout: 1_500, force: true }).then(() => true, () => false)) return true; // fallback-ok: a click that fails is tried the next way
+  return node.evaluate(n => { (n as unknown as { click(): void }).click(); return true; }).catch(fallback('agent/computer/oauth-consent', false));
 }
 
 /** Check rather than toggle: a hidden native input can be activated by its associated label or ARIA wrapper. */
 async function checkScope(node: ReturnType<Page['locator']>): Promise<boolean> {
-  if (await node.setChecked(true, { timeout: 1_500 }).then(() => true, () => false)) return true;
+  if (await node.setChecked(true, { timeout: 1_500 }).then(() => true, () => false)) return true; // fallback-ok: tried the next way; the box is read back after
   return node.evaluate((n: any) => {
     if (n.disabled || n.getAttribute('aria-disabled') === 'true') return false;
     if (n.checked === true || n.getAttribute('aria-checked') === 'true') return true;
@@ -337,7 +347,7 @@ async function checkScope(node: ReturnType<Page['locator']>): Promise<boolean> {
     if (!target || target.getAttribute('aria-disabled') === 'true') return false;
     target.click();
     return true;
-  }).catch(() => false);
+  }).catch(fallback('agent/computer/oauth-consent', false));
 }
 
 /** Ticks the scope boxes a consent page shows (if it is a recognized consent page): one box per round, in view, then the boxes are read again,
@@ -367,11 +377,12 @@ export async function press(page: Page, control: Control): Promise<boolean> {
   const candidates = control.leaf ? [page.getByText(exact, { exact: true })] : [page.getByRole('button', { name: exact, exact: true }), page.getByRole('link', { name: exact, exact: true }), page.locator(PRESSABLE).filter({ hasText: exact }), page.getByText(exact, { exact: true })];
   for (const base of candidates) {
     const shown = base.filter({ visible: true });
-    const count = await shown.count().catch(() => 0);
+    const count = await shown.count().catch(fallback('agent/computer/oauth-consent', 0)); // nothing counted: nothing pressed, reported as not pressed
     for (let i = 0; i < Math.min(count, 8); i++) {
       const one = shown.nth(i);
-      const away = await one.evaluate((node, otherApp) => new RegExp(otherApp, 'i').test((node as unknown as { closest(s: string): { getAttribute(n: string): string | null } | null }).closest('a[href]')?.getAttribute('href') ?? ''), OPENS_ANOTHER_APP.source).catch(() => false);
-      if (away) continue;
+      // Where it leads that cannot be read is not "this page": it is not pressed.
+      const away = await check('agent/computer/oauth-consent', one.evaluate((node, otherApp) => new RegExp(otherApp, 'i').test((node as unknown as { closest(s: string): { getAttribute(n: string): string | null } | null }).closest('a[href]')?.getAttribute('href') ?? ''), OPENS_ANOTHER_APP.source));
+      if (!away.known || away.value) continue;
       if (await clickNode(one)) return true;
       break;
     }
@@ -408,7 +419,7 @@ function jsonErrorBody(text: string): string | undefined {
     const v = JSON.parse(t) as Record<string, unknown>;
     if (!v || typeof v !== 'object' || !('message' in v || 'error' in v || 'error_description' in v || 'errors' in v)) return undefined;
     return pageExcerpt(t);
-  } catch { return undefined; }
+  } catch { return undefined; } // fallback-ok: not JSON
 }
 
 /** Where the browser is when consent stalls: the address (no query), the names of what can be pressed (never an address or a field value),
@@ -421,7 +432,7 @@ function stuckOn(page: Page, controls: readonly Control[], pageText = ''): strin
     const excerpt = json ?? pageExcerpt(pageText);
     const kind = classifyStuck(pageText);
     return `The browser is on ${url.host}${url.pathname}; it shows: ${scrubSecrets(names.join(' | ')) || 'nothing to press'}.${excerpt ? ` Page ${json ? 'JSON error' : 'text'}: "${excerpt}".` : ''}${kind ? ` This looks like ${kind.label}.` : ''}`;
-  } catch { return ''; }
+  } catch { return ''; } // fallback-ok: display: a stop message without where
 }
 
 /** A reason consent stopped. `reason` is set when a person must act and the work queue has a name for it. */
@@ -453,7 +464,7 @@ export async function oauthConnect(connector: string, page: Page, options: OAuth
   } catch (error) {
     // A vendor that wants payment or credits is a person's act: put it on the human queue with the reason, then report it.
     if (error instanceof ConsentStop && error.reason === 'payment' && options.stateDir) {
-      const saved = await saveTask(options.stateDir, { vendor: connector, kind: 'oauth-app', status: 'needs-human', reason: 'payment', note: `oauth_connect stopped: ${error.message}` }).then(() => true, () => false);
+      const saved = await saveTask(options.stateDir, { vendor: connector, kind: 'oauth-app', status: 'needs-human', reason: 'payment', note: `oauth_connect stopped: ${error.message}` }).then(() => true, fallback('agent/computer/oauth-consent', false));
       if (saved) throw new ConsentStop(`${error.message} Recorded in the human queue as needs-human [payment].`, 'payment', error.detail);
     }
     throw error;
@@ -500,7 +511,11 @@ async function driveConsent(connector: string, firstPage: Page, options: OAuthCo
       if (options.signal?.aborted) throw new Error('Stopped.');
       if (page.isClosed()) throw new ConsentStop('The browser tab was closed before consent finished.');
       const url = page.url();
-      const text = await page.evaluate(() => ((globalThis as unknown as { document: { body?: { innerText?: string } } }).document.body?.innerText ?? '').slice(0, 6000)).catch(() => '');
+      // A page that cannot be read (mid-navigation) is looked at again, never taken as blank: blank words hide a password
+      // box, a captcha or a callback's error from the checks below.
+      const read = await check('agent/computer/oauth-consent', page.evaluate(() => ((globalThis as unknown as { document: { body?: { innerText?: string } } }).document.body?.innerText ?? '').slice(0, 6000)));
+      if (!read.known) { await page.waitForTimeout(700).catch(quiet('agent/computer/oauth-consent')); continue; }
+      const text = read.value;
       lastText = text;
       const at = callbackState(url, redirectUri, text, platform.ownsCallback);
       if (at === 'problem') throw new ConsentStop(`The callback page reported a problem instead of a connection (${new URL(url).host}${new URL(url).pathname}). Check the consent was allowed and try again.`);
@@ -515,17 +530,25 @@ async function driveConsent(connector: string, firstPage: Page, options: OAuthCo
         }
         throw new ConsentStop(`The callback page was reached but the platform shows no active connection${last ? ` (${scrubSecrets(last)})` : ''}.`);
       }
-      const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
+      const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })(); // fallback-ok: an address that does not parse is no provider's
       const step = providerFor(options.providerHost ?? host)?.id === 'google' ? googleStep(url, text) : undefined;
-      controls = await readControls(page).catch(() => []);
+      const readControlsNow = await check('agent/computer/oauth-consent', readControls(page));
+      const boxCount = (selector: string) => check('agent/computer/oauth-consent', page.locator(selector).count());
       if (step === 'challenge' || step === 'error') {
+        controls = readControlsNow.known ? readControlsNow.value : [];
         if (await restart(step === 'challenge' ? 'Google asked to re-verify' : 'Google showed an error page')) continue;
-        const hasPassword = await page.locator('input[type=password]:visible').count().catch(() => 0) > 0;
+        const passwordBoxes = await boxCount('input[type=password]:visible');
+        const hasPassword = passwordBoxes.known && passwordBoxes.value > 0;
         const why = step === 'challenge' ? stopReason(text, hasPassword, false) ?? 'a Google re-verification' : 'a Google error page';
         throw new ConsentStop(`Stopped at ${why}${restarts ? ' (also after reopening in a fresh tab)' : ''}. Nothing was typed. ${stuckOn(page, controls, text)}`, classifyStuck(text)?.reason, stopDetail(page, controls, text, hasPassword ? 'password' : undefined));
       }
-      const hasPassword = await page.locator('input[type=password]:visible').count().catch(() => 0) > 0;
-      const hasCode = await page.locator('input[autocomplete=one-time-code]:visible').count().catch(() => 0) > 0;
+      // What can be pressed, and whether a password or code box is there, decide what is pressed: unread is looked at again.
+      const passwordBoxes = await boxCount('input[type=password]:visible');
+      const codeBoxes = await boxCount('input[autocomplete=one-time-code]:visible');
+      if (!readControlsNow.known || !passwordBoxes.known || !codeBoxes.known) { await page.waitForTimeout(700).catch(quiet('agent/computer/oauth-consent')); continue; }
+      controls = readControlsNow.value;
+      const hasPassword = passwordBoxes.value > 0;
+      const hasCode = codeBoxes.value > 0;
       let why = stopReason(text, hasPassword, hasCode);
       // A captcha on the way to the consent screen is answered here, once, like any visitor would; one that stays is a stop.
       if (why === 'a captcha' && !captchaTried && options.stateDir) {
@@ -552,6 +575,7 @@ async function driveConsent(connector: string, firstPage: Page, options: OAuthCo
           }
           if (next.consent) {
             const blocked = await settleSelectors(page);
+            if (typeof blocked === 'object') { await page.waitForTimeout(700).catch(quiet('agent/computer/oauth-consent')); continue; }
             if (blocked) throw new ConsentStop(`${blocked} ${stuckOn(page, controls, text)}`, undefined, stopDetail(page, controls, text, 'choice'));
           }
           if (await press(page, control)) {

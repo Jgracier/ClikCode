@@ -4,7 +4,7 @@ import { fetchAsTab } from './tab-fetch.js';
 import type { Frame, Page } from 'playwright-core';
 import { cleanTranscript } from './captcha-model.js';
 import { forgetRecaptchaMemory, toTarget, visitorClick, type Asks, type Box, type Hands } from './human-check-hands.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { tapKey } from './human-input.js';
 import type { RouteReason, RouteTracker } from './captcha-routes.js';
 
@@ -77,7 +77,7 @@ export async function readLayout(frame: Frame, box: Box): Promise<PuzzleLayout |
     // A frame reports places inside itself and is offset by where it sits on the page; the page itself is already in page coordinates.
     const shift = <T extends Box>(b: T): T => read.region ? b : ({ ...b, x: b.x + box.x, y: b.y + box.y });
     return { ...read, tiles: read.tiles.map(shift), ...(read.verify ? { verify: shift(read.verify) } : {}), ...(read.reload ? { reload: shift(read.reload) } : {}) };
-  } catch { return undefined; }
+  } catch (error) { swallowed('agent/computer/human-check-grid', error); return undefined; }
 }
 
 /** Outline one square in red inside the challenge, take a picture of the whole challenge, take the outline away. */
@@ -92,7 +92,7 @@ async function outlinedShot(frame: Frame, layout: PuzzleLayout, index: number): 
     // A widget that is the page itself has no frame to photograph: its own region of the page is the picture.
     if (layout.region) return await frame.page().screenshot({ type: 'jpeg', quality: 88, timeout: 8_000, clip: layout.region });
     return await (await frame.frameElement()).screenshot({ type: 'jpeg', quality: 88, timeout: 8_000 }) as Buffer;
-  } catch { return undefined; }
+  } catch (error) { swallowed('agent/computer/human-check-grid', error); return undefined; }
   finally { await frame.evaluate(unmark).catch(quiet('agent/computer/human-check-grid')); }
 }
 
@@ -124,7 +124,7 @@ export async function solveRecaptchaAudio(page: Page, frame: Frame, box: Box, tr
       src: (source && source.src) || (link && link.href) || '', refused: !!(refused && refused.getBoundingClientRect().height > 0), said: (document.querySelector('.rc-audiochallenge-error-message') || {}).innerText || '' };
   })()`;
   type Read = { toAudio: Box | null; toImage: Box | null; field: Box | null; verify: Box | null; src: string; refused: boolean; said: string };
-  const read = async (): Promise<Read | undefined> => { try { return await frame.evaluate(READ) as Read; } catch { return undefined; } };
+  const read = async (): Promise<Read | undefined> => { try { return await frame.evaluate(READ) as Read; } catch (error) { swallowed('agent/computer/human-check-grid', error); return undefined; } };
   const inPage = (b: Box) => toTarget({ ...b, x: b.x + box.x, y: b.y + box.y });
   const backToPictures = async (state: Read | undefined): Promise<'refused'> => { if (state?.toImage) await visitorClick(page.mouse, inPage(state.toImage), random, sleep); return 'refused'; };
   let state = await read();
@@ -141,7 +141,7 @@ export async function solveRecaptchaAudio(page: Page, frame: Frame, box: Box, tr
   if (!state || state.refused || !state.field || !state.src) { fail(state?.refused ? 'audio-refused-automated-queries' : 'audio-not-offered'); trace?.(`audio: not offered here${state?.refused ? ' (Google refused it)' : ''}`); return backToPictures(state); }
   let clip: Buffer | undefined;
   // As the tab (tab-fetch.ts): on an egress the clip leaves through the same way out, with the same cookies, as the challenge.
-  try { const res = await fetchAsTab(page, state.src, { timeoutMs: 15_000, frame }); if (res.ok) clip = res.body; } catch { clip = undefined; }
+  try { const res = await fetchAsTab(page, state.src, { timeoutMs: 15_000, frame }); if (res.ok) clip = res.body; } catch (error) { swallowed('agent/computer/human-check-grid', error); clip = undefined; }
   if (!clip || clip.length < 1_000) { fail('audio-clip-unfetched'); trace?.('audio: the clip could not be fetched'); return backToPictures(state); }
   const heard = await transcribe(clip, 'audio/mpeg', rejected, line => { trace?.(line); const model = /^audio: (\S+) heard/.exec(line)?.[1]; if (model) routes?.sttHeard(model); });
   const words = heard ? cleanTranscript(heard) : '';

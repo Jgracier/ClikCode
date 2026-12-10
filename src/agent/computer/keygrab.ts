@@ -7,7 +7,7 @@
  * a `KeygrabPort`, so the policy is tested with a fake site. The ClikCode recorder saves the recipe as the real browser actions succeed. */
 import { CAPTCHA_FIELD_WORDS, CAPTCHA_WORDS } from './human-check-words.js';
 import { VOIP_REFUSED } from './phone-walls.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { check, fallback, knownAs, quiet } from '../../runtime/lifecycle-log.js';
 import type { HumanKind, HumanStep, StopInfo } from './keygrab-types.js';
 import { nextPress, pageExcerpt, type Control } from './oauth-consent.js';
 import { hideKeyLikeText, keyShaped } from './secret-finder.js';
@@ -185,7 +185,7 @@ export function startCandidates(url: string, alternates: string[] = []): string[
   add(url);
   for (const alt of alternates) add(alt);
   let host = '';
-  try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { return out; }
+  try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { return out; } // fallback-ok: not an address: no nearer candidates
   const labels = host.split('.');
   const second = new Set(['co', 'com', 'org', 'net', 'gov', 'ac']);
   const keep = labels.length > 2 && second.has(labels[labels.length - 2]!) && labels[labels.length - 1]!.length === 2 ? 3 : 2;
@@ -206,9 +206,9 @@ export function siteOf(host: string): string {
 }
 /** The pages a sign-in passes through on another site: the vendor's key page is never on one of these. */
 const SIGN_IN_PAGE = /^(?:accounts\.google\.com|github\.com|login\.microsoftonline\.com|appleid\.apple\.com)$/i;
-const hostOf = (url: string): string => { try { return new URL(url).hostname; } catch { return ''; } };
-const originOf = (url: string): string => { try { return new URL(url).origin; } catch { return ''; } };
-const pathOf = (url: string): string => { try { const u = new URL(url); return `${u.origin}${u.pathname}`; } catch { return ''; } };
+const hostOf = (url: string): string => { try { return new URL(url).hostname; } catch { return ''; } }; // fallback-ok: not an address: no host
+const originOf = (url: string): string => { try { return new URL(url).origin; } catch { return ''; } }; // fallback-ok: not an address: no origin
+const pathOf = (url: string): string => { try { const u = new URL(url); return `${u.origin}${u.pathname}`; } catch { return ''; } }; // fallback-ok: not an address: no path
 const pressable = (c: KeyControl): boolean => !c.leaf && c.name.length <= 80;
 
 class Halt extends Error { constructor(readonly stop: StopInfo) { super(stop.message); } }
@@ -239,9 +239,11 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
   /** A Create or Reveal was pressed and the key it shows has not been captured: the screen may hold the key itself. */
   let keyOnScreen = false;
   const stop = async (kind: StopInfo['kind'], message: string, human?: HumanStep, view?: KeyView): Promise<Halt> => {
-    const seen = view ?? await port.look().catch((): KeyView => ({ url: '', text: '', controls: [], fields: [], hasPassword: false }));
-    // No picture of a page that may show an uncaptured key: a screenshot is read by the agent and kept on disk.
-    const withhold = keyOnScreen || showsKey(seen) || hideKeyLikeText(seen.text).hidden > 0;
+    const looked = view ? knownAs(view) : await check('agent/computer/keygrab', port.look());
+    const seen: KeyView = looked.known ? looked.value : { url: '', text: '', controls: [], fields: [], hasPassword: false };
+    // No picture of a page that may show an uncaptured key (a screenshot is read by the agent and kept on disk), nor of one
+    // that could not be read: it may show one.
+    const withhold = !looked.known || keyOnScreen || showsKey(seen) || hideKeyLikeText(seen.text).hidden > 0;
     const screenshot = withhold ? undefined : await port.screenshot().catch(quiet('agent/computer/keygrab'));
     return new Halt({ kind, message, url: pathOf(seen.url) || seen.url, pageText: pageExcerpt(hideKeyLikeText(seen.text).text), controls: safeControlNames(seen.controls.filter(c => !c.leaf), 12), ...(screenshot ? { screenshot } : {}), ...(human ? { human } : {}), trail: trail.slice(-30), actions: steps, ...(signedIn ? { signedIn: true } : {}), ...(visited.length ? { visited: visited.slice(-30) } : {}), ...(menus.length ? { menus: menus.slice(-12) } : {}) });
   };
@@ -755,7 +757,7 @@ export async function runKeygrab(port: KeygrabPort, options: KeygrabOptions): Pr
       }
     }
     // Leave the browser on the most useful page seen, not on the last guessed path (a 404): the tab is kept for a resumed run.
-    if (pathOf(shown.url) && pathOf(shown.url) !== pathOf(await port.look().then(l => l.url).catch(() => ''))) { trail.push(`go back to ${pathOf(shown.url).replace(/^https:\/\//, '')}`); await port.open(shown.url).catch(quiet('agent/computer/keygrab')); }
+    if (pathOf(shown.url) && pathOf(shown.url) !== pathOf(await port.look().then(l => l.url).catch(fallback('agent/computer/keygrab', '')))) { trail.push(`go back to ${pathOf(shown.url).replace(/^https:\/\//, '')}`); await port.open(shown.url).catch(quiet('agent/computer/keygrab')); }
     const gone = RETIRED.exec(start.text)?.[0];
     const human: HumanStep | undefined = gone ? { kind: 'retire', ...(pathOf(start.url).startsWith('https://') ? { url: pathOf(start.url) } : {}), reasonCode: 'vendor-retired', instructions: `${hostOf(start.url)} says "${gone.slice(0, 120)}" and has no API key page.` } : undefined;
     throw await stop('unknown', 'no API key page was found (menu links and the common paths were tried)', human, shown);

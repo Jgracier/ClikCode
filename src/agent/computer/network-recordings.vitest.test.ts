@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { serveEgress, type BrowserCdp, type CdpEventListener } from './egress-host.js';
-import { HostRecordings, joinRecording, recordingStatus, startRecording, stopRecording, summarizeTrace } from './network-recordings.js';
+import { HostRecordings, joinRecording, recordingRunning, recordingStatus, startRecording, stopRecording, summarizeTrace } from './network-recordings.js';
 
 /** A browser-level CDP connection with pages T1 and T2; the test sends their network events. */
 function fakeBrowser() {
@@ -141,6 +141,21 @@ describe('a recording held by the browser host', () => {
     expect(await fs.readdir(path.join(dir, 'computer', 'netrec'))).toEqual([]);
     await joinRecording(dir, 'T2', 'vendor');
     expect(browser.sessions.size).toBe(0);
+  });
+
+  it('leaves a marker it cannot read (it may be a running host\'s), and asks the host rather than answer "not running"', async () => {
+    const browser = fakeBrowser();
+    const folder = path.join(dir, 'computer', 'netrec');
+    await fs.mkdir(folder, { recursive: true });
+    const marker = path.join(folder, 'vendor.json');
+    await fs.writeFile(marker, JSON.stringify({ hostPid: 1, startedAt: 'x' }));
+    const recordings = await host(browser);
+    await fs.chmod(marker, 0o200);
+    try {
+      await recordings.clearStale();
+      expect(await fs.readdir(folder)).toEqual(['vendor.json']);
+      expect(await recordingRunning(dir, 'vendor')).toBe(false);
+    } finally { await fs.chmod(marker, 0o600); }
   });
 
   it('tells an older host apart', async () => {

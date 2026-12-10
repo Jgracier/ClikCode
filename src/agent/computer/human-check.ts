@@ -20,7 +20,7 @@ import { GRID_CUTOFF_MS, RouteTracker, STT_USD_PER_CLIP, type RouteReason } from
 import { boxOf, clearMarks, fitPuzzle, forgetRecaptchaMemory, frameShot, subscriptionAsks, restoreViewport, spot, visitorClick, within, type Asks, type Box, type Hands, type ViewportMemo } from './human-check-hands.js';
 import { hcaptchaRound, type HcaptchaMemo } from './human-check-hcaptcha.js';
 import { HOLD_BUTTON, KNOWN_BOX, POW_STATE, SLIDER, TEXT_CAPTCHA, markGone, solveChallengeBox, solvePressHold, solveSlider, solveTextCaptcha, waitProofOfWork } from './human-check-inpage.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { check, fallback, knownAs, quiet, type Check } from '../../runtime/lifecycle-log.js';
 import { egressOfPage } from './egress.js';
 import { pageProfileFacts } from './browser.js';
 
@@ -65,7 +65,7 @@ async function findCheckbox(page: Page): Promise<{ widget: HumanCheckWidget; box
       let root = (node as { getRootNode(): { host?: { contains(other: unknown): boolean; getRootNode(): unknown } } }).getRootNode();
       while (root.host) { if (root.host === hit || root.host.contains(hit)) return 'yes'; root = root.host.getRootNode() as typeof root; }
       return 'no';
-    })).catch(() => 'yes');
+    })).catch(fallback('agent/computer/human-check', 'yes')); // unknown counts as there: a cleared verdict needs the box gone
     if (reachable === 'no') continue;
     if (reachable === 'scrolled') {
       // A box that is still off the page after scrolling is parked there on purpose (a hidden widget): not one to press.
@@ -153,7 +153,7 @@ function answeredHere(): boolean {
  * no Turnstile frame or it cannot be read. */
 export async function turnstileSays(page: Page): Promise<{ success: boolean; asking: boolean; said: string } | undefined> {
   let frames: Frame[];
-  try { frames = page.frames().filter(frame => /challenges\.cloudflare\.com\//i.test(frame.url())); } catch { return undefined; }
+  try { frames = page.frames().filter(frame => /challenges\.cloudflare\.com\//i.test(frame.url())); } catch { return undefined; } // fallback-ok: unknown: undefined is "cannot be read"; only success: true counts
   for (const frame of frames) {
     let session: { send(method: string): Promise<unknown>; detach(): Promise<void> } | undefined;
     try {
@@ -177,7 +177,7 @@ export async function turnstileSays(page: Page): Promise<{ success: boolean; ask
  * language (an expired check also shows a message, but keeps its box). Undefined when no such frame is on the page. */
 export async function recaptchaSiteFault(page: Page): Promise<string | undefined> {
   let frames: Frame[];
-  try { frames = page.frames().filter(frame => /recaptcha\/(?:api2|enterprise)\/anchor/i.test(frame.url())); } catch { return undefined; }
+  try { frames = page.frames().filter(frame => /recaptcha\/(?:api2|enterprise)\/anchor/i.test(frame.url())); } catch { return undefined; } // fallback-ok: probe: no fault known: the check is tried as one
   for (const frame of frames) {
     const said = await Promise.resolve().then(() => frame.evaluate(`(() => {
       // Google's own markup for it (read live 2026-11-30): the words sit in the centre item .rc-anchor-error-message; the
@@ -194,21 +194,21 @@ export async function recaptchaSiteFault(page: Page): Promise<string | undefined
  * frame it wrote itself. A widget's own frames (google.com, hcaptcha.com) are not the page's form. */
 function pageFrames(page: Page): Frame[] {
   let origin = '';
-  try { origin = new URL(page.url()).origin; } catch { return []; }
+  try { origin = new URL(page.url()).origin; } catch { return []; } // fallback-ok: not an address: no frame is the page's
   const main = typeof page.mainFrame === 'function' ? page.mainFrame() : undefined;
   return page.frames().filter(frame => {
     if (frame === main) return false;
     const url = frame.url();
     if (url === 'about:blank' || url === 'about:srcdoc') return true;
-    try { return new URL(url).origin === origin; } catch { return false; }
+    try { return new URL(url).origin === origin; } catch { return false; } // fallback-ok: not an address: not the page's
   });
 }
 
 /** The page holds an accepted answer: in its own document or in one of its same-origin frames. */
 export async function humanCheckAnswered(page: Page): Promise<boolean> {
-  if (await page.evaluate(answeredHere).catch(() => false)) return true;
+  if (await page.evaluate(answeredHere).catch(() => false)) return true; // fallback-ok: probe: unread is not answered, the cautious reading
   for (const frame of pageFrames(page)) {
-    if (await Promise.resolve().then(() => frame.evaluate(answeredHere)).catch(() => false)) return true;
+    if (await Promise.resolve().then(() => frame.evaluate(answeredHere)).catch(() => false)) return true; // fallback-ok: probe: unread is not answered
   }
   // A Turnstile that says it passed the visitor holds its answer even where no field of the page shows it: a form in a frame of another
   // origin, or a widget the page rendered with no field at all and reads through its callback.
@@ -233,8 +233,10 @@ const IN_PAGE = `(() => {
 /** A page that says in its title that it is checking the visitor: a challenge still loading, or an interstitial that lets the
  * visitor through by itself (AWS WAF's "Human Verification", Cloudflare's "Just a moment"). Waited on, never given up on. */
 const VERIFYING_TITLE = /human verification|verifying you are human|confirm you are human|checking your browser|just a moment|one moment|security check(?!up)/i;
-const verificationPending = async (page: Page): Promise<boolean> => {
-  try { return VERIFYING_TITLE.test(await page.title()); } catch { return false; }
+/** Undefined when the title cannot be read. */
+const verificationPending = async (page: Page): Promise<boolean | undefined> => {
+  const title = await check('agent/computer/human-check', Promise.resolve().then(() => page.title()));
+  return title.known ? VERIFYING_TITLE.test(title.value) : undefined;
 };
 
 // ── is the page past the check? ──
@@ -259,11 +261,13 @@ async function wholePageLook(page: Page): Promise<'check' | 'clear' | 'unreadabl
   try {
     // A page in the middle of a navigation answers only once its next document is there: that wait is bounded.
     read = await Promise.race([page.evaluate(WHOLE_PAGE), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('no answer')), 2_500); })]);
-  } catch { return 'unreadable'; }
+  } catch { return 'unreadable'; } // fallback-ok: unknown is 'unreadable', never clear
   finally { clearTimeout(timer); }
   if (read === 'page:loading') return 'unreadable';
   if (typeof read === 'string' && read.startsWith('whole-page:')) return 'check';
-  return await verificationPending(page) ? 'check' : 'clear';
+  // A title that cannot be read is not "not verifying".
+  const pending = await verificationPending(page);
+  return pending === undefined ? 'unreadable' : pending ? 'check' : 'clear';
 }
 
 /** How long the page must stay free of any check before an answer counts, and how long it is watched for that. */
@@ -277,10 +281,12 @@ export async function settledPast(page: Page, sleep: (ms: number) => Promise<voi
   for (let look = 0; look < WATCH_LOOKS; look++) {
     if (look) await sleep(LOOK_EVERY_MS);
     const whole = await wholePageLook(page);
-    const check = whole === 'unreadable' ? undefined : await detectHumanCheck(page);
+    // A look that could not be read is no clean look: never counted toward passed.
+    const looked = whole === 'unreadable' ? knownAs(undefined) : await lookForCheck(page);
+    const check = looked.known ? looked.value : undefined;
     // A widget that holds its answer is not asking; one that was redrawn or issued again has lost it.
     const asks = check ? !await humanCheckAnswered(page) : false;
-    if (whole === 'clear' && !asks) {
+    if (whole === 'clear' && looked.known && !asks) {
       if (++clean >= SETTLE_LOOKS) return { past: 'passed' };
       asking = 0;
       continue;
@@ -293,7 +299,7 @@ export async function settledPast(page: Page, sleep: (ms: number) => Promise<voi
     }
     // A whole-page check that holds an answer and is still the page is deciding (or has stopped): waited on, not answered a second time.
     asking = 0;
-    seen = whole === 'check' ? `the page is still the site's verification page${await page.title().then(title => title ? ` ("${title.slice(0, 80)}")` : '', () => '')}` : 'the page did not finish loading';
+    seen = whole === 'check' ? `the page is still the site's verification page${await page.title().then(title => title ? ` ("${title.slice(0, 80)}")` : '', () => '')}` : looked.known ? 'the page did not finish loading' : 'the page could not be read'; // fallback-ok: display: the title in a message
   }
   return { past: 'blocked', seen };
 }
@@ -301,18 +307,32 @@ export async function settledPast(page: Page, sleep: (ms: number) => Promise<voi
 /** The one answer to "is a human check in this visitor's way?", for every caller: the browser tool, the page reader
  * runner and the sign-up qualifier. `stage` says how far along it is: a box to press, a puzzle that is up, or a
  * check the page draws itself. Undefined when there is none or it already holds its answer. */
-export async function detectHumanCheck(page: Page): Promise<{ widget: HumanCheckWidget; stage: 'checkbox' | 'puzzle' | 'page' } | undefined> {
+export async function detectHumanCheck(page: Page): Promise<DetectedCheck | undefined> {
+  const looked = await lookForCheck(page);
+  // A page that cannot be read is not one with no check on it.
+  if (!looked.known) throw new Error(`The page could not be read for a human check (${looked.reason.slice(0, 160)}).`);
+  return looked.value;
+}
+
+type DetectedCheck = { widget: HumanCheckWidget; stage: 'checkbox' | 'puzzle' | 'page' };
+
+/** detectHumanCheck as a Check: unknown when the page's own document cannot be read, which every verdict of "no check left" waits out. */
+async function lookForCheck(page: Page): Promise<Check<DetectedCheck | undefined>> {
   const puzzle = await findPuzzle(page);
-  if (puzzle) return { widget: puzzle.widget, stage: 'puzzle' };
+  if (puzzle) return knownAs({ widget: puzzle.widget, stage: 'puzzle' });
   // A whole-page check that holds a token and is still the page has not let the visitor through.
-  if (await humanCheckAnswered(page) && await wholePageLook(page) !== 'check') return undefined;
+  if (await humanCheckAnswered(page) && await wholePageLook(page) !== 'check') return knownAs(undefined);
   const checkbox = await findCheckbox(page);
-  if (checkbox) return { widget: checkbox.widget, stage: 'checkbox' };
-  const drawn = await page.evaluate(IN_PAGE).catch(() => null) as HumanCheckWidget | null;
+  if (checkbox) return knownAs({ widget: checkbox.widget, stage: 'checkbox' });
+  const drawn = await check('agent/computer/human-check', page.evaluate(IN_PAGE) as Promise<HumanCheckWidget | null>);
   // The finders mark what they found for a solver to use; a look leaves the page as it was.
   await clearMarks(page);
-  return drawn ? { widget: drawn, stage: 'page' } : undefined;
+  if (!drawn.known) return drawn;
+  return knownAs(drawn.value ? { widget: drawn.value, stage: 'page' } : undefined);
 }
+
+/** Whether the page was read and shows no check at all. */
+const noCheckLeft = async (page: Page): Promise<boolean> => { const looked = await lookForCheck(page); return looked.known && !looked.value; };
 
 /** The one press, and whether the page is past the check afterwards. */
 export async function pressHumanCheck(page: Page, deps: { sleep?: (ms: number) => Promise<void>; waitMs?: number; random?: () => number } = {}): Promise<HumanCheckResult> {
@@ -352,7 +372,7 @@ async function pressOnce(page: Page, deps: { sleep?: (ms: number) => Promise<voi
     // itself -- it is also what a check looks like while it redraws, or a frame that failed to read: only a page with no check on it
     // at all is a candidate (and the caller still watches what the page settles on). A changed address with the box still there is
     // the check deciding: watched on.
-    if (!await findCheckbox(page) && !await detectHumanCheck(page)) return { outcome: 'cleared', widget: found.widget };
+    if (!await findCheckbox(page) && await noCheckLeft(page)) return { outcome: 'cleared', widget: found.widget };
   }
   const says = found.widget === 'turnstile' ? await turnstileSays(page) : undefined;
   return { outcome: 'still-there', widget: found.widget, ...(says?.said ? { seen: `the widget says: ${says.said}` } : {}) };
@@ -444,7 +464,7 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
   const log = await import('./captcha-log.js');
   const began = Date.now();
   let host = '';
-  try { host = new URL(page.url()).host; } catch { host = ''; }
+  try { host = new URL(page.url()).host; } catch { host = ''; } // fallback-ok: display: the tally's host
   // The tally is read from disk once while it is unchanged (captcha-log keeps the parsed lines): hold-off, weak kinds and the
   // reCAPTCHA refusal below share that one read.
   // A widget the site set up wrong is not a check: no answer passes it, so it gets no asks and no hold-off, and its record says so.
@@ -512,7 +532,7 @@ export async function passHumanCheck(page: Page, deps: SolveDeps & { solve?: boo
     return { outcome: 'still-there', seen: 'the time for the check ran out' };
   }
   if (pressed.outcome === 'cleared') {
-    if (deps.stateDir) { let host = ''; try { host = new URL(page.url()).host; } catch { host = ''; } await (await import('./captcha-log.js')).recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family: pressed.widget ?? 'unknown', outcome: 'cleared', seconds: 0, steps: ['press'], ...(egressOfPage(page) ? { egress: egressOfPage(page) } : {}) }); }
+    if (deps.stateDir) { let host = ''; try { host = new URL(page.url()).host; } catch { host = ''; } /* fallback-ok: display: the tally's host */ await (await import('./captcha-log.js')).recordCaptcha(deps.stateDir, { at: new Date().toISOString(), host, family: pressed.widget ?? 'unknown', outcome: 'cleared', seconds: 0, steps: ['press'], ...(egressOfPage(page) ? { egress: egressOfPage(page) } : {}) }); }
     return pressed;
   }
   if (deps.solve === false) return pressed;
@@ -536,7 +556,7 @@ async function inPageStep(hands: Hands, memo: InPageMemo): Promise<HumanCheckRes
     return false;
   };
   const acted = (): 'acted' => { memo.acted = true; return 'acted'; };
-  const nothingLeft = async (): Promise<boolean> => !await detectHumanCheck(page);
+  const nothingLeft = (): Promise<boolean> => noCheckLeft(page);
   try {
     if (memo.tries++ === 0) {
       const work = await waitProofOfWork(page, random, sleep, trace);
@@ -545,7 +565,11 @@ async function inPageStep(hands: Hands, memo: InPageMemo): Promise<HumanCheckRes
       if (work === 'gone') { if (await nothingLeft()) return { outcome: 'cleared', widget: 'pow' }; return acted(); }
       if (work === 'unfinished') memo.acted = true;
     }
-    if (memo.held && !await page.evaluate(HOLD_BUTTON).catch(() => null)) return { outcome: 'cleared', widget: 'hold' };
+    // The button gone after a hold is the verdict: a page that cannot be read is not that.
+    if (memo.held) {
+      const button = await check('agent/computer/human-check', page.evaluate(HOLD_BUTTON));
+      if (button.known && !button.value) return { outcome: 'cleared', widget: 'hold' };
+    }
     // Three holds at most: a button that is still there after that is refusing this browser, and more holds only make it surer.
     if (memo.holds < 3 && await solvePressHold(page, random, sleep, trace)) { memo.holds++; memo.held = true; await sleep(2_000); return acted(); }
     if (await geetestStep(hands)) return await settled(() => humanCheckAnswered(page)) ? { outcome: 'cleared', widget: 'geetest' } : acted();
@@ -639,30 +663,32 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
       }
       // A page still saying it is verifying the visitor has not shown its check yet (or is about to let the visitor through):
       // it is given up to twenty seconds to do either, once, before anything is concluded.
-      if (!verifyWaited && await verificationPending(page)) {
+      if (!verifyWaited && await verificationPending(page) === true) {
         verifyWaited = true;
         deps.trace?.('the page says it is verifying the visitor: waiting for its check or for it to let go');
         for (let waited = 0; waited < 20_000; waited += 1_000) {
           await sleep(1_000);
-          if (await findPuzzle(page) || await findCheckbox(page) || await humanCheckAnswered(page) || !await verificationPending(page)) break;
+          if (await findPuzzle(page) || await findCheckbox(page) || await humanCheckAnswered(page) || await verificationPending(page) !== true) break;
         }
         continue;
       }
       // Nothing more to try. A check still in the way was tried and not passed; none at all is none.
-      const stuck = !inPage.held && !await detectHumanCheck(page) && await wholePageLook(page) === 'check';
+      const looked = await lookForCheck(page);
+      const stuck = !inPage.held && looked.known && !looked.value && await wholePageLook(page) === 'check';
       // A page that never stopped verifying: what it says is written down, since this state could not be reproduced on demand.
-      if (stuck) deps.trace?.(`still on a verifying page "${await page.title().catch(() => '')}": ${String(await page.evaluate(`(document.body && document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 160)`).catch(() => '')).slice(0, 160)}`);
-      // Something was done in the page (a hold, a slide, proof of work) whose verdict never showed: tried, not passed.
-      const outcome = inPage.held || inPage.acted || stuck || await detectHumanCheck(page) ? 'still-there' : 'none';
+      if (stuck) deps.trace?.(`still on a verifying page "${await page.title().catch(() => '')}": ${String(await page.evaluate(`(document.body && document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 160)`).catch(() => '')).slice(0, 160)}`); // fallback-ok: display: a trace line
+      // Something was done in the page (a hold, a slide, proof of work) whose verdict never showed: tried, not passed. A page that
+      // could not be read is not "no check": none is said only of a page read with none on it.
+      const outcome = inPage.held || inPage.acted || stuck || !looked.known || looked.value ? 'still-there' : 'none';
       if (outcome === 'none') return ended('none');
-      const check = await detectHumanCheck(page);
-      return ended('still-there', widgetSaid || (stuck ? 'the page is still the site\'s verification page' : check ? `the ${check.widget} ${check.stage === 'checkbox' ? 'box is back and its presses did not take' : 'check is still on the page'}` : 'something was done in the page and its verdict never showed'));
+      const check = looked.known ? looked.value : undefined;
+      return ended('still-there', widgetSaid || (stuck ? 'the page is still the site\'s verification page' : !looked.known ? 'the page could not be read' : check ? `the ${check.widget} ${check.stage === 'checkbox' ? 'box is back and its presses did not take' : 'check is still on the page'}` : 'something was done in the page and its verdict never showed'));
     }
     saw(found.widget);
     if (await humanCheckAnswered(page)) return ended('cleared');
     // Google's "Try again later": the widget is finished here. Its page used to be read as an unknown challenge and shown to the voters to
     // click on (14 of 60 failed runs on 2026-11-19/20 ended "pictures > audio > click"), which only spent asks.
-    if (found.widget === 'recaptcha' && await Promise.resolve().then(() => found.frame.evaluate(RECAPTCHA_REFUSED)).catch(() => false) === true) {
+    if (found.widget === 'recaptcha' && await Promise.resolve().then(() => found.frame.evaluate(RECAPTCHA_REFUSED)).catch(() => false) === true) { // fallback-ok: probe: not known refused, the solve goes on
       return ended('still-there', 'Google refused: try again later (automated queries)');
     }
     // Every square must be on screen to be clicked: a challenge taller than a small window is given room first (and the
@@ -679,7 +705,7 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
       // The game shows its next round or goes away by itself: there is no separate confirm to press here. Gone is not won: only
       // Arkose's completion token, or a page with no check left on it, is a candidate for the settle.
       if (await humanCheckAnswered(page)) return ended('cleared');
-      if (!await findPuzzle(page)) return ended(await detectHumanCheck(page) ? 'still-there' : 'cleared');
+      if (!await findPuzzle(page)) return ended(await noCheckLeft(page) ? 'cleared' : 'still-there');
       continue;
     }
     // reCAPTCHA offers the same check as a spoken clip, as a LAST resort: after RECAPTCHA_PICTURE_ROUNDS picture rounds that did not
@@ -745,7 +771,7 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
       // The widget asked again (a fresh grid, or "please also check the new images"): another round.
       if (again) {
         if (deps.trace) {
-          const said = await Promise.resolve().then(() => again.frame.evaluate(`(() => Array.from(document.querySelectorAll('[class*="rc-imageselect-error"], .rc-imageselect-incorrect-response')).filter(el => el.offsetParent !== null).map(el => el.innerText.trim()).join(' | '))()`)).catch(() => '');
+          const said = await Promise.resolve().then(() => again.frame.evaluate(`(() => Array.from(document.querySelectorAll('[class*="rc-imageselect-error"], .rc-imageselect-incorrect-response')).filter(el => el.offsetParent !== null).map(el => el.innerText.trim()).join(' | '))()`)).catch(() => ''); // fallback-ok: display: a trace line
           deps.trace(`after verify: ${String(said) || 'a new challenge'}`);
         }
         await sleep(1_500);

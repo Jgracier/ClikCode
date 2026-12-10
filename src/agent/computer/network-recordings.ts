@@ -7,7 +7,7 @@
  * adopts a page for that label asks the host to attach it too (`joinRecording`), so pages opened after the start are recorded. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { check, fallback, knownAs, lifecycle, quiet, type Check } from '../../runtime/lifecycle-log.js';
 import { askHost, readHostJson, EgressNotServed, type BrowserCdp } from './egress-host.js';
 import { NetworkRecorder, type CdpLike } from './network-capture.js';
 import { readTabRecords } from './tab-registry.js';
@@ -35,11 +35,12 @@ export class HostRecordings {
 
   /** Markers a previous host left: its recordings went with it. */
   async clearStale(): Promise<void> {
-    const names = await fs.readdir(markerDir(this.stateDir)).catch(() => [] as string[]);
+    const names = await fs.readdir(markerDir(this.stateDir)).catch(fallback('agent/computer/network-recordings', [] as string[])); // cleanup: one not cleared now is cleared next start
     for (const name of names) {
       const file = path.join(markerDir(this.stateDir), name);
+      // A marker that cannot be read is left: it may be a host's that runs.
       const marker = await readMarkerFile(file);
-      if (marker?.hostPid !== this.pid) await fs.unlink(file).catch(quiet('agent/computer/network-recordings'));
+      if (marker.known && marker.value?.hostPid !== this.pid) await fs.unlink(file).catch(quiet('agent/computer/network-recordings'));
     }
   }
 
@@ -70,7 +71,8 @@ export class HostRecordings {
     try {
       // Registry entries can be stale; explicit targets are required. Never report a recording as started
       // after silently failing to attach the page the caller asked to record.
-      const labelled = (await readTabRecords(this.stateDir).catch(() => [])).filter(record => record.tab === key).map(record => record.id);
+      // Explicit targets are required and attached above; the labelled ones are extra, best effort.
+      const labelled = (await readTabRecords(this.stateDir).catch(fallback('agent/computer/network-recordings', []))).filter(record => record.tab === key).map(record => record.id);
       const required = new Set([...targets, ...(signOut ? [signOut] : [])]);
       for (const target of required) await this.attach(key, target);
       for (const target of new Set(labelled)) if (!required.has(target)) await this.attach(key, target).catch(quiet('agent/computer/network-recordings'));
@@ -186,11 +188,15 @@ const CLEAR_STORAGE = `(async () => { try { localStorage.clear(); } catch {} try
   let hosts = []; try { hosts = [...new Set(performance.getEntriesByType('resource').filter(e => e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest').map(e => new URL(e.name).hostname))]; } catch {}
   return { databases: n, hosts }; })()`;
 
-async function readMarkerFile(file: string): Promise<Marker | undefined> {
+/** The marker: none when there is none (or it is damaged); unknown when it cannot be read. */
+async function readMarkerFile(file: string): Promise<Check<Marker | undefined>> {
+  const text = await check('agent/computer/network-recordings', fs.readFile(file, 'utf8'), { absentAs: undefined });
+  if (!text.known) return text;
+  if (text.value === undefined) return knownAs(undefined);
   try {
-    const marker = JSON.parse(await fs.readFile(file, 'utf8')) as Partial<Marker>;
-    return typeof marker.hostPid === 'number' && typeof marker.startedAt === 'string' ? { hostPid: marker.hostPid, startedAt: marker.startedAt } : undefined;
-  } catch { return undefined; }
+    const marker = JSON.parse(text.value) as Partial<Marker>;
+    return knownAs(typeof marker.hostPid === 'number' && typeof marker.startedAt === 'string' ? { hostPid: marker.hostPid, startedAt: marker.startedAt } : undefined);
+  } catch { return knownAs(undefined); } // fallback-ok: damaged: no marker
 }
 
 // ── the worker's (and CLI's) side ──
@@ -219,16 +225,27 @@ export async function stopRecording(stateDir: string, key: string): Promise<Trac
   return trace;
 }
 
-/** Whether a recording for `key` was started by the browser host that runs now. */
-export async function recordingRunning(stateDir: string, key: string): Promise<boolean> {
+/** Whether a recording for `key` was started by the browser host that runs now; unknown when the marker or the host's
+ * record cannot be read (the host itself is then asked). */
+async function markerRunning(stateDir: string, key: string): Promise<Check<boolean>> {
   const marker = await readMarkerFile(markerPath(stateDir, key));
-  if (!marker) return false;
-  try { return (JSON.parse(await readHostJson(stateDir)()) as { pid?: unknown }).pid === marker.hostPid; } catch { return false; }
+  if (!marker.known || !marker.value) return marker.known ? knownAs(false) : marker;
+  const host = await check('agent/computer/network-recordings', readHostJson(stateDir)(), { absentAs: '' });
+  if (!host.known) return host;
+  try { return knownAs((JSON.parse(host.value) as { pid?: unknown }).pid === marker.value.hostPid); } catch { return knownAs(false); } // fallback-ok: no host record: no host runs it
+}
+
+/** Whether a recording for `key` runs, for a hint: unknown is not said to run. */
+export async function recordingRunning(stateDir: string, key: string): Promise<boolean> {
+  const running = await markerRunning(stateDir, key);
+  return running.known && running.value;
 }
 
 /** What the host says of the recording for `key` (nothing runs when no current host started one). */
 export async function recordingStatus(stateDir: string, key: string): Promise<{ running: boolean; startedAt?: string; calls?: number; pages?: number }> {
-  if (!await recordingRunning(stateDir, key)) return { running: false };
+  // A marker that cannot be read is not "nothing runs": the host is asked.
+  const marker = await markerRunning(stateDir, key);
+  if (marker.known && !marker.value) return { running: false };
   const answer = await ask(stateDir, { netrec: 'status', key }, 10_000);
   return answer.running === true ? { running: true, startedAt: String(answer.startedAt), calls: Number(answer.calls), pages: Number(answer.pages) } : { running: false };
 }
@@ -236,7 +253,8 @@ export async function recordingStatus(stateDir: string, key: string): Promise<{ 
 /** A page this worker opened or adopted for `tab`: recorded too when a recording for that label runs. Cheap when none does. */
 export async function joinRecording(stateDir: string, targetId: string | undefined | Promise<string | undefined>, tab?: string): Promise<void> {
   const key = recordingKey(tab);
-  if (!await recordingRunning(stateDir, key)) return;
+  const marker = await markerRunning(stateDir, key);
+  if (marker.known && !marker.value) return;
   const id = await targetId;
   if (id) await ask(stateDir, { netrec: 'attach', key, target: id }, 15_000).catch(quiet('agent/computer/network-recordings'));
 }

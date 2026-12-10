@@ -1,5 +1,6 @@
 /** Arkose Labs (FunCaptcha). */
 import type { Frame } from 'playwright-core';
+import { swallowed } from '../../runtime/lifecycle-log.js';
 import { spokenDigits } from './captcha-model.js';
 import { fetchAsTab } from './tab-fetch.js';
 import { frameShot, spot, toTarget, visitorClick, within, type Box, type Hands } from './human-check-hands.js';
@@ -42,7 +43,7 @@ export async function playArkose(hands: Hands, frame: Frame, box: Box): Promise<
     return { instruction: heading.slice(0, 240), start: r(find(/^(verify|start|begin|start puzzle|solve|continue|try again)\\b/i)), next: r(nextEl), submit: r(submitEl), total: (${CAROUSEL_TOTAL})(texts) };
   })()`;
   type Read = { instruction: string; start: Box | null; next: Box | null; submit: Box | null; total: number };
-  const read = async (): Promise<Read | undefined> => { try { return await frame.evaluate(READ) as Read; } catch { return undefined; } };
+  const read = async (): Promise<Read | undefined> => { try { return await frame.evaluate(READ) as Read; } catch (error) { swallowed('agent/computer/human-check-arkose', error); return undefined; } };
   const inPage = (b: Box) => toTarget({ ...b, x: b.x + box.x, y: b.y + box.y });
   const shot = () => frameShot(frame);
   let state = await read();
@@ -104,7 +105,7 @@ export async function arkoseAudio(hands: Hands, frame: Frame, box: Box): Promise
     return { toggle: r(buttons.find(e => /audio/.test(label(e)))), play: r(buttons.find(e => /\\bplay\\b/.test(label(e)))), field: r(Array.from(document.querySelectorAll('input[type="text"], input[type="tel"], input[type="number"], input:not([type])')).find(seen)), submit: r(buttons.find(e => /submit|verify/.test(label(e)))), src };
   })()`;
   type Read = { toggle: Box | null; play: Box | null; field: Box | null; submit: Box | null; src: string };
-  const read = async (): Promise<Read | undefined> => { try { return await frame.evaluate(READ) as Read; } catch { return undefined; } };
+  const read = async (): Promise<Read | undefined> => { try { return await frame.evaluate(READ) as Read; } catch (error) { swallowed('agent/computer/human-check-arkose', error); return undefined; } };
   const inPage = (b: Box) => toTarget({ ...b, x: b.x + box.x, y: b.y + box.y });
   let state = await read();
   if (!state) return false;
@@ -122,7 +123,7 @@ export async function arkoseAudio(hands: Hands, frame: Frame, box: Box): Promise
   try {
     if (state.src.startsWith('data:')) clip = Buffer.from(state.src.slice(state.src.indexOf(',') + 1), 'base64');
     else { const res = await fetchAsTab(page, new URL(state.src, frame.url()).href, { timeoutMs: 15_000, frame }); if (res.ok) clip = res.body; }
-  } catch { clip = undefined; }
+  } catch (error) { swallowed('agent/computer/human-check-arkose', error); clip = undefined; }
   if (!clip) return false;
   const digits = spokenDigits(await asks.transcribe(clip, /\.wav(?:$|\?)/i.test(state.src) ? 'audio/wav' : 'audio/mpeg') ?? '');
   if (!digits) { trace?.('Arkose audio: no digits heard'); return false; }

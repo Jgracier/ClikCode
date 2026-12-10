@@ -31,6 +31,27 @@ describe('the back-off after a captcha', () => {
     expect(await backoffUntil(dir, 'musixmatch', new Date('2026-10-25T13:00:01Z'))).toBeUndefined();
     expect(await backoffUntil(dir, 'probely', t0)).toBeUndefined();
   });
+
+  it('a back-off that cannot be read is not "none": no answer, and no rewrite that would drop every other vendor\'s', async () => {
+    const t0 = new Date('2026-10-25T12:00:00Z');
+    await recordBackoff(dir, 'musixmatch', t0);
+    const file = path.join(dir, 'computer', 'backoff.json');
+    const before = await fs.readFile(file, 'utf8');
+    await fs.chmod(file, 0o200);
+    try {
+      await expect(backoffUntil(dir, 'musixmatch', t0)).rejects.toThrow(/EACCES/);
+      await expect(recordBackoff(dir, 'probely', t0)).rejects.toThrow(/EACCES/);
+    } finally { await fs.chmod(file, 0o600); }
+    expect(await fs.readFile(file, 'utf8')).toBe(before);
+  });
+
+  it('a parked record that cannot be read is not "nothing parked"', async () => {
+    await saveParked(dir, rec('probely'));
+    const full = path.join(dir, 'computer', 'parked', 'probely.json');
+    await fs.chmod(full, 0o200);
+    try { await expect(loadParked(dir, 'probely')).rejects.toThrow(/EACCES/); } finally { await fs.chmod(full, 0o600); }
+    expect(await loadParked(dir, 'nobody')).toBeUndefined();
+  });
 });
 
 describe('a parked journal makes a resumed capture save the recipe', () => {
