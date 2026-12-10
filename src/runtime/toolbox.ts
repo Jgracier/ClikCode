@@ -23,7 +23,7 @@ import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/pro
 import { rootCertificates } from 'node:tls';
 import { dirname, join } from 'node:path';
 import { stateDirectory } from '../session/store/paths.js';
-import { lifecycle } from './lifecycle-log.js';
+import { check, lifecycle } from './lifecycle-log.js';
 
 export type ToolName = 'curl' | 'unzip' | 'git' | 'bzip2';
 
@@ -44,7 +44,12 @@ export function toolboxBinDir(): string { return join(toolboxPrefix(), 'bin'); }
 /** The places a system keeps its trusted CA certificates. A bare container has none. */
 const SYSTEM_CA_FILES = ['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/ca-bundle.pem', '/etc/ssl/cert.pem'];
 
-async function exists(path: string): Promise<boolean> { return stat(path).then(() => true, () => false); }
+/** Whether `path` is there; a stat that fails for another reason (EACCES, EIO) counts as there, so nothing is
+ * created or rewritten over it (runtime/lifecycle-log.ts Check). */
+async function exists(path: string): Promise<boolean> {
+  const found = await check('runtime/toolbox', stat(path).then(() => true), { absentAs: false });
+  return !found.known || found.value;
+}
 
 /** A CA bundle for curl and micromamba when the machine has none: Node's own
  * trusted roots, which is what let ClikCode reach the network at all. Undefined

@@ -18,6 +18,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { lazyModule } from '../runtime/lazy-module.js';
 import { enabledPluginSkillDirs } from './plugins.js';
+import { fallback } from '../runtime/lifecycle-log.js';
 
 export const SKILL_FILE = 'SKILL.md';
 export const SKILL_TOOL = 'skill';
@@ -123,8 +124,8 @@ async function readHead(file: string, bytes: number): Promise<string> {
   } finally { await handle.close(); }
 }
 
-async function exists(file: string): Promise<boolean> {
-  try { await fs.access(file); return true; } catch { return false; }
+function exists(file: string): Promise<boolean> {
+  return fs.access(file).then(() => true, fallback('agent/skills', false));
 }
 
 /** Nearest ancestor holding `.git` (a directory, or a file in a worktree).
