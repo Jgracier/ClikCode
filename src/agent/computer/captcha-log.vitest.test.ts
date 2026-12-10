@@ -119,7 +119,7 @@ describe('the captcha log', () => {
     const now = Date.parse('2026-11-14T12:00:00Z');
     const run = (models: Record<string, number>) => recordCaptcha(dir, { at: new Date(now - 60_000).toISOString(), host: 'a.example', family: 'hcaptcha', outcome: 'cleared', seconds: 30, steps: ['click'], asks: Object.values(models).reduce((a, b) => a + b, 0), models });
     await run({ 'gpt-4.1-mini': 16, 'claude-sonnet-5-5': 17 }); await run({ 'claude-sonnet-5-5': 2, 'subscription-claude': 1 });
-    expect(await captchaCost(dir, 30, now)).toEqual({ asks: 36, subscription: 1, models: [{ model: 'claude-sonnet-5-5', asks: 19 }, { model: 'gpt-4.1-mini', asks: 16 }, { model: 'subscription-claude', asks: 1 }] });
+    expect(await captchaCost(dir, 30, now)).toEqual({ asks: 36, cancelled: 0, subscription: 1, models: [{ model: 'claude-sonnet-5-5', asks: 19 }, { model: 'gpt-4.1-mini', asks: 16 }, { model: 'subscription-claude', asks: 1 }] });
     expect(await heldOffHosts(dir, now)).toEqual([]);
   });
 

@@ -196,4 +196,23 @@ describe('a tile vote does not wait behind a slow Gateway voter', () => {
     expect(await askTileMatch(question, { voters: async () => [slow(3_000, 'no'), quick('a', 'yes'), quick('b', 'yes')] })).toBe(true);
     expect(Date.now() - began).toBeLessThan(1_500);
   });
+  it('does not ask the third Gateway voter when the two leaders agree, and counts a seat the settled vote cancelled', async () => {
+    const { askTileMatch, newMeter } = await import('./captcha-model.js');
+    const asked: string[] = [];
+    const seat = (name: string, ms: number, text: string) => ({ name, key: `gateway:${name}`, client: { step: async ({ signal }: { signal: AbortSignal }) => {
+      asked.push(name);
+      await new Promise<void>((resolve, reject) => { const t = setTimeout(resolve, ms); signal.addEventListener('abort', () => { clearTimeout(t); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); }, { once: true }); });
+      return { text };
+    } } as unknown as ModelClient });
+    const agreeing = newMeter();
+    expect(await askTileMatch(question, { meter: agreeing, voters: async () => [seat('a', 50, 'yes'), seat('b', 100, 'yes'), seat('c', 0, 'yes')] })).toBe(true);
+    expect(asked).toEqual(['a', 'b']);
+    expect(agreeing).toMatchObject({ asks: 2, cancelled: 0 });
+    asked.length = 0;
+    // A leader slower than the hedge: the third is asked, the two quick ones settle it, and the slow leader's cancelled ask is counted.
+    const hedged = newMeter();
+    expect(await askTileMatch(question, { meter: hedged, gatewayHedgeMs: 50, voters: async () => [seat('slow', 5_000, 'no'), seat('b', 10, 'yes'), seat('c', 10, 'yes')] })).toBe(true);
+    expect(asked).toEqual(['slow', 'b', 'c']);
+    expect(hedged).toMatchObject({ asks: 3, cancelled: 1 });
+  });
 });

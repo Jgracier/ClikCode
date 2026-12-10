@@ -18,6 +18,11 @@ export const VOTE_MS = 100_000;
  * asked only when they differ, one fails, or they are slow (HEDGE_MS). Grids are nearly all of a run's asks. */
 const LEAD_VOTERS = 2;
 export const HEDGE_MS = 8_000;
+/** When the third seat is a Gateway model, it is also asked this long after the first leader answers while the other leader still has
+ * not. All three asked at once (3ea1ec35) cut a 12 s tail, but every square then fired a third Gateway request that the two quick leaders
+ * nearly always settled first: on 2026-12-09 about a third of the solver's ~27,000 Gateway asks were cancelled seconds in, which the
+ * Gateway logs as client aborts mid-fallback. Leaders answer in 1-2.5 s at the median (AiGatewayAttempt p50, 2026-12-09). */
+export const GATEWAY_HEDGE_MS = 1_000;
 /** The most asks one run may make. Of 193 cleared reCAPTCHA runs (2026-11-14 to 26, three voters a square) the largest took 409
  * asks, about 300 with two; failed ones ran to 649. */
 export const MAX_ASKS = 300;
@@ -30,6 +35,8 @@ export const DEAD_QUESTIONS = 8;
  * answer that was given, and the hard questions themselves (for the tally and the stored answer set). */
 export interface AskMeter {
   asks: number;
+  /** Asks cancelled because the vote settled without them (the Gateway sees each as a client abort). */
+  cancelled: number;
   /** Questions in a row that fewer than two voters answered (DEAD_QUESTIONS). */
   dead: number;
   unavailable?: string;
@@ -37,7 +44,7 @@ export interface AskMeter {
   votes: Array<{ roster: Roster; model: string; withWinner: boolean }>;
   samples: Array<{ roster: Roster; text: string; images: ImageInput[]; answers: Record<string, string> }>;
 }
-export const newMeter = (): AskMeter => ({ asks: 0, dead: 0, models: {}, votes: [], samples: [] });
+export const newMeter = (): AskMeter => ({ asks: 0, cancelled: 0, dead: 0, models: {}, votes: [], samples: [] });
 /** Why a run should put no more questions to the voters, or undefined while it should go on. */
 export function askingStopped(meter: AskMeter | undefined): string | undefined {
   if (!meter) return undefined;
@@ -48,7 +55,7 @@ export function askingStopped(meter: AskMeter | undefined): string | undefined {
 
 /** `order`: the roster's models in the order measured on this machine (captcha-log.ts voterOrder), when known.
  * `meter`: where to count the asks. The rest are seams for tests: fake voters, a fixed clock, a signal. */
-export interface AskOptions { signal?: AbortSignal; /** How long the leading voters have before the third is asked too (HEDGE_MS; a seam for tests). */ hedgeMs?: number; /** One voter's time limit per answer (VOTE_MS; a seam for tests). */ voteMs?: number; modelClientsOf?: () => Promise<ModelClient[]>; /** Named voters, best first, in place of the roster (a seam for tests of who sits in and who stands in). */ voters?: () => Promise<Voter[]>; now?: () => number; meter?: AskMeter; order?: Partial<Record<Roster, readonly string[]>>;
+export interface AskOptions { signal?: AbortSignal; /** How long the leading voters have before the third is asked too (HEDGE_MS; a seam for tests). */ hedgeMs?: number; /** GATEWAY_HEDGE_MS (a seam for tests). */ gatewayHedgeMs?: number; /** One voter's time limit per answer (VOTE_MS; a seam for tests). */ voteMs?: number; modelClientsOf?: () => Promise<ModelClient[]>; /** Named voters, best first, in place of the roster (a seam for tests of who sits in and who stands in). */ voters?: () => Promise<Voter[]>; now?: () => number; meter?: AskMeter; order?: Partial<Record<Roster, readonly string[]>>;
   /** Native subscription voters (a test seam). */
   seats?: { subscription?: () => Promise<Voter[]>; gateway?: (roster: Roster) => Promise<Voter[]> } }
 
@@ -200,7 +207,7 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
       const spare = spares.shift();
       return spare ? ask(spare, seat) : undefined;
     } catch (error) {
-      if (signal.aborted) return undefined;
+      if (signal.aborted) { if (meter && settled.signal.aborted && !options.signal?.aborted) meter.cancelled++; return undefined; }
       const message = error instanceof Error ? error.message : String(error);
       if (await voteLogOn()) console.error(`vote ${question.roster} ${voter.name} failed: ${message.slice(0, 160)}`);
       quiet('agent/computer/captcha-model')(message);
@@ -217,18 +224,19 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
   };
   const enough = question.enough;
   const done = (got: Array<T | undefined>): boolean => voting.length > 1 && !!enough && enough(got);
-  // Only a voter that is slow or costs the chat's own plan waits behind the leaders: when the next seat is a Gateway model, all three are asked
-  // at once and the first two that match decide (measured 2026-12-09: one voter's 12 s tail held a vote that the other two had half settled at 2 s).
-  const lead = !options.modelClientsOf && question.lead && !voting[question.lead]?.key?.startsWith('gateway:') ? question.lead : voting.length;
+  const lead = !options.modelClientsOf && question.lead ? question.lead : voting.length;
   const asks = voting.slice(0, lead).map(ask);
   if (lead < voting.length) {
-    // The reserve is released when the leaders have answered without settling it, when they are slow, or when the vote ends.
+    // The reserve is released when the leaders have answered without settling it, when they are slow, or when the vote ends. A Gateway
+    // reserve is not left behind a slow leader for long: GATEWAY_HEDGE_MS after the other leader answered (measured 2026-12-09: one
+    // voter's 12 s tail held a vote that the other two had half settled at 2 s), yet it is not asked at all when the leaders agree quickly.
     let release!: () => void;
     const released = new Promise<void>(resolve => { release = resolve; });
-    const hedge = setTimeout(release, options.hedgeMs ?? HEDGE_MS);
+    const timers = [setTimeout(release, options.hedgeMs ?? HEDGE_MS)];
     signal.addEventListener('abort', release, { once: true });
     void Promise.all(asks).then(got => { if (!done(got)) release(); });
-    void released.then(() => clearTimeout(hedge));
+    if (voting[lead]?.key?.startsWith('gateway:')) for (const leader of asks) void leader.then(() => { timers.push(setTimeout(release, options.gatewayHedgeMs ?? GATEWAY_HEDGE_MS)); });
+    void released.then(() => timers.forEach(clearTimeout));
     asks.push(...voting.slice(lead).map((voter, index) => released.then(() => signal.aborted ? undefined : ask(voter, lead + index))));
   }
   const answers = await untilAgreed(asks, done);
