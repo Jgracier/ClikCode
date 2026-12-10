@@ -1,5 +1,5 @@
 /** Reusable vendor processes. */
-import { quiet, fallback } from '../runtime/lifecycle-log.js';
+import { check, lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { createCodexSession } from '../harness/transport/codex-app-server.js';
 import { createAcpSession } from '../harness/transport/acp-client.js';
 import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../harness/definition.js';
@@ -201,13 +201,52 @@ export function hasPersistentTransport(sessionId: string): boolean {
 /** Processes a conversation left with work still running in them (leavePersistentTransport). */
 const retiredTransports = new Map<string, Set<PersistentTransport>>();
 
-/** The retired processes of `sessionId` still running work; the rest are forgotten. */
+/** A vendor process whose work status cannot be read (backgroundWorkRunning failed) is kept for that work --
+ * closing it might cut off a running command -- but not forever: after UNREADABLE_STRIKES unreadable checks in
+ * a row, or UNREADABLE_MAX_MS since the first of them, it is stopped (its commands reaped, the process closed)
+ * and logged `stopped: status unreadable`. A check that reads resets the count. */
+export const UNREADABLE_STRIKES = 3;
+export const UNREADABLE_MAX_MS = 10 * 60_000;
+const unreadable = new WeakMap<PersistentTransport, { count: number; since: number }>();
+
+/** Stops a process whose status stayed unreadable past the bound, through the reap path, and forgets it. */
+async function stopUnreadable(sessionId: string, transport: PersistentTransport, reason: string): Promise<void> {
+  const why = 'stopped: status unreadable';
+  lifecycle('vendor.stopped', { session: sessionId, reason: why, detail: reason.slice(0, 200) });
+  if (persistentTransports.get(sessionId) === transport) persistentTransports.delete(sessionId);
+  const retired = retiredTransports.get(sessionId);
+  if (retired?.delete(transport)) {
+    if (!retired.size) retiredTransports.delete(sessionId);
+    retiredWorkChanged(sessionId);
+  }
+  await transport.session.reapCommands?.('all', why).catch(quiet('turn/vendor-process'));
+  await transport.session.close().catch(quiet('turn/vendor-process'));
+}
+
+/** Whether `transport` still runs work its vendor started. Unreadable counts as running, within the bound
+ * above; past it the process is stopped and this answers false (runtime/lifecycle-log.ts Check). */
+export async function transportWorkRunning(sessionId: string, transport: PersistentTransport): Promise<boolean> {
+  if (!transport.session.backgroundWorkRunning) return false;
+  const status = await check('turn/vendor-process', transport.session.backgroundWorkRunning());
+  if (status.known) { unreadable.delete(transport); return status.value; }
+  const now = Date.now();
+  const strikes = unreadable.get(transport) ?? { count: 0, since: now };
+  strikes.count += 1;
+  unreadable.set(transport, strikes);
+  if (strikes.count < UNREADABLE_STRIKES && now - strikes.since < UNREADABLE_MAX_MS) return true;
+  unreadable.delete(transport);
+  await stopUnreadable(sessionId, transport, status.reason);
+  return false;
+}
+
+/** The retired processes of `sessionId` still running work; the rest are forgotten (each closes itself once its
+ * work is done -- persistent-session.ts retire). */
 async function retiredRunning(sessionId: string): Promise<PersistentTransport[]> {
   const set = retiredTransports.get(sessionId);
   if (!set) return [];
   const running: PersistentTransport[] = [];
   for (const retired of [...set]) {
-    if (await retired.session.backgroundWorkRunning().catch(fallback('turn/vendor-process', false))) running.push(retired);
+    if (await transportWorkRunning(sessionId, retired)) running.push(retired);
     else set.delete(retired);
   }
   if (!set.size) retiredTransports.delete(sessionId);
@@ -217,7 +256,8 @@ async function retiredRunning(sessionId: string): Promise<PersistentTransport[]>
 /** Whether work this session's vendors started is still running -- in the process the conversation
  * uses, or one it left: its worker stays up for it rather than ending it. */
 export async function persistentWorkRunning(sessionId: string): Promise<boolean> {
-  if (await persistentTransports.get(sessionId)?.session.backgroundWorkRunning?.().catch(fallback('turn/vendor-process', false))) return true;
+  const live = persistentTransports.get(sessionId);
+  if (live && await transportWorkRunning(sessionId, live)) return true;
   if (retiredHeldAgentCount(sessionId) > 0) return true;
   return (await retiredRunning(sessionId)).length > 0;
 }
