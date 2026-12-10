@@ -216,3 +216,14 @@ describe('a tile vote does not wait behind a slow Gateway voter', () => {
     expect(hedged).toMatchObject({ asks: 3, cancelled: 1 });
   });
 });
+
+describe('a voter that failed sits out', () => {
+  it('for an hour when the refusal will not change in minutes (out of credit, no source it may spend), five minutes otherwise', async () => {
+    const { benchFor } = await import('./captcha-model.js');
+    const { ModelClientError } = await import('../models/gateway-client.js');
+    expect(benchFor(new ModelClientError('402', { kind: 'quota', statusCode: 402 }))).toBe(60 * 60_000);
+    expect(benchFor(new ModelClientError('no subsidized source', { kind: 'other', statusCode: 404 }))).toBe(60 * 60_000);
+    expect(benchFor(new ModelClientError('busy', { kind: 'other', statusCode: 503 }))).toBe(5 * 60_000);
+    expect(benchFor(new Error('socket hang up'))).toBe(5 * 60_000);
+  });
+});

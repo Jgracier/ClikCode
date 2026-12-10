@@ -82,6 +82,12 @@ export function gatewayModelClient(input: {
   vision?: boolean; options?: Readonly<Record<string, unknown>>; fetchImpl?: typeof fetch;
   /** The super admin's subscription switch (gateway/subscriptions.ts); the Gateway ignores it for anyone else. */
   subscriptions?: boolean;
+  /**
+   * ClikCode's own work, not the user's turn (the captcha voters): tagged with what asked (`X-Tags: feature=<feature>`) so its
+   * calls are told apart from agent turns in the Gateway's usage log. `subsidizedOnly`: served from the Gateway's credit,
+   * subscription and free-tier sources only (`X-ClikDeploy-Spend: subsidized`; nothing left is a refusal, never a metered charge).
+   */
+  internal?: { feature: string; subsidizedOnly?: boolean };
 }): OpenAIModelClient {
   const client = new OpenAIModelClient({
     baseUrl: input.baseUrl.replace(/\/+$/, ''),
@@ -93,6 +99,8 @@ export function gatewayModelClient(input: {
     headers: {
       'x-client': `clikcode/${CLIKCODE_VERSION}`, ...(input.sessionId ? { 'x-session-id': input.sessionId } : {}),
       ...subscriptionsHeader(input.subscriptions ?? true),
+      ...(input.internal ? { 'x-tags': `feature=${input.internal.feature}` } : {}),
+      ...(input.internal?.subsidizedOnly ? { 'x-clikdeploy-spend': 'subsidized' } : {}),
     },
     errorCodes: GATEWAY_ERROR_CODES,
     // A hosted model starts answering in seconds: the long first-chunk wait
