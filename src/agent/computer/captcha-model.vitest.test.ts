@@ -233,7 +233,7 @@ describe('a voter that failed sits out', () => {
 
 describe('subsidized-only voters', () => {
   it('ask subsidized-only, and a voter refused for want of a subsidized source sits out, counted; a spare answers in its place', async () => {
-    const { askTileMatch, newMeter, isUnsubsidizedRefusal, unsubsidizedRefusals, resetCaptchaVoters, isBenched, CAPTCHA_SUBSIDIZED_ONLY, GATEWAY_VOTERS } = await import('./captcha-model.js');
+    const { askTileMatch, newMeter, isUnsubsidizedRefusal, unsubsidizedRefusals, resetCaptchaVoters, isBenched, benchFor, CAPTCHA_SUBSIDIZED_ONLY, GATEWAY_VOTERS } = await import('./captcha-model.js');
     const { ModelClientError } = await import('../models/gateway-client.js');
     expect(CAPTCHA_SUBSIDIZED_ONLY).toBe(true);
     // The two metered voters of 2026-12-09 are off the roster.
@@ -243,6 +243,10 @@ describe('subsidized-only voters', () => {
     const refusal = new ModelClientError('Gateway 404: No provider for model x is served from credit, a subscription or a free tier (X-ClikDeploy-Spend: subsidized). (no_provider_matches)', { kind: 'other', statusCode: 404 });
     expect(isUnsubsidizedRefusal(refusal)).toBe(true);
     expect(isUnsubsidizedRefusal(new ModelClientError('busy', { kind: 'other', statusCode: 503 }))).toBe(false);
+    // Its only subsidized source is out of credit (a free tier's allowance spent): the same sit-out, an hour long.
+    const spent = new ModelClientError('Gateway 503: Every provider that could serve this request is out of credit right now. (no_model_available)', { kind: 'other', statusCode: 503 });
+    expect(isUnsubsidizedRefusal(spent)).toBe(true);
+    expect(benchFor(spent)).toBe(60 * 60_000);
     const seat = (name: string, answer: string | Error) => ({ name, key: `gateway:${name}`, client: { step: async () => { if (answer instanceof Error) throw answer; return { text: answer }; } } as unknown as ModelClient });
     const meter = newMeter();
     const question = { image: { mimeType: 'image/png', data: 'x' }, instruction: 'Select all squares with buses', target: 'buses', size: 4 };
