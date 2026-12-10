@@ -18,3 +18,11 @@ export function gatewayFeatureHeaders(feature: string): { 'x-tags': string } {
   if (!isGatewayFeature(feature)) throw new Error(`not a Gateway feature name (lowercase words joined by hyphens, at most 64 characters): ${JSON.stringify(feature)}`);
   return { 'x-tags': `feature=${feature}` };
 }
+
+/** The feature a session's own turns carry: `chat` (a person's turn), unless the process that started ClikCode names its work in
+ * CLIKCODE_GATEWAY_FEATURE (a platform's connector agent runs `clikcode agent run` with `connector-agent`). A malformed name is
+ * ignored rather than having every turn refused. */
+export function sessionGatewayFeature(env: NodeJS.ProcessEnv = process.env): string {
+  const named = env.CLIKCODE_GATEWAY_FEATURE?.trim();
+  return named && isGatewayFeature(named) ? named : 'chat';
+}

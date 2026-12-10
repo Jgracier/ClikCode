@@ -13,7 +13,7 @@ import { OpenAIModelClient } from './openai-client.js';
 import { gatewaySubscriptionsOn, subscriptionsHeader } from '../../gateway/subscriptions.js';
 import { STREAM_IDLE_TIMEOUT_MS } from './gateway-client.js';
 import { gatewayStepOptions } from '../../gateway/options.js';
-import { gatewayFeatureHeaders } from '../../gateway/feature-tag.js';
+import { gatewayFeatureHeaders, sessionGatewayFeature } from '../../gateway/feature-tag.js';
 import { ensureLocalModel, releaseLocalModelsOnExit, type LocalModelProgress } from '../../local-models/index.js';
 import { getApiKeyForUrl, getApiUrl } from '../../gateway/credentials.js';
 import { harnessCommand } from '../../session/state/paths.js';
@@ -182,8 +182,8 @@ export async function modelClientForSession(session: HarnessSession, config: Con
     return gatewayModelClient({
       baseUrl, apiKey, sessionId: session.id, ...(session.model ? { model: session.model } : {}), ...facts,
       options: gatewayStepOptions(session, modelId), subscriptions: gatewaySubscriptionsOn(config),
-      // The user's own turn; ClikCode's work on it (a sub-agent) re-tags the client (ModelClient.forFeature).
-      internal: { feature: 'chat' },
+      // The user's own turn (or the work the launching process names); ClikCode's work on it (a sub-agent) re-tags the client (ModelClient.forFeature).
+      internal: { feature: sessionGatewayFeature() },
     });
   }
   if (session.route === 'clikcode-local') {
