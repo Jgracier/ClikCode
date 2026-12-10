@@ -1,4 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+/** A stat of a `.logged` mark that fails as a bad disk or permission would (EACCES, EIO), when set. */
+const markStat = vi.hoisted(() => ({ fails: undefined as string | undefined }));
+vi.mock('node:fs/promises', async (original) => {
+  const actual = await original<typeof import('node:fs/promises')>();
+  const stat = ((path: Parameters<typeof actual.stat>[0], ...rest: unknown[]) => (markStat.fails && String(path).endsWith('.logged')
+    ? Promise.reject(Object.assign(new Error(`${markStat.fails}: stat`), { code: markStat.fails }))
+    : (actual.stat as (...args: unknown[]) => unknown)(path, ...rest))) as typeof actual.stat;
+  return { ...actual, stat, default: { ...actual, stat } };
+});
 import { mkdtemp, readdir, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,11 +17,12 @@ import { writeState } from '../state/write.js';
 import { resetHarnessStateCaches } from '../state/index-file.js';
 import type { HarnessSession } from '../model.js';
 import { resetChatLogCache, writeChatLog } from './chat-log.js';
-import { ConversationLogMissingError, readSessionTranscript } from './transcripts.js';
+import { ConversationLogMissingError, ConversationLogUnreadableError, readSessionTranscript } from './transcripts.js';
 
 const previousHome = process.env.CLIKCODE_HOME;
 let root = '';
 afterEach(async () => {
+  markStat.fails = undefined;
   if (previousHome === undefined) delete process.env.CLIKCODE_HOME;
   else process.env.CLIKCODE_HOME = previousHome;
   resetHarnessStateCaches();
@@ -99,6 +110,32 @@ describe('a conversation that never had a log', () => {
     await readSessionTranscript('made');
     expect((await stat(join(root, 'sessions', 'made.logged'))).size).toBe(0);
   });
+});
+
+describe('a conversation whose log mark cannot be read', () => {
+  for (const code of ['EACCES', 'EIO']) {
+    it(`is never rebuilt from <id>.json on ${code}: reading and writing stop, a listing leaves it unopened`, async () => {
+      root = await mkdtemp(join(tmpdir(), 'clikcode-lost-'));
+      process.env.CLIKCODE_HOME = root;
+      const state = await readState();
+      state.sessions.push(chat('long', said(40)), chat('fine', said(4)));
+      await writeState(state);
+      await legacyFile('long', said(6));
+      await unlink(join(root, 'sessions', 'long.jsonl'));
+      resetHarnessStateCaches();
+      resetChatLogCache();
+      markStat.fails = code;
+
+      await expect(readSessionTranscript('long')).rejects.toBeInstanceOf(ConversationLogUnreadableError);
+      await expect(readSessionTranscript('long')).rejects.toThrow(/can't read this chat's log/);
+      const all = await readState();
+      expect(all.sessions.find((item) => item.id === 'long')!.messages).toBeUndefined();
+      expect(all.sessions.find((item) => item.id === 'fine')!.messages).toEqual(said(4));
+      state.sessions[0]!.messages = [...state.sessions[0]!.messages!, { role: 'user', content: 'one more' }];
+      await expect(writeState(state)).rejects.toBeInstanceOf(ConversationLogUnreadableError);
+      expect(await sessionFiles()).not.toContain('long.jsonl');
+    });
+  }
 });
 
 describe('a search over every conversation', () => {
