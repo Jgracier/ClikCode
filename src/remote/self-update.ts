@@ -27,14 +27,15 @@ import { localMachineName } from './board-rows.js';
 import { localRunner, runManagedUpdate, stepper, UPDATE_STEPS, type InstallReporter, type ScriptRunner } from './install.js';
 import { failureText } from '../harness/protocol/stderr-line.js';
 import { powershell, type RemoteScript } from './shell.js';
+import { fallback } from '../runtime/lifecycle-log.js';
 
 type InstallKind =
   | { kind: 'managed' }
   | { kind: 'npm'; packageRoot: string }
   | { kind: 'checkout'; repo?: string };
 
-const exists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false);
-const real = (path: string): Promise<string> => realpath(path).catch(() => path);
+const exists = (path: string): Promise<boolean> => stat(path).then(() => true, fallback('remote/self-update', false));
+const real = (path: string): Promise<string> => realpath(path).catch(fallback('remote/self-update', path));
 /** Windows paths differ only in case without being different places. */
 const fold = (path: string): string => (process.platform === 'win32' ? path.toLowerCase() : path);
 const inside = (path: string, folder: string): boolean => fold(path) === fold(folder) || fold(path).startsWith(`${fold(folder)}${sep}`);
@@ -51,7 +52,7 @@ export async function detectInstall(entry: string, home = homedir()): Promise<In
     const linked = await exists(modules) ? await real(modules) : undefined;
     if (await exists(join(clone, '.git')) && (!linked || inside(linked, await real(clone)))) return { kind: 'managed' };
     // install-local from a checkout elsewhere: it records which (source.json); an older install's node_modules link says.
-    const recorded = await readFile(join(release, 'source.json'), 'utf8').then(text => (JSON.parse(text) as { repo?: unknown }).repo, () => undefined);
+    const recorded = await readFile(join(release, 'source.json'), 'utf8').then(text => (JSON.parse(text) as { repo?: unknown }).repo, fallback('remote/self-update', undefined));
     const repo = typeof recorded === 'string' ? recorded : linked ? dirname(linked) : undefined;
     return { kind: 'checkout', ...(repo && await exists(join(repo, '.git')) ? { repo } : {}) };
   }
