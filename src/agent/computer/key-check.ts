@@ -7,6 +7,7 @@
  * A service that answers both the same does not check keys at that endpoint, and
  * the result is "not tested" rather than a false "works". */
 import { createSign } from 'node:crypto';
+import { fallback } from '../../runtime/lifecycle-log.js';
 import { sleep } from '../../runtime/sleep.js';
 
 export type KeyCheck = { verdict: 'works' | 'rejected' | 'untested'; service?: string; detail: string };
@@ -44,7 +45,7 @@ const RECIPES: readonly Recipe[] = [
 
 async function status(recipe: Recipe, key: string, fetcher: typeof fetch): Promise<number | undefined> {
   const { url, headers } = recipe.request(key);
-  try { return (await fetcher(url, { headers, signal: AbortSignal.timeout(8_000) })).status; } catch { return undefined; }
+  try { return (await fetcher(url, { headers, signal: AbortSignal.timeout(8_000) })).status; } catch { return undefined; } // fallback-ok: unknown: the caller says untested
 }
 
 /** A Google service-account key is tested by what it is for: signing a request to Google for an access
@@ -56,7 +57,7 @@ function serviceAccountOf(key: string): { client_email: string; private_key: str
   try {
     const parsed = JSON.parse(key) as { type?: string; client_email?: string; private_key?: string };
     return parsed.type === 'service_account' && parsed.client_email && parsed.private_key ? { client_email: parsed.client_email, private_key: parsed.private_key } : undefined;
-  } catch { return undefined; }
+  } catch { return undefined; } // fallback-ok: not JSON: not a service-account file
 }
 
 /** Google takes up to about a minute to start accepting a service-account key it has just made: until then
@@ -81,21 +82,21 @@ async function tryServiceAccount(account: { client_email: string; private_key: s
   const unsigned = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({ iss: account.client_email, scope: 'https://www.googleapis.com/auth/cloud-platform', aud: GOOGLE_TOKEN, iat: now, exp: now + 300 })}`;
   let assertion: string;
   try { assertion = `${unsigned}.${createSign('RSA-SHA256').update(unsigned).sign(account.private_key, 'base64url')}`; }
-  catch { return { verdict: 'rejected', service: 'Google', detail: 'the private key in the file is not a usable key' }; }
+  catch { return { verdict: 'rejected', service: 'Google', detail: 'the private key in the file is not a usable key' }; } // fallback-ok: a key that cannot sign is refused: the answer, not a read
   try {
     const response = await fetcher(GOOGLE_TOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }), signal: AbortSignal.timeout(8_000) });
-    const body = await response.json().catch(() => ({})) as { access_token?: string; error?: string; error_description?: string };
+    const body = await response.json().catch(fallback('agent/computer/key-check', {})) as { access_token?: string; error?: string; error_description?: string };
     if (response.ok && body.access_token) return { verdict: 'works', service: 'Google', detail: `Google gave ${account.client_email} an access token with it` };
     if (response.status === 400 || response.status === 401) return { verdict: 'rejected', service: 'Google', detail: `Google refused it (${body.error ?? `HTTP ${response.status}`}${body.error_description ? `: ${body.error_description}` : ''})` };
     return { verdict: 'untested', service: 'Google', detail: `Google answered HTTP ${response.status}, which does not show whether the key works` };
-  } catch { return { verdict: 'untested', service: 'Google', detail: 'Google could not be reached' }; }
+  } catch { return { verdict: 'untested', service: 'Google', detail: 'Google could not be reached' }; } // fallback-ok: unknown is untested
 }
 
 export async function checkKey(pageUrl: string, key: string, fetcher: typeof fetch = fetch, options: CheckOptions = {}): Promise<KeyCheck> {
   const account = serviceAccountOf(key);
   if (account) return checkServiceAccount(account, fetcher, options);
   let host: string;
-  try { host = new URL(pageUrl).hostname; } catch { return { verdict: 'untested', detail: 'no check is known for this site' }; }
+  try { host = new URL(pageUrl).hostname; } catch { return { verdict: 'untested', detail: 'no check is known for this site' }; } // fallback-ok: not an address: untested
   const recipe = RECIPES.find(candidate => candidate.host.test(host));
   if (!recipe) return { verdict: 'untested', detail: 'no check is known for this site' };
   const rejects = recipe.rejects ?? [401, 403];

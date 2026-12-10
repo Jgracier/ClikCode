@@ -72,7 +72,7 @@ export function registrableDomain(host: string): string {
 }
 
 export function isFirstParty(origin: string, url: string): boolean {
-  try { return registrableDomain(new URL(origin).hostname) === registrableDomain(new URL(url).hostname); } catch { return false; }
+  try { return registrableDomain(new URL(origin).hostname) === registrableDomain(new URL(url).hostname); } catch { return false; } // fallback-ok: an address that does not parse is no site's
 }
 
 /** A call the app makes to its own backend: on the page's site, or on another site with a credential a backend takes: an Authorization
@@ -90,7 +90,7 @@ export function isAppCall(origin: string, call: Pick<RawCall, 'headers' | 'url'>
 /** Addresses of files, not API calls: a fetch() of a script, a stylesheet, a picture or a font. */
 export function isStaticAsset(url: string, mimeType?: string): boolean {
   if (mimeType && /^(?:image|font|video|audio)\/|^text\/css|javascript|wasm/.test(mimeType)) return true;
-  try { return /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|wasm)$/i.test(new URL(url).pathname); } catch { return false; }
+  try { return /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|wasm)$/i.test(new URL(url).pathname); } catch { return false; } // fallback-ok: an address that does not parse is not a file's
 }
 
 /** Calls that count as one for the per-call cap: the method, the address without its query values, and the query's names. */
@@ -140,7 +140,7 @@ export function publishableKey(value: string): boolean {
   const v = value.trim();
   if (/^sb_publishable_[\w-]{8,}$/.test(v) || /^AIza[\w-]{35}$/.test(v)) return true;
   if (!JWT.test(v)) return false;
-  try { return (JSON.parse(Buffer.from(v.split('.')[1]!, 'base64url').toString('utf8')) as { role?: unknown }).role === 'anon'; } catch { return false; }
+  try { return (JSON.parse(Buffer.from(v.split('.')[1]!, 'base64url').toString('utf8')) as { role?: unknown }).role === 'anon'; } catch { return false; } // fallback-ok: a token that does not decode is not a publishable key
 }
 
 export interface Credential { in: TraceAuth['in']; name: string; scheme: TraceAuth['scheme']; value: string }
@@ -188,7 +188,7 @@ export function credentialsOf(call: Pick<RawCall, 'headers' | 'url'>): Credentia
 }
 
 const canonicalHeader = (name: string): string => name.toLowerCase() === 'authorization' ? 'Authorization' : name.toLowerCase();
-const decodeSafe = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };
+const decodeSafe = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } }; // fallback-ok: not percent-encoded: as written
 
 /** Every string in a JSON value with its path (`data.access_token`, `items.0.key`), first occurrence of each value kept. */
 export function stringLeaves(value: unknown, limit = 5_000): Map<string, string> {

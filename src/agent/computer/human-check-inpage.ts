@@ -2,7 +2,7 @@
  * a picture of characters to type, or a challenge box this solver has no special reader for. */
 import type { Page } from 'playwright-core';
 import { spot, toTarget, visitorClick, visitorDrag, within, type Box, type Hands } from './human-check-hands.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { tapKey } from './human-input.js';
 
 /** Finds a press-and-hold button on the page (runs in the page). */
@@ -15,7 +15,7 @@ export const HOLD_BUTTON = `(() => {
 /** "Press and hold" (PerimeterX / HUMAN): a button that wants the pointer held down for several seconds. It is
  * held like a finger -- small tremors, no fixed duration -- until the button goes away or says it is done. */
 export async function solvePressHold(page: Page, random: () => number, sleep: (ms: number) => Promise<void>, trace?: (line: string) => void): Promise<boolean> {
-  const button = await page.evaluate(HOLD_BUTTON).catch(() => null) as Box | null;
+  const button = await page.evaluate(HOLD_BUTTON).catch(fallback('agent/computer/human-check-inpage', null)) as Box | null;
   if (!button) return false;
   trace?.('press and hold: holding the button');
   const x = button.x + button.width * (0.4 + random() * 0.2), y = button.y + button.height * (0.4 + random() * 0.2);
@@ -30,7 +30,7 @@ export async function solvePressHold(page: Page, random: () => number, sleep: (m
     for (let held = 0; held < 15_000; held += 400) {
       await sleep(400);
       await page.mouse.move(x + (random() - 0.5) * 1.6, y + (random() - 0.5) * 1.6);
-      if (page.url() !== startUrl || !await page.evaluate(HOLD_BUTTON).catch(() => null)) break;
+      if (page.url() !== startUrl || !await page.evaluate(HOLD_BUTTON).catch(fallback('agent/computer/human-check-inpage', null))) break;
     }
     await sleep(200 + random() * 300);
   } finally { await page.mouse.up(); }
@@ -66,7 +66,7 @@ export const POW_STATE = `(() => {
 export async function waitProofOfWork(page: Page, random: () => number, sleep: (ms: number) => Promise<void>, trace?: (line: string) => void): Promise<false | 'done' | 'gone' | 'unfinished'> {
   type Read = { done: boolean; press: Box | null; kind: string } | null;
   const UNREADABLE = Symbol('unreadable');
-  let state = await page.evaluate(POW_STATE).catch(() => null) as Read;
+  let state = await page.evaluate(POW_STATE).catch(fallback('agent/computer/human-check-inpage', null)) as Read;
   if (!state) return false;
   if (state.done) return 'done';
   trace?.(`proof of work (${state.kind}): ${state.press ? 'pressing its box and ' : ''}waiting for the browser to finish`);
@@ -74,7 +74,7 @@ export async function waitProofOfWork(page: Page, random: () => number, sleep: (
   if (state.press) await visitorClick(page.mouse, toTarget({ ...state.press, width: Math.min(state.press.width, 60) }), random, sleep);
   for (let waited = 0; waited < 45_000; waited += 1_000) {
     await sleep(1_000);
-    const read = await page.evaluate(POW_STATE).catch(() => UNREADABLE) as Read | typeof UNREADABLE;
+    const read = await page.evaluate(POW_STATE).catch(() => UNREADABLE) /* fallback-ok: probe: unreadable is looked at again, never 'gone' */ as Read | typeof UNREADABLE;
     if (read === UNREADABLE) continue;
     if (!read) return 'gone';
     if (read.done) return 'done';
@@ -146,7 +146,7 @@ export const TEXT_PICTURE_WATCH = { LOOK_MS: 500, SETTLED_MS: 1_500, STILL_MS: 4
 async function settledPicture(page: Page, sleep: (ms: number) => Promise<void>): Promise<Buffer | undefined> {
   const { LOOK_MS, SETTLED_MS, STILL_MS, MOST_MS } = TEXT_PICTURE_WATCH;
   const take = async (): Promise<Buffer | undefined> => {
-    try { return await page.locator('[data-clikcode-captcha-picture="1"]').first().screenshot({ type: 'png', timeout: 8_000 }); } catch { return undefined; }
+    try { return await page.locator('[data-clikcode-captcha-picture="1"]').first().screenshot({ type: 'png', timeout: 8_000 }); } catch (error) { swallowed('agent/computer/human-check-inpage', error); return undefined; }
   };
   let last = await take();
   if (!last) return undefined;
@@ -168,7 +168,7 @@ async function settledPicture(page: Page, sleep: (ms: number) => Promise<void>):
  * `mismatch`: something was typed but the field does not hold it (another field had focus, or the page rewrote it).
  * False: nothing was typed. Whether the site accepts the code shows only when the form is sent. */
 export async function solveTextCaptcha(page: Page, askText: (image: { mimeType: string; data: string }) => Promise<string | undefined>, random: () => number, sleep: (ms: number) => Promise<void>, trace?: (line: string) => void): Promise<'typed' | 'mismatch' | false> {
-  const marked = await page.evaluate(TEXT_CAPTCHA).catch(() => null);
+  const marked = await page.evaluate(TEXT_CAPTCHA).catch(fallback('agent/computer/human-check-inpage', null));
   if (!marked) return false;
   const shot = await settledPicture(page, sleep);
   if (!shot) return false;
@@ -209,13 +209,13 @@ export const SLIDER = `(() => {
  * track is dragged to its end. */
 export async function solveSlider(hands: Hands): Promise<boolean> {
   const { page, random, sleep, trace, asks } = hands;
-  const found = await page.evaluate(SLIDER).catch(() => null) as { slid: false; handle: Box; track: Box; box: Box; text: string; picture: boolean } | { slid: true } | null;
+  const found = await page.evaluate(SLIDER).catch(fallback('agent/computer/human-check-inpage', null)) as { slid: false; handle: Box; track: Box; box: Box; text: string; picture: boolean } | { slid: true } | null;
   if (!found || found.slid) return false;
   const start = { x: found.handle.x + found.handle.width / 2, y: found.handle.y + found.handle.height / 2 };
   let distance = found.track.x + found.track.width - found.handle.width / 2 - start.x;
   if (found.picture) {
     let shot: Buffer;
-    try { shot = await page.locator('[data-clikcode-slider="1"]').first().screenshot({ type: 'jpeg', quality: 88, timeout: 8_000 }); } catch { return false; }
+    try { shot = await page.locator('[data-clikcode-slider="1"]').first().screenshot({ type: 'jpeg', quality: 88, timeout: 8_000 }); } catch (error) { swallowed('agent/computer/human-check-inpage', error); return false; }
     const drag = (await asks.drags({ mimeType: 'image/jpeg', data: shot.toString('base64') }, found.text || 'Drag the slider so the piece fits into its gap'))?.[0];
     if (!drag) { trace?.(`slider ("${found.text}"): the voters did not agree where the piece goes`); return false; }
     distance = (drag.to.x - drag.from.x) * found.box.width;
@@ -251,10 +251,10 @@ const ANY_BOX = challengeBox(true);
  * confirm button if it has one. */
 export async function solveChallengeBox(hands: Hands): Promise<boolean> {
   const { page, random, sleep, trace, asks } = hands;
-  const box = await page.evaluate(ANY_BOX).catch(() => null) as (Box & { text: string }) | null;
+  const box = await page.evaluate(ANY_BOX).catch(fallback('agent/computer/human-check-inpage', null)) as (Box & { text: string }) | null;
   if (!box) return false;
   let shot: Buffer;
-  try { shot = await page.locator('[data-clikcode-box="1"]').first().screenshot({ type: 'jpeg', quality: 88, timeout: 8_000 }); } catch { return false; }
+  try { shot = await page.locator('[data-clikcode-box="1"]').first().screenshot({ type: 'jpeg', quality: 88, timeout: 8_000 }); } catch (error) { swallowed('agent/computer/human-check-inpage', error); return false; }
   const instruction = `${box.text || 'Answer the challenge shown'}. A small picture in the top corner, if any, is the example to match.`;
   const points = await asks.points([{ mimeType: 'image/jpeg', data: shot.toString('base64') }], instruction);
   if (!points?.length) { trace?.(`in-page check ("${box.text}"): no agreed spot`); return false; }
@@ -268,12 +268,12 @@ export async function solveChallengeBox(hands: Hands): Promise<boolean> {
     // The confirm button by its type or its place: a submit button, else the last button in the box.
     const b = buttons.find(e => e.type === 'submit' || /confirm|verify|submit|done|check/i.test((e.textContent || '') + ' ' + (e.id || '') + ' ' + (typeof e.className === 'string' ? e.className : ''))) || (buttons.length > 1 ? buttons[buttons.length - 1] : null);
     if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height };
-  })()`).catch(() => null) as Box | null;
+  })()`).catch(fallback('agent/computer/human-check-inpage', null)) as Box | null;
   if (submit) await visitorClick(page.mouse, toTarget(submit), random, sleep);
   return true;
 }
 
 /** Whether the marked slider or challenge box is still on the page. */
 export async function markGone(page: Page, mark: 'slider' | 'box'): Promise<boolean> {
-  return page.evaluate(`(() => { const e = document.querySelector('[data-clikcode-${mark}="1"]'); if (!e) return true; const r = e.getBoundingClientRect(); return r.width < 8 || r.height < 8 || getComputedStyle(e).visibility === 'hidden'; })()`).then(Boolean).catch(() => false);
+  return page.evaluate(`(() => { const e = document.querySelector('[data-clikcode-${mark}="1"]'); if (!e) return true; const r = e.getBoundingClientRect(); return r.width < 8 || r.height < 8 || getComputedStyle(e).visibility === 'hidden'; })()`).then(Boolean).catch(fallback('agent/computer/human-check-inpage', false));
 }

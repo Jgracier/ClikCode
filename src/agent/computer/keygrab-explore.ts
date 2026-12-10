@@ -34,11 +34,11 @@ interface ExploreResult { found?: KeyView; visited: string[]; menus: string[]; t
 
 interface Candidate { name: string; href?: string; from: string; via?: string; rank: number }
 
-const pathOf = (url: string): string => { try { const u = new URL(url); return `${u.origin}${u.pathname}`; } catch { return url; } };
+const pathOf = (url: string): string => { try { const u = new URL(url); return `${u.origin}${u.pathname}`; } catch { return url; } }; // fallback-ok: not an address: itself
 const safe = (name: string): boolean => name.length > 0 && name.length <= 60 && !DESTRUCTIVE.test(name);
 const keyWord = (name: string): boolean => KEY_WORDS.test(name) && safe(name);
 const settingsWord = (name: string): boolean => SETTINGS_WORDS.test(name) && safe(name);
-const httpsHref = (c: KeyControl): string | undefined => { try { const u = new URL(c.href ?? ''); return u.protocol === 'https:' ? u.href : undefined; } catch { return undefined; } };
+const httpsHref = (c: KeyControl): string | undefined => { try { const u = new URL(c.href ?? ''); return u.protocol === 'https:' ? u.href : undefined; } catch { return undefined; } }; // fallback-ok: not an address: no link
 
 /** Controls of `view` that were not on `before`: what a menu or dialog just added. */
 function added(view: KeyView, before: KeyView): KeyControl[] {

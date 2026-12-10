@@ -69,7 +69,7 @@ export async function approach(page: Page, target: Locator, position?: Point, ch
     await glideTo(page, { x: box.x + spot.x, y: box.y + spot.y }, chance);
     await chance.sleep(40 + chance.random() * 160);
     return spot;
-  } catch { return undefined; }
+  } catch { return undefined; } // fallback-ok: no box: Playwright's own click finds its way or fails as it would have
 }
 
 /** How long a press holds the button down, in milliseconds. */

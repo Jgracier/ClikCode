@@ -257,7 +257,7 @@ export class NetworkRecorder {
   }
 }
 
-const safeOrigin = (url: string): string | undefined => { try { return new URL(url).origin; } catch { return undefined; } };
+const safeOrigin = (url: string): string | undefined => { try { return new URL(url).origin; } catch { return undefined; } }; // fallback-ok: not an address: no origin
 
 /** Reads both storages in the page, capped, as plain values. */
 const STORAGE_READ = `(() => { const read = s => { const out = {}; try { for (let i = 0; i < Math.min(s.length, 500); i++) { const k = s.key(i); const v = s.getItem(k); if (k !== null && v !== null) out[k] = v.slice(0, 20000); } } catch {} return out; }; return { localStorage: read(window.localStorage), sessionStorage: read(window.sessionStorage) }; })()`;

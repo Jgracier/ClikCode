@@ -4,7 +4,7 @@
  *  - the back-off: after a captcha shows on a site a caller does not try that vendor again for an hour (the solver answers most checks;
  *    one it could not answer is worth another try once the site has cooled, not a quarter of a day later).
  * Nothing here holds a secret: addresses without queries, control names, short trails. */
-import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { JournalData } from './recipe-recorder.js';
@@ -33,11 +33,14 @@ export async function saveParked(stateDir: string, record: ParkedRecord): Promis
   await fs.writeFile(file(stateDir, record.id), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
 }
 export async function loadParked(stateDir: string, id: string): Promise<ParkedRecord | undefined> {
-  try { return JSON.parse(await fs.readFile(file(stateDir, id), 'utf8')) as ParkedRecord; } catch { return undefined; }
+  // None parked: undefined. One that cannot be read is not "nothing parked" (a resume would be refused, a finished desk item forgotten).
+  const text = await readOrAbsent(file(stateDir, id));
+  if (text === undefined) return undefined;
+  try { return JSON.parse(text) as ParkedRecord; } catch { return undefined; } // fallback-ok: a damaged record parks nothing
 }
 export async function clearParked(stateDir: string, id: string): Promise<void> { await fs.unlink(file(stateDir, id)).catch(quiet('agent/computer/keygrab-park')); }
 export async function listParked(stateDir: string): Promise<ParkedRecord[]> {
-  const names = await fs.readdir(dir(stateDir)).catch(() => [] as string[]);
+  const names = await fs.readdir(dir(stateDir)).catch(fallback('agent/computer/keygrab-park', [] as string[])); // listed to evict the oldest: none evicted
   const out: ParkedRecord[] = [];
   for (const name of names) {
     try { out.push(JSON.parse(await fs.readFile(path.join(dir(stateDir), name), 'utf8')) as ParkedRecord); } catch (error) { /* skip a damaged record */ swallowed('agent/computer/keygrab-park', error); }
@@ -47,7 +50,14 @@ export async function listParked(stateDir: string): Promise<ParkedRecord[]> {
 
 const backoffFile = (stateDir: string): string => path.join(stateDir, 'computer', 'backoff.json');
 async function readBackoff(stateDir: string): Promise<Record<string, string>> {
-  try { return JSON.parse(await fs.readFile(backoffFile(stateDir), 'utf8')) as Record<string, string>; } catch { return {}; }
+  // None yet (or damaged): none. One that cannot be read is not "no back-off": the vendor would be tried again, and a write would
+  // drop every other vendor's.
+  const text = await readOrAbsent(backoffFile(stateDir));
+  if (text === undefined) return {};
+  try { return JSON.parse(text) as Record<string, string>; } catch { return {}; } // fallback-ok: damaged: starts over
+}
+async function readOrAbsent(file: string): Promise<string | undefined> {
+  return fs.readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error; });
 }
 /** Starts (or restarts) the vendor's back-off from `now`; returns when it ends. */
 export async function recordBackoff(stateDir: string, id: string, now = new Date(), hours = BACKOFF_HOURS): Promise<Date> {

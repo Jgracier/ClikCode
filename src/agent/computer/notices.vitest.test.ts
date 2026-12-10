@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -71,4 +71,17 @@ it('names the newest notice in one line', async () => {
   await postNotice(dir, { ...input, key: 'other', title: 'Other' }, { desktop: async () => false, now: 2 });
   expect(noticesLine(await listNotices(dir))).toMatch(/^Notice: Other: Renew the unlock\. \(\+1 more\)/);
   expect(noticesLine([])).toBeUndefined();
+});
+
+it('a notice that cannot be read is not rewritten as new (its count and first time kept), and an unreadable folder is not "no notices"', async () => {
+  const desktop = vi.fn(async () => true);
+  await postNotice(dir, input, { desktop, now: 1_000 });
+  const folder = path.join(dir, 'computer', 'desk', 'notices');
+  const file = path.join(folder, readdirSync(folder)[0]!);
+  const before = readFileSync(file, 'utf8');
+  chmodSync(file, 0o200);
+  try { await expect(postNotice(dir, input, { desktop, now: 5_000 })).rejects.toThrow(/EACCES/); } finally { chmodSync(file, 0o600); }
+  expect(readFileSync(file, 'utf8')).toBe(before);
+  chmodSync(folder, 0o300);
+  try { await expect(listNotices(dir)).rejects.toThrow(/EACCES/); } finally { chmodSync(folder, 0o700); }
 });

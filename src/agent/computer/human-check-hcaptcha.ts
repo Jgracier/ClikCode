@@ -2,7 +2,7 @@
  * a canvas -- pictures to click a spot on, pieces to drag, things that move -- and is answered here. */
 import type { Frame } from 'playwright-core';
 import { frameShot, spot, toTarget, visitorClick, visitorDrag, within, type Box, type Hands } from './human-check-hands.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../../runtime/lifecycle-log.js';
 
 type Target = { x: number; x2: number; y: number; y2: number };
 
@@ -49,7 +49,7 @@ export async function hcaptchaRound(hands: Hands, frame: Frame, box: Box, memo: 
     picture = now;
     if (same) { moving = false; break; }
   }
-  const instruction = String(await frame.evaluate(`((document.querySelector('.prompt-text') || {}).innerText || '').replace(/\\s+/g, ' ').trim()`).catch(() => ''));
+  const instruction = String(await frame.evaluate(`((document.querySelector('.prompt-text') || {}).innerText || '').replace(/\\s+/g, ' ').trim()`).catch(fallback('agent/computer/human-check-hcaptcha', '')));
   // No instruction yet: the challenge is still loading (or changing over).
   if (!instruction) { await sleep(1_200); return 'again'; }
   const kind = promptKind(instruction);
@@ -57,7 +57,7 @@ export async function hcaptchaRound(hands: Hands, frame: Frame, box: Box, memo: 
     if (memo.refreshed >= 12) return 'gave-up';
     memo.refreshed++;
     trace?.(`"${instruction}": ${why}, asking for another challenge`);
-    const refresh = await frame.evaluate(rectOf('.refresh.button, .refresh')).catch(() => null) as Box | null;
+    const refresh = await frame.evaluate(rectOf('.refresh.button, .refresh')).catch(fallback('agent/computer/human-check-hcaptcha', null)) as Box | null;
     if (!refresh) return 'gave-up';
     await visitorClick(page.mouse, inPage(refresh), random, sleep);
     await sleep(2_500);
@@ -71,11 +71,11 @@ export async function hcaptchaRound(hands: Hands, frame: Frame, box: Box, memo: 
   // language. A challenge built to be dragged (a draggable piece, a grab cursor) is asked as a drag only -- one that is not agreed
   // on is a challenge to swap, never one to click: clicking cannot answer it. Any other is asked where to click first, and as a
   // drag only when no click was agreed.
-  const dragFirst = await frame.evaluate(DRAG_STRUCTURE).catch(() => false) === true;
+  const dragFirst = await frame.evaluate(DRAG_STRUCTURE).catch(fallback('agent/computer/human-check-hcaptcha', false)) === true;
   const points = dragFirst ? undefined : await asks.points(frames, instruction);
   const drags = points?.length ? undefined : await asks.drags(picture, instruction).catch(quiet('agent/computer/human-check-hcaptcha'));
   const submit = async (): Promise<Target> => {
-    const button = await frame.evaluate(rectOf('.button-submit')).catch(() => null) as Box | null;
+    const button = await frame.evaluate(rectOf('.button-submit')).catch(fallback('agent/computer/human-check-hcaptcha', null)) as Box | null;
     return button ? inPage(button) : { x: box.x + box.width * 0.8, x2: box.x + box.width * 0.95, y: box.y + box.height - 50, y2: box.y + box.height - 20 };
   };
   if (drags?.length) {

@@ -6,7 +6,7 @@ const URL_KEYS = ['authorizationUrl', 'authorization_url', 'authorizeUrl', 'url'
 function jsonOf(text: string): unknown {
   const start = text.indexOf('{');
   if (start < 0) return undefined;
-  try { return JSON.parse(text.slice(start)); } catch { return undefined; }
+  try { return JSON.parse(text.slice(start)); } catch { return undefined; } // fallback-ok: not JSON
 }
 
 /** Whether the CLI printed an error document (problem+json, or `success: false` / `status: error`), whose URLs are not an answer. */
@@ -21,14 +21,14 @@ function isErrorDocument(value: unknown): boolean {
  * an OAuth request (client_id and redirect_uri) at all, so a docs or status link printed beside it is never taken for it. */
 export function authorizationProblem(raw: string, ownsCallback: (url: URL) => boolean, options: { strict?: boolean } = {}): string | undefined {
   let url: URL;
-  try { url = new URL(raw); } catch { return 'it is not an address'; }
+  try { url = new URL(raw); } catch { return 'it is not an address'; } // fallback-ok: a parse: the refusal is the answer
   const loopback = /^(?:127\.\d+\.\d+\.\d+|localhost|\[::1\])$/i.test(url.hostname);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return `it is not https (${url.protocol}//${url.host})`;
   const redirect = url.searchParams.get('redirect_uri');
   if (options.strict && (!url.searchParams.get('client_id') || !redirect)) return `${url.host}${url.pathname} is not an OAuth authorization request (no client_id and redirect_uri)`;
   if (redirect) {
     let back: URL;
-    try { back = new URL(redirect); } catch { return 'its redirect_uri is not an address'; }
+    try { back = new URL(redirect); } catch { return 'its redirect_uri is not an address'; } // fallback-ok: a parse: the refusal is the answer
     if (!ownsCallback(back)) return `it sends the authorization to ${back.host}, which is not the platform's callback`;
   }
   return undefined;

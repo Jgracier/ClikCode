@@ -3,7 +3,7 @@
 import type { Frame, Page } from 'playwright-core';
 import type { ImageInput } from '../model-client.js';
 import type { AskOptions, NumberedDrag, TileQuestion } from './captcha-model.js';
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { glideMouse } from './human-input.js';
 
 export type Box = { x: number; y: number; width: number; height: number };
@@ -48,7 +48,7 @@ export interface Hands { page: Page; random: () => number; sleep: (ms: number) =
 
 export async function boxOf(frame: Frame): Promise<Box | undefined> {
   try { return (await (await frame.frameElement()).boundingBox()) ?? undefined; }
-  catch { return undefined; }
+  catch { return undefined; } // fallback-ok: a frame that went away has no box: the widget is gone
 }
 
 export const toTarget = (b: Box) => ({ x: b.x, x2: b.x + b.width, y: b.y, y2: b.y + b.height });
@@ -88,7 +88,7 @@ export async function fitPuzzle(page: Page, box: Box, memo: ViewportMemo = {}): 
     if (memo.before === undefined) memo.before = (typeof page.viewportSize === 'function' ? page.viewportSize() : null) ?? { width, height };
     await page.setViewportSize(want);
     return true;
-  } catch { return false; }
+  } catch (error) { swallowed('agent/computer/human-check-hands', error); return false; }
 }
 
 /** Puts the tab's viewport back to what it was before `fitPuzzle` grew it (nothing when it never did). */
@@ -132,7 +132,7 @@ export async function visitorDrag(mouse: Page['mouse'], from: { x: number; y: nu
 /** A picture of a frame as the models get it. */
 export async function frameShot(frame: Frame, quality = 85): Promise<{ mimeType: string; data: string } | undefined> {
   try { return { mimeType: 'image/jpeg', data: (await (await frame.frameElement()).screenshot({ type: 'jpeg', quality, timeout: 10_000 }) as Buffer).toString('base64') }; }
-  catch { return undefined; }
+  catch (error) { swallowed('agent/computer/human-check-hands', error); return undefined; }
 }
 
 /** reCAPTCHA keeps its judgement of a browser in one cookie (`_GRECAPTCHA`, set by www.google.com and recaptcha.net). The one in this computer's
