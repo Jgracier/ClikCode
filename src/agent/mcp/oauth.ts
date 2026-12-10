@@ -26,7 +26,7 @@
  * Tokens live in `<state dir>/mcp-oauth/<name>.json`, 0600, one file per
  * server, and only there: they are never written into mcp.json, a header, or
  * any vendor's config. */
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile, rename, rm, stat } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -115,7 +115,7 @@ async function writeMcpOAuth(stateDir: string, name: string, record: McpOAuthRec
 /** `clikcode mcp logout`, and `mcp remove`: the tokens and the registration go. */
 export async function forgetMcpOAuth(stateDir: string, name: string): Promise<boolean> {
   const file = mcpOAuthFile(stateDir, name);
-  const existed = await stat(file).then(() => true, () => false);
+  const existed = await stat(file).then(() => true, fallback('agent/mcp/oauth', false)); // the rm below fails on the same error
   await rm(file, { force: true });
   return existed;
 }
@@ -262,7 +262,7 @@ async function tokenRequest(
     if (client.secret) body.set('client_secret', client.secret);
   }
   const response = await fetchImpl(record.tokenEndpoint!, { method: 'POST', headers, body: body.toString(), signal: AbortSignal.timeout(30_000) });
-  const text = await response.text().catch(() => '');
+  const text = await response.text().catch(() => ''); // fallback-ok: display: no body is reported below by its status
   let parsed: Record<string, any> = {};
   try { parsed = JSON.parse(text); } catch { /* fail-open-ok: a non-JSON answer is reported below by its status */ }
   if (!response.ok || typeof parsed.access_token !== 'string') {
@@ -502,7 +502,7 @@ async function registerClient(discovery: McpOAuthDiscovery, redirectUri: string,
     }),
     signal: AbortSignal.timeout(30_000),
   });
-  const text = await response.text().catch(() => '');
+  const text = await response.text().catch(() => ''); // fallback-ok: display: no body is reported below by its status
   let parsed: Record<string, any> = {};
   try { parsed = JSON.parse(text); } catch { /* fail-open-ok: reported below by its status */ }
   if (!response.ok || typeof parsed.client_id !== 'string') {

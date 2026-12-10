@@ -24,17 +24,6 @@ const TAG = /(?:fail-open-ok|fallback-ok):\s*\S/;
 /** Fallbacks not yet logged and counted, by file, outside the areas done (session, service, worker, ide, turn,
  * harness). A ratchet: a file may only go down, and one fixed comes off this list. */
 const FALLBACKS_LEFT: Readonly<Record<string, number>> = {
-  'agent/context.ts': 1,
-  'agent/headless/activity.ts': 1,
-  'agent/headless/computer-mcp.ts': 1,
-  'agent/headless/run.ts': 1,
-  'agent/lsp/servers.ts': 2,
-  'agent/mcp/import.ts': 2,
-  'agent/mcp/oauth.ts': 3,
-  'agent/mcp/transport.ts': 1,
-  'agent/skills.ts': 1,
-  'agent/workspace-trust.ts': 1,
-  'agent/worktree.ts': 3,
   'gateway/agent-session.ts': 2,
   'gateway/login/vendor-sign-in.ts': 2,
   'runtime/toolbox.ts': 1,

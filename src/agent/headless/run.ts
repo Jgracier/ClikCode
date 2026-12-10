@@ -5,7 +5,7 @@
  * is stored as that account's refusal (as a chat turn stores it) and the run moves to the next account, each tried once. */
 import { createInterface } from 'node:readline';
 import { ClaudeOutput } from './claude-output.js';
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { check, lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { scrubSecrets } from '../computer/secret-scrubber.js';
 import { ACTIVITY_ENV, MAX_CALLS_ENV, readActivity } from './activity.js';
 import { helperRoutes } from './models.js';
@@ -29,7 +29,8 @@ export interface HeadlessAgentOptions {
   stateDir: string;
 }
 export interface HeadlessAgentResult {
-  text: string; calls: number; timedOut: boolean; stalled?: boolean; error?: string;
+  /** Tool calls the agent started; null when the activity file could not be read. */
+  text: string; calls: number | null; timedOut: boolean; stalled?: boolean; error?: string;
   harness?: string; account?: string; model?: string; movedFrom?: string;
   /** How a system prompt reached the agent: `system` (its own system prompt), `developer` (Codex developer instructions), `prompt` (ahead of the task). */
   systemPrompt?: 'system' | 'developer' | 'prompt';
@@ -97,7 +98,10 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
         const controller = new AbortController();
         let timedOut = false, stalled = false, seen = 0, last = Date.now();
         const timer = setTimeout(() => { timedOut = true; controller.abort(); }, options.maxMs);
-        const watch = setInterval(() => { void readActivity(activity).then(now => {
+        // A tick that cannot read the file is neither progress nor a stall; maxMs still bounds the run.
+        const watch = setInterval(() => { void readActivity(activity).then(read => {
+          if (!read.known) return;
+          const now = read.value;
           if (now.started + now.finished > seen) { seen = now.started + now.finished; last = Date.now(); }
           else if (Date.now() - last > options.stallMs * (now.inFlight ? 3 : 1)) { timedOut = true; stalled = true; controller.abort(); }
         }); }, 1000);
@@ -105,13 +109,13 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
           const environment = await isolatedHelperEnvironment(route.harness, account, dir);
           const text = await catalogTurn({ harness: route.harness, model, prompt, dir, environment, servers,
             signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal });
-          return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut, stalled, harness: route.harness, account: account.label, model, ...told, ...extra() };
+          return { text: scrubSecrets(text), calls: await callsMade(activity), timedOut, stalled, harness: route.harness, account: account.label, model, ...told, ...extra() };
         } catch (error) {
-          if (!timedOut && (await readActivity(activity)).started === 0 && classifyAccountFailure(error) === 'quota-exhausted') {
+          if (!timedOut && await callsMade(activity) === 0 && classifyAccountFailure(error) === 'quota-exhausted') {
             await storeQuotaRefusal(account.id, error).catch(quiet('agent/headless/run'));
             continue;
           }
-          return { text: '', calls: (await readActivity(activity)).started, timedOut, stalled, error: timedOut ? undefined : String(error), harness: route.harness, account: account.label, model, ...told, ...extra() };
+          return { text: '', calls: await callsMade(activity), timedOut, stalled, error: timedOut ? undefined : String(error), harness: route.harness, account: account.label, model, ...told, ...extra() };
         } finally { clearTimeout(timer); clearInterval(watch); }
       }
       const config = join(dir, 'mcp.json');
@@ -152,10 +156,15 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       const { code, timedOut, stalled, stopped } = await superviseAgent(child, { activity, maxMs: options.maxMs, stallMs: options.stallMs, signal: options.signal ? AbortSignal.any([options.signal, unavailable.signal]) : unavailable.signal });
       lines?.close();
       if (output) text = output.text;
-      if (output?.error) return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut: false, error: `the agent could not run: ${output.error}`, harness: route.harness, account: account.label, ...told, ...extra() };
-      if (stopped) return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut: false, error: 'The agent run was stopped.', harness: route.harness, account: account.label, ...told, ...extra() };
-      if (useCodex) text = await readFile(final, 'utf8').catch(() => '');
-      const calls = (await readActivity(activity)).started;
+      if (output?.error) return { text: scrubSecrets(text), calls: await callsMade(activity), timedOut: false, error: `the agent could not run: ${output.error}`, harness: route.harness, account: account.label, ...told, ...extra() };
+      if (stopped) return { text: scrubSecrets(text), calls: await callsMade(activity), timedOut: false, error: 'The agent run was stopped.', harness: route.harness, account: account.label, ...told, ...extra() };
+      // Codex's last message file: none means it wrote no answer; one that cannot be read is an error, never an empty answer.
+      let unread: string | undefined;
+      if (useCodex) {
+        const last = await check('agent/headless/run', readFile(final, 'utf8'), { absentAs: '' });
+        if (last.known) text = last.value; else { text = ''; unread = `the agent's answer could not be read: ${last.reason}`; }
+      }
+      const calls = await callsMade(activity);
       if ((code !== 0 || output?.resultError) && !timedOut && calls === 0) {
         // With no tool call made, what the vendor printed is its own refusal, not the agent's prose.
         const said = `${diagnostics}\n${output?.diagnostics ?? ''}\n${text}`;
@@ -167,11 +176,18 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       }
       return {
         text: scrubSecrets(text), calls, timedOut, ...(stalled ? { stalled } : {}),
-        ...(output?.resultError && !timedOut ? { error: `the agent could not run: ${output.resultError}` } : output?.startupError() && !timedOut ? { error: `the agent could not run: ${output.startupError()}` } : code !== 0 && !timedOut ? { error: `the agent could not run: ${useCodex ? 'Codex' : 'Claude Code'} (${account.label}) exited ${code}` } : {}),
+        ...(unread ? { error: unread } : output?.resultError && !timedOut ? { error: `the agent could not run: ${output.resultError}` } : output?.startupError() && !timedOut ? { error: `the agent could not run: ${output.startupError()}` } : code !== 0 && !timedOut ? { error: `the agent could not run: ${useCodex ? 'Codex' : 'Claude Code'} (${account.label}) exited ${code}` } : {}),
         harness: route.harness, account: account.label, ...(model ? { model } : {}), ...(route.movedFrom ? { movedFrom: route.movedFrom } : {}), ...told, ...extra(),
       };
     } finally { await rm(dir, { recursive: true, force: true }).catch(quiet('agent/headless/run')); }
   }
+}
+
+/** The calls a run's tools started, or null when that cannot be read: never 0, which would retry the task on another
+ * account after its tools had acted. */
+async function callsMade(activity: string): Promise<number | null> {
+  const read = await readActivity(activity);
+  return read.known ? read.value.started : null;
 }
 
 /** Where a system prompt goes for a harness: Claude Code and Codex take it on their command line (agentArgs); the others have no
@@ -234,7 +250,9 @@ export async function superviseAgent(child: ChildProcess, options: { activity: s
   // but cannot refresh its own deadline forever: a wedged MCP call otherwise occupies a slot until the whole run expires.
   let seen = 0, lastCall = Date.now();
   const watch = setInterval(() => {
-    void readActivity(options.activity).then(now => {
+    void readActivity(options.activity).then(read => {
+      if (!read.known) return;
+      const now = read.value;
       if (now.started + now.finished > seen) { seen = now.started + now.finished; lastCall = Date.now(); }
       else if (Date.now() - lastCall > options.stallMs * (now.inFlight ? 3 : 1) && !timedOut && !stopped) { timedOut = true; stalled = true; stop(); }
     });

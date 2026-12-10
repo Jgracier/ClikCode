@@ -38,7 +38,7 @@ function git(args: readonly string[], cwd: string): Promise<string> {
 
 /** Whether cwd is inside a git work tree with at least one commit. */
 export async function canCreateAgentWorktree(cwd: string): Promise<boolean> {
-  return git(['rev-parse', '--verify', 'HEAD^{commit}'], cwd).then(() => true, () => false);
+  return git(['rev-parse', '--verify', 'HEAD^{commit}'], cwd).then(() => true, () => false); // fallback-ok: probe: git's failing exit is the answer (no repo, no commit)
 }
 
 /** Repositories (with a commit) among a directory's immediate children: what a session rooted in a folder
@@ -54,7 +54,7 @@ async function findChildRepositories(parent: string, limit = 12): Promise<string
   const found: string[] = [];
   for (const name of names.slice(0, 400)) {
     const dir = path.join(parent, name);
-    if (!await fs.stat(path.join(dir, '.git')).then(() => true, () => false)) continue;
+    if (!await fs.stat(path.join(dir, '.git')).then(() => true, () => false)) continue; // fallback-ok: display: a suggestion list
     if (await canCreateAgentWorktree(dir)) found.push(dir);
     if (found.length >= limit) break;
   }
@@ -63,7 +63,7 @@ async function findChildRepositories(parent: string, limit = 12): Promise<string
 
 /** Why a worktree cannot be made from `dir`, and what to do about it. */
 export async function noWorktreeMessage(dir: string, explicit: boolean): Promise<string> {
-  const inRepo = await git(['rev-parse', '--show-toplevel'], dir).then((top) => top.trim(), () => undefined);
+  const inRepo = await git(['rev-parse', '--show-toplevel'], dir).then((top) => top.trim(), () => undefined); // fallback-ok: probe: git's failing exit is the answer
   const why = explicit
     ? `${dir} is not inside a git repository with a commit`
     : inRepo ? `${dir} is in a git repository (${inRepo}) that has no commits yet`

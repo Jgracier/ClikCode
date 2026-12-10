@@ -7,7 +7,7 @@
  * yes for that folder. The record lives in the state directory, which the
  * agent can neither read nor write (security.ts), so a model cannot trust a
  * workspace on the user's behalf. */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../runtime/lifecycle-log.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { objectOrEmpty, updateJsonFile } from '../session/store/json-file.js';
@@ -17,7 +17,7 @@ const TRUST_FILE = 'trusted-workspaces.json';
 /** The workspace's resolved real path: the key every per-workspace record in the state directory uses. */
 export async function canonicalWorkspace(dir: string): Promise<string> {
   const absolute = path.resolve(dir);
-  return fs.realpath(absolute).catch(() => absolute);
+  return fs.realpath(absolute).catch(fallback('agent/workspace-trust', absolute));
 }
 
 function trustedIn(raw: string | undefined): string[] {

@@ -28,7 +28,7 @@
  * and servers added from now on reach mcp.json through `mcp add` directly.
  * An entry already in mcp.json is never touched, whatever it holds.
  */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { check, quiet } from '../../runtime/lifecycle-log.js';
 import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -266,7 +266,10 @@ export async function vendorConfigFiles(source: VendorSource, home: string, stat
   if (!source.homeRelative) return [];
   const paths = [join(home, ...source.homeRelative)];
   const profiles = join(stateDir, 'profiles', source.command);
-  const ids = await readdir(profiles).catch(() => [] as string[]);
+  // No profiles folder: none. One that cannot be listed is not 'none' -- the one-time import would be marked done without them.
+  const listed = await check('agent/mcp/import', readdir(profiles), { absentAs: [] as string[] });
+  if (!listed.known) throw new Error(`${profiles} could not be read: ${listed.reason}`);
+  const ids = listed.value;
   for (const id of ids.sort()) {
     paths.push(join(profiles, id, ...source.homeRelative));
     if (source.rootRelative) paths.push(join(profiles, id, ...source.rootRelative));
@@ -279,11 +282,17 @@ export async function importVendorMcpServers(
   stateDir: string, home: string = homedir(),
 ): Promise<McpImportResult> {
   const markerPath = join(stateDir, IMPORT_MARKER_FILE);
-  if (await readFile(markerPath, 'utf8').then(() => true, () => false)) return { ran: false, imported: [], skipped: [] };
+  // A marker that cannot be read is not 'never ran': running again would bring back servers the user removed.
+  const marker = await check('agent/mcp/import', readFile(markerPath, 'utf8').then(() => true), { absentAs: false });
+  if (!marker.known) return { ran: false, imported: [], skipped: [], problem: `${markerPath} could not be read: ${marker.reason}` };
+  if (marker.value) return { ran: false, imported: [], skipped: [] };
 
   const configPath = mcpConfigFilePath(stateDir);
   let root: Record<string, unknown> = {};
-  const existingText = await readFile(configPath, 'utf8').catch(quiet('agent/mcp/import'));
+  // An mcp.json that cannot be read is not empty: writing the import over it would drop every server it has.
+  const existingRead = await check('agent/mcp/import', readFile(configPath, 'utf8'), { absentAs: undefined as string | undefined });
+  if (!existingRead.known) return { ran: false, imported: [], skipped: [], problem: `${configPath} could not be read: ${existingRead.reason}` };
+  const existingText = existingRead.value;
   if (existingText?.trim()) {
     let parsed: unknown;
     try { parsed = JSON.parse(existingText); } catch { parsed = undefined; }

@@ -17,6 +17,7 @@ import { spawnPortable, terminatePortable } from '../harness/transport/spawn.js'
 import type { ConversationItem, TokenUsage } from './model-client.js';
 import { OUTPUT_CAPS, readDenyReason, resolvePath } from './security.js';
 import { CONVERSATION_TOOLS_NOTE } from '../search/tools.js';
+import { fallback } from '../runtime/lifecycle-log.js';
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
 const MEMORY_CAP_BYTES = 32 * 1024;
@@ -165,7 +166,7 @@ async function loadMemoryChain(input: { cwd: string; userConfigDir: string; home
   const add = async (file: string, depth: number): Promise<boolean> => {
     if (seen.has(file)) return false;
     if (remaining <= 0) {
-      if (await fs.stat(file).then((entry) => entry.isFile(), () => false)) omitted.push(file);
+      if (await fs.stat(file).then((entry) => entry.isFile(), fallback('agent/context', false))) omitted.push(file);
       return false;
     }
     const text = await readCapped(file, remaining);

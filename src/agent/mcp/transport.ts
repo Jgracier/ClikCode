@@ -275,7 +275,7 @@ class HttpTransport implements McpTransport {
     const session = response.headers.get('mcp-session-id');
     if (session) this.sessionId = session;
     if (!response.ok) {
-      const text = (await response.text().catch(() => '')).trim().slice(0, 500);
+      const text = (await response.text().catch(() => '')).trim().slice(0, 500); // fallback-ok: display: the status is the error
       // A server from before streamable HTTP answers the first POST with one
       // of these; the spec's compatibility rule is to try the old GET stream.
       if (message.method === 'initialize' && [400, 404, 405].includes(response.status) && this.spec.transport === 'http') {

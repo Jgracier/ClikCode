@@ -73,7 +73,7 @@ export function languageFor(file: string): LanguageSpec | undefined {
  * the nearest with `.git`, else `fallback` when the file is inside it, else
  * the file's own directory. */
 async function workspaceRoot(file: string, language: LanguageSpec, fallback: string): Promise<string> {
-  const exists = (candidate: string): Promise<boolean> => fs.access(candidate).then(() => true, () => false);
+  const exists = (candidate: string): Promise<boolean> => fs.access(candidate).then(() => true, () => false); // fallback-ok: probe: a marker that cannot be seen picks a wider root, never a write
   let gitRoot: string | undefined;
   for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
     for (const marker of language.rootMarkers) if (await exists(path.join(dir, marker))) return dir;
@@ -363,7 +363,7 @@ async function makeRoom(): Promise<void> {
       await oldest[1].shutdown();
       continue;
     }
-    await Promise.race([...servers.values()].map((pending) => pending.then(() => undefined, () => undefined)));
+    await Promise.race([...servers.values()].map((pending) => pending.then(() => undefined, () => undefined))); // fallback-ok: cleanup: waits for any start to settle; its own continuation records a failure
     // The starter's own continuation records it as settled (or drops it).
     await new Promise((resolve) => setImmediate(resolve));
   }
