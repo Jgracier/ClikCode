@@ -7,8 +7,12 @@ const many = (value: string, all: string[] = []): string[] => [...all, value];
 
 export function registerComputerAbilities(program: Command, computer: Command): void {
   const agent = program.command('agent').description('Headless agents on your own subscription');
-  agent.command('run').description('Run one headless agent turn on the account and harness of your chat (uses catalog-selected budget models; moves to another signed-in account of the same vendor on a usage limit), with only the MCP tools given: ClikCode\'s browser tools in one tab (--tab) and any servers in --mcp-config. Prints JSON {text, calls, timedOut, stalled, error, harness, account, model}')
+  agent.command('run').description('Run one headless agent turn on the account and harness of your chat (uses catalog-selected budget models; moves to another signed-in account of the same vendor on a usage limit), with only the MCP tools given: ClikCode\'s browser tools in one tab (--tab) and any servers in --mcp-config. Prints JSON {text, calls, timedOut, stalled, error, harness, account, model, systemPrompt?, captchaVoters?}')
     .requiredOption('--prompt-file <file>', 'The prompt (- for standard input)')
+    .option('--system-prompt-file <file>', 'A system prompt apart from the task (- for standard input): Claude Code --system-prompt, Codex developer instructions; other harnesses get it ahead of the prompt')
+    .option('--allow-tool <name>', 'Serve only tools matching one of these (repeatable): server__tool, tool, or a prefix ending in *; ClikCode\'s computer tools are server clikcode (computer tools --json). Default: all, computer_use excepted', many)
+    .option('--deny-tool <name>', 'Never serve tools matching this (repeatable, same names); deny wins over allow', many)
+    .option('--captcha-voters <models>', 'With --tab: Gateway models that vote on picture captchas (comma list, or none); wins over CLIKCODE_CAPTCHA_GATEWAY_VOTERS and the captchaVoters setting. Models the Gateway does not list are reported in captchaVoters.unavailable')
     .option('--tab <name>', 'Give the agent browser_use and account_use, pinned to this tab')
     .option('--egress <name>', 'With --tab: the way out its pages leave through (computer egress list)')
     .option('--block-url <regex>', 'With --tab: never open an address matching this (repeatable)', many)
@@ -21,13 +25,23 @@ export function registerComputerAbilities(program: Command, computer: Command): 
     .option('--model <name>', 'Use this model from the initiating account catalog instead of the budget selection')
     .action(async (flags: import('../commands/computer-ops.js').AgentRunFlags) => (await import('../commands/computer-ops.js')).agentRun(flags));
 
-  computer.command('mcp').description('Serve browser_use and account_use over MCP (stdio), pinned to one tab, under a call budget')
+  agent.command('mcp-filter <spec>', { hidden: true }).description('Run an MCP server with its tools held to allow/deny rules (used by agent run)')
+    .action(async (spec: string) => (await import('../commands/computer-ops.js')).agentMcpFilter(spec));
+
+  computer.command('tools').description('The computer tools computer mcp can serve: name, one line, and whether it is served by default')
+    .option('--json', 'JSON [{name, description, default}]')
+    .action(async (flags: { json?: boolean }) => (await import('../commands/computer-ops.js')).computerTools(flags));
+
+  computer.command('mcp').description('Serve browser_use and account_use over MCP (stdio), pinned to one tab, under a call budget (computer_use too when --allow-tool names it)')
     .requiredOption('--tab <name>', 'The one tab every call runs in')
     .option('--max-calls <n>', 'The call budget (default CLIKCODE_AGENT_MAX_CALLS, else 200)')
     .option('--activity <file>', 'The shared activity file (default CLIKCODE_AGENT_ACTIVITY)')
     .option('--egress <name>', 'The way out the tab leaves through')
     .option('--block-url <regex>', 'Never open an address matching this (repeatable)', many)
     .option('--block-message <text>', 'What a caller is told when an address is refused')
+    .option('--allow-tool <name>', 'Serve only the tools matching one of these (repeatable; tool, clikcode__tool, or a prefix ending in *); computer_use only when named', many)
+    .option('--deny-tool <name>', 'Never serve the tools matching this (repeatable); deny wins', many)
+    .option('--captcha-voters <models>', 'Gateway models that vote on picture captchas (comma list, or none); wins over CLIKCODE_CAPTCHA_GATEWAY_VOTERS and the captchaVoters setting')
     .action(async (flags: import('../commands/computer-ops.js').ComputerMcpFlags) => {
       const { computerMcp } = await import('../commands/computer-ops.js');
       await serveThenExit(signal => computerMcp(flags, signal));
@@ -81,7 +95,7 @@ export function registerComputerAbilities(program: Command, computer: Command): 
     .option('--take', 'Mark them taken, so the next call does not list them again').option('--remove <resume>', 'Drop the waiting items that name this')
     .action(async (flags: { take?: boolean; remove?: string }) => (await import('../commands/computer-ops.js')).computerDeskFinished(flags));
 
-  computer.command('settings [name] [value]').description('Tunable values (JSON): agentModel, agentCodexModel, captchaClaudeModels, captchaCodexModels, captchaVoteLog, keygrabLog. With a value: set it (default: back to the default)')
+  computer.command('settings [name] [value]').description('Tunable values (JSON): captchaVoteLog, keygrabLog, captchaVoters. With a value: set it (default: back to the default)')
     .action(async (name?: string, value?: string) => (await import('../commands/computer-ops.js')).computerSettings(name, value));
 
   const token = computer.command('token').description('A random token kept in the vault for one https site and used without being shown');

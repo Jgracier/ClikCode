@@ -12,10 +12,14 @@ import { helperRoutes } from './models.js';
 import { catalogTurn } from './catalog-turn.js';
 import type { ChildProcess } from 'node:child_process';
 import { killOnExit, stopTree } from '../computer/run-cli.js';
+import { COMPUTER_SERVER, hasRules, type McpFilterSpec } from './tool-fittings.js';
 
 export interface McpServerEntry { command: string; args?: string[]; env?: Record<string, string> }
 export interface HeadlessAgentOptions {
   prompt: string;
+  /** Instructions apart from the task: Claude Code's system prompt, Codex's developer instructions; set ahead of the prompt elsewhere. */ systemPrompt?: string;
+  /** Tool rules (tool-fittings.ts): with an allow list only matching tools are served; deny wins. */ allowTools?: string[]; denyTools?: string[];
+  /** Gateway captcha voters for the computer tools (`none`: []); absent: the env, the setting or the built-in roster. */ captchaVoters?: string[];
   /** ClikCode's computer tools in this tab; absent: no computer tools. */ computer?: { tab: string; egress?: string; blockUrls?: string[]; blockMessage?: string };
   /** Other MCP servers, by name; all their tools are allowed. */ servers?: Record<string, McpServerEntry>;
   maxCalls: number; maxMs: number; stallMs: number;
@@ -27,6 +31,10 @@ export interface HeadlessAgentOptions {
 export interface HeadlessAgentResult {
   text: string; calls: number; timedOut: boolean; stalled?: boolean; error?: string;
   harness?: string; account?: string; model?: string; movedFrom?: string;
+  /** How a system prompt reached the agent: `system` (its own system prompt), `developer` (Codex developer instructions), `prompt` (ahead of the task). */
+  systemPrompt?: 'system' | 'developer' | 'prompt';
+  /** With computer tools: the Gateway voters seated, and those left out with why (`unchecked`: the Gateway list could not be read). */
+  captchaVoters?: import('../computer/captcha-model.js').VoterCheck;
 }
 
 /** The ClikCode program a spawned MCP server runs (this same installed build). */
@@ -40,11 +48,19 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
   const { storeQuotaRefusal } = await import('../../turn/account-outcome.js');
   let sessionId = options.sessionId;
   const attempted = new Map<string, number>();
+  const rules = { allow: options.allowTools ?? [], deny: options.denyTools ?? [] };
+  let voters: HeadlessAgentResult['captchaVoters'];
+  if (options.computer) {
+    const { checkCaptchaVoters, gatewayVoterNames } = await import('../computer/captcha-model.js');
+    try { voters = await checkCaptchaVoters(options.captchaVoters ?? (await gatewayVoterNames(options.stateDir)).names); }
+    catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error) }; }
+  }
+  const extra = (): Partial<HeadlessAgentResult> => (voters ? { captchaVoters: voters } : {});
   for (;;) {
     let route;
     try { [route] = await helperRoutes(await readState({ transcripts: [] }), { sessionId, attempted, model: options.model, purpose: options.computer || Object.keys(options.servers ?? {}).length ? 'tools' : undefined }); }
-    catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error) }; }
-    if (!route) return { text: '', calls: 0, timedOut: false, error: 'No helper route available.' };
+    catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error), ...extra() }; }
+    if (!route) return { text: '', calls: 0, timedOut: false, error: 'No helper route available.', ...extra() };
     sessionId = route.sessionId;
     const { account, model } = route;
     attempted.set(account.id, Date.now());
@@ -60,12 +76,22 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       const servers: Record<string, McpServerEntry> = {};
       if (options.computer) {
         const c = options.computer;
-        servers.clikcode = { command: process.execPath, args: [clikcodeEntry(), 'computer', 'mcp', '--tab', c.tab, '--max-calls', String(options.maxCalls), ...(c.egress ? ['--egress', c.egress] : []), ...(c.blockUrls ?? []).flatMap(p => ['--block-url', p]), ...(c.blockMessage ? ['--block-message', c.blockMessage] : [])], env: shared };
+        servers[COMPUTER_SERVER] = { command: process.execPath, args: [clikcodeEntry(), 'computer', 'mcp', '--tab', c.tab, '--max-calls', String(options.maxCalls), ...(c.egress ? ['--egress', c.egress] : []), ...(c.blockUrls ?? []).flatMap(p => ['--block-url', p]), ...(c.blockMessage ? ['--block-message', c.blockMessage] : []),
+          ...rules.allow.flatMap(r => ['--allow-tool', r]), ...rules.deny.flatMap(r => ['--deny-tool', r]),
+          // The voters already checked: only those the Gateway lists are seated (none: `none`). Unchecked ones keep their own source.
+          ...(voters && (options.captchaVoters || voters.unavailable.length) ? ['--captcha-voters', voters.seated.join(',') || 'none'] : [])], env: shared };
       }
       for (const [name, entry] of Object.entries(options.servers ?? {})) {
-        if (name === 'clikcode' && options.computer) throw new Error('The MCP server name "clikcode" is ClikCode\'s own computer tools.');
-        servers[name] = { ...entry, env: { ...(entry.env ?? {}), ...shared } };
+        if (name === COMPUTER_SERVER && options.computer) throw new Error('The MCP server name "clikcode" is ClikCode\'s own computer tools.');
+        if (!hasRules(rules)) { servers[name] = { ...entry, env: { ...(entry.env ?? {}), ...shared } }; continue; }
+        // Another server's tools are held to the rules by a filter in front of it: the agent is never shown a tool it may not use.
+        const spec = join(dir, `filter-${name.replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
+        await writeFile(spec, JSON.stringify({ server: name, command: entry.command, args: entry.args ?? [], ...rules } satisfies McpFilterSpec), { mode: 0o600 });
+        servers[name] = { command: process.execPath, args: [clikcodeEntry(), 'agent', 'mcp-filter', spec], env: { ...(entry.env ?? {}), ...shared } };
       }
+      const placed = systemPromptPlacement(route.harness, options.systemPrompt);
+      const prompt = placed.prompt === undefined ? options.prompt : `${placed.prompt}\n\n${options.prompt}`;
+      const told = options.systemPrompt ? { systemPrompt: placed.via } : {};
       if (route.harness !== 'claude' && route.harness !== 'codex') {
         const { isolatedHelperEnvironment } = await import('./environment.js');
         const controller = new AbortController();
@@ -77,15 +103,15 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
         }); }, 1000);
         try {
           const environment = await isolatedHelperEnvironment(route.harness, account, dir);
-          const text = await catalogTurn({ harness: route.harness, model, prompt: options.prompt, dir, environment, servers,
+          const text = await catalogTurn({ harness: route.harness, model, prompt, dir, environment, servers,
             signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal });
-          return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut, stalled, harness: route.harness, account: account.label, model };
+          return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut, stalled, harness: route.harness, account: account.label, model, ...told, ...extra() };
         } catch (error) {
           if (!timedOut && (await readActivity(activity)).started === 0 && classifyAccountFailure(error) === 'quota-exhausted') {
             await storeQuotaRefusal(account.id, error).catch(quiet('agent/headless/run'));
             continue;
           }
-          return { text: '', calls: (await readActivity(activity)).started, timedOut, stalled, error: timedOut ? undefined : String(error), harness: route.harness, account: account.label, model };
+          return { text: '', calls: (await readActivity(activity)).started, timedOut, stalled, error: timedOut ? undefined : String(error), harness: route.harness, account: account.label, model, ...told, ...extra() };
         } finally { clearTimeout(timer); clearInterval(watch); }
       }
       const config = join(dir, 'mcp.json');
@@ -102,7 +128,7 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
           launch[name] = { command: process.execPath, args: [join(dir, ENV_LAUNCHER), envFile, entry.command, ...(entry.args ?? [])] };
         }
       }
-      const args = agentArgs({ useCodex, ...(model ? { model } : {}), servers: launch, dir, config, final, prompt: options.prompt });
+      const args = agentArgs({ useCodex, ...(model ? { model } : {}), servers: launch, dir, config, final, prompt, ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}) });
       // A signed-in native account, never a key, token, gateway URL or cloud switch inherited from the parent.
       const env = subscriptionCliEnvironment(account.nativeProfile!);
       if (!useCodex) {
@@ -111,7 +137,7 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
         env.MCP_CONNECTION_NONBLOCKING = '0';
         env.MCP_CONNECT_TIMEOUT_MS = '30000';
       }
-      if (options.signal?.aborted) return { text: '', calls: 0, timedOut: false, error: 'The agent run was stopped.' };
+      if (options.signal?.aborted) return { text: '', calls: 0, timedOut: false, error: 'The agent run was stopped.', ...extra() };
       const child = spawn(useCodex ? 'codex' : 'claude', args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
       let text = '', diagnostics = '';
       const output = useCodex ? undefined : new ClaudeOutput(Object.keys(servers));
@@ -126,8 +152,8 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       const { code, timedOut, stalled, stopped } = await superviseAgent(child, { activity, maxMs: options.maxMs, stallMs: options.stallMs, signal: options.signal ? AbortSignal.any([options.signal, unavailable.signal]) : unavailable.signal });
       lines?.close();
       if (output) text = output.text;
-      if (output?.error) return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut: false, error: `the agent could not run: ${output.error}`, harness: route.harness, account: account.label };
-      if (stopped) return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut: false, error: 'The agent run was stopped.', harness: route.harness, account: account.label };
+      if (output?.error) return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut: false, error: `the agent could not run: ${output.error}`, harness: route.harness, account: account.label, ...told, ...extra() };
+      if (stopped) return { text: scrubSecrets(text), calls: (await readActivity(activity)).started, timedOut: false, error: 'The agent run was stopped.', harness: route.harness, account: account.label, ...told, ...extra() };
       if (useCodex) text = await readFile(final, 'utf8').catch(() => '');
       const calls = (await readActivity(activity)).started;
       if ((code !== 0 || output?.resultError) && !timedOut && calls === 0) {
@@ -142,26 +168,36 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       return {
         text: scrubSecrets(text), calls, timedOut, ...(stalled ? { stalled } : {}),
         ...(output?.resultError && !timedOut ? { error: `the agent could not run: ${output.resultError}` } : output?.startupError() && !timedOut ? { error: `the agent could not run: ${output.startupError()}` } : code !== 0 && !timedOut ? { error: `the agent could not run: ${useCodex ? 'Codex' : 'Claude Code'} (${account.label}) exited ${code}` } : {}),
-        harness: route.harness, account: account.label, ...(model ? { model } : {}), ...(route.movedFrom ? { movedFrom: route.movedFrom } : {}),
+        harness: route.harness, account: account.label, ...(model ? { model } : {}), ...(route.movedFrom ? { movedFrom: route.movedFrom } : {}), ...told, ...extra(),
       };
     } finally { await rm(dir, { recursive: true, force: true }).catch(quiet('agent/headless/run')); }
   }
 }
 
+/** Where a system prompt goes for a harness: Claude Code and Codex take it on their command line (agentArgs); the others have no
+ * per-run system prompt, so it is set ahead of the task, marked as standing instructions. */
+export function systemPromptPlacement(harness: string, systemPrompt: string | undefined): { via: 'system' | 'developer' | 'prompt'; prompt?: string } {
+  if (harness === 'claude') return { via: 'system' };
+  if (harness === 'codex') return { via: 'developer' };
+  return { via: 'prompt', ...(systemPrompt ? { prompt: `<instructions>\n${systemPrompt}\n</instructions>` } : {}) };
+}
+
 /** The vendor CLI's command line. Under Claude Code the servers come from the config file; under Codex each server is named in
  * -c overrides with its command and args only (its environment is in a file the launcher reads, ENV_LAUNCHER). With no MCP
  * server at all there are no tools to allow, and no --allowedTools (an empty list would swallow the next flag). */
-export function agentArgs(input: { useCodex: boolean; model?: string; servers: Record<string, McpServerEntry>; dir: string; config: string; final: string; prompt: string }): string[] {
-  const { useCodex, model, servers, dir, config, final, prompt } = input;
+export function agentArgs(input: { useCodex: boolean; model?: string; servers: Record<string, McpServerEntry>; dir: string; config: string; final: string; prompt: string; systemPrompt?: string }): string[] {
+  const { useCodex, model, servers, dir, config, final, prompt, systemPrompt } = input;
   const names = Object.keys(servers);
   if (useCodex) {
     return ['exec', ...(model ? ['-m', model] : []), '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-C', dir, '-s', 'read-only',
       '-c', 'approval_policy="never"', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"',
+      // A TOML basic string: JSON's escapes are TOML's.
+      ...(systemPrompt ? ['-c', `developer_instructions=${JSON.stringify(systemPrompt)}`] : []),
       ...names.flatMap(name => ['-c', `mcp_servers.${name}.command=${JSON.stringify(servers[name]!.command)}`, '-c', `mcp_servers.${name}.args=${JSON.stringify(servers[name]!.args ?? [])}`,
         '-c', `mcp_servers.${name}.required=true`, '-c', `mcp_servers.${name}.default_tools_approval_mode="approve"`]),
       '-o', final, prompt];
   }
-  return ['-p', prompt, ...(model ? ['--model', model] : []), '--output-format', 'stream-json', '--verbose', '--mcp-config', config, '--strict-mcp-config', '--tools', '',
+  return ['-p', prompt, ...(model ? ['--model', model] : []), ...(systemPrompt ? ['--system-prompt', systemPrompt] : []), '--output-format', 'stream-json', '--verbose', '--mcp-config', config, '--strict-mcp-config', '--tools', '',
     ...(names.length ? ['--allowedTools', ...names.map(name => `mcp__${name}__*`)] : []), '--permission-mode', 'dontAsk', '--no-session-persistence'];
 }
 
