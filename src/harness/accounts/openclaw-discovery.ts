@@ -28,7 +28,7 @@ interface PluginRow { id?: unknown; name?: unknown; enabled?: unknown; providerI
 function jsonDocument(output: string): unknown {
   const start = output.indexOf('{');
   if (start < 0) return undefined;
-  try { return JSON.parse(output.slice(start)); } catch { return undefined; }
+  try { return JSON.parse(output.slice(start)); } catch { /* fallback-ok: output that is not JSON has no document */ return undefined; }
 }
 
 export function openClawInventory(catalogJson: string, pluginsJson: string): OpenClawInventory | undefined {

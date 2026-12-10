@@ -468,7 +468,7 @@ async function acceptsKey(
     if (response.status === 401 || response.status === 403) return 'rejected';
     if (response.status === 429 || response.status >= 500) return 'unknown';
     return provider && !response.ok ? 'unknown' : 'accepted';
-  } catch {
+  } catch { /* fallback-ok: answers unknown (or rejected when cancelled), as it says */
     return signal.aborted ? 'rejected' : 'unknown';
   }
 }

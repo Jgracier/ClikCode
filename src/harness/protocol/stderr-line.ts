@@ -68,7 +68,7 @@ function readableBodies(text: string): string {
     const end = jsonEnd(text, hit.index);
     if (end < 0) break;
     let message: string | undefined;
-    try { message = bodyMessage(JSON.parse(text.slice(hit.index, end + 1))); } catch { message = undefined; }
+    try { message = bodyMessage(JSON.parse(text.slice(hit.index, end + 1))); } catch { /* fallback-ok: display: a body that is not JSON has no message */ message = undefined; }
     if (!message) continue;
     out += text.slice(from, hit.index) + message;
     from = end + 1;

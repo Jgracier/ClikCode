@@ -64,7 +64,7 @@ export function openRouterModels(json: string): { models: string[]; labels: Reco
       if (typeof entry.name === 'string' && entry.name) labels[`openrouter/${entry.id}`] = entry.name;
     }
     return { models, labels };
-  } catch {
+  } catch { /* fallback-ok: discovery: a listing that cannot be read or parsed lists nothing; no account or model is removed on it */
     return { models: [], labels: {} };
   }
 }

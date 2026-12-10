@@ -87,7 +87,7 @@ export async function queryAcp<T>(
     const initialized = await request('initialize', { protocolVersion: 1, clientCapabilities: {} });
     capabilities = (initialized.agentCapabilities as Json | undefined) ?? {};
     return await ask(request, capabilities);
-  } catch {
+  } catch { /* fallback-ok: a query that fails answers nothing; the caller asks again */
     return undefined;
   } finally {
     clearTimeout(deadline);

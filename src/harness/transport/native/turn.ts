@@ -44,7 +44,7 @@ export function createTurnInput(): NativeTurnInput {
   const input: BoundTurnInput = {
     write: (text) => {
       if (!stream || ended) return false;
-      try { stream.write(text); return true; } catch { return false; }
+      try { stream.write(text); return true; } catch { /* fallback-ok: a write that failed is reported as not sent */ return false; }
     },
     end: () => {
       if (ended) return;

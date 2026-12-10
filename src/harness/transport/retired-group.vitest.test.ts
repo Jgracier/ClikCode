@@ -115,3 +115,25 @@ describe.skipIf(process.platform !== 'linux')('a retired vendor process', () => 
     }
   }, 30_000);
 });
+
+describe.skipIf(process.platform !== 'linux')('a live vendor process whose process table cannot be read', () => {
+  it('answers neither "nothing runs" nor forgets its commands: the check fails, and reads true again once it can', async () => {
+    let leader = 0;
+    const spawning = createAcpSession({
+      workEnded: () => undefined,
+      spawn: (binary, argv, options) => { const child = spawn(binary, [...argv], options); leader ||= child.pid!; return child; },
+    });
+    try {
+      expect((await spawning.runTurn({ binary: process.execPath, command: 'fake', argv: ['-e', agent('sleep 30')], cwd: process.cwd(), prompt: 'go', environment: {}, permissionMode: 'ask' })).text).toBe('ok');
+      await vi.waitFor(async () => expect(await spawning.backgroundWorkRunning()).toBe(true), { timeout: 5_000 });
+      reads.fail = true;
+      await expect(spawning.backgroundWorkRunning()).rejects.toThrow(/process table could not be read/);
+      reads.fail = false;
+      expect(await spawning.backgroundWorkRunning()).toBe(true);
+    } finally {
+      reads.fail = false;
+      await spawning.close();
+      try { process.kill(-leader, 'SIGKILL'); } catch { /* fail-open-ok: already gone */ }
+    }
+  }, 30_000);
+});

@@ -172,7 +172,7 @@ async function fileIdentity(path: string | undefined): Promise<string> {
   try {
     const info = await stat(path);
     return `${path}:${info.mtimeMs}:${info.size}`;
-  } catch { return `${path}:absent`; }
+  } catch { /* fallback-ok: a cache key: an unreadable file reads as changed, so it is asked again */ return `${path}:absent`; }
 }
 
 function catalogProfileRoot(harness: AiLocalHarnessDefinition, account?: AiHarnessAccount): string | undefined {

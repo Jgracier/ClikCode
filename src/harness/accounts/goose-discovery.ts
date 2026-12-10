@@ -69,7 +69,7 @@ export function gooseModelsDevModels(cacheJson: string, providerId: string): str
   try {
     const cache = JSON.parse(cacheJson) as Record<string, { models?: Record<string, unknown> }>;
     return Object.keys(cache[providerId]?.models ?? {}).map((model) => `${providerId}/${model}`);
-  } catch {
+  } catch { /* fallback-ok: discovery: a listing that cannot be read or parsed lists nothing; no account or model is removed on it */
     return [];
   }
 }
@@ -138,7 +138,7 @@ export function modelsDevProvider(cacheJson: string, providerId: string): { mode
       models: entries.map(([id]) => id),
       labels: Object.fromEntries(entries.filter(([, model]) => typeof model.name === 'string').map(([id, model]) => [id, model.name as string])),
     };
-  } catch {
+  } catch { /* fallback-ok: discovery: a listing that cannot be parsed lists nothing; no model is removed on it */
     return { models: [], labels: {} };
   }
 }

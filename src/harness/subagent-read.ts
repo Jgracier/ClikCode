@@ -64,7 +64,7 @@ export function claudeTranscriptRows(jsonl: string): SubAgentRow[] {
   for (const line of jsonl.split('\n')) {
     if (!line.trim()) continue;
     let value: Json | undefined;
-    try { value = record(JSON.parse(line)); } catch { continue; }
+    try { value = record(JSON.parse(line)); } catch { /* fallback-ok: a line that is not a record is skipped */ continue; }
     const message = record(value?.message);
     const content = message?.content;
     if (value?.type === 'user') {

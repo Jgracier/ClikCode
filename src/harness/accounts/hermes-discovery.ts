@@ -27,7 +27,7 @@ export function hermesCachedModels(cacheJson: string): string[] {
       }
     }
     return [...models];
-  } catch {
+  } catch { /* fallback-ok: discovery: a listing that cannot be read or parsed lists nothing; no account or model is removed on it */
     return [];
   }
 }
@@ -162,7 +162,7 @@ export function hermesInventory(output: string): HermesInventory | undefined {
     const configured = typeof parsed.model === 'string' && parsed.model && typeof parsed.provider === 'string' && parsed.provider
       ? `${parsed.provider}:${parsed.model}` : undefined;
     return models.length || connect.length ? { models, ...(configured ? { configured } : {}), labels, connect } : undefined;
-  } catch {
+  } catch { /* fallback-ok: discovery: a listing that cannot be read or parsed lists nothing; no account or model is removed on it */
     return undefined;
   }
 }

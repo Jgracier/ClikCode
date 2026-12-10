@@ -67,7 +67,7 @@ async function agentTranscriptResult(file: string | undefined): Promise<{ tail: 
   let failure: FailureEvidence | undefined;
   for (let index = lines.length - 1; index >= 0; index--) {
     let record: JsonRecord | undefined;
-    try { record = asRecord(JSON.parse(lines[index]!)); } catch { continue; }
+    try { record = asRecord(JSON.parse(lines[index]!)); } catch { /* fallback-ok: a line that is not a record is skipped */ continue; }
     const message = asRecord(record?.message);
     if (record?.type !== 'assistant' || !message) continue;
     const said = Array.isArray(message.content)

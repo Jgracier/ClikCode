@@ -73,7 +73,7 @@ async function withSignIn(stateDir: string, spec: HttpSpec): Promise<HttpSpec | 
   try {
     const authorization = await mcpOAuthProvider(stateDir, spec).authorization();
     return authorization ? { ...spec, headers: { ...spec.headers, Authorization: authorization } } : undefined;
-  } catch {
+  } catch { /* fallback-ok: recorded as needing a sign-in; the server is left out of this turn */
     // Refused at refresh: now recorded as needing a sign-in (`clikcode mcp login`).
     return undefined;
   }
@@ -118,7 +118,7 @@ export async function globalMcpServers(
       return withSignIn(stateDir, server);
     }).map((pending) => pending.catch(quiet('harness/transport/acp-mcp-servers'))));
     return resolved.filter((server): server is McpServerSpec => server !== undefined);
-  } catch {
+  } catch { /* fallback-ok: MCP must never be the reason a turn did not run */
     return [];
   }
 }

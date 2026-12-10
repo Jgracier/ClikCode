@@ -55,7 +55,7 @@ export function launchesRetired(spec: unknown): boolean {
 
 function readJson(text: string): unknown {
   try { return JSON.parse(text); } catch { /* fail-open-ok: maybe a comment or a trailing comma */ }
-  try { return JSON.parse(stripJsonc(text)); } catch { return undefined; }
+  try { return JSON.parse(stripJsonc(text)); } catch { /* fallback-ok: text that is not JSON is not a config to change */ return undefined; }
 }
 
 /** JSON mcp config: remove the servers that launch a retired command. `key`

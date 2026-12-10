@@ -31,7 +31,7 @@ export async function nativeMcpConfig(harness: Pick<AiLocalHarnessDefinition, 'c
     const file = join(directory, 'mcp.json');
     await writeFile(file, `${JSON.stringify(ampMcpConfig(servers))}\n`, { encoding: 'utf8', mode: 0o600 });
     return { argv: [...flag, file], dispose: () => rm(directory, { recursive: true, force: true }).catch(quiet('harness/transport/native/mcp-config')) };
-  } catch {
+  } catch { /* fallback-ok: MCP must never be the reason a turn did not run */
     // MCP must never be the reason a turn did not run.
     return NONE;
   }
