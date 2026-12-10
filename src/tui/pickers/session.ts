@@ -113,7 +113,7 @@ export async function interactiveSessionPicker(
   // the same rows the editor's history menu draws).
   let rows: ConversationRow[] = [];
   const fillActivity = (): void => {
-    rows = conversationRows(sessions, { workerIsLive, isOpen: workers.isOpen, runningTurn: workers.runningTurn, background: workers.background, awaitingYou: workers.awaitingYou, pending: pendingById, currentId });
+    rows = conversationRows(sessions, { workerIsLive, livenessKnown: workers.known, isOpen: workers.isOpen, runningTurn: workers.runningTurn, background: workers.background, awaitingYou: workers.awaitingYou, pending: pendingById, currentId });
   };
   fillActivity();
 

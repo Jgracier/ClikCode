@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,7 @@ import { deleteConversations } from './deletions.js';
 const previousHome = process.env.CLIKCODE_HOME;
 let root = '';
 afterEach(async () => {
+  if (root) await chmod(join(root, 'workers'), 0o700).catch(() => undefined); // fallback-ok: cleanup, the directory may not exist
   if (previousHome === undefined) delete process.env.CLIKCODE_HOME;
   else process.env.CLIKCODE_HOME = previousHome;
   resetHarnessStateCaches();
@@ -90,5 +91,24 @@ describe('the housekeeping sweep', () => {
     expect(crashed.pendingTurn).toBeUndefined();
     expect(crashed.messages?.slice(-2)).toEqual([{ role: 'user', content: 'do it' }, { role: 'assistant', content: 'half done', origin: expect.objectContaining({ route: crashed.route }) }]);
     expect(after.sessions.find((session) => session.id === 'recent-turn')?.pendingTurn?.prompt).toBe('now');
+  });
+
+  it('settles no turn and deletes no blank chat when which workers run cannot be read', async () => {
+    root = await mkdtemp(join(tmpdir(), 'clikcode-sweep-unknown-'));
+    process.env.CLIKCODE_HOME = root;
+    const state = await readState();
+    const old = new Date(Date.now() - 3 * DAY).toISOString();
+    state.sessions.push(
+      chat('crashed-or-not', { pendingTurn: { prompt: 'do it', startedAt: old, updatedAt: old, outputStarted: true, response: 'half done' } }),
+      chat('blank', { messages: [], createdAt: old, updatedAt: old }),
+    );
+    await writeState(state);
+    await mkdir(join(root, 'workers'), { recursive: true });
+    await chmod(join(root, 'workers'), 0o000);
+    const report = await sweepState();
+    expect(report).toMatchObject({ settled: 0, blank: 0 });
+    resetHarnessStateCaches();
+    const after = await readState();
+    expect(after.sessions.find((session) => session.id === 'crashed-or-not')?.pendingTurn?.prompt).toBe('do it');
   });
 });

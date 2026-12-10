@@ -12,7 +12,7 @@ import { stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { blankChatSweepable } from '../blank.js';
 import { sessionFromIndex } from '../list-facts.js';
-import { liveWorkers } from '../liveness.js';
+import { liveForDecision, liveWorkers } from '../liveness.js';
 import type { HarnessSession } from '../model.js';
 import { ensurePrivateDirectory } from '../store/files.js';
 import { forgetSessionArtifacts, removeStrandedFiles, sessionIdsWithArtifacts } from '../store/forget.js';
@@ -52,7 +52,11 @@ export async function sweepState(now = Date.now()): Promise<SweepReport> {
   report.stranded = await removeStrandedFiles(HOUR_MS, now);
 
   const state = await readState();
-  const { isLive: workerIsLive, isOpen } = await liveWorkers();
+  // Which workers run could not be read: every chat counts as running, so no blank one is deleted
+  // and no journal settled as a crash on a guess (the next pass knows).
+  const workers = await liveWorkers();
+  const workerIsLive = liveForDecision(workers);
+  const { isOpen } = workers;
   let changed = false;
   // Empty chats left on disk (with or without a transcript file), under the
   // same rule as every other blank sweep: never one something may be using.

@@ -18,7 +18,7 @@
  */
 import { draftPinned, forceStoreSession, sessionForceStored, unforceStoreSession } from './ephemeral.js';
 import { sessionFromIndex } from './list-facts.js';
-import { liveWorkers, type WorkerLiveness } from './liveness.js';
+import { liveForDecision, liveWorkers, type WorkerLiveness } from './liveness.js';
 import type { HarnessSession } from './model.js';
 import { isBlankConversation } from './options.js';
 import { readState } from './state/read.js';
@@ -65,8 +65,9 @@ export async function discardIfBlank(id: string): Promise<void> {
   const state = await readState({ transcripts: [id] });
   const session = state.sessions.find((item) => item.id === id);
   if (!session) return;
-  const { isLive, isOpen } = await liveWorkers();
-  if (!blankChatSweepable(session, isLive, Date.now(), isOpen)) return;
+  // Which workers run could not be read: a stored one counts as in use (liveForDecision).
+  const workers = await liveWorkers();
+  if (!blankChatSweepable(session, liveForDecision(workers), Date.now(), workers.isOpen)) return;
   deleteConversations(state, [id]);
   await writeState(state);
 }

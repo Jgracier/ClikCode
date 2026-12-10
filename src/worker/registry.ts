@@ -197,8 +197,11 @@ export async function listWorkerRecords(): Promise<WorkerRuntimeRecord[]> {
       const parsed = JSON.parse(raw) as Partial<WorkerRuntimeRecord>;
       if (typeof parsed.pid !== 'number' || typeof parsed.socketPath !== 'string' || typeof parsed.token !== 'string' || typeof parsed.sessionId !== 'string') continue;
       records.push(parsed as WorkerRuntimeRecord);
-    } catch {
-      // fail-open-ok: a corrupt record is skipped; the next spawn overwrites it
+    } catch (error) {
+      // A corrupt record is skipped (the next spawn overwrites it), and one removed meanwhile is gone;
+      // one that cannot be read (EACCES, EIO) is not "no worker": the list is not known.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code && code !== 'ENOENT') throw error;
     }
   }
   return records;
@@ -531,7 +534,11 @@ export async function takeConversation(
  * records do not count: it asks who ELSE is showing a chat. */
 export async function liveOpenConversations(): Promise<(sessionId: string) => boolean> {
   const keys = new Set<string>();
-  const names = await readdir(workersDirectory()).catch(fallback('worker/registry', [] as string[]));
+  // No directory is no presence; one that cannot be read is not known (session/liveness.ts).
+  const names = await readdir(workersDirectory()).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [] as string[];
+    throw error;
+  });
   await Promise.all(names.filter((name) => name.endsWith('.open')).map(async (name) => {
     const path = join(workersDirectory(), name);
     const raw = await readFile(path, 'utf8').catch(quiet('worker/registry'));
