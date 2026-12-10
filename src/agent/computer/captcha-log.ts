@@ -22,6 +22,8 @@ export interface CaptchaRecord {
   /** What the run cost: how many model asks it made, and how many went to each model (a `subscription-` name is
    * the user's own Claude or Codex plan, the rest are Gateway credit). */
   asks?: number;
+  /** Asks cancelled because the vote settled without them. */
+  cancelled?: number;
   models?: Record<string, number>;
   /** Picture runs only: each round's question, the squares asked about and picked, and what the widget said after Verify. */
   rounds?: string[];
@@ -164,11 +166,15 @@ export async function heldOffHosts(stateDir: string, now = Date.now()): Promise<
 }
 
 /** Asks made over the last `days`, by model, most first. */
-export async function captchaCost(stateDir: string, days = 30, now = Date.now()): Promise<{ asks: number; subscription: number; models: Array<{ model: string; asks: number }> }> {
+export async function captchaCost(stateDir: string, days = 30, now = Date.now()): Promise<{ asks: number; cancelled: number; subscription: number; models: Array<{ model: string; asks: number }> }> {
   const models = new Map<string, number>();
-  for (const record of await recordsSince(stateDir, now - days * 86_400_000)) for (const [model, asks] of Object.entries(record.models ?? {})) models.set(model, (models.get(model) ?? 0) + asks);
+  let cancelled = 0;
+  for (const record of await recordsSince(stateDir, now - days * 86_400_000)) {
+    cancelled += record.cancelled ?? 0;
+    for (const [model, asks] of Object.entries(record.models ?? {})) models.set(model, (models.get(model) ?? 0) + asks);
+  }
   const rows = [...models].map(([model, asks]) => ({ model, asks })).sort((a, b) => b.asks - a.asks);
-  return { asks: rows.reduce((total, row) => total + row.asks, 0), subscription: rows.filter(row => row.model.startsWith('subscription-')).reduce((total, row) => total + row.asks, 0), models: rows };
+  return { asks: rows.reduce((total, row) => total + row.asks, 0), cancelled, subscription: rows.filter(row => row.model.startsWith('subscription-')).reduce((total, row) => total + row.asks, 0), models: rows };
 }
 
 // ── which voters to trust, measured ─────────────────────────────────────────────────────────────────────────
