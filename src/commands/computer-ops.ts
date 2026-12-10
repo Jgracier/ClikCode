@@ -373,35 +373,7 @@ export async function computerSecretPin(name: string, flags: { url: string }): P
 /** One HTTPS request to the site a saved token belongs to, with the token as a Bearer credential. The token is never shown, and it goes
  * only to the https origin recorded with it when it was saved, so this cannot send a key anywhere else. */
 export async function computerSecretCall(name: string, flags: { path: string; method?: string; header?: string[]; dataFile?: string; timeout?: string }): Promise<void> {
-  const vault = await import('../agent/computer/credential-vault.js');
-  const dir = stateDirectory();
-  const info = (await vault.namedSecretInfo(dir)).find(item => item.name === name);
-  if (!info) throw new Error(`No saved token named "${name}".`);
-  // Only a token made here for one site, sent only to the origin pinned when it was made. The record's url and vendor tag are not
-  // trusted: a later setSecretUrl, a merge from another computer or any save of a secret can change them.
-  const pinned = await vault.pinnedToken(dir, name);
-  if (!pinned) throw new Error(`"${name}" was not made by \`clikcode computer secrets generate\` on this computer (or was changed since); only such a token can be used this way.`);
-  if (info.meta?.url && info.meta.url !== pinned.origin) throw new Error(`The site recorded for "${name}" (${info.meta.url}) is not the one it was made for (${pinned.origin}); it is not sent.`);
-  const origin = pinned.origin;
-  let base: URL;
-  try { base = new URL(origin); } catch { throw new Error(`The site recorded for "${name}" is not an address.`); }
-  if (base.protocol !== 'https:') throw new Error(`The site recorded for "${name}" is not https.`);
-  if (!flags.path.startsWith('/') || flags.path.startsWith('//')) throw new Error('--path is a path on that site, starting with one /.');
-  const target = new URL(flags.path, base.origin);
-  if (target.origin !== base.origin) throw new Error('--path must stay on the site the token belongs to.');
-  const token = pinned.value;
-  const { registerSecret, scrubSecrets } = await import('../agent/computer/secret-scrubber.js');
-  registerSecret(token);
-  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
-  for (const line of flags.header ?? []) {
-    const at = line.indexOf(':');
-    if (at < 1) throw new Error('--header is name: value');
-    const key = line.slice(0, at).trim().toLowerCase();
-    if (key === 'authorization' || key === 'host' || key === 'cookie') throw new Error(`--header may not set ${key}.`);
-    headers[key] = line.slice(at + 1).trim();
-  }
-  const method = (flags.method ?? (flags.dataFile ? 'POST' : 'GET')).toUpperCase();
-  if (!/^(GET|POST|PUT|PATCH|DELETE)$/.test(method)) throw new Error('--method is GET, POST, PUT, PATCH or DELETE.');
-  const response = await fetch(target, { method, headers, ...(flags.dataFile ? { body: await readText(flags.dataFile) } : {}), signal: AbortSignal.timeout((whole(flags.timeout, 'timeout', 1, 600) ?? 90) * 1000) });
-  print({ status: response.status, contentType: response.headers.get('content-type') ?? '', body: scrubSecrets(await response.text()) });
+  const { tokenRequest } = await import('../agent/computer/token-request.js');
+  const method = flags.method ?? (flags.dataFile ? 'POST' : 'GET');
+  print(await tokenRequest(stateDirectory(), name, { path: flags.path, method, headers: flags.header ?? [], ...(flags.dataFile ? { body: await readText(flags.dataFile) } : {}), timeoutMs: (whole(flags.timeout, 'timeout', 1, 600) ?? 90) * 1000 }));
 }
