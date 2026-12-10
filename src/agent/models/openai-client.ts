@@ -280,6 +280,7 @@ interface PendingCall { id?: string; name: string; arguments: string; argsObject
 export class OpenAIModelClient implements ModelClient {
   /** Set by the Gateway client (for-session.ts): how the start of the user's own model is going. */
   startStatus?: ModelClient['startStatus'];
+  forFeature?: ModelClient['forFeature'];
   readonly acceptsImages: boolean;
   readonly contextHints: ContextHints;
 

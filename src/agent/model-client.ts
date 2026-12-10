@@ -124,6 +124,9 @@ export interface ModelClient {
   /** How the start of a model that is coming up is going (looking for a server, loading, what is left). Asked
    * while a step waits for the user's own model; absent for a client with nothing to say. */
   startStatus?(): Promise<OwnModelStart | undefined>;
+  /** This client with its calls tagged for `feature` instead (gateway/feature-tag.ts): a sub-agent's steps are not
+   * the user's chat in the Gateway's usage log. Absent where nothing is tagged (a model on this machine). */
+  forFeature?(feature: string): ModelClient;
 }
 
 export type HarnessErrorKind = 'quota' | 'auth' | 'other';

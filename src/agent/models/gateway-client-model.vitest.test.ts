@@ -53,6 +53,28 @@ describe('a Gateway step', () => {
     expect(sent(fetchImpl, 2).headers['x-tags']).toBeUndefined();
   });
 
+  it('re-tagged for other work (a sub-agent), the same client says that feature and keeps everything else', async () => {
+    const fetchImpl = vi.fn(async () => finished());
+    const chat = gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', sessionId: 's1', model: 'm', internal: { feature: 'chat' }, fetchImpl: fetchImpl as never });
+    await chat.step(step);
+    await chat.forFeature!('subagent').step(step);
+    const voter = gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', model: 'm', internal: { feature: 'captcha-vote', subsidizedOnly: true }, fetchImpl: fetchImpl as never });
+    await voter.forFeature!('captcha-vote-quick').step(step);
+    expect(sent(fetchImpl).headers['x-tags']).toBe('feature=chat');
+    expect(sent(fetchImpl, 1).headers).toMatchObject({ 'x-tags': 'feature=subagent', 'x-session-id': 's1' });
+    expect(sent(fetchImpl, 1).body.model).toBe('m');
+    expect(sent(fetchImpl, 1).headers['x-clikdeploy-spend']).toBeUndefined();
+    // Re-tagging never changes how the call is paid for.
+    expect(sent(fetchImpl, 2).headers).toMatchObject({ 'x-tags': 'feature=captcha-vote-quick', 'x-clikdeploy-spend': 'subsidized' });
+  });
+
+  it('refuses a feature name the Gateway would reject (a comma or `=` makes the header malformed)', () => {
+    for (const bad of ['Chat', 'a,b', 'a=b', 'two words', '-lead', 'x'.repeat(65), '']) {
+      expect(() => gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', internal: { feature: bad } })).toThrow(/not a Gateway feature name/);
+    }
+    expect(() => gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', internal: { feature: 'x'.repeat(64) } })).not.toThrow();
+  });
+
   it('names the request an error came from', async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: { message: 'bad', code: 'upstream_error' } }), { status: 502, headers: { 'x-request-id': 'chatcmpl-abc' } }));
     await expect(gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', fetchImpl: fetchImpl as never }).step(step)).rejects.toMatchObject({

@@ -73,4 +73,18 @@ describe('Gateway turn startup', () => {
     expect(client.contextHints?.contextWindow).toBe(64_000);
     expect(client.acceptsImages).toBe(true);
   });
+
+  it("tags the session's calls as the user's chat", async () => {
+    catalog.saved.mockResolvedValue({ auto: null, models: [{ id: 'vision-model', contextWindow: 50_000 }] });
+    const fetchImpl = vi.fn(async () => new Response('data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } }));
+    vi.stubGlobal('fetch', fetchImpl);
+    try {
+      const client = await modelClientForSession(session(), { get: () => undefined } as never);
+      await client.step({ system: 's', items: [{ type: 'text', role: 'user', text: 'hi' }], tools: [], onTextDelta: () => undefined });
+      await client.forFeature!('subagent').step({ system: 's', items: [{ type: 'text', role: 'user', text: 'hi' }], tools: [], onTextDelta: () => undefined });
+    } finally { vi.unstubAllGlobals(); }
+    const headers = (index: number) => (fetchImpl.mock.calls[index] as unknown as [string, RequestInit])[1].headers as Record<string, string>;
+    expect(headers(0)).toMatchObject({ 'x-tags': 'feature=chat', 'x-session-id': 's1' });
+    expect(headers(1)).toMatchObject({ 'x-tags': 'feature=subagent', 'x-session-id': 's1' });
+  });
 });
