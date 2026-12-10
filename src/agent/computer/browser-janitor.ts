@@ -7,7 +7,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { check, lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { browserLane, laneDir } from './browser-lane.js';
 import { ACTIVE_MS, readTabRecords, sweepTabs, writeTabRecord, type TabRecord } from './tab-registry.js';
 
@@ -47,8 +47,8 @@ export function recycleVerdict(load: BrowserLoad, limits: RecycleLimits, lastUse
 interface ProcRoot { list(): string[]; read(pid: number, file: string): string | undefined }
 
 const realProc: ProcRoot = {
-  list: () => { try { return readdirSync('/proc').filter(name => /^\d+$/.test(name)); } catch { return []; } },
-  read: (pid, file) => { try { return readFileSync(`/proc/${pid}/${file}`, 'utf8'); } catch { return undefined; } },
+  list: () => { try { return readdirSync('/proc').filter(name => /^\d+$/.test(name)); } catch (error) { swallowed('agent/computer/browser-janitor', error); return []; } },
+  read: (pid, file) => { try { return readFileSync(`/proc/${pid}/${file}`, 'utf8'); } catch (error) { return swallowed('agent/computer/browser-janitor', error); } },
 };
 
 /** Renderers below `rootPid`, and the memory the browser holds: its cgroup's memory.current when it has a scope of its
@@ -94,7 +94,7 @@ function ownScopeBytes(cgroupLine: string): number | undefined {
 }
 
 function readFileSyncOr(file: string): string | undefined {
-  try { return readFileSync(file, 'utf8'); } catch { return undefined; }
+  try { return readFileSync(file, 'utf8'); } catch (error) { return swallowed('agent/computer/browser-janitor', error); }
 }
 
 // ── what survives a recycle ──────────────────────────────────────────────────────────────────────────────────
@@ -126,7 +126,7 @@ export async function takeRecycle(stateDir: string, now: number = Date.now(), la
     await fs.unlink(recycleFile(stateDir, lane)).catch(quiet('agent/computer/browser-janitor'));
     if (typeof saved.at !== 'number' || now - saved.at > RESTORE_WITHIN_MS) return [];
     return (saved.tabs ?? []).filter(tab => typeof tab.tab === 'string' && /^https?:/i.test(tab.url));
-  } catch { return []; }
+  } catch (error) { swallowed('agent/computer/browser-janitor', error); return []; }
 }
 
 /** What the host needs of Chrome: open a page and say its id. */
@@ -165,16 +165,34 @@ interface JanitorDeps {
   current?: () => Promise<boolean>;
   /** Ends this host for good (it is no longer the browser host). */
   retire?: (why: string) => void;
+  /** Passes in a row `current` could not answer (kept by the loop between passes). */
+  unknownPasses?: number;
 }
+
+/** A host whose `current` cannot be answered is kept, touching nothing shared, for this many passes in a row (5 minutes); then it ends. */
+const UNKNOWN_PASSES_LIMIT = 10;
 
 /** One pass: sweep tabs, then recycle when the browser is over a ceiling. Returns the recycle reason when it recycled. */
 export async function janitorTick(deps: JanitorDeps): Promise<string | undefined> {
   const now = (deps.now ?? Date.now)();
   // A superseded or browserless host touches nothing shared (the tab records, the restore file): it ends.
-  if (deps.current && !await deps.current().catch(() => true)) {
-    lifecycle('browser.host.superseded', { hostPid: deps.hostPid });
-    deps.retire?.('this host is no longer the browser host, or its Chrome is gone');
-    return 'superseded';
+  if (deps.current) {
+    const current = await check('agent/computer/browser-janitor', deps.current());
+    // Unknown is neither: the host is kept (a failed read does not end a working browser) but touches nothing shared this pass,
+    // and only for so long.
+    if (!current.known) {
+      deps.unknownPasses = (deps.unknownPasses ?? 0) + 1;
+      if (deps.unknownPasses < UNKNOWN_PASSES_LIMIT) return undefined;
+      lifecycle('browser.host.unknown', { hostPid: deps.hostPid, passes: deps.unknownPasses, reason: current.reason.slice(0, 200) });
+      deps.retire?.(`whether this host is still the browser host could not be read ${deps.unknownPasses} times in a row (${current.reason})`);
+      return 'unknown';
+    }
+    deps.unknownPasses = 0;
+    if (!current.value) {
+      lifecycle('browser.host.superseded', { hostPid: deps.hostPid });
+      deps.retire?.('this host is no longer the browser host, or its Chrome is gone');
+      return 'superseded';
+    }
   }
   await sweepTabs(deps.stateDir, { now, ...(deps.lane ? { lane: deps.lane } : {}) }).catch(quiet('agent/computer/browser-janitor'));
   const measured = (deps.measure ?? (() => measureBrowser(deps.hostPid)))();

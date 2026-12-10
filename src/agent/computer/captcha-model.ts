@@ -4,7 +4,7 @@
  * One shape throughout: a small roster of models is asked the same question at once, each answer is parsed, and an
  * answer counts only when voters agree. Waiting stops as soon as enough of them do, so the slowest model never
  * holds a puzzle up. */
-import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import type { ImageInput, ModelClient } from '../model-client.js';
 
 // ── who is asked ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -221,7 +221,7 @@ export async function untilAgreed<T>(asks: Array<Promise<T | undefined>>, agreed
     let pending = asks.length, settled = false;
     if (!pending) resolve(answers);
     asks.forEach((ask, index) => {
-      void ask.then(value => { answers[index] = value; }, () => undefined).then(() => {
+      void ask.then(value => { answers[index] = value; }, () => undefined).then(() => { // fallback-ok: a voter that fails gives no answer, the same as one that has none
         pending--;
         if (settled) return;
         if (pending === 0 || agreed(answers)) { settled = true; resolve([...answers]); }
@@ -370,7 +370,7 @@ export function parsePoints(text: string): Point[] | undefined {
     }
     const one = /\{[^{}]*"x"[^{}]*\}/.exec(text);
     if (one) { const p = JSON.parse(one[0]) as unknown; return inPicture(p) ? [{ x: p.x, y: p.y }] : []; }
-  } catch { return undefined; }
+  } catch { return undefined; } // fallback-ok: a voter's text that does not parse is no answer
   return undefined;
 }
 
@@ -519,7 +519,7 @@ export function parseDrags(text: string): NumberedDrag[] | undefined {
     if (!Array.isArray(drags)) return undefined;
     return (drags as Array<{ n?: unknown; from?: unknown; to?: unknown }>).filter(d => typeof d.n === 'number' && inPicture(d.from) && inPicture(d.to))
       .map(d => ({ n: d.n as number, from: { x: (d.from as Point).x, y: (d.from as Point).y }, to: { x: (d.to as Point).x, y: (d.to as Point).y } }));
-  } catch { return undefined; }
+  } catch { return undefined; } // fallback-ok: a voter's text that does not parse is no answer
 }
 
 /** The drags at least two voters agree on, piece by piece (same number, grab and drop points within `radius`),
@@ -684,6 +684,6 @@ export function spokenDigits(text: string): string {
 /** `clikcode computer settings captchaVoteLog on`: each voter's answer goes to stderr. Read once per process. */
 let voteLog: Promise<boolean> | undefined;
 function voteLogOn(): Promise<boolean> {
-  voteLog ??= Promise.all([import('./settings.js'), import('../../session/store/paths.js')]).then(([settings, paths]) => settings.computerTunable(paths.stateDirectory(), 'captchaVoteLog')).catch(() => false);
+  voteLog ??= Promise.all([import('./settings.js'), import('../../session/store/paths.js')]).then(([settings, paths]) => settings.computerTunable(paths.stateDirectory(), 'captchaVoteLog')).catch(fallback('agent/computer/captcha-model', false));
   return voteLog;
 }

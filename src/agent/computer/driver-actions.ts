@@ -51,7 +51,7 @@ function launchRequest(args: DesktopArgs, platform: NodeJS.Platform): DriverRequ
   if (args.urls !== undefined) {
     const urls = args.urls;
     const ok = Array.isArray(urls) && urls.length >= 1 && urls.length <= 5 && urls.every((url) => {
-      try { return typeof url === 'string' && url.length <= 2000 && ['http:', 'https:'].includes(new URL(url).protocol); } catch { return false; }
+      try { return typeof url === 'string' && url.length <= 2000 && ['http:', 'https:'].includes(new URL(url).protocol); } catch { return false; } // fallback-ok: an address that does not parse is refused
     });
     if (!ok) throw new Error('Launch urls must be one to five http or https addresses.');
     launch['urls'] = urls;

@@ -127,7 +127,10 @@ describe('asking the host over its socket', () => {
 
   it('a host that serves no egress (an older one, or none) is told apart from a failure', async () => {
     await expect(requestHostedContext(dir, 'prod', async () => JSON.stringify({ pid: 1 }))).rejects.toBeInstanceOf(EgressNotServed);
-    await expect(requestHostedContext(dir, 'prod', async () => { throw new Error('ENOENT'); })).rejects.toBeInstanceOf(EgressNotServed);
+    await expect(requestHostedContext(dir, 'prod', async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); })).rejects.toBeInstanceOf(EgressNotServed);
+    // host.json there but unreadable is not 'not served': its error stands.
+    await expect(requestHostedContext(dir, 'prod', async () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); })).rejects.toThrow(/EACCES/);
+    await expect(requestHostedContext(dir, 'prod', async () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); })).rejects.not.toBeInstanceOf(EgressNotServed);
     await expect(requestHostedContext(dir, 'prod', async () => JSON.stringify({ pid: 1, egressSocket: path.join(dir, 'computer', 'nobody.sock') }))).rejects.toBeInstanceOf(EgressNotServed);
   });
 });

@@ -127,6 +127,24 @@ describe('a superseded browser host', () => {
       await expect(access(recycleFile(dir))).rejects.toThrow();
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
+
+  it('is kept while whether it is current cannot be read, touching nothing, and ends after ten such passes', async () => {
+    const { janitorTick, recycleFile } = await import('./browser-janitor.js');
+    const { mkdtemp, rm, access } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = await mkdtemp(join(tmpdir(), 'janitor-unknown-'));
+    try {
+      let recycled = 0, retired = '';
+      const deps = { stateDir: dir, hostPid: 1, recycle: async () => { recycled++; }, current: async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); }, retire: (why: string) => { retired = why; }, measure: () => ({ renderers: 0, bytes: 0, ageMs: 90 * 3_600_000 }), now: () => Date.now() };
+      for (let pass = 1; pass < 10; pass++) expect(await janitorTick(deps)).toBeUndefined();
+      expect(retired).toBe('');
+      expect(await janitorTick(deps)).toBe('unknown');
+      expect(retired).toMatch(/could not be read 10 times/);
+      expect(recycled).toBe(0);
+      await expect(access(recycleFile(dir))).rejects.toThrow();
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
 });
 
 describe('egress tabs across a recycle', () => {

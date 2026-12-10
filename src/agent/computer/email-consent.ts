@@ -1,5 +1,5 @@
 /** Drives Google's consent screens in the ClikCode browser, already signed in, so connecting a mailbox is one command and no extra steps. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import type { Page } from 'playwright-core';
 import { startConsent, type GoogleEndpoints } from './email-api.js';
 
@@ -9,7 +9,7 @@ async function stuckOn(page: Page): Promise<string> {
     const url = new URL(page.url());
     const names = await page.locator('button:visible, [role=button]:visible, a:visible, [role=link]:visible').evaluateAll(nodes => nodes.slice(0, 40).map(n => (n.textContent ?? '').replace(/\s+/g, ' ').trim()).filter(t => t && t.length < 60));
     return `The browser is on ${url.host}${url.pathname}; it shows: ${[...new Set(names)].slice(0, 10).join(' | ') || 'nothing to press'}.`;
-  } catch { return ''; }
+  } catch (error) { swallowed('agent/computer/email-consent', error); return ''; }
 }
 
 /**
@@ -20,12 +20,12 @@ async function stuckOn(page: Page): Promise<string> {
 export async function connectEmail(stateDir: string, page: Page, options: { email?: string; endpoints?: GoogleEndpoints; timeoutMs?: number; progress?: (line: string) => void } = {}): Promise<{ email: string }> {
   const consent = await startConsent(stateDir, { loginHint: options.email, endpoints: options.endpoints, timeoutMs: options.timeoutMs });
   let finished = false;
-  consent.done.then(() => { finished = true; }, () => { finished = true; });
+  consent.done.then(() => { finished = true; }, () => { finished = true; }); // fallback-ok: either way the consent is over; its rejection is what this throws below
   await page.goto(consent.url, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(quiet('agent/computer/email-consent'));
   const click = async (locator: ReturnType<Page['locator']>): Promise<boolean> => {
     const shown = locator.filter({ visible: true });
-    if (!(await shown.count().catch(() => 0))) return false;
-    return shown.first().click({ timeout: 3_000 }).then(() => true, () => false);
+    if (!(await shown.count().catch(fallback('agent/computer/email-consent', 0)))) return false;
+    return shown.first().click({ timeout: 3_000 }).then(() => true, fallback('agent/computer/email-consent', false));
   };
   let chosen = '';
   const steps = (async () => {

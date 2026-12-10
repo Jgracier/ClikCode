@@ -20,7 +20,7 @@ function sameToken(a: string, b: string): boolean {
 /** The origin a page of this server sends from, or nothing at all (a script, a test): never another site's page opening the socket. */
 function sameOrigin(origin: string | undefined, host: string | undefined): boolean {
   if (origin === undefined) return true;
-  try { return new URL(origin).host === host; } catch { return false; }
+  try { return new URL(origin).host === host; } catch { return false; } // fallback-ok: an origin that does not parse is refused
 }
 
 export interface LiveServer {

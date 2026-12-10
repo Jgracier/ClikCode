@@ -6,7 +6,7 @@ import type { Browser, BrowserContext } from 'playwright-core';
 import { namedSecretNames, readNamedSecret } from './credential-vault.js';
 import { tryLease } from '../../session/store/locks.js';
 import { sleep } from '../../runtime/sleep.js';
-import { quiet, lifecycle } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 
 const API = 'https://api.browser-use.com/api/v4';
 const recordPath = (stateDir: string): string => path.join(stateDir, 'computer', 'browser-use.json');
@@ -25,7 +25,7 @@ function safeCdpUrl(value: unknown): value is string {
   try {
     const url = new URL(value);
     return (url.protocol === 'wss:' || url.protocol === 'https:') && (url.hostname === 'browser-use.com' || url.hostname.endsWith('.browser-use.com'));
-  } catch { return false; }
+  } catch { return false; } // fallback-ok: an address that does not parse is not a safe one
 }
 
 async function request<T>(key: string, endpoint: string, method = 'GET', body?: object): Promise<T> {
@@ -41,10 +41,14 @@ async function request<T>(key: string, endpoint: string, method = 'GET', body?: 
 }
 
 async function readRecord(stateDir: string): Promise<SessionRecord | undefined> {
+  // None: no session. One that cannot be read (EACCES, EIO) is not 'none': a new billed session would be started over it and the
+  // running one forgotten, so the read's error stands.
+  const text = await fs.readFile(recordPath(stateDir), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error; });
+  if (text === undefined) return undefined;
   try {
-    const value = JSON.parse(await fs.readFile(recordPath(stateDir), 'utf8')) as Partial<SessionRecord>;
+    const value = JSON.parse(text) as Partial<SessionRecord>;
     return typeof value.id === 'string' && safeCdpUrl(value.cdpUrl) ? { id: value.id, cdpUrl: value.cdpUrl } : undefined;
-  } catch { return undefined; }
+  } catch { return undefined; } // fallback-ok: a damaged record names no session that could be reached
 }
 
 async function persistRecord(stateDir: string, record: SessionRecord): Promise<void> {
@@ -85,7 +89,7 @@ async function connect(url: string): Promise<Connected | undefined> {
     const context = browser.contexts()[0];
     if (!context) { await browser.close(); return undefined; }
     return { browser, context };
-  } catch { return undefined; }
+  } catch (error) { return swallowed('agent/computer/browser-use-cloud', error); }
 }
 
 async function stopRecord(stateDir: string, key: string, record: SessionRecord): Promise<void> {
@@ -176,8 +180,8 @@ export async function stopBrowserUse(stateDir: string): Promise<boolean> {
 
 export async function browserUseStatus(stateDir: string): Promise<{ configured: boolean; active: boolean }> {
   const record = await readRecord(stateDir);
-  const names = await namedSecretNames(stateDir).catch(() => [] as string[]);
-  const configured = Boolean(process.env.BROWSER_USE_API_KEY?.trim() || names.some(name => name.toLowerCase() === 'browser-use/api-key'));
+  // Secrets that cannot be read are not 'no key': the error stands rather than 'not configured'.
+  const configured = Boolean(process.env.BROWSER_USE_API_KEY?.trim()) || (await namedSecretNames(stateDir)).some(name => name.toLowerCase() === 'browser-use/api-key');
   return { configured, active: Boolean(record) };
 }
 

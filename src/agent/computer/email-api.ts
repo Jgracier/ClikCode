@@ -5,13 +5,13 @@
  * browser tool's read_email_code and open_email_link read mail through the API and return only the code or the link.
  * The token is read inside the worker and is never in a tool result.
  */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { claimMessage, isClaimed } from './email-consumed.js';
 import { vendorOf } from './parking.js';
 import { profileEmail } from './profiles.js';
-import { readNamedSecret, saveNamedSecret, deleteNamedSecret, namedSecretNames, savedLoginsForSite, CredentialError } from './credential-vault.js';
+import { readNamedSecret, saveNamedSecret, deleteNamedSecret, namedSecretNames, savedLoginsForSite, CredentialError, UnreadableSecretError } from './credential-vault.js';
 import { sleep } from '../../runtime/sleep.js';
 
 export const EMAIL_TOKEN_SECRET = 'email/gmail';
@@ -54,7 +54,10 @@ function mailboxSecretName(address: string): string {
 }
 
 async function readStored(stateDir: string, name: string): Promise<Stored | undefined> {
-  try { const s = JSON.parse(await readNamedSecret(stateDir, name)) as Stored; return s.refreshToken && s.email ? s : undefined; } catch { return undefined; }
+  // Not saved: undefined. Saved but unreadable stands as the error: the legacy move would otherwise write over it.
+  const text = await readNamedSecret(stateDir, name).catch((error: unknown) => { if (error instanceof UnreadableSecretError) throw error; return undefined; });
+  if (text === undefined) return undefined;
+  try { const s = JSON.parse(text) as Stored; return s.refreshToken && s.email ? s : undefined; } catch { return undefined; }
 }
 async function saveStored(stateDir: string, s: Stored): Promise<void> {
   await saveNamedSecret(stateDir, mailboxSecretName(s.email), JSON.stringify(s), { vendor: 'gmail', owner: s.email, env: 'oauth' });
@@ -74,7 +77,8 @@ async function migrateLegacy(stateDir: string): Promise<void> {
 /** Every connected mailbox, in a stable order. */
 async function allStored(stateDir: string): Promise<Stored[]> {
   await migrateLegacy(stateDir);
-  const names = (await namedSecretNames(stateDir).catch(() => [] as string[])).filter(name => name.toLowerCase().startsWith(MAILBOX_PREFIX));
+  // Names that cannot be read stand as the error, not 'no mailbox is connected'.
+  const names = (await namedSecretNames(stateDir)).filter(name => name.toLowerCase().startsWith(MAILBOX_PREFIX));
   const out: Stored[] = [];
   for (const name of names) { const s = await readStored(stateDir, name); if (s) out.push(s); }
   return out.sort((a, b) => a.email.localeCompare(b.email));
@@ -130,7 +134,7 @@ export async function pickMailbox(stateDir: string, options: { address?: string;
 
 /** The addresses the saved logins of a site were made with, as hints for pickMailbox. */
 export async function loginAddresses(stateDir: string, site: string): Promise<string[]> {
-  try { return (await savedLoginsForSite(stateDir, site)).filter(login => !login.rejected).map(login => login.label); } catch { return []; }
+  try { return (await savedLoginsForSite(stateDir, site)).filter(login => !login.rejected).map(login => login.label); } catch (error) { swallowed('agent/computer/email-api', error); return []; } // hints only
 }
 
 const b64u = (bytes: Buffer): string => bytes.toString('base64url');
@@ -171,10 +175,10 @@ function redirect(server: http.Server): string { return `http://127.0.0.1:${(ser
 async function exchange(stateDir: string, client: Client, code: string, verifier: string, redirectUri: string, endpoints: GoogleEndpoints): Promise<string> {
   const res = await fetch(endpoints.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(20_000),
     body: new URLSearchParams({ code, client_id: client.clientId, client_secret: client.clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code', code_verifier: verifier }) });
-  const body = await res.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
+  const body = await res.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string }; // fallback-ok: a body that is not JSON has no token, so the exchange fails below
   if (!res.ok || !body.access_token) throw new Error(`Google refused the code (${body.error ?? res.status}).`);
   if (!body.refresh_token) throw new Error('Google gave no refresh token; remove the app at myaccount.google.com/permissions and connect again.');
-  const profile = await (await fetch(`${endpoints.gmail}/profile`, { headers: { authorization: `Bearer ${body.access_token}` }, signal: AbortSignal.timeout(20_000) })).json().catch(() => ({})) as { emailAddress?: string };
+  const profile = await (await fetch(`${endpoints.gmail}/profile`, { headers: { authorization: `Bearer ${body.access_token}` }, signal: AbortSignal.timeout(20_000) })).json().catch(() => ({})) as { emailAddress?: string }; // fallback-ok: no address read, so nothing is saved below
   const email = profile.emailAddress ?? '';
   if (!email) throw new Error('Google did not say which account this consent was for, so it was not saved.');
   // A consent adds its mailbox (or renews that same address); it never replaces another connected mailbox.
@@ -195,7 +199,7 @@ async function accessToken(stateDir: string, endpoints: GoogleEndpoints, address
   const client = await emailClient(stateDir);
   const res = await fetch(endpoints.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
     body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, refresh_token: saved.refreshToken, grant_type: 'refresh_token' }) });
-  const body = await res.json().catch(() => ({})) as { access_token?: string; expires_in?: number; error?: string };
+  const body = await res.json().catch(() => ({})) as { access_token?: string; expires_in?: number; error?: string }; // fallback-ok: a body that is not JSON has no token, so the refresh fails below
   if (!res.ok || !body.access_token) {
     if (body.error === 'invalid_grant') throw new CredentialError(`Google no longer accepts the saved consent for ${saved.email} (an app still in testing mode expires it after 7 days). Reconnect with \`clikcode computer email connect --address ${saved.email}\`.`);
     throw new Error(`Google would not refresh the mailbox token (${body.error ?? res.status}).`);

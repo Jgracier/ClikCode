@@ -3,7 +3,7 @@
  * the outcome and the time taken -- never page text, an answer or a secret. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { lifecycle } from '../../runtime/lifecycle-log.js';
+import { fallback, lifecycle, swallowed } from '../../runtime/lifecycle-log.js';
 import type { RouteRecord } from './captcha-routes.js';
 
 export interface CaptchaRecord {
@@ -67,14 +67,17 @@ async function logFailed(stateDir: string, error: unknown): Promise<void> {
   lifecycle('captcha.log.failed', { error: message });
   try {
     const file = path.join(stateDir, 'computer', 'captcha-log-failures.json');
-    const before = await fs.readFile(file, 'utf8').then(text => JSON.parse(text) as { count?: number }, () => ({} as { count?: number }));
+    // None yet: counting starts. One that cannot be read is not rewritten from 0 (the lifecycle line above stands).
+    const text = await fs.readFile(file, 'utf8').catch((failure: NodeJS.ErrnoException) => { if (failure.code === 'ENOENT') return '{}'; throw failure; });
+    let before: { count?: number } = {};
+    try { before = JSON.parse(text) as { count?: number }; } catch { before = {}; } // fallback-ok: a damaged counter starts again
     await fs.writeFile(file, JSON.stringify({ count: (before.count ?? 0) + 1, last: new Date().toISOString(), error: message }), { mode: 0o600 });
   } catch { /* fail-open-ok: the lifecycle line above is the record when even the counter cannot be written */ }
 }
 
 /** How many captcha records could not be written, ever (0 when none). */
 export async function logFailures(stateDir: string): Promise<number> {
-  try { return (JSON.parse(await fs.readFile(path.join(stateDir, 'computer', 'captcha-log-failures.json'), 'utf8')) as { count?: number }).count ?? 0; } catch { return 0; }
+  try { return (JSON.parse(await fs.readFile(path.join(stateDir, 'computer', 'captcha-log-failures.json'), 'utf8')) as { count?: number }).count ?? 0; } catch (error) { swallowed('agent/computer/captcha-log', error); return 0; }
 }
 
 /** Keeps the last 30 days (and, of those, no more than half the size limit, newest kept), written aside and moved into place. */
@@ -99,10 +102,10 @@ let parsed: { file: string; size: number; mtimeMs: number; records: CaptchaRecor
 async function readRecords(stateDir: string): Promise<CaptchaRecord[]> {
   const file = captchaLogPath(stateDir);
   let stat: { size: number; mtimeMs: number };
-  try { stat = await fs.stat(file); } catch { return []; }
+  try { stat = await fs.stat(file); } catch (error) { swallowed('agent/computer/captcha-log', error); return []; }
   if (parsed && parsed.file === file && parsed.size === stat.size && parsed.mtimeMs === stat.mtimeMs) return parsed.records;
   let text = '';
-  try { text = await fs.readFile(file, 'utf8'); } catch { return []; }
+  try { text = await fs.readFile(file, 'utf8'); } catch (error) { swallowed('agent/computer/captcha-log', error); return []; }
   const records: CaptchaRecord[] = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
@@ -183,8 +186,10 @@ export async function captchaCost(stateDir: string, days = 30, now = Date.now())
 
 type VoterScores = Record<string, Record<string, { asked: number; right: number }>>;
 const votersFile = (stateDir: string): string => path.join(stateDir, 'computer', 'captcha-voters.json');
+/** None yet: {}. One that cannot be read throws: recordVotes would otherwise write the new votes over every score kept. */
 async function readScores(stateDir: string): Promise<VoterScores> {
-  try { return JSON.parse(await fs.readFile(votersFile(stateDir), 'utf8')) as VoterScores; } catch { return {}; }
+  const text = await fs.readFile(votersFile(stateDir), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return '{}'; throw error; });
+  try { return JSON.parse(text) as VoterScores; } catch { return {}; } // fallback-ok: a damaged score file starts again
 }
 
 /** After a run the site accepted: each voter's answers are counted, and those that sided with the answer given
@@ -200,14 +205,14 @@ export async function recordVotes(stateDir: string, votes: ReadonlyArray<{ roste
     }
     await fs.mkdir(path.dirname(votersFile(stateDir)), { recursive: true, mode: 0o700 });
     await fs.writeFile(votersFile(stateDir), `${JSON.stringify(scores, null, 2)}\n`, { mode: 0o600 });
-  } catch { /* fail-open-ok: a score that cannot be written never fails a sign-up */ }
+  } catch (error) { /* a score that cannot be read or written never fails a sign-up */ swallowed('agent/computer/captcha-log', error); }
 }
 
 /** Per kind of question, the models measured on at least 20 answers, best first. The solver asks them in this
  * order ahead of its built-in roster order. */
 export async function voterOrder(stateDir: string, least = 20): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = {};
-  for (const [roster, models] of Object.entries(await readScores(stateDir))) {
+  for (const [roster, models] of Object.entries(await readScores(stateDir).catch(fallback('agent/computer/captcha-log', {} as VoterScores)))) {
     const ranked = Object.entries(models).filter(([model, row]) => row.asked >= least && !model.startsWith('subscription-')).sort((a, b) => b[1].right / b[1].asked - a[1].right / a[1].asked).map(([model]) => model);
     if (ranked.length) out[roster] = ranked;
   }
@@ -216,7 +221,7 @@ export async function voterOrder(stateDir: string, least = 20): Promise<Record<s
 
 /** The measured share of right answers per voter, for the stats command. */
 export async function voterScores(stateDir: string): Promise<Array<{ roster: string; model: string; asked: number; right: number }>> {
-  return Object.entries(await readScores(stateDir)).flatMap(([roster, models]) => Object.entries(models).map(([model, row]) => ({ roster, model, ...row }))).sort((a, b) => a.roster.localeCompare(b.roster) || b.right / b.asked - a.right / a.asked);
+  return Object.entries(await readScores(stateDir).catch(fallback('agent/computer/captcha-log', {} as VoterScores))).flatMap(([roster, models]) => Object.entries(models).map(([model, row]) => ({ roster, model, ...row }))).sort((a, b) => a.roster.localeCompare(b.roster) || b.right / b.asked - a.right / a.asked);
 }
 
 // ── the stored answer set ───────────────────────────────────────────────────────────────────────────────────

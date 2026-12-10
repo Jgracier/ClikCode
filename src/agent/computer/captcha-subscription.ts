@@ -1,5 +1,6 @@
 /** Picture votes on the initiating chat's native subscription. Concurrent tile
  * questions share one model turn; only two native processes run at once. */
+import { fallback } from '../../runtime/lifecycle-log.js';
 import type { ImageInput, ModelClient } from '../model-client.js';
 import { agentRoute } from '../headless/route.js';
 import { helperRoutes } from '../headless/models.js';
@@ -101,7 +102,7 @@ async function answerBatch(route: Route, pending: Pending[]): Promise<void> {
         clearTimeout(timer); forget(); stopped.signal.removeEventListener('abort', kill);
         stopped.signal.throwIfAborted();
         if (timedOut) throw new DOMException(`The ${route.harness} picture turn exceeded ${TURN_MS / 1000}s.`, 'TimeoutError');
-        if (route.harness === 'codex') text = await readFile(final, 'utf8').catch(() => '');
+        if (route.harness === 'codex') text = await readFile(final, 'utf8').catch(fallback('agent/computer/captcha-subscription', ''));
         if (code !== 0) {
           const { scrubSecrets } = await import('./secret-scrubber.js');
           throw new Error(`The ${route.harness} picture voter did not answer (exit ${code}): ${scrubSecrets(diagnostic).slice(-500)}`);

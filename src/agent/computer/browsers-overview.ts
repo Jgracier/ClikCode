@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { atomicWriteFile } from '../../session/store/files.js';
 import { pidIsAlive } from '../../session/store/locks.js';
 import { measureBrowser, type BrowserLoad } from './browser-janitor.js';
@@ -96,7 +96,7 @@ export async function forgetWatchView(stateDir: string, id: string): Promise<voi
 /** The watch views whose serving process still runs; a record left by one that ended is removed. */
 export async function watchViews(stateDir: string, alive: (pid: number) => boolean = pidIsAlive): Promise<Map<string, string>> {
   const found = new Map<string, string>();
-  for (const name of await fs.readdir(watchDir(stateDir)).catch(() => [] as string[])) {
+  for (const name of await fs.readdir(watchDir(stateDir)).catch(fallback('agent/computer/browsers-overview', [] as string[]))) {
     if (!name.endsWith('.json')) continue;
     try {
       const record = JSON.parse(await fs.readFile(path.join(watchDir(stateDir), name), 'utf8')) as WatchRecord;
@@ -112,7 +112,7 @@ async function hostPidOf(stateDir: string, lane?: string): Promise<number | unde
   try {
     const pid = Number((JSON.parse(await fs.readFile(computerHostFile(stateDir, lane), 'utf8')) as { pid?: unknown }).pid);
     return Number.isSafeInteger(pid) && pid > 1 && pidIsAlive(pid) ? pid : undefined;
-  } catch { return undefined; }
+  } catch (error) { return swallowed('agent/computer/browsers-overview', error); }
 }
 
 /** How long a process has run, from /proc (Linux); undefined elsewhere. */
@@ -123,12 +123,12 @@ export function processAgeMs(pid: number, read: (file: string) => string = file 
     const uptime = Number(read('/proc/uptime').split(' ')[0]);
     if (!Number.isFinite(startTicks) || !Number.isFinite(uptime)) return undefined;
     return Math.max(0, Math.round((uptime - startTicks / 100) * 1000));
-  } catch { return undefined; }
+  } catch (error) { return swallowed('agent/computer/browsers-overview', error); }
 }
 
 async function workerChats(): Promise<Map<number, string>> {
   const { listWorkerRecords } = await import('../../worker/registry.js');
-  return new Map((await listWorkerRecords().catch(() => [])).map(record => [record.pid, record.sessionId]));
+  return new Map((await listWorkerRecords().catch(fallback('agent/computer/browsers-overview', []))).map(record => [record.pid, record.sessionId]));
 }
 
 export { listedUrl } from './tab-registry.js';
@@ -139,14 +139,14 @@ export async function browsersOverview(stateDir: string, deps: OverviewDeps = {}
   const lanes = await allLanes(stateDir);
   const [views, chats, notices, watching, hosts] = await Promise.all([
     (deps.tabs ?? (() => allTabs(stateDir, { now, lane: 'all' })))(),
-    (deps.chats ?? workerChats)().catch(() => new Map<number, string>()),
-    (deps.notices ?? (() => listNotices(stateDir)))().catch(() => [] as Notice[]),
-    (deps.watchViews ?? (() => watchViews(stateDir, alive)))().catch(() => new Map<string, string>()),
+    (deps.chats ?? workerChats)().catch(fallback('agent/computer/browsers-overview', new Map<number, string>())),
+    (deps.notices ?? (() => listNotices(stateDir)))().catch(fallback('agent/computer/browsers-overview', [] as Notice[])),
+    (deps.watchViews ?? (() => watchViews(stateDir, alive)))().catch(fallback('agent/computer/browsers-overview', new Map<string, string>())),
     Promise.all(lanes.map(async lane => {
       const [hostPid, display, desk] = await Promise.all([
         (deps.hostPid ?? (name => hostPidOf(stateDir, name)))(lane),
         (deps.display ?? (name => runningHostDisplay(stateDir, undefined, name)))(lane),
-        (deps.desk ?? (async name => ({ info: await readDeskInfo(stateDir, undefined, name), items: await listDeskItems(stateDir, name) })))(lane).catch(() => ({ info: undefined, items: [] as DeskItem[] })),
+        (deps.desk ?? (async name => ({ info: await readDeskInfo(stateDir, undefined, name), items: await listDeskItems(stateDir, name) })))(lane).catch(fallback('agent/computer/browsers-overview', { info: undefined, items: [] as DeskItem[] })),
       ]);
       return { lane, hostPid, display, desk };
     })),

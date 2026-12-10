@@ -9,6 +9,7 @@
  * Only for development (hotReloadEnabled): an installed build is replaced whole by an upgrade, and a running worker that
  * loaded the next version's tools into the old program would mix two versions in one process. There each call runs the
  * program's own tools; the built copy serves only as the tool list `mcp-serve` gives out, which runs no tool code. */
+import { swallowed } from '../../runtime/lifecycle-log.js';
 import { existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -22,14 +23,14 @@ let loaded: Loaded | undefined;
 function hotReloadEnabled(): boolean {
   const forced = process.env.CLIKCODE_HOT_TOOLS;
   if (forced === '1' || forced === '0') return forced === '1';
-  try { return existsSync(fileURLToPath(new URL('../.git', import.meta.url))); } catch { return false; }
+  try { return existsSync(fileURLToPath(new URL('../.git', import.meta.url))); } catch { return false; } // fallback-ok: not a file URL, so not a source checkout: never reloads
 }
 
 async function latest(): Promise<Map<string, ToolDefinition> | undefined> {
   let file: string;
-  try { file = fileURLToPath(new URL('./computer-tools.js', import.meta.url)); } catch { return undefined; }
+  try { file = fileURLToPath(new URL('./computer-tools.js', import.meta.url)); } catch (error) { return swallowed('agent/computer/hot-tools', error); }
   let mtime: number;
-  try { mtime = (await stat(file)).mtimeMs; } catch { return undefined; }
+  try { mtime = (await stat(file)).mtimeMs; } catch (error) { return swallowed('agent/computer/hot-tools', error); }
   if (loaded?.mtime === mtime) return loaded.tools;
   try {
     const module = await import(`${pathToFileURL(file).href}?v=${mtime}`) as { computerToolSet?: ToolDefinition[] };
@@ -51,7 +52,7 @@ export async function latestTool(name: string): Promise<ToolDefinition | undefin
 
 /** When the installed build last changed (undefined without a built copy). A long-running process compares this between calls. */
 export async function installedBuildStamp(): Promise<number | undefined> {
-  try { return (await stat(fileURLToPath(new URL('./computer-tools.js', import.meta.url)))).mtimeMs; } catch { return undefined; }
+  try { return (await stat(fileURLToPath(new URL('./computer-tools.js', import.meta.url)))).mtimeMs; } catch (error) { return swallowed('agent/computer/hot-tools', error); }
 }
 
 export function hotTool<T extends ToolDefinition>(tool: T): T {

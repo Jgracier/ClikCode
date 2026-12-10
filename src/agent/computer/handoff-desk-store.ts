@@ -86,7 +86,7 @@ export async function readDeskInfo(stateDir: string, alive: (pid: number) => boo
     const info = JSON.parse(await fs.readFile(infoFile(stateDir, lane), 'utf8')) as DeskInfo;
     if (typeof info.pid !== 'number' || typeof info.host !== 'string' || typeof info.port !== 'number' || typeof info.token !== 'string') return undefined;
     return alive(info.pid) ? info : undefined;
-  } catch { return undefined; }
+  } catch (error) { return swallowed('agent/computer/handoff-desk-store', error); }
 }
 export const deskAddress = (info: DeskInfo): string => `http://${info.host}:${info.port}/${info.token}/`;
 export const deskItemAddress = (info: DeskInfo, id: string): string => `${deskAddress(info)}t/${id}/`;
@@ -100,7 +100,8 @@ export const deskSharedAddress = (info: DeskInfo, env: NodeJS.ProcessEnv = proce
 export const deskTabAddress = (base: string, targetId: string): string => `${base}b/${encodeURIComponent(targetId)}/`;
 
 export async function listDeskItems(stateDir: string, lane?: string): Promise<DeskItem[]> {
-  const names = await fs.readdir(itemsDir(stateDir, lane)).catch(() => [] as string[]);
+  // None yet: []. A folder that cannot be listed is not 'nothing held' (closing a chat's tabs would close one a person is using).
+  const names = await fs.readdir(itemsDir(stateDir, lane)).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return [] as string[]; throw error; });
   const items: DeskItem[] = [];
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
@@ -129,7 +130,7 @@ export async function addDeskItem(stateDir: string, input: { targetId: string; l
   const before = (await listDeskItems(stateDir)).find(item => item.targetId === input.targetId && item.status === 'waiting');
   if (before) return before;
   let host: string | undefined;
-  try { host = input.url ? new URL(input.url).host : undefined; } catch { host = undefined; }
+  try { host = input.url ? new URL(input.url).host : undefined; } catch { host = undefined; } // fallback-ok: display: no host shown
   const item: DeskItem = {
     id: randomBytes(9).toString('base64url'), label: clean(input.label, 60) || 'Browser step', kind: input.kind ?? 'other',
     ...(input.note ? { note: clean(input.note, 200) } : {}), targetId: input.targetId, ...(host ? { host } : {}), createdAt: now, status: 'waiting',
