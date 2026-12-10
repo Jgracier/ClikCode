@@ -170,9 +170,12 @@ describe('the spoken challenge is heard by Cartesia Ink first', () => {
   it('returns Ink\'s words and names the model that heard', async () => {
     const { askTranscript } = await import('./captcha-model.js');
     const asked: string[] = []; const lines: string[] = [];
-    const fetchImpl = (async (_url: string, init: { body: FormData }) => { asked.push(String(init.body.get('model'))); return reply({ text: 'hello there friend' }); }) as unknown as typeof fetch;
+    const headers: Array<Record<string, string>> = [];
+    const fetchImpl = (async (_url: string, init: { body: FormData; headers: Record<string, string> }) => { asked.push(String(init.body.get('model'))); headers.push(init.headers); return reply({ text: 'hello there friend' }); }) as unknown as typeof fetch;
     expect(await askTranscript(Buffer.from('x'), 'audio/mpeg', { connection, fetchImpl, trace: l => lines.push(l) })).toBe('hello there friend');
     expect(asked).toEqual(['ink-whisper']);
+    // Internal work: subsidized-only, tagged apart from agent turns.
+    expect(headers[0]).toMatchObject({ 'x-clikdeploy-spend': 'subsidized', 'x-tags': 'feature=captcha-audio' });
     expect(lines[0]).toMatch(/^audio: ink-whisper heard/);
   });
   it('says every model that gave nothing, and takes the next in the order (counted, not silent)', async () => {
@@ -225,5 +228,28 @@ describe('a voter that failed sits out', () => {
     expect(benchFor(new ModelClientError('no subsidized source', { kind: 'other', statusCode: 404 }))).toBe(60 * 60_000);
     expect(benchFor(new ModelClientError('busy', { kind: 'other', statusCode: 503 }))).toBe(5 * 60_000);
     expect(benchFor(new Error('socket hang up'))).toBe(5 * 60_000);
+  });
+});
+
+describe('subsidized-only voters', () => {
+  it('ask subsidized-only, and a voter refused for want of a subsidized source sits out, counted; a spare answers in its place', async () => {
+    const { askTileMatch, newMeter, isUnsubsidizedRefusal, unsubsidizedRefusals, resetCaptchaVoters, isBenched, CAPTCHA_SUBSIDIZED_ONLY, GATEWAY_VOTERS } = await import('./captcha-model.js');
+    const { ModelClientError } = await import('../models/gateway-client.js');
+    expect(CAPTCHA_SUBSIDIZED_ONLY).toBe(true);
+    // The two metered voters of 2026-12-09 are off the roster.
+    expect(GATEWAY_VOTERS).not.toContain('qwen3.6-35b-a3b');
+    expect(GATEWAY_VOTERS).not.toContain('gemma-4-26b-a4b');
+    resetCaptchaVoters(); unsubsidizedRefusals.clear();
+    const refusal = new ModelClientError('Gateway 404: No provider for model x is served from credit, a subscription or a free tier (X-ClikDeploy-Spend: subsidized). (no_provider_matches)', { kind: 'other', statusCode: 404 });
+    expect(isUnsubsidizedRefusal(refusal)).toBe(true);
+    expect(isUnsubsidizedRefusal(new ModelClientError('busy', { kind: 'other', statusCode: 503 }))).toBe(false);
+    const seat = (name: string, answer: string | Error) => ({ name, key: `gateway:${name}`, client: { step: async () => { if (answer instanceof Error) throw answer; return { text: answer }; } } as unknown as ModelClient });
+    const meter = newMeter();
+    const question = { image: { mimeType: 'image/png', data: 'x' }, instruction: 'Select all squares with buses', target: 'buses', size: 4 };
+    expect(await askTileMatch(question, { meter, voters: async () => [seat('metered', refusal), seat('b', 'yes'), seat('c', 'yes'), seat('spare', 'yes')] })).toBe(true);
+    expect(meter.unsubsidized).toEqual({ metered: 1 });
+    expect(unsubsidizedRefusals.get('metered')).toBe(1);
+    expect(isBenched('gateway:metered')).toBe(true);
+    resetCaptchaVoters();
   });
 });

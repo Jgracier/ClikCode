@@ -4,7 +4,7 @@
  * One shape throughout: a small roster of models is asked the same question at once, each answer is parsed, and an
  * answer counts only when voters agree. Waiting stops as soon as enough of them do, so the slowest model never
  * holds a puzzle up. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import type { ImageInput, ModelClient } from '../model-client.js';
 
 // ── who is asked ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -41,6 +41,8 @@ export interface AskMeter {
   dead: number;
   unavailable?: string;
   models: Record<string, number>;
+  /** Voters the Gateway refused for want of a subsidized source, by model (CAPTCHA_SUBSIDIZED_ONLY). */
+  unsubsidized?: Record<string, number>;
   votes: Array<{ roster: Roster; model: string; withWinner: boolean }>;
   samples: Array<{ roster: Roster; text: string; images: ImageInput[]; answers: Record<string, string> }>;
 }
@@ -67,10 +69,19 @@ const TILE_MAX_TOKENS = 1_500;
 
 export interface Voter { name: string; key?: string; client: ModelClient }
 
-/** qwen4-max leads (595 of 595 grid squares with the agreed answer, 2026-12-06; dearer and slower than the rest), then low-cost Gateway vision models that answered every picture question they were asked (captcha-samples, 2026-11-14 to 12-06; none declined)
- * and that the Gateway serves without OpenRouter (probed 2026-12-06; nemotron-3.5-super-vl is served only by OpenRouter, so it cannot sit).
- * The first three by measured score vote, the others stand in for one that fails. CLIKCODE_CAPTCHA_GATEWAY_VOTERS names others (comma list); an empty value turns the seats off. */
-export const GATEWAY_VOTERS = ['qwen4-max', 'gemma-4-26b-a4b', 'qwen3.6-35b-a3b', 'gpt-4.1-mini', 'glm-5.3-flash', 'mimo-v2.6-flash', 'hy4-flash'] as const;
+/** Every seat is served subsidized-only (X-ClikDeploy-Spend: subsidized): from provider credit, a subscription or a free tier, never a
+ * metered key. The owner's rule: internal work spends no unsubsidized money. MEASURED 2026-12-09: qwen3.6-35b-a3b (Scaleway) and
+ * gemma-4-26b-a4b (Scaleway, Cloudflare) made ~85k of the solver's calls in 3 days, metered ($22.65); they are off the roster.
+ * Order is the measured tile score (captcha-voters.json, 2026-12-09) among models the Gateway lists on a subsidized source with vision:
+ * qwen4-max 98.0% of 2,458 (OpenCode Go subscription; its weekly allowance runs out, then it sits out), gpt-5.2 96.3% of 828 and
+ * gpt-4.1-mini 95.3% of 1,963 (Microsoft Foundry credit; p50 2.2 s and 2.5 s), nemotron-3.5-super-vl 96.5% of 12,322 (NVIDIA free tier),
+ * gemma-4-31b (Google free tier; 8 of 8, slow: p50 22 s), glm-5.3-flash 97.2% of 4,301 (OpenCode Go, NVIDIA free).
+ * The first three vote, the others stand in for one that fails. CLIKCODE_CAPTCHA_GATEWAY_VOTERS names others (comma list); an empty value
+ * turns the seats off. */
+export const GATEWAY_VOTERS = ['qwen4-max', 'gpt-5.2', 'gpt-4.1-mini', 'nemotron-3.5-super-vl-120b-a12b', 'gemma-4-31b', 'glm-5.3-flash'] as const;
+/** Voters ask with X-ClikDeploy-Spend: subsidized. A refused voter (no subsidized source left) sits out an hour (benchFor), is counted
+ * (unsubsidizedRefusals, the run's meter) and written to the lifecycle log, which `clikcode logs check` reports. Never a metered fallback. */
+export const CAPTCHA_SUBSIDIZED_ONLY = true;
 /** Never served by OpenRouter: its free daily allowance is for agents and chat, which one captcha run drained (2026-11-26). */
 const IGNORED_PROVIDERS = ['openrouter'] as const;
 const gatewayClients = new Map<string, Promise<ModelClient>>();
@@ -87,10 +98,8 @@ export async function gatewayVoters(roster: Roster): Promise<Voter[]> {
       client = (async () => {
         const [{ gatewayConnection, gatewayModelClient }, Conf] = await Promise.all([import('../models/for-session.js'), import('conf').then(m => m.default)]);
         const { baseUrl, apiKey } = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
-        // Tagged so the solver's calls are counted apart from agent turns. Not yet subsidizedOnly: on 2026-12-09 the Gateway listed
-        // only gpt-4.1-mini (Foundry credit) of this roster on a subsidized source; qwen3.6-35b-a3b and gemma-4-26b-a4b are served
-        // metered (Scaleway, Cloudflare) and the opencode-go models were not listed. Turning it on needs a roster that is.
-        return gatewayModelClient({ baseUrl, apiKey, vision: true, model, internal: { feature: 'captcha-vote' }, options: { provider: { ignore: [...IGNORED_PROVIDERS] }, ...(quick ? { reasoning_effort: 'none' } : {}) } });
+        // Tagged so the solver's calls are counted apart from agent turns, and served subsidized-only (CAPTCHA_SUBSIDIZED_ONLY).
+        return gatewayModelClient({ baseUrl, apiKey, vision: true, model, internal: { feature: 'captcha-vote', subsidizedOnly: CAPTCHA_SUBSIDIZED_ONLY }, options: { provider: { ignore: [...IGNORED_PROVIDERS] }, ...(quick ? { reasoning_effort: 'none' } : {}) } });
       })();
       gatewayClients.set(key, client);
       client.catch(() => gatewayClients.delete(key));
@@ -113,6 +122,20 @@ const LONG_BENCH_MS = 60 * 60_000;
 export function benchFor(error: unknown): number {
   const { kind, statusCode } = (error ?? {}) as { kind?: string; statusCode?: number };
   return kind === 'quota' || statusCode === 402 || statusCode === 404 ? LONG_BENCH_MS : BENCH_MS;
+}
+/** A subsidized-only voter the Gateway refused because no credit, subscription or free-tier source serves it now (404
+ * no_provider_matches, or the refusal's own words). */
+export function isUnsubsidizedRefusal(error: unknown): boolean {
+  const { statusCode, message } = (error ?? {}) as { statusCode?: number; message?: string };
+  return statusCode === 404 && /no_provider_matches|X-ClikDeploy-Spend|credit, a subscription or a free tier/i.test(message ?? '');
+}
+/** Refusals of a subsidized-only voter in this process, by model: counted, never a metered fallback. */
+export const unsubsidizedRefusals = new Map<string, number>();
+/** Count and report one refusal: the run's meter, the process count, and a lifecycle line (`clikcode logs check` lists it). */
+function noteUnsubsidized(name: string, error: unknown, meter: AskMeter | undefined): void {
+  unsubsidizedRefusals.set(name, (unsubsidizedRefusals.get(name) ?? 0) + 1);
+  if (meter) (meter.unsubsidized ??= {})[name] = (meter.unsubsidized[name] ?? 0) + 1;
+  swallowed('agent/computer/captcha-unsubsidized', new Error(`captcha voter ${name} sits out: no subsidized source (${error instanceof Error ? error.message.slice(0, 160) : String(error)})`));
 }
 /** A model declining the task in words (some decline anything that names a captcha) rather than answering it. */
 const REFUSAL = /\bI(?:'m| am)? (?:cannot|can't|can not|won't|will not|am unable|am not able|unable|not able)\b|\bprohibited\b|\b(?:against|violates?) (?:my|the|our) (?:guidelines|polic(?:y|ies)|rules)\b/i;
@@ -222,6 +245,7 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
       const message = error instanceof Error ? error.message : String(error);
       if (await voteLogOn()) console.error(`vote ${question.roster} ${voter.name} failed: ${message.slice(0, 160)}`);
       quiet('agent/computer/captcha-model')(message);
+      if (voter.name && isUnsubsidizedRefusal(error)) noteUnsubsidized(voter.name, error, meter);
       // A voter that cannot answer sits out for a while and the next model in the roster votes in its place.
       // A request deadline says nothing about whether this account/model is
       // available for the next grid. Never disable every voter for it.
@@ -545,6 +569,9 @@ export async function askCaptchaText(image: ImageInput, options: AskOptions = {}
 export const TRANSCRIBE_FIRST = 'ink-whisper';
 export const TRANSCRIBE_SECOND = ['whisper-large-v3', 'scribe_v2'] as const;
 const TRANSCRIBE_MS = 30_000;
+/** Internal work, served subsidized-only like the voters (Ink is on the subscription) and tagged apart from agent turns. A clip no subsidized
+ * source can take is a refusal (that model gives nothing, the next is asked), never a metered charge. */
+export const TRANSCRIBE_HEADERS = (apiKey: string): Record<string, string> => ({ authorization: `Bearer ${apiKey}`, 'x-tags': 'feature=captcha-audio', ...(CAPTCHA_SUBSIDIZED_ONLY ? { 'x-clikdeploy-spend': 'subsidized' } : {}) });
 
 /** The models to ask, in order, when `rejected` clips in this run were typed and refused: Ink alone at first, then the second opinions
  * (each ahead of Ink in turn), Ink last. */
@@ -585,7 +612,7 @@ export async function askTranscript(audio: Buffer, mimeType: string, options: Tr
       form.append('file', new Blob([new Uint8Array(audio)], { type: mimeType }), name);
       const timeout = AbortSignal.timeout(TRANSCRIBE_MS);
       const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-      const response = await fetchImpl(`${connection.baseUrl}/v1/audio/transcriptions`, { method: 'POST', headers: { authorization: `Bearer ${connection.apiKey}` }, body: form, signal });
+      const response = await fetchImpl(`${connection.baseUrl}/v1/audio/transcriptions`, { method: 'POST', headers: TRANSCRIBE_HEADERS(connection.apiKey), body: form, signal });
       if (response.ok) {
         const text = String(((await response.json()) as { text?: unknown }).text ?? '').trim();
         if (text) { options.trace?.(`audio: ${model} heard "${text.slice(0, 80)}"${index > 0 || (options.rejected ?? 0) > 0 ? ` (${index > 0 ? 'fallback after ' + order[index - 1] + ' failed' : 'second opinion after a refused answer'})` : ''}`); return text; }
