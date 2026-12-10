@@ -1,7 +1,7 @@
 /** Page-level browser actions in ClikCode's own Chrome profile. */
 import { approach, holdMs } from '../computer/human-input.js';
 import { pickLink, describeLink, type LinkPick } from '../computer/email-links.js';
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { check, checkFailed, fallback, knownAs, lifecycle, quiet, type Check } from '../../runtime/lifecycle-log.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,7 +22,7 @@ import { FILL_DEADLINE_MS, FillTimeout, withFillDeadline, type FillClock } from 
 import { describeRecipe, destructiveStep, fillPlaceholders, getRecipe, listRecipes, replayRecipe, saveRecipe } from '../computer/signup-recipes.js';
 import { addSiteNote, readSiteNotes } from '../computer/site-notes.js';
 import { assertCustomKey, bestProfileFor, isUnfillable, customFieldFor, defaultProfile, describeProfile, listProfiles, profileEmail, PASSWORD_SECRET, PROFILE_KEYS, phoneFor, birthdayFor, profileKeyFor, profileValue, readProfileSecret, saveProfile, saveProfileSecret, secretFieldFor, type FieldHint, type FillKey, type ProfileKey } from '../computer/profiles.js';
-import { holdSignup, nameSignupSecret, pendingSignupPassword, pendingSignupUsername, savedPasswordFor, settleSignup, signupFoundExistingAccount, sitePasswordFor } from '../computer/signup-login.js';
+import { canHoldLogin, holdSignup, nameSignupSecret, pendingSignupPassword, pendingSignupUsername, savedPasswordFor, settleSignup, signupFoundExistingAccount, sitePasswordFor } from '../computer/signup-login.js';
 import { generatePassword, reusableOnSignup } from '../computer/password-policy.js';
 import { generatedFor, readPasswordPolicy, rememberGenerated, retryRejectedPassword } from '../computer/password-retry.js';
 import { loginComputerPage, loginOutcomeMessage } from '../computer/login-page.js';
@@ -95,7 +95,7 @@ export async function pageHolds(page: Page, value: string): Promise<boolean> {
       const root = (globalThis as unknown as { document: { documentElement: { innerText?: string; outerHTML: string }; querySelectorAll(selector: string): ArrayLike<{ value?: string }> } }).document;
       if ((root.documentElement.innerText ?? '').includes(wanted) || root.documentElement.outerHTML.includes(wanted)) return true;
       return Array.from(root.querySelectorAll('input, textarea')).some(field => (field.value ?? '').includes(wanted));
-    }, value).catch(() => false);
+    }, value).catch(() => false); // fallback-ok: probe: a frame that cannot be read does not hold it, so the save is refused
     if (found) return true;
   }
   return false;
@@ -109,12 +109,20 @@ export async function locate(page: Page, target: string | undefined): Promise<Lo
   if (REF.test(wanted)) return resolveRef(page, wanted);
   // The page first, then each frame in it (a sign-up form or sign-in button inside an iframe, same-origin or not).
   const scopes: Array<Page | Frame> = [page, ...page.frames().filter(frame => frame !== page.mainFrame() && frame.url() && frame.url() !== 'about:blank')];
+  // A count that cannot be read is not 0: when nothing is found, the page could not be read, not "nothing shows it".
+  let unread: string | undefined;
+  const countOf = async (locator: Locator): Promise<number> => {
+    const counted: Check<number> = await check('agent/tools/computer-web', locator.count());
+    if (counted.known) return counted.value;
+    unread ??= counted.reason;
+    return 0;
+  };
   for (const scope of scopes) {
     // The snapshot uses accessible names, which include CSS-generated label
     // text (such as a required '*'). getByLabel reads only the DOM label text.
     for (const role of ['textbox', 'spinbutton', 'combobox'] as const) {
       const field = scope.getByRole(role, { name: wanted, exact: true }).locator('visible=true');
-      const count = await field.count().catch(() => 0);
+      const count = await countOf(field);
       if (count > 1) throw new Error(`${count} ${role} fields are named "${wanted}". Use a reference from observe to choose one.`);
       if (count === 1) return field;
     }
@@ -122,16 +130,17 @@ export async function locate(page: Page, target: string | undefined): Promise<Lo
     // An option or menu item of an open list beats the same words shown in the closed control that opened it.
     for (const candidate of [scope.getByLabel(wanted, { exact: true }), scope.getByPlaceholder(wanted, { exact: true }), scope.getByRole('option', { name: wanted, exact: true }), scope.getByRole('menuitem', { name: wanted, exact: true }), scope.getByText(wanted, { exact: true }), scope.getByTitle(wanted, { exact: true })]) {
       const visible = candidate.locator('visible=true');
-      if (await visible.count().catch(() => 0)) return visible.first();
+      if (await countOf(visible)) return visible.first();
     }
   }
   // A field's label can include its options ("Plan Free Pro"): a near match on the label is still that field.
   for (const scope of scopes) {
     for (const candidate of [scope.getByLabel(wanted), scope.getByPlaceholder(wanted)]) {
       const visible = candidate.locator('visible=true');
-      if (await visible.count().catch(() => 0) === 1) return visible.first();
+      if (await countOf(visible) === 1) return visible.first();
     }
   }
+  if (unread) throw new Error(`Could not read the page to find "${wanted}" (${unread.split('\n')[0]!.slice(0, 160)}). Observe the page and try again.`);
   throw new Error(`Nothing on the page shows "${wanted}".`);
 }
 
@@ -145,7 +154,7 @@ async function controlName(page: Page, target: string | undefined): Promise<stri
     const clean = (text: string | null | undefined): string => (text ?? '').replace(/\s+/g, ' ').trim();
     const input = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT';
     return clean(el.getAttribute('aria-label')) || clean(el.labels?.[0]?.textContent) || clean(el.getAttribute('placeholder')) || (input ? '' : clean(el.innerText)) || clean(el.getAttribute('title')) || (el.tagName === 'INPUT' && /^(submit|button)$/.test(el.getAttribute('type') ?? '') ? clean(el.value) : '');
-  }, undefined, { timeout: 2_000 }).then(name => name || undefined, () => undefined);
+  }, undefined, { timeout: 2_000 }).then(name => name || undefined, fallback('agent/tools/computer-web', undefined));
 }
 
 const journalKey = (stateDir: string, tab?: string): string => tab ? `${stateDir}#${tab}` : stateDir;
@@ -167,12 +176,12 @@ async function press(target: Locator, at?: 'start' | 'end'): Promise<void> {
   // A checkbox or radio is toggled on the element itself: a pointer click at its centre can land on a link in
   // its label ("I agree to the Terms and Privacy Policy") and open that page instead. A real click on the box comes first
   // (a script's click is marked untrusted, which bot checks read); a box that is hidden behind its styling gets the script's.
-  const toggle = await target.evaluate(node => { const input = node as unknown as { tagName: string; type?: string }; return input.tagName === 'INPUT' && (input.type === 'checkbox' || input.type === 'radio'); }, undefined, { timeout: 2_000 }).catch(() => false);
+  const toggle = await target.evaluate(node => { const input = node as unknown as { tagName: string; type?: string }; return input.tagName === 'INPUT' && (input.type === 'checkbox' || input.type === 'radio'); }, undefined, { timeout: 2_000 }).catch(fallback('agent/tools/computer-web', false));
   if (toggle) {
     const before = await target.isChecked({ timeout: 1_000 }).catch(quiet('agent/tools/computer-web'));
     const spot = await approach(page, target);
-    const clicked = spot ? await target.click({ position: spot, delay: holdMs(), timeout: 2_500 }).then(() => true, () => false) : false;
-    const toggled = clicked && (before === undefined || await target.isChecked({ timeout: 1_000 }).catch(() => !before) !== before);
+    const clicked = spot ? await target.click({ position: spot, delay: holdMs(), timeout: 2_500 }).then(() => true, () => false) : false; // fallback-ok: probe: a click that threw did not land; the script's click follows
+    const toggled = clicked && (before === undefined || await target.isChecked({ timeout: 1_000 }).catch(fallback('agent/tools/computer-web', !before)) !== before);
     if (!toggled) await target.evaluate(node => (node as unknown as { click(): void }).click(), undefined, { timeout: 3_000 });
     return;
   }
@@ -331,7 +340,9 @@ export async function observeComputerPage(page: Page, acceptsImages: boolean, fu
   const snapshot = arrangeSnapshot(shown, full);
   const output = `Page: ${displayUrl(page.url())}\n\n${snapshot}${hidden ? `\n\n[${hidden} key-like value${hidden === 1 ? '' : 's'} hidden. Use capture_secret to save it without reading it: target = the [secret:ref-N] placeholder, or the label beside it such as "API key".]` : ''}`;
   if (!acceptsImages) return { output };
-  if (hidden || (await sensitiveValues(page)).length || (await keyFieldValues(page)).length || showsSecret(snapshot) || showsSecret(await page.evaluate(visibleText).catch(() => ''))) return { output: `${output}\n\n[Screenshot withheld: the page holds a typed credential or a saved secret.]` };
+  // Text that cannot be read is not known to be clean: the picture is withheld.
+  const visible = await check('agent/tools/computer-web', page.evaluate(visibleText));
+  if (hidden || (await sensitiveValues(page)).length || (await keyFieldValues(page)).length || showsSecret(snapshot) || !visible.known || showsSecret(visible.value)) return { output: `${output}\n\n[Screenshot withheld: the page holds a typed credential or a saved secret.]` };
   let bytes = await page.screenshot({ type: 'jpeg', quality: 65, animations: 'disabled', timeout: 10_000 });
   if (bytes.length > MAX_TOOL_IMAGE_BYTES) bytes = await page.screenshot({ type: 'jpeg', quality: 35, animations: 'disabled', timeout: 10_000 });
   const found = sniffImage(bytes);
@@ -497,7 +508,7 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
       if (!ALL_ACTION_NAMES.includes(String(args.action))) throw new Error(`Unknown action "${String(args.action)}". Actions: ${ACTION_LIST}.`);
       if (args.action === 'send_login') {
         const { sendLogin } = await import('./send-login.js');
-        const site = args.host ?? args.url ?? await computerPage(ctx.stateDir, args.tab).then(page => page.url(), () => undefined);
+        const site = args.host ?? args.url ?? await computerPage(ctx.stateDir, args.tab).then(page => page.url(), fallback('agent/tools/computer-web', undefined));
         // A sign-up still on this tab's page (its password not final until the form is gone) keeps the named copy current.
         const current = ownedPages(ctx.stateDir, args.tab).current;
         const following = args.secret_name && current && !current.isClosed() && site && sameSite(current.url(), /^https?:/i.test(site) ? site : `https://${site}`) ? current : undefined;
@@ -717,7 +728,7 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
         work = args.action === 'fill' ? fillWhole(page, args, ctx) : act(page, args, ctx);
         const done = await Promise.race([stopped, work]);
         // The page the batch ended on, which is not `page` when a popup took over.
-        const ended = await computerPage(ctx.stateDir, args.tab).catch(() => page);
+        const ended = await computerPage(ctx.stateDir, args.tab).catch(fallback('agent/tools/computer-web', page));
         const withPicture = !done.isError && args.with_screenshot && ctx.acceptsImages === true && args.action !== 'screenshot' && !ended.isClosed() ? await withScreenshot(done, ended) : done;
         const shown = withPicture.isError ? withPicture : await withSignInHints(withPicture, ended, ctx.stateDir, async () => { const { recordingKey, recordingRunning } = await import('../computer/network-recordings.js'); return recordingRunning(ctx.stateDir, recordingKey(args.tab)); });
         const noted = withDialogNotices(shown, page);
@@ -920,7 +931,7 @@ async function pageNames(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const doc = (globalThis as unknown as { document: { title: string; querySelectorAll(selector: string): ArrayLike<{ getAttribute(name: string): string | null }> } }).document;
     return [doc.title, ...Array.from(doc.querySelectorAll('meta[property="og:site_name"], meta[name="application-name"]'), meta => meta.getAttribute('content') ?? '')].filter(Boolean);
-  }).catch(() => []);
+  }).catch(fallback('agent/tools/computer-web', [] as string[]));
 }
 
 /** Actions that can make a page send a code (a click, a key, a form), and when each page last had one. */
@@ -965,12 +976,16 @@ async function waitOn(page: Page, step: Step, signal?: AbortSignal): Promise<Ste
   const pause = (ms: number): Promise<void> => sleep(ms, signal, () => new StoppedError());
   if (!text) { await pause(seconds * 1000); return `Waited ${seconds}s.`; }
   const deadline = Date.now() + seconds * 1000;
+  // A view that cannot be read is neither: never "Gone" because the read failed.
+  let unread: string | undefined;
   while (Date.now() < deadline) {
     throwIfStopped(signal);
-    const shown = (await page.ariaSnapshot({ mode: 'ai', timeout: 8_000 } as never).catch(() => '') as string).toLowerCase().includes(text.toLowerCase());
-    if (shown !== (step.gone === true)) return `${step.gone ? 'Gone' : 'Appeared'}: "${text}".`;
+    const view: Check<string> = await check('agent/tools/computer-web', page.ariaSnapshot({ mode: 'ai', timeout: 8_000 } as never) as Promise<string>);
+    unread = view.known ? undefined : view.reason;
+    if (view.known && view.value.toLowerCase().includes(text.toLowerCase()) !== (step.gone === true)) return `${step.gone ? 'Gone' : 'Appeared'}: "${text}".`;
     await pause(1_000);
   }
+  if (unread) return { note: `Could not read the page after ${seconds}s (${unread.split('\n')[0]!.slice(0, 160)}): not known whether it shows "${text}".`, halt: true };
   // Not an error: the page simply is not there yet. What it shows now is the answer.
   return { note: `Still ${step.gone ? 'showing' : 'not showing'} "${text}" after ${seconds}s.`, halt: true };
 }
@@ -983,7 +998,7 @@ async function doStep(page: Page, step: Step, ctx?: ToolContext): Promise<StepOu
       // Only a file the user put in their profile (a custom detail whose name ends _file, such as logo_file) can be sent to a site.
       const file = isUploadPath(step.text) ? await approvedUploadPath({ cwd: ctx?.cwd ?? process.cwd(), stateDir: ctx?.stateDir ?? '', homeDir: ctx?.homeDir ?? os.homedir(), ...(ctx?.sessionId ? { sessionId: ctx.sessionId } : {}) }, step.text!) : await approvedFile(ctx, step.text);
       const target = await locate(page, step.target);
-      const isFileInput = await target.evaluate(node => { const input = node as unknown as { tagName: string; type?: string }; return input.tagName === 'INPUT' && input.type === 'file'; }).catch(() => false);
+      const isFileInput = await target.evaluate(node => { const input = node as unknown as { tagName: string; type?: string }; return input.tagName === 'INPUT' && input.type === 'file'; }).catch(fallback('agent/tools/computer-web', false));
       if (isFileInput) await target.setInputFiles(file, { timeout: 10_000 });
       else {
         const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8_000 }), clickOrHint(target)]);
@@ -996,7 +1011,7 @@ async function doStep(page: Page, step: Step, ctx?: ToolContext): Promise<StepOu
       const coordinates = !step.target?.trim() && step.x !== undefined;
       const target = coordinates ? undefined : await locate(page, step.target);
       // A greyed-out button takes the fallback click without doing anything, and "Clicked" would be a lie.
-      if (target && await target.isDisabled({ timeout: 1_500 }).catch(() => false)) throw new Error(`${step.target} is disabled: the page will not take the click yet. Look for a field it still needs (one marked invalid or required), fill it, and try again.`);
+      if (target && await target.isDisabled({ timeout: 1_500 }).catch(fallback('agent/tools/computer-web', false))) throw new Error(`${step.target} is disabled: the page will not take the click yet. Look for a field it still needs (one marked invalid or required), fill it, and try again.`);
       const { dialogs } = await withDialogs(page, step.accept_dialog === true, () => extras || coordinates || (target && step.x !== undefined) ? clickWith(page, target, step) : clickOrHint(target!, step.at));
       const how = extras ? ` (${[extras.modifiers.join('+'), extras.clickCount === 2 ? 'double' : extras.clickCount === 3 ? 'triple' : '', extras.button !== 'left' ? extras.button : ''].filter(Boolean).join(' ')})` : '';
       return `Clicked ${coordinates ? `at ${step.x},${step.y}` : step.target}${how}.${dialogNote(dialogs, step.accept_dialog === true)}`;
@@ -1041,7 +1056,10 @@ async function describeField(target: Locator): Promise<{ label: string; password
       required: el.required === true || el.getAttribute('aria-required') === 'true',
       readOnly: el.readOnly === true || el.disabled === true || el.getAttribute('aria-readonly') === 'true',
       hint: { autocomplete: el.getAttribute('autocomplete') ?? '', type, label, text: `${label} ${el.getAttribute('name') ?? ''} ${el.getAttribute('id') ?? ''}` } };
-  }).catch(() => ({ label: '', password: false, hint: { autocomplete: '', type: 'text', text: '' }, placeholder: '', current: '', maxlength: 0, readOnly: false, required: false }));
+  }).catch((error: unknown) => {
+    // Not a plain unnamed box: a password box read as one would be filled as something else, or left empty as "no such detail".
+    throw new Error(`Could not read a field on the page (${String(error instanceof Error ? error.message : error).split('\n')[0]!.slice(0, 160)}). Observe the page and try again.`);
+  });
 }
 
 /** What a fill says about a box it left empty because the profile has no such detail. A required box stops the worker at once. */
@@ -1088,7 +1106,7 @@ export interface AbroadPhone { country: string; number: string }
  * with another country's number the page will refuse too. */
 export async function phoneForPage(page: { evaluate<T>(fn: () => T): Promise<T> }, profilePhone: string, personal: string | undefined, abroad: readonly AbroadPhone[] = []): Promise<string> {
   if (!personal && !abroad.length) return profilePhone;
-  const text = await page.evaluate(() => (globalThis as unknown as { document: { body?: { innerText?: string } } }).document.body?.innerText ?? '').catch(() => '');
+  const text = await page.evaluate(() => (globalThis as unknown as { document: { body?: { innerText?: string } } }).document.body?.innerText ?? '').catch(fallback('agent/tools/computer-web', ''));
   if (personal && VOIP_REFUSED.test(text)) return personal;
   if (abroad.length && COUNTRY_REFUSED.test(text)) {
     const asked = askedCountries(text);
@@ -1109,8 +1127,8 @@ const NO_CARD = 'Do not use a card';
 /** Whether the page shows a card-number box, in any frame (a payment provider's hosted fields are one frame per box). */
 async function showsCardNumberBox(page: Page): Promise<boolean> {
   for (const frame of page.frames()) {
-    // fail-open-ok: a frame that went away or cannot be read has no card box to speak of.
-    if (await frame.locator('input[autocomplete~="cc-number" i], input[name*="cardnumber" i], input[name*="card-number" i], input[name*="card_number" i], input[id*="cardnumber" i], input[id*="card-number" i]').count().catch(() => 0) > 0) return true;
+    // A frame that went away or cannot be read has no card box to speak of.
+    if (await frame.locator('input[autocomplete~="cc-number" i], input[name*="cardnumber" i], input[name*="card-number" i], input[name*="card_number" i], input[id*="cardnumber" i], input[id*="card-number" i]').count().catch(fallback('agent/tools/computer-web', 0)) > 0) return true;
   }
   return false;
 }
@@ -1192,7 +1210,10 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
   // the host, and /register?return_to=/signin matched "signin" in its query. One rule for both (password-page.ts signInPath).
   const signInAddress = signInPath(page.url());
   if (fields.filter(field => field.password).length <= 1) {
-    const everyLogin = await savedLoginsForSite(ctx.stateDir, page.url()).catch(() => []);
+    // Logins that cannot be read are not "none saved": a sign-up over an account the vault holds is not started on that.
+    const everyLogin = !canHoldLogin(page.url()) ? [] : await savedLoginsForSite(ctx.stateDir, page.url()).catch((error: unknown) => {
+      throw new Error(`The saved logins for this site could not be read (${String(error instanceof Error ? error.message : error).split('\n')[0]!.slice(0, 160)}); nothing was filled.`);
+    });
     siteHasLogin = everyLogin.length > 0;
     siteRefusedEvery = siteHasLogin && everyLogin.every(account => account.rejected);
     siteAccounts = everyLogin.length;
@@ -1234,7 +1255,7 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
   // frame. Read from the top page they were absent, so the site's "at least 14 characters" never reached the generator.
   const scope = passwordFields.length ? await frameOf(page, passwordFields[0]!.step.target) : page;
   // A form filled one box per call shows only one password box here, so the page itself is asked how many it has.
-  const boxesOnPage = passwordFields.length ? await scope.locator('input[type="password"]:visible').count().catch(() => 0) : 0;
+  const boxesOnPage = passwordFields.length ? await scope.locator('input[type="password"]:visible').count().catch(fallback('agent/tools/computer-web', 0)) : 0;
   // A /login page is a sign-in even when the page has a second password box. Treating that as a signup would skip the
   // confirm prompt and fill the profile email with no chance to change it.
   const loginPage = signInAddress;
@@ -1293,7 +1314,7 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
     const cardKind = cardFieldFor(field.hint, onCardForm);
     if (cardKind) {
       const name = field.label || String(field.step.target);
-      card ??= await approvedCard(ctx, new URL(page.url()).hostname.replace(/^www\./, ''), prompt, await page.locator('body').innerText({ timeout: 5_000 }).catch(() => ''));
+      card ??= await approvedCard(ctx, new URL(page.url()).hostname.replace(/^www\./, ''), prompt, await page.locator('body').innerText({ timeout: 5_000 }).catch(fallback('agent/tools/computer-web', '')));
       if ('refused' in card) { skipped.set(field.step, `${name} left empty: ${card.refused}.`); continue; }
       const chosen = card.card;
       let code = cardKind === 'code' ? await readCardSecret(ctx.stateDir, chosen, 'code') : undefined;
@@ -1546,10 +1567,10 @@ export async function withSignInHints(result: ToolRunResult, page: Page, stateDi
   try { url = new URL(page.url()); } catch { /* fallback-ok: display: no sign-in hint for a page that is not a URL */ return result; }
   if (url.hostname !== 'accounts.google.com') {
     // A sign-in or sign-up page: say which way in to take (Google, else GitHub, else the profile's email and password).
-    const text = await page.evaluate(() => (globalThis as unknown as { document: { body: { innerText: string } } }).document.body.innerText.slice(0, 20_000)).catch(() => '');
+    const text = await page.evaluate(() => (globalThis as unknown as { document: { body: { innerText: string } } }).document.body.innerText.slice(0, 20_000)).catch(fallback('agent/tools/computer-web', ''));
     const form = /\be-?mail\b/i.test(text) && /\bpassword\b/i.test(text);
     const offered = { ...signInProviders(text), email: form && /\b(?:sign ?in|log ?in)\b/i.test(text) };
-    const recorded = (offered.google || offered.github || form) && await recording().catch(() => false);
+    const recorded = (offered.google || offered.github || form) && await recording().catch(fallback('agent/tools/computer-web', false));
     const hint = signInMethodHint(recorded ? { ...offered, email: form, recording: true } : offered);
     return hint ? { ...result, output: `${result.output}\n\n${hint}` } : result;
   }
@@ -1558,8 +1579,10 @@ export async function withSignInHints(result: ToolRunResult, page: Page, stateDi
     const email = (await profileEmail(stateDir));
     hints.push(email ? `Sign-in account: pick ${email} (the profile's sso_email): click target "${email}".` : 'Several accounts are listed and the profile has no sso_email: pick the one the task is for, and save it with profile fields {sso_email} so the next sign-in needs no choice.');
   } else if (/consent/.test(url.pathname)) {
-    const text = await page.evaluate(() => (globalThis as unknown as { document: { body: { innerText: string } } }).document.body.innerText).catch(() => '');
-    const broad = /(?:see, edit, share|read, compose|permanently delete|all (?:the )?(?:calendars|emails|files|contacts)|your (?:calendar|mail|drive|contacts))/i.exec(text)?.[0];
+    const text = await check('agent/tools/computer-web', page.evaluate(() => (globalThis as unknown as { document: { body: { innerText: string } } }).document.body.innerText));
+    const broad = text.known ? /(?:see, edit, share|read, compose|permanently delete|all (?:the )?(?:calendars|emails|files|contacts)|your (?:calendar|mail|drive|contacts))/i.exec(text.value)?.[0] : undefined;
+    // Unread is not "asks for nothing more": the warning stands until the screen is read.
+    if (!text.known) hints.push('This consent screen could not be read: observe it and check what it asks for before Continue.');
     if (broad) hints.push(`This consent screen asks for more than a sign-in ("${broad}"). Decline it with Cancel unless the task is to give that access.`);
   }
   return hints.length ? { ...result, output: `${result.output}\n\n${hints.join('\n')}` } : result;
@@ -1619,7 +1642,7 @@ async function otherKindNote(ctx: ToolContext, page: Page, args: WebArgs, want: 
 }
 
 async function mailboxHints(stateDir: string, page: Page): Promise<string[]> {
-  const typed = await page.locator('input[type=email], input[name*=email i], input[id*=email i], input[autocomplete=username], input[autocomplete=email]').evaluateAll(nodes => nodes.map(n => (n as unknown as { value?: string }).value ?? '').filter(v => /^[^\s@]+@[^\s@]+$/.test(v.trim()))).catch(() => [] as string[]);
+  const typed = await page.locator('input[type=email], input[name*=email i], input[id*=email i], input[autocomplete=username], input[autocomplete=email]').evaluateAll(nodes => nodes.map(n => (n as unknown as { value?: string }).value ?? '').filter(v => /^[^\s@]+@[^\s@]+$/.test(v.trim()))).catch(fallback('agent/tools/computer-web', [] as string[]));
   return [...typed.map(v => v.trim()), ...await loginAddresses(stateDir, page.url())];
 }
 
@@ -1634,7 +1657,7 @@ async function openLatestEmail(page: Page, args: WebArgs, stateDir: string): Pro
   const row = page.locator('tr.zA').first();
   // A message just sent may not be indexed yet: look again a few times before saying it is not there.
   for (let attempt = 0; attempt < 4; attempt++) {
-    if (await row.waitFor({ timeout: 10_000 }).then(() => true, () => false)) break;
+    if (await row.waitFor({ timeout: 10_000 }).then(() => true, () => false)) break; // fallback-ok: probe: not there yet is looked for again, then said
     if (attempt === 3) throw new Error(`No email matched ${query}. If Gmail asked to sign in, sign in first with login; use account to pick another Gmail /u/N.`);
     await withNetworkRetry(() => page.reload({ waitUntil: 'domcontentloaded' }));
   }
@@ -1705,7 +1728,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       await settleSignup(ctx.stateDir, page);
       beginJournal(journalKey(ctx.stateDir, args.tab), page.url());
       const seen = await observeComputerPage(page, ctx.acceptsImages === true);
-      const notes = await readSiteNotes(ctx.stateDir, new URL(page.url()).hostname).catch(() => '');
+      const notes = await readSiteNotes(ctx.stateDir, new URL(page.url()).hostname).catch(fallback('agent/tools/computer-web', ''));
       const recipes = await listRecipesFor(ctx.stateDir, page.url());
       const withNotes = notes ? { ...seen, output: `Notes from earlier on this site:\n${notes}\n\n${seen.output}` } : seen;
       const withAuth = authNote ? { ...withNotes, output: `${authNote}\n\n${withNotes.output}` } : withNotes;
@@ -1805,7 +1828,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
           await page.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(quiet('agent/tools/computer-web'));
           const moved = page.url() !== before && !page.url().startsWith('chrome-error:') && page.url() !== 'about:blank';
           if (!moved) {
-            const again = await page.goto(pick.chosen.href, { waitUntil: 'domcontentloaded', timeout: 30_000 }).then(() => undefined, () => 'failed');
+            const again = await page.goto(pick.chosen.href, { waitUntil: 'domcontentloaded', timeout: 30_000 }).then(() => undefined, () => 'failed'); // fallback-ok: probe: the failure is the answer, said in the throw below
             if (again) throw new Error(`The link from the email in ${mail.mailbox} did not open (${failed.replace(/https?:\/\/\S+/g, 'the link').slice(0, 120)}). The email was used; ask the site to send it again.`);
           }
         }
@@ -1902,7 +1925,10 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       // by now, so the next sign-in picks a different one. auth.userlist.com kept two accounts; the profile's address was refused,
       // the other worked, and every run reset (or parked) the refused one instead of signing in with the one that worked.
       for (let tries = 0; outcome === 'saved_login_rejected' && unattended && tries < 3; tries++) {
-        const left = (await savedLoginsForSite(ctx.stateDir, loginPageUrl).catch(() => [])).filter(account => account.usable && !account.rejected);
+        const saved = await check('agent/tools/computer-web', savedLoginsForSite(ctx.stateDir, loginPageUrl));
+        // Unread is not "none left": the refused one is not reset on that.
+        if (!saved.known) return { output: `login-refused: the site did not accept the saved password, and the other saved logins for this site could not be read (${saved.reason.split('\n')[0]!.slice(0, 160)}); no reset was started.`, isError: true };
+        const left = saved.value.filter(account => account.usable && !account.rejected);
         if (!left.length) break;
         if (page.url() !== loginPageUrl) { await page.goto(loginPageUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await settle(page); }
         outcome = await signIn();
@@ -1946,13 +1972,16 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
         readKnown: async (last) => {
           const wanted = args.target?.trim();
           if (codeSet) {
-            const found = recoveryCodesIn(await page.locator('body').innerText({ timeout: 5_000 }).catch(() => ''));
+            // (`check` here is the capture's verdict, below: the read is made a Check by hand.)
+            const body: Check<string> = await page.locator('body').innerText({ timeout: 5_000 }).then(knownAs, (error: unknown) => checkFailed<string>('agent/tools/computer-web', error));
+            if (!body.known) throw new LoginError(`Not saved: the page could not be read (${body.reason.split('\n')[0]!.slice(0, 160)}).`);
+            const found = recoveryCodesIn(body.value);
             if (!found.length) throw new LoginError('Not saved: this page shows no backup codes.');
             return { value: found.join('\n'), from: `the ${found.length} backup codes the page shows` };
           }
           if (qrKey) {
             let link: string | undefined;
-            for (const frame of page.frames()) { link = otpauthIn(await frame.content().catch(() => '')); if (link) break; }
+            for (const frame of page.frames()) { link = otpauthIn(await frame.content().catch(fallback('agent/tools/computer-web', ''))); if (link) break; }
             if (!link) throw new LoginError('Not saved: the QR code on this page is a picture only, with no setup link in the page behind it. Press the page\'s "enter the key manually" or "can\'t scan?" control so the key is shown as text, then capture its placeholder.');
             return { value: link, from: 'the setup link behind the QR code' };
           }
@@ -1968,7 +1997,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
           return value ? { value, from: wanted ? `the page's "${wanted}" cell` : 'the only key value the page shows' } : undefined;
         },
         ...(args.target && !placeholder ? { trigger: async () => { await clickOrHint(await locate(page, args.target)); } } : {}),
-        ...(args.target && !placeholder ? { readTarget: async () => { const element = await locate(page, args.target); return (await element.inputValue({ timeout: 1_000 }).catch(() => '')) || (await element.innerText({ timeout: 1_000 }).catch(() => '')); } } : {}),
+        ...(args.target && !placeholder ? { readTarget: async () => { const element = await locate(page, args.target); return (await element.inputValue({ timeout: 1_000 }).catch(fallback('agent/tools/computer-web', ''))) || (await element.innerText({ timeout: 1_000 }).catch(fallback('agent/tools/computer-web', ''))); } } : {}),
         ask: async (secretName, hint, signal) => {
           if (!ctx.requestPrivateSecret) throw new LoginError('Not saved: this chat cannot show a private prompt, and the key could not be found on its own.');
           return ctx.requestPrivateSecret(secretName, hint, signal);
@@ -1985,7 +2014,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       // so a stolen laptop vault cannot make the account's codes.
       const seedOnly = !!plan?.length && plan.every(destination => destination.to === VENDOR_MFA_DESTINATION);
       const handedOver = seedOnly && !refused && sent.length > 0 && sent.every(delivery => delivery.ok)
-        && await deleteNamedSecret(ctx.stateDir, alreadySavedAs ?? name).catch(() => false);
+        && await deleteNamedSecret(ctx.stateDir, alreadySavedAs ?? name).catch(fallback('agent/tools/computer-web', false));
       const lines = [
         alreadySavedAs ? `ALREADY SAVED as "${alreadySavedAs}" (${length} characters, ${shape}, taken from ${via}): the same value is in ClikCode Secrets Manager, so it was not saved again and carries on to send_to. Use the name "${alreadySavedAs}" for secret: references.`
           : `SAVED "${name}" in ClikCode Secrets Manager (${length} characters, ${shape}, taken from ${via}). You were not shown the key; if that does not match what you expected (an id where a secret should be), delete it and capture again.`,
@@ -2024,11 +2053,11 @@ async function resetOnPage(page: Page, args: WebArgs, ctx: ToolContext): Promise
   const step = (more: Partial<WebArgs>) => act(page, { ...(args.tab ? { tab: args.tab } : {}), ...(args.label ? { label: args.label } : {}), ...more } as WebArgs, ctx);
   return resetThroughSite({
     look: () => lookAt(page),
-    click: name => step({ action: 'click', target: name }).then(r => !r.isError, () => false),
+    click: name => step({ action: 'click', target: name }).then(r => !r.isError, () => false), // fallback-ok: probe: a click that threw did not happen
     // A box the fill could not type leaves the form short, and the site's answer (no mail, no new-password box) is the outcome.
     fill: field => step({ action: 'fill', target: field }).catch(quiet('agent/tools/computer-web')),
     resetLink: async () => {
-      for (const subject of ['password', 'reset']) if (await step({ action: 'open_email_link', subject, seconds: 60 }).then(r => !r.isError, () => false)) return true;
+      for (const subject of ['password', 'reset']) if (await step({ action: 'open_email_link', subject, seconds: 60 }).then(r => !r.isError, () => false)) return true; // fallback-ok: probe: a link that threw did not open
       return false;
     },
     sleep: ms => page.waitForTimeout(ms),
@@ -2179,7 +2208,7 @@ export async function openHandoffHere(url: string, deps: { env?: NodeJS.ProcessE
   const session = remoteSession(env) ? undefined : desktopSession({ env });
   if (!session) return '';
   const open = deps.open ?? (await import('../computer/handoff-show.js')).openOnDesktop;
-  const opened = await open(url, session).catch(() => false);
+  const opened = await open(url, session).catch(fallback('agent/tools/computer-web', false));
   lifecycle('browser.handoff.desktop', { opened });
   return opened ? '\nIt is also open on this computer\'s desktop now, in the user\'s own browser: they can do the step there.' : '';
 }
