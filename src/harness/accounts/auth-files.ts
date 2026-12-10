@@ -13,7 +13,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import type { AiLocalHarnessDefinition } from '../definition.js';
 import { captureNativeHarnessOutput } from '../transport/native/command.js';
-import { fallback } from '../../runtime/lifecycle-log.js';
+import { check, fallback } from '../../runtime/lifecycle-log.js';
 
 type AuthFile = NonNullable<AiLocalHarnessDefinition['authFiles']>[number];
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -64,7 +64,7 @@ type Sqlite = { DatabaseSync: new (file: string, options?: { readOnly: boolean }
 /** node:sqlite, or undefined on a runtime that only has it behind
  * --experimental-sqlite (Node 22 before 22.13, inside this package's floor). */
 async function loadSqlite(): Promise<Sqlite | undefined> {
-  try { return await import('node:sqlite') as unknown as Sqlite; } catch { return undefined; }
+  try { return await import('node:sqlite') as unknown as Sqlite; } catch { /* fallback-ok: no node:sqlite in this runtime: no rows to read */ return undefined; }
 }
 
 /** The first column of each row `query` returns from the database at
@@ -116,7 +116,7 @@ async function presentAt(path: string, entry: AuthFile): Promise<boolean> {
     }
     if (entry.contains === undefined) return (await stat(path)).size > 0;
     return (await readFile(path, 'utf8')).includes(entry.contains);
-  } catch {
+  } catch { /* fallback-ok: not present: nothing is copied from it (the conservative answer for a carry) */
     return false;
   }
 }
@@ -164,7 +164,7 @@ async function credentialDigest(path: string, entry: AuthFile): Promise<string> 
   if (values) return hash(values.join('\n'));
   const text = await readFile(path);
   if (!entry.jsonFields) return hash(text);
-  try { return hash(JSON.stringify(jsonFieldValues(JSON.parse(text.toString('utf8')), entry.jsonFields))); } catch { return 'invalid'; }
+  try { return hash(JSON.stringify(jsonFieldValues(JSON.parse(text.toString('utf8')), entry.jsonFields))); } catch { /* fallback-ok: a damaged credential has its own digest, so a change to it is still seen */ return 'invalid'; }
 }
 
 /** What the credentials on disk are now -- which exist, whether each holds
@@ -182,7 +182,7 @@ export async function authFilesStamp(
     return (await Promise.all(paths.map(async (path) => {
       try {
         return `${path}:${await presentAt(path, entry)}:${await credentialDigest(path, entry)}`;
-      } catch { return `${path}:-`; }
+      } catch { /* fallback-ok: a credential that cannot be read is its own digest, so a change to it is still seen */ return `${path}:-`; }
     }))).join('|');
   }));
   return parts.join('|');
@@ -253,7 +253,10 @@ export async function adoptAuthFiles(
         if (!await carrySqlite(source, target, entry.sqliteCarry)) continue;
       } else if (entry.removeLine && entry.contains !== undefined) {
         const holds = (line: string): boolean => line.includes(entry.contains!);
-        const kept = (await readFile(target, 'utf8').catch(fallback('harness/accounts/auth-files', ''))).split('\n').filter((line) => line && !holds(line));
+        // A target that cannot be read is not an empty one: rewriting it would drop every other line in it.
+        const existing = await check('harness/accounts/auth-files', readFile(target, 'utf8'), { absentAs: '' });
+        if (!existing.known) continue;
+        const kept = existing.value.split('\n').filter((line) => line && !holds(line));
         const fresh = (await readFile(source, 'utf8')).split('\n').filter(holds);
         await writeFile(target, `${[...kept, ...fresh].join('\n')}\n`, { mode: 0o600 });
       } else if (entry.jsonFields) {

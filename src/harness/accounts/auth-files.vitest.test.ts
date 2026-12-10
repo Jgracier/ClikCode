@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -59,6 +59,21 @@ describe('vendor credential files', () => {
     expect(JSON.parse(await readFile(join(kept, '.x', 'credentials.json'), 'utf8'))).toEqual({ oauth: { accessToken: 'new' }, mcpOAuth: { server: 'kept' } });
     expect(await readFile(join(kept, '.x', 'tokens', 'a'), 'utf8')).toBe('new');
     expect(await readFile(join(kept, 'history.jsonl'), 'utf8')).toBe('chats');
+  });
+
+  it('leaves a line-carried file alone when it cannot be read, rather than rewrite it with the credential alone', async () => {
+    const fresh = join(root, 'fresh');
+    const kept = join(root, 'kept');
+    await mkdir(fresh, { recursive: true });
+    await mkdir(kept, { recursive: true });
+    await writeFile(join(fresh, '.env'), 'X_API_KEY=new\n');
+    await writeFile(join(kept, '.env'), 'EDITOR=vim\nX_API_KEY=old\n');
+    await chmod(join(kept, '.env'), 0o200);
+    const x = harness({ authFiles: [{ path: '${X_HOME}/.env', contains: 'X_API_KEY', removeLine: true }] });
+    try {
+      await adoptAuthFiles(x, { root: fresh, environment: { X_HOME: fresh } }, { root: kept, environment: { X_HOME: kept } }, {});
+    } finally { await chmod(join(kept, '.env'), 0o600); }
+    expect(await readFile(join(kept, '.env'), 'utf8')).toBe('EDITOR=vim\nX_API_KEY=old\n');
   });
 
   it('carries nothing, and says so, when the sign-in left no credential or left it outside its profile', async () => {

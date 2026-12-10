@@ -50,7 +50,7 @@ export async function binaryFingerprint(path: string | undefined): Promise<Binar
   try {
     const info = await stat(path);
     return { path, mtimeMs: info.mtimeMs, size: info.size };
-  } catch { return undefined; }
+  } catch { /* fallback-ok: a cache key: an unreadable binary reads as changed, so it is asked again */ return undefined; }
 }
 
 /** The installed harness binary as one comparable string, or undefined when

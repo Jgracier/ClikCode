@@ -235,7 +235,7 @@ export function cachedAccountUsageLabel(account: AiHarnessAccount, state: Harnes
 
 export function accountUsageCanBeAsked(account: AiHarnessAccount): boolean {
   let command: string | undefined;
-  try { command = localHarnessForProvider(account.provider)?.command; } catch { command = undefined; }
+  try { command = localHarnessForProvider(account.provider)?.command; } catch { /* fallback-ok: display: an unknown provider has no usage probe */ command = undefined; }
   return Boolean(command && NATIVE_USAGE_PROBES[command]);
 }
 

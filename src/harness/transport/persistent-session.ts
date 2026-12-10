@@ -11,7 +11,7 @@ import { spawnPortable } from './spawn.js';
 import { vendorProcessEnvironment } from '../../turn/compaction.js';
 import { JsonRpcPeer, type JsonRpcPeerOptions } from './jsonrpc-peer.js';
 import type { BackgroundTurnChannel, BackgroundTurnEnd, OutOfTurnRelay, VendorBackgroundTurnHandler } from './background-turn.js';
-import { commandLine, commandRoots, outputFile, processAlive, processGroup, processGroupMembers, readProcessGroup, toolCallWork } from './process-group.js';
+import { commandLine, commandRoots, outputFile, processAlive, processGroupMembers, readProcessGroup, toolCallWork, type GroupProcess } from './process-group.js';
 import { readFile } from 'node:fs/promises';
 import { redactSecrets } from '../../agent/security.js';
 import type { EndedWork, RunningWork } from './handoff-work.js';
@@ -324,13 +324,22 @@ export abstract class PersistentSession<L extends PersistentLive, T extends Pers
     await this.noting;
     const root = this.live?.pid;
     if (this.isClosed || !this.live || this.live.peer.closed || !root || !this.leftRunning.size) return commands;
-    const group = await processGroup(root);
+    const group = await this.readGroup(root);
     for (const pid of this.leftRunning) if (!group.has(pid)) this.leftRunning.delete(pid);
     for (const pid of commandRoots(group, this.leftRunning, toolCallWork(group, root, this.leftRunning))) {
       const [label, output] = await Promise.all([commandLine(pid), outputFile(pid)]);
       commands.set(pid, { id: String(pid), kind: 'command', label: label ?? group.get(pid)?.name ?? 'background command', ...(output ? { outputFile: output } : {}) });
     }
     return commands;
+  }
+
+  /** The vendor's process group. A table that cannot be read (no /proc, `ps` failing) throws: "no members"
+   * would forget every command it left running and answer that nothing runs (vendor-process.ts bounds the
+   * unknown). */
+  private async readGroup(root: number): Promise<Map<number, GroupProcess>> {
+    const group = await readProcessGroup(root);
+    if (!group) throw new Error(`the process table could not be read for process group ${root}`);
+    return group;
   }
 
   /** What would be lost by closing this process now. */
@@ -485,7 +494,7 @@ export abstract class PersistentSession<L extends PersistentLive, T extends Pers
     const root = this.live?.pid;
     if (this.isClosed || !this.live || this.live.peer.closed) return false;
     if (!this.leftRunning.size || !root) return false;
-    const group = await processGroup(root);
+    const group = await this.readGroup(root);
     for (const pid of this.leftRunning) if (!group.has(pid)) this.leftRunning.delete(pid);
     return toolCallWork(group, root, this.leftRunning).size > 0;
   }

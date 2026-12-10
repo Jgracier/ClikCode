@@ -258,7 +258,7 @@ async function npmGlobalPrefix(): Promise<string | undefined> {
     const result = await runInstallCommand('npm', ['prefix', '--global'], { timeoutMs: 60_000 });
     const prefix = result.output.trim().split(/\r?\n/).pop()?.trim();
     return result.code === 0 && prefix ? prefix : undefined;
-  } catch { return undefined; }
+  } catch { /* fallback-ok: npm cannot say: no prefix is used */ return undefined; }
 }
 
 /** Whether this user can write where a global install goes: the prefix's
@@ -278,7 +278,7 @@ export async function npmPrefixWritable(prefix: string, platform: NodeJS.Platfor
         candidate = parent;
       }
     }
-    try { await access(candidate, constants.W_OK); } catch { return false; }
+    try { await access(candidate, constants.W_OK); } catch { /* fallback-ok: not writable: the install is not attempted there */ return false; }
   }
   return true;
 }
@@ -509,7 +509,7 @@ export async function withInstallLock<T>(
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
     let holder: { pid?: number; at?: number } | undefined;
-    try { holder = JSON.parse(await readFile(owner, 'utf8')) as { pid?: number; at?: number }; } catch { holder = undefined; }
+    try { holder = JSON.parse(await readFile(owner, 'utf8')) as { pid?: number; at?: number }; } catch { /* fallback-ok: a holder that cannot be read is judged by the lock's own age */ holder = undefined; }
     const since = holder?.at ?? (await stat(lock).then((info) => info.mtimeMs).catch(() => Date.now()));
     const dead = holder?.pid !== undefined && !pidIsAlive(holder.pid);
     if (dead || Date.now() - since > (options.staleMs ?? LOCK_STALE_MS)) {

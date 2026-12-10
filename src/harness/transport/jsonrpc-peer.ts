@@ -23,7 +23,7 @@ const GROUP_REAP_MS = 2_000;
 
 /** Signal process group `pgid`; false when it has no member left. */
 function signalGroup(pgid: number, signal: NodeJS.Signals): boolean {
-  try { process.kill(-pgid, signal); return true; } catch { return false; }
+  try { process.kill(-pgid, signal); return true; } catch { /* fallback-ok: the group has no member this process may signal: the reap ends */ return false; }
 }
 
 interface JsonRpcRequestOptions {
@@ -228,7 +228,7 @@ export class JsonRpcPeer {
         stdin.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]));
       } else stdin.write(`${JSON.stringify(framed)}\n`);
       return true;
-    } catch {
+    } catch { /* fallback-ok: a write that failed is reported as not sent */
       return false;
     }
   }

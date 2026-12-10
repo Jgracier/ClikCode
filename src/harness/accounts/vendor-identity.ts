@@ -131,7 +131,7 @@ export function parseCopilotConfig(text: string): string | undefined {
   try {
     const name = new URL(host).hostname.toLowerCase();
     return name === 'github.com' ? login.trim() : `${login.trim()}@${name}`;
-  } catch { return undefined; }
+  } catch { /* fallback-ok: display: a host that is not a URL names no one */ return undefined; }
 }
 
 /** OpenHands Cloud `GET /api/v1/users/me` -- the endpoint openhands_cli's own

@@ -102,7 +102,7 @@ async function runVibePython(script: string, profilePath?: string): Promise<stri
       } catch { result = undefined; } // fail-open-ok: no readable answer names no one
     }
     return result;
-  } catch {
+  } catch { /* fallback-ok: display: no readable answer names no one */
     return undefined;
   }
 }

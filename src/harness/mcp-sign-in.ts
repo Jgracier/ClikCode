@@ -72,7 +72,7 @@ export async function probeRemoteMcp(url: string, fetchImpl: Fetch = fetch, time
   try {
     const { status, challenge } = await mcpChallenge(url, { fetchImpl, timeoutMs });
     return signInFromResponse(status, challenge);
-  } catch {
+  } catch { /* fallback-ok: answers unknown, as it says */
     return 'unknown';
   }
 }
@@ -83,7 +83,7 @@ async function readCache(stateDir: string): Promise<CacheRecord> {
   try {
     const parsed: unknown = JSON.parse(await readFile(join(stateDir, 'cache', CACHE_FILE), 'utf8'));
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as CacheRecord : {};
-  } catch { return {}; }
+  } catch { /* fallback-ok: a cache that cannot be read is empty: each server is asked */ return {}; }
 }
 
 interface SignInCheckOptions {

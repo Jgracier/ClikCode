@@ -94,13 +94,13 @@ export async function addCustomAcpHarness(definition: AiCustomAcpHarnessInput): 
   for (const item of records) {
     let existing: AiLocalHarnessDefinition;
     try { existing = catalogBundle().customAcpHarness(item) as AiLocalHarnessDefinition; }
-    catch { continue; }
+    catch { /* fallback-ok: an entry that does not build is not a clash */ continue; }
     if (existing.command !== built.command && existing.provider === built.provider) {
       throw new Error(`provider "${built.provider}" is already used by custom ACP harness "${existing.command}"`);
     }
   }
   const next = records.filter((item) => {
-    try { return (catalogBundle().customAcpHarness(item) as AiLocalHarnessDefinition).command !== built.command; } catch { return true; }
+    try { return (catalogBundle().customAcpHarness(item) as AiLocalHarnessDefinition).command !== built.command; } catch { /* fallback-ok: an entry that does not build is kept as it is */ return true; }
   });
   next.push({
     command: built.command, binary: built.binary, argv: [...(built.acp?.argv ?? [])],
@@ -157,11 +157,11 @@ export function reloadCustomAcpHarnesses(catalog: CustomAcpCatalog): void {
     signature = `${stat.mtimeMs}:${stat.size}`;
     if (signature === loadedSignature) return;
     text = readFileSync(path, 'utf8');
-  } catch {
+  } catch { /* fallback-ok: the definitions already loaded stay; read again on the next change */
     return;
   }
   let records: AiCustomAcpHarnessInput[];
-  try { records = parseCustomAcpConfig(text); } catch { return; }
+  try { records = parseCustomAcpConfig(text); } catch { /* fallback-ok: the definitions already loaded stay; read again on the next change */ return; }
   const definitions: AiLocalHarnessDefinition[] = [];
   for (const record of records) {
     try { definitions.push(catalog.customAcpHarness(record) as AiLocalHarnessDefinition); } catch { /* fail-open-ok: a row the add command would have refused */ }

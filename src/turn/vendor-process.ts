@@ -292,7 +292,10 @@ export async function runningVendorAgents(sessionId: string): Promise<RunningWor
 
 /** Retire `live` (persistent-session.ts retire) when it still runs work, else close it. */
 async function leaveTransport(sessionId: string, live: PersistentTransport): Promise<void> {
-  if (await live.session.retire().catch(fallback('turn/vendor-process', false))) {
+  // Whether it still runs work could not be read: kept with the retired ones, whose unreadable status is
+  // bounded (transportWorkRunning), rather than closed under what may be running.
+  const retired = await check('turn/vendor-process', live.session.retire());
+  if (!retired.known || retired.value) {
     const set = retiredTransports.get(sessionId) ?? new Set<PersistentTransport>();
     set.add(live);
     retiredTransports.set(sessionId, set);

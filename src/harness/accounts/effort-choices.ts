@@ -113,7 +113,7 @@ export function codexModelEffort(cacheJson: string, model: string | null | undef
     const fallback = typeof entry.default_reasoning_level === 'string' && values.includes(entry.default_reasoning_level)
       ? entry.default_reasoning_level : undefined;
     return { values, ...(fallback ? { default: fallback } : {}) };
-  } catch {
+  } catch { /* fallback-ok: discovery: a listing that cannot be read or parsed lists nothing; no account or model is removed on it */
     return undefined;
   }
 }
@@ -124,7 +124,7 @@ async function fileIdentity(path: string): Promise<string> {
   try {
     const info = await stat(path);
     return `${path}:${info.mtimeMs}:${info.size}`;
-  } catch { return `${path}:absent`; }
+  } catch { /* fallback-ok: a cache key: an unreadable file reads as changed, so it is asked again */ return `${path}:absent`; }
 }
 
 /** `--help` parses, per harness, tied to the binary they were read from and
@@ -153,7 +153,7 @@ async function helpChoices(harness: AiLocalHarnessDefinition): Promise<string[] 
   try {
     const helpArgv = harness.effortHelpArgv ?? ['--help'];
     values = parseHelpEffortChoices(await vendorCommandText({ gate: { inert: 'help text' }, binary: harness.binary, argv: helpArgv, environment: {}, deadlineMs: INERT_DEADLINE_MS }), flag);
-  } catch {
+  } catch { /* fallback-ok: nothing is remembered on a failed ask; the next call asks again */
     // A failed ask is not an answer: nothing is remembered, the next call asks again.
     return undefined;
   }

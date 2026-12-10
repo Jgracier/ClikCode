@@ -42,13 +42,13 @@ export async function resolvePurgeableProfile(profilePath: string): Promise<{ pa
     return { refused: 'not a <harness>/<profile> directory' };
   }
   let info;
-  try { info = await lstat(target); } catch { return { refused: 'already gone' }; }
+  try { info = await lstat(target); } catch (error) { return { refused: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'already gone' : 'could not be read' }; }
   if (info.isSymbolicLink()) return { refused: 'a symbolic link' };
   if (!info.isDirectory()) return { refused: 'not a directory' };
   try {
     const [realRoot, realTarget] = await Promise.all([realpath(root), realpath(target)]);
     if (realTarget !== join(realRoot, ...segments)) return { refused: 'resolves outside the ClikCode profiles directory' };
-  } catch {
+  } catch { /* fallback-ok: the delete is refused: the conservative answer */
     return { refused: 'could not be resolved' };
   }
   return { path: target };
