@@ -4,6 +4,7 @@
  * answers when one candidate clearly leads. Values stay in the worker. */
 import type { Page } from 'playwright-core';
 import { isSecretRef, secretRef } from './secret-scrubber.js';
+import { swallowed } from '../../runtime/lifecycle-log.js';
 
 type Found = { value: string; keyName?: string };
 type Decision = { kind: 'found'; value: string } | { kind: 'none' } | { kind: 'ambiguous' };
@@ -126,7 +127,7 @@ async function snapshot(page: Page, withMasked = false): Promise<Snapshot> {
     const taken = await page.evaluate(pageTokens, withMasked);
     const text = await page.evaluate(() => (globalThis as unknown as { document: { body: { innerText: string } } }).document.body.innerText);
     return { tokens: taken.tokens, hint: WORTH_SAVING_HINT.test(text), labelled: labelledValues(text) };
-  } catch { return { tokens: [], hint: false, labelled: new Set<string>() }; } // A navigation can destroy the document mid-read.
+  } catch (error) { swallowed('agent/computer/secret-finder', error); return { tokens: [], hint: false, labelled: new Set<string>() }; } // A navigation can destroy the document mid-read: no key is found in it.
 }
 
 type Finder = { look(): Promise<Decision>; dispose(): void };

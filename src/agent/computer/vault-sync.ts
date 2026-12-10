@@ -30,7 +30,7 @@ function describeReply(text: string): string {
     if (doc && doc.status === 'error' && typeof doc.message === 'string' && !('secrets' in doc) && !('items' in doc)) return `its error: ${scrubSecrets(doc.message).replace(/\s+/g, ' ').slice(0, 160)}`;
     return `${size} of JSON (${Array.isArray(parsed) ? 'an array' : parsed === null ? 'null' : typeof parsed}), not a v1 vault`;
   }
-  catch { return `${size}, not JSON`; }
+  catch { /* fallback-ok: the parse failure is the answer */ return `${size}, not JSON`; }
 }
 
 export async function syncVault(stateDir: string, transport: Transport): Promise<SyncResult> {

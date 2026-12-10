@@ -35,7 +35,7 @@ export async function safeVideoFrame(page: Page): Promise<Buffer | undefined> {
     const bytes = await page.screenshot({ type: 'jpeg', quality: 75, timeout: 3000,
       mask: page.frames().map(frame => frame.locator(`${SENSITIVE}, input:not([type=checkbox]):not([type=radio]), textarea`)), maskColor: '#202124' });
     return await safe() ? bytes : undefined;
-  } catch { return undefined; }
+  } catch { /* fallback-ok: no frame is kept when one cannot be taken masked */ return undefined; }
 }
 
 export function videoTimeline(frames: Frame[], ended: number): string {
@@ -113,7 +113,7 @@ export class HostVideoRecordings {
     if (held.stopping || held.error) return;
     if (Date.now() - held.started >= MAX_MS || held.bytes > 150 * 1024 * 1024) { held.error = 'Capture limit reached. Stop to save the video.'; return; }
     const started = Date.now();
-    held.pending = this.capture(held).catch(() => { held.error = 'Could not write video frames. Stop to save what was captured.'; }).finally(() => {
+    held.pending = this.capture(held).catch((error: unknown) => { swallowed('agent/computer/video-recordings', error); held.error = 'Could not write video frames. Stop to save what was captured.'; }).finally(() => {
       if (!held.stopping && !held.error) held.timer = setTimeout(() => this.schedule(held), Math.max(0, 1000 / 15 - (Date.now() - started)));
     });
   }

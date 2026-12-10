@@ -1,7 +1,7 @@
 /** Page control for `browser_use` beyond click and fill: history, tabs, scripts, pointer variants, screenshots, scrolling,
  * waits on page state, rich fields and the console. Only Playwright and node:path calls, so it behaves the same on Linux,
  * macOS and Windows. Anything that returns page content goes through the same hiding the page view uses. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { check, fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { sleep } from '../../runtime/sleep.js';
 import { StoppedError } from './stopped.js';
 import { approach, glideTo, holdMs, typeLikeAPerson } from './human-input.js';
@@ -233,23 +233,36 @@ export async function waitForState(page: Page, step: StepExtras & { target?: str
   if (until !== 'visible' && until !== 'hidden' && until !== 'enabled' && until !== 'disabled') throw new Error('wait until must be text, network_idle, visible, hidden, enabled, disabled or url.');
   if (!step.target?.trim() && !step.selector?.trim()) throw new Error(`Wait until ${until} needs a target (a [ref=…] or its text) or a selector.`);
   const what = step.selector?.trim() || step.target!.trim();
-  const state = async (): Promise<boolean> => {
+  // A read that fails is neither state: never "hidden" because the element could not be read. Unknown is waited past and, at the end, said.
+  let unread: string | undefined;
+  const known = async (read: Promise<boolean | number>): Promise<boolean | undefined> => {
+    const answer = await check('agent/computer/page-control', read);
+    unread = answer.known ? unread : answer.reason;
+    return answer.known ? Boolean(answer.value) : undefined;
+  };
+  const state = async (): Promise<boolean | undefined> => {
     let element: Locator | undefined;
+    unread = undefined;
     try { element = step.selector?.trim() ? page.locator(step.selector.trim()).first() : await deps.locate(page, step.target); }
-    catch (error) { if (step.selector?.trim()) throw error; element = undefined; }
-    if (element && step.selector?.trim() && !(await element.count().catch(() => 0))) element = undefined;
+    catch (error) { if (step.selector?.trim() || /^Could not read the page/.test(error instanceof Error ? error.message : '')) throw error; element = undefined; }
+    if (element && step.selector?.trim()) {
+      const count = await known(element.count());
+      if (count === undefined) return undefined;
+      if (!count) element = undefined;
+    }
     if (!element) return until === 'hidden';
     switch (until) {
-      case 'visible': return element.isVisible().catch(() => false);
-      case 'hidden': return !(await element.isVisible().catch(() => false));
-      case 'enabled': return (await element.isVisible().catch(() => false)) && await element.isEnabled().catch(() => false);
-      default: return element.isDisabled().catch(() => false);
+      case 'visible': return known(element.isVisible());
+      case 'hidden': { const visible = await known(element.isVisible()); return visible === undefined ? undefined : !visible; }
+      case 'enabled': { const visible = await known(element.isVisible()); return visible === false ? false : visible === undefined ? undefined : known(element.isEnabled()); }
+      default: return known(element.isDisabled());
     }
   };
   while (Date.now() < deadline) {
-    if (await state()) return { note: `${what} is ${until}.` };
+    if (await state() === true) return { note: `${what} is ${until}.` };
     await pause(250);
   }
+  if (unread) return { note: `${what} could not be read after ${seconds}s (${unread.split('\n')[0]!.slice(0, 160)}): not known whether it is ${until}.`, halt: true };
   return { note: `${what} was still not ${until} after ${seconds}s.`, halt: true };
 }
 
@@ -309,12 +322,15 @@ export async function fillTarget(page: Page, target: Locator, text: string, name
   const kind = await target.evaluate(element => {
     const el = element as unknown as { tagName: string; type?: string; isContentEditable?: boolean };
     return { tag: el.tagName, type: (el.type ?? '').toLowerCase(), editable: el.isContentEditable === true && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' };
-  }).catch(() => ({ tag: '', type: '', editable: false }));
+  }).catch(fallback('agent/computer/page-control', { tag: '', type: '', editable: false }));
   if (kind.tag === 'SELECT') { await target.selectOption({ label: text }, { timeout: 10_000 }).catch(() => target.selectOption(text, { timeout: 10_000 })); return `Chose "${text}" in ${name}.`; }
   if (kind.tag === 'INPUT' && SET_FIELDS.has(kind.type)) {
     const value = DATE_FIELDS.has(kind.type) ? normalizeDateValue(kind.type, text) : text;
     await target.fill(value, { timeout: 10_000 }).catch(() => target.evaluate(setValueInPage, value, { timeout: 5_000 }));
-    const got = await target.inputValue({ timeout: 2_000 }).catch(() => value);
+    // What the field holds now, or unknown: an unread field is not reported as set.
+    const read = await check('agent/computer/page-control', target.inputValue({ timeout: 2_000 }));
+    if (!read.known) return `Typed "${text}" into ${name}; what the field holds now could not be read (observe to check).`;
+    const got = read.value;
     if (value && !got) throw new Error(`The ${kind.type} field did not accept "${text}". It takes ${kind.type === 'date' ? 'YYYY-MM-DD' : kind.type === 'time' ? 'HH:MM' : kind.type === 'datetime-local' ? 'YYYY-MM-DDTHH:MM' : kind.type === 'month' ? 'YYYY-MM' : 'a value in its own format'}.`);
     // A page that re-renders from its own state sometimes ignores the first change: announce it once more.
     await target.evaluate(node => { const g = globalThis as unknown as { Event: new (type: string, init: object) => unknown }; (node as unknown as { dispatchEvent(event: unknown): boolean }).dispatchEvent(new g.Event('change', { bubbles: true })); }).catch(quiet('agent/computer/page-control'));
@@ -329,7 +345,9 @@ export async function fillTarget(page: Page, target: Locator, text: string, name
       if (index > 0) await page.keyboard.press('Shift+Enter');
       if (line) await page.keyboard.insertText(line);
     }
-    const shown = (await target.innerText({ timeout: 2_000 }).catch(() => text)).trim();
+    const read = await check('agent/computer/page-control', target.innerText({ timeout: 2_000 }));
+    if (!read.known) return `Typed ${text.length} characters into the editor ${name}; what it shows now could not be read (observe to check).`;
+    const shown = read.value.trim();
     // An editor that ignores inserted text gets the keys instead (short text only: typing is slow).
     if (text.trim() && !shown && text.length <= 2_000) { await target.pressSequentially(text, { timeout: 20_000 }); }
     else if (text.trim() && !shown) throw new Error(`The editor ${name ?? ''} did not take the text.`.replace('  ', ' '));
@@ -398,11 +416,17 @@ export async function evaluateOnPage(page: Page, args: { expression?: string; ta
   if (!code) throw new Error('evaluate needs an expression, e.g. "document.title" or "el => el.scrollHeight" (with a target, the function gets that element).');
   if (code.length > 20_000) throw new Error('The script is too long (20,000 characters at most).');
   const target = args.target?.trim() ? await deps.locate(page, args.target) : undefined;
-  if (target && await target.evaluate((node, selector) => (node as unknown as { matches(selector: string): boolean }).matches(selector), SENSITIVE).catch(() => false)) throw new Error('That is a password, one-time-code or card field: its value is never read.');
+  if (target && await target.evaluate((node, selector) => (node as unknown as { matches(selector: string): boolean }).matches(selector), SENSITIVE).catch(() => true)) throw new Error('That is a password, one-time-code or card field (or it could not be told it is not): its value is never read.'); // fallback-ok: unknown refuses the read
   const held = [...await sensitiveValues(page), ...await keyFieldValues(page), ...(await pageSecrets(page)).map(item => item.value)];
   const frames = allFrames(page);
   const shadowed: Frame[] = [];
-  for (const frame of frames) if (await frame.evaluate(shadowFields, SENSITIVE).then(count => count > 0, () => false)) shadowed.push(frame);
+  // A frame whose fields could not be hidden is not run in: its credential values would be readable.
+  const unhidden = new Set<Frame>();
+  for (const frame of frames) {
+    const count = await check('agent/computer/page-control', frame.evaluate(shadowFields, SENSITIVE));
+    if (!count.known) unhidden.add(frame);
+    else if (count.value > 0) shadowed.push(frame);
+  }
   let expired = false;
   let timer: ReturnType<typeof setTimeout>;
   const limit = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { expired = true; reject(new Error('The script did not finish in 15 seconds.')); }, 15_000); timer.unref?.(); });
@@ -412,6 +436,7 @@ export async function evaluateOnPage(page: Page, args: { expression?: string; ta
     // The expression is evaluated where the element lives; a function it yields is called (with the element, when there is one).
     element = target ? await Promise.race([target.elementHandle({ timeout: 5_000 }), limit]) : undefined;
     const frame = (element ? await Promise.race([element.ownerFrame(), limit]) : undefined) ?? page.mainFrame();
+    if (unhidden.has(frame)) throw new Error('The credential fields in this frame could not be hidden from the script, so it was not run.');
     // Playwright awaits promises returned by the expression itself, before a handle exists.
     // Apply the same deadline here as when calling a function yielded by that expression.
     const pending = frame.evaluateHandle(code).then(async handle => {
@@ -440,13 +465,16 @@ export async function evaluateOnPage(page: Page, args: { expression?: string; ta
 /** True while the page shows a typed credential, a saved secret or a key: a picture would show it too. */
 async function credentialShowing(page: Page): Promise<boolean> {
   if ((await sensitiveValues(page)).length || (await keyFieldValues(page)).length) return true;
-  const snapshot = scrubSecrets(await maskSensitive(page, await page.ariaSnapshot({ mode: 'ai', timeout: 10_000 } as never).catch(() => '') as string));
+  // A page that cannot be read is not known to be clean: the picture is withheld.
+  const view = await check('agent/computer/page-control', page.ariaSnapshot({ mode: 'ai', timeout: 10_000 } as never) as Promise<string>);
+  if (!view.known) return true;
+  const snapshot = scrubSecrets(await maskSensitive(page, view.value));
   if (hideKeyLikeText(snapshot).hidden) return true;
-  const visible = await page.evaluate(() => {
+  const visible = await check('agent/computer/page-control', page.evaluate(() => {
     const doc = (globalThis as unknown as { document: { body: { innerText: string }; querySelectorAll(selector: string): ArrayLike<{ value?: string }> } }).document;
     return `${doc.body.innerText}\n${Array.from(doc.querySelectorAll('input, textarea')).map(element => element.value ?? '').join('\n')}`;
-  }).catch(() => '');
-  return showsSecret(visible);
+  }));
+  return !visible.known || showsSecret(visible.value);
 }
 
 /** A picture of the page, or of one element; withheld while a credential shows. `output` is the sentence that goes with it. */
@@ -468,7 +496,7 @@ export async function withScreenshot(result: ToolRunResult, page: Page): Promise
   try {
     const shot = await takeScreenshot(page, {});
     return shot.images ? { ...result, images: shot.images } : { ...result, output: `${result.output}\n\n${shot.output}` };
-  } catch { return result; }
+  } catch (error) { swallowed('agent/computer/page-control', error); return result; } // the action's own result stands without a picture
 }
 
 // ---------------------------------------------------------------------------------------------------- the actions
@@ -476,7 +504,7 @@ export async function withScreenshot(result: ToolRunResult, page: Page): Promise
 type TabArgs = { index?: number; text?: string; target?: string };
 
 async function tabLine(page: Page, index: number, current: boolean, deps: Pick<PageDeps, 'displayUrl'>): Promise<string> {
-  const title = scrubSecrets((await page.title().catch(() => '')).replace(/\s+/g, ' ').slice(0, 80));
+  const title = scrubSecrets((await page.title().catch(fallback('agent/computer/page-control', ''))).replace(/\s+/g, ' ').slice(0, 80));
   return `${current ? '*' : ' '} ${index}: ${title ? `"${title}" ` : ''}${deps.displayUrl(page.url())}`;
 }
 
@@ -503,7 +531,7 @@ async function pickTab(args: TabArgs, deps: Pick<PageDeps, 'stateDir' | 'tab'>):
   const words = (args.text ?? args.target)?.trim().toLowerCase();
   if (!words) throw new Error('Say which tab: index (from tabs) or words from its title or address in text.');
   const found: Page[] = [];
-  for (const page of open) if (`${await page.title().catch(() => '')} ${page.url()}`.toLowerCase().includes(words)) found.push(page);
+  for (const page of open) if (`${await page.title().catch(fallback('agent/computer/page-control', ''))} ${page.url()}`.toLowerCase().includes(words)) found.push(page);
   if (found.length !== 1) throw new Error(`${found.length ? `${found.length} tabs match` : 'No tab matches'} "${words}". Use tabs to list them and pass index.`);
   return found[0]!;
 }
@@ -527,7 +555,7 @@ async function historyStep(page: Page, delta: -1 | 1, ms = 20_000): Promise<bool
     await session.send('Page.navigateToHistoryEntry', { entryId: entry.id });
     for (const until = Date.now() + ms; Date.now() < until; await sleep(50)) {
       if (page.url() !== entry.url) continue;
-      if (await page.evaluate('document.readyState').catch(() => 'loading') !== 'loading') return true;
+      if (await page.evaluate('document.readyState').catch(fallback('agent/computer/page-control', 'loading')) !== 'loading') return true;
     }
     throw new Error(`The page did not come back within ${Math.round(ms / 1000)}s (${entry.url}).`);
   } finally {

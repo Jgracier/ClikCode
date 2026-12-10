@@ -8,7 +8,7 @@ export function vendorOf(site: string): string {
     const parts = new URL(site).hostname.replace(/^www\./, '').split('.');
     const name = parts.length > 2 && ['co', 'com', 'org', 'net'].includes(parts.at(-2)!) ? parts.at(-3)! : parts.at(-2) ?? parts[0]!;
     return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60) || 'unknown';
-  } catch { return 'unknown'; }
+  } catch { /* fallback-ok: display: a site that is not a URL names no vendor */ return 'unknown'; }
 }
 
 /** Why a person is needed, from the labels of what is asked (never from a value). */

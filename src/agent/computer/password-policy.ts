@@ -174,7 +174,7 @@ export function hasRepeatOrSequence(password: string): boolean {
 }
 
 function matchesPatterns(password: string, patterns: readonly string[]): boolean {
-  return patterns.every(pattern => { try { return new RegExp(`^(?:${pattern})$`, 'u').test(password); } catch { try { return new RegExp(`^(?:${pattern})$`).test(password); } catch { return true; } } });
+  return patterns.every(pattern => { try { return new RegExp(`^(?:${pattern})$`, 'u').test(password); } catch { try { return new RegExp(`^(?:${pattern})$`).test(password); } catch { /* fallback-ok: a page pattern that is not a regex is no rule */ return true; } } });
 }
 
 /** A password for the policy: every class the policy allows appears, and a `pattern` the page set is honoured by trying again. */

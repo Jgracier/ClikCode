@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -8,6 +8,17 @@ const steps: RecipeStep[] = [{ do: 'click', target: 'Continue with Google' }, { 
 const tmp = async <T>(fn: (dir: string) => Promise<T>): Promise<T> => { const dir = await mkdtemp(join(tmpdir(), 'clikcode-recipes-')); try { return await fn(dir); } finally { await rm(dir, { recursive: true, force: true }); } };
 
 describe('saving', () => {
+  it('never rewrites a recipe file that is there but cannot be read (every other route would go)', () => tmp(async dir => {
+    await saveRecipe(dir, { host: 'example.com', loginRoute: 'email', steps }, new Date('2026-01-01'));
+    const file = join(dir, 'computer', 'recipes', 'example.com.json');
+    const before = await readFile(file, 'utf8');
+    await chmod(file, 0o200);
+    try {
+      await expect(saveRecipe(dir, { host: 'example.com', loginRoute: 'google', steps })).rejects.toThrow(/EACCES/);
+      expect(await getRecipe(dir, 'example.com')).toBeUndefined();
+    } finally { await chmod(file, 0o600); }
+    expect(await readFile(file, 'utf8')).toBe(before);
+  }));
   it('stores a recipe per host and route and reads it back, newest verified first', () => tmp(async dir => {
     await saveRecipe(dir, { host: 'www.Example.com', loginRoute: 'email', steps }, new Date('2026-01-01'));
     await saveRecipe(dir, { host: 'example.com', loginRoute: 'google', steps, keyPage: 'https://example.com/keys', captureHint: 'Reveal, then Copy' }, new Date('2026-02-01'));

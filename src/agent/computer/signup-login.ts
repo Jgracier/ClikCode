@@ -5,6 +5,7 @@ import type { Page } from 'playwright-core';
 import { CredentialError, removeSavedLogin, savedLoginFields, savedLoginsForSite, saveLoginFields, saveNamedSecret, setLoginRejected, UNKNOWN_ACCOUNT } from './credential-vault.js';
 import { saysAccountExists } from './password-reset.js';
 import { sharedState } from './shared-state.js';
+import { fallback, swallowed } from '../../runtime/lifecycle-log.js';
 
 export { saysAccountExists };
 
@@ -62,12 +63,18 @@ export async function holdSignup(stateDir: string, page: Page, password: string,
 }
 
 /** The account's saved login before a sign-up touches it: its fields and whether the site had refused it. */
+/** Whether the vault can hold a login for `url` (an HTTPS page): any other page has none saved, which is an answer, not a failed read. */
+export function canHoldLogin(url: string): boolean {
+  try { const value = new URL(url); return value.protocol === 'https:' && !value.username && !value.password; } catch { /* fallback-ok: not a URL holds no login */ return false; }
+}
+
+// A vault that cannot be read is not "no prior login": the error stands, so a sign-up never saves over (or later removes) an account's
+// login on a read that failed.
 async function priorLogin(stateDir: string, url: string, username: string): Promise<Prior> {
-  try {
-    const found = (await savedLoginsForSite(stateDir, url)).filter(login => login.label.split(' · ').some(value => value.toLowerCase() === username.toLowerCase()))
-      .sort((a, b) => Number(a.rejected) - Number(b.rejected))[0];
-    return found ? { username, fields: await savedLoginFields(stateDir, url, found.id), rejected: found.rejected } : { username, rejected: false };
-  } catch { return { username, rejected: false }; }
+  if (!canHoldLogin(url)) return { username, rejected: false };
+  const found = (await savedLoginsForSite(stateDir, url)).filter(login => login.label.split(' · ').some(value => value.toLowerCase() === username.toLowerCase()))
+    .sort((a, b) => Number(a.rejected) - Number(b.rejected))[0];
+  return found ? { username, fields: await savedLoginFields(stateDir, url, found.id), rejected: found.rejected } : { username, rejected: false };
 }
 
 /** Call after a step of a sign-up form: when the site says the account already exists, nothing was created, so the password made
@@ -77,7 +84,8 @@ async function priorLogin(stateDir: string, url: string, username: string): Prom
 export async function signupFoundExistingAccount(stateDir: string, page: Page): Promise<string | undefined> {
   const waiting = pending.get(page);
   if (!waiting || page.isClosed()) return undefined;
-  const text = await page.locator('body').innerText({ timeout: 3_000 }).catch(() => '');
+  // Unread: nothing said, so nothing is dropped; the next step looks again.
+  const text = await page.locator('body').innerText({ timeout: 3_000 }).catch(fallback('agent/computer/signup-login', ''));
   if (!saysAccountExists(text)) return undefined;
   pending.delete(page);
   named.delete(page);
@@ -98,13 +106,12 @@ export async function signupFoundExistingAccount(stateDir: string, page: Page): 
 
 /** The password saved for this site and account (`email`), if any. A login the site refused is only returned when asked for. */
 export async function savedPasswordFor(stateDir: string, url: string, username: string | undefined, options: { rejected?: boolean } = {}): Promise<string | undefined> {
-  if (!username) return undefined;
-  try {
-    // A login the site took comes before one it refused (an older vault can still hold two entries for one account).
-    const found = (await savedLoginsForSite(stateDir, url)).filter(login => login.label.split(' · ').some(value => value.toLowerCase() === username.toLowerCase()))
-      .sort((a, b) => Number(a.rejected) - Number(b.rejected))[0];
-    return found && (options.rejected || !found.rejected) ? (await savedLoginFields(stateDir, url, found.id)).password : undefined;
-  } catch { return undefined; }
+  if (!username || !canHoldLogin(url)) return undefined;
+  // A login the site took comes before one it refused (an older vault can still hold two entries for one account). A vault that cannot
+  // be read throws: undefined means none is saved, which lets a caller make a new password or type the profile's.
+  const found = (await savedLoginsForSite(stateDir, url)).filter(login => login.label.split(' · ').some(value => value.toLowerCase() === username.toLowerCase()))
+    .sort((a, b) => Number(a.rejected) - Number(b.rejected))[0];
+  return found && (options.rejected || !found.rejected) ? (await savedLoginFields(stateDir, url, found.id)).password : undefined;
 }
 
 /** The password this site's account uses, for a password box that is not a sign-up: the one typed into this page's form, else the
@@ -115,10 +122,10 @@ export async function sitePasswordFor(stateDir: string, page: Page, email: strin
   if (typed) return typed;
   const byEmail = await savedPasswordFor(stateDir, page.url(), email);
   if (byEmail) return byEmail;
-  try {
-    const usable = (await savedLoginsForSite(stateDir, page.url())).filter(login => !login.rejected);
-    return usable.length === 1 ? (await savedLoginFields(stateDir, page.url(), usable[0]!.id)).password : undefined;
-  } catch { return undefined; }
+  // Unread throws, never "the vault holds none" (which would type the profile's password).
+  if (!canHoldLogin(page.url())) return undefined;
+  const usable = (await savedLoginsForSite(stateDir, page.url())).filter(login => !login.rejected);
+  return usable.length === 1 ? (await savedLoginFields(stateDir, page.url(), usable[0]!.id)).password : undefined;
 }
 
 /** Call after each step: remembers the email the form holds, and saves the login once the password fields are gone. */
@@ -129,16 +136,16 @@ export async function settleSignup(stateDir: string, page: Page): Promise<string
     const username = (await page.locator(NAME_FIELD).evaluateAll(nodes => nodes.map(node => (node as unknown as { value?: string }).value ?? '').find(value => value.includes('@')))) as string | undefined;
     if (username) waiting.username = username;
     if (await page.locator(`${PASSWORD_FIELD}:visible`).count()) return undefined;
-    pending.delete(page);
-    if (!waiting.username) return undefined;
+    if (!waiting.username) { pending.delete(page); return undefined; }
     // A password this replaces is kept as `previous_password`: the account may already have been made with it.
     const old = await savedPasswordFor(stateDir, page.url(), waiting.username, { rejected: true });
     await saveLoginFields(stateDir, page.url(), { username: waiting.username, password: waiting.password, ...(old && old !== waiting.password ? { previous_password: old } : {}) }, waiting.itemId);
     await keepNamed(stateDir, page, waiting.password);
+    pending.delete(page);
     const name = named.get(page);
     named.delete(page);
     return `Saved the new login for ${new URL(page.url()).hostname} (${waiting.username}) in ClikCode Secrets Manager${name ? `; the password is also saved as the secret "${name}"` : ''}.`;
-  } catch { return undefined; } // The page is navigating; the next step looks again.
+  } catch (error) { swallowed('agent/computer/signup-login', error); return undefined; } // The page is navigating, or the vault failed: still pending, the next step looks again.
 }
 
 export { generatePassword } from './password-policy.js';

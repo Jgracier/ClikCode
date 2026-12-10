@@ -6,6 +6,7 @@ import path from 'node:path';
 import { DESTRUCTIVE_STEP, normalizeHost, saveRecipe, type Recipe, type RecipeStep } from './signup-recipes.js';
 import { selectorsOf } from './keygrab-scope.js';
 import { sleep } from '../../runtime/sleep.js';
+import { fallback, swallowed } from '../../runtime/lifecycle-log.js';
 
 const same = (a: RecipeStep, b: RecipeStep): boolean => a.do === b.do && a.target === b.target && a.text === b.text;
 const label = (s: RecipeStep): string => `${s.do}${s.target ? ` "${s.target}"` : ''}${s.text ? ` "${s.text}"` : ''}${s.key ? ` ${s.key}` : ''}`;
@@ -85,8 +86,8 @@ interface CompactReport { host: string; route: string; before: RecipeStep[]; aft
 export async function compactSavedRecipes(stateDir: string, host: string, route?: string): Promise<CompactReport[]> {
   const file = recipeFile(stateDir, host);
   let raw: string;
-  try { raw = await fs.readFile(file, 'utf8'); } catch { return []; }
-  const all = (() => { try { const p = JSON.parse(raw) as unknown; return Array.isArray(p) ? p as Recipe[] : []; } catch { return []; } })();
+  try { raw = await fs.readFile(file, 'utf8'); } catch (error) { swallowed('agent/computer/recipe-tools', error); return []; } // nothing read, nothing rewritten
+  const all = (() => { try { const p = JSON.parse(raw) as unknown; return Array.isArray(p) ? p as Recipe[] : []; } catch { /* fallback-ok: a damaged file has nothing to compact and is not rewritten */ return []; } })();
   const reports: CompactReport[] = [];
   let backup: string | undefined;
   for (const recipe of all) {
@@ -144,7 +145,7 @@ export async function dryRunRecipe(recipe: Pick<Recipe, 'host' | 'steps' | 'keyP
   const settle = async (): Promise<void> => { for (let n = 0; n < 4 && recipe.steps[0] && !targetOnPage(recipe.steps[0], view); n++) { await sleep(port.settleMs ?? 1_500); view = await port.look(); } };
   await settle();
   if (recipe.steps[0] && !targetOnPage(recipe.steps[0], view) && port.login) {
-    if (await port.login().catch(() => false)) { await port.open(opened); view = await port.look(); await settle(); }
+    if (await port.login().catch(fallback('agent/computer/recipe-tools', false))) { await port.open(opened); view = await port.look(); await settle(); }
   }
   let skipped = false; // a submit was not pressed: pages after it never appear, so an absent target is unchecked, not missing
   for (const [i, step] of recipe.steps.entries()) {

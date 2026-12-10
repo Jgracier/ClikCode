@@ -1,4 +1,4 @@
-import { mkdtemp, rm, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -109,6 +109,20 @@ describe('sweeping a browser', () => {
     const records = await readTabRecords(stateDir);
     expect(records.find(r => r.id === 'a')).toMatchObject({ ownerPid: 555, tab: 'main' });
     expect(records.find(r => r.id === 'a')?.unrecorded).toBeUndefined();
+  });
+
+  it('closes and forgets nothing when the records cannot be read (every page would read as no one\'s)', async () => {
+    await writeTabRecord(stateDir, rec('mine', { tab: 'main', lastUsedAt: now - 30 * MIN }));
+    const fake = browser(['mine', 'other']);
+    const tabs = path.join(stateDir, 'computer', 'tabs');
+    await chmod(tabs, 0o300);
+    try {
+      await expect(readTabRecords(stateDir)).rejects.toThrow(/EACCES/);
+      expect(await allTabs(stateDir, { now, list: fake.list })).toBeUndefined();
+      expect(await sweepTabs(stateDir, { now: now + 25 * MIN, limits, alive, list: fake.list, close: fake.close })).toEqual([]);
+    } finally { await chmod(tabs, 0o700); }
+    expect(fake.closed).toEqual([]);
+    expect((await readTabRecords(stateDir)).map(r => r.id)).toEqual(['mine']);
   });
 
   it('never closes the last page', async () => {

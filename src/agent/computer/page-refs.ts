@@ -7,7 +7,7 @@
  * the same reference back); and, when the page drew a new node, by the role and name the agent was shown for it, if exactly one
  * visible element still answers to them. */
 import type { Frame, Locator, Page } from 'playwright-core';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { check, quiet } from '../../runtime/lifecycle-log.js';
 import { sharedState } from './shared-state.js';
 
 export const REF = /^(?:f\d+)?e\d+$/;
@@ -42,7 +42,7 @@ export function rememberRefs(page: Page, snapshot: string): void {
 
 export function rememberedRef(page: Page, ref: string): RefName | undefined { return remembered.get(page)?.get(ref); }
 
-const present = async (locator: Locator): Promise<boolean> => (await locator.count().catch(() => 0)) > 0;
+const present = async (locator: Locator): Promise<boolean> => (await locator.count().catch(() => 0)) > 0; // fallback-ok: probe: a frame that navigated throws for a gone ref, the same fact as 0
 
 /** The element `ref` points at. Throws, saying what the reference was and what the page has now, when it is not there. */
 export async function resolveRef(page: Page, ref: string): Promise<Locator> {
@@ -56,12 +56,15 @@ export async function resolveRef(page: Page, ref: string): Promise<Locator> {
   if (was?.name && was.role !== 'generic' && was.role !== 'text') {
     const scopes: Array<Page | Frame> = [page, ...page.frames().filter(frame => frame !== page.mainFrame() && frame.url() && frame.url() !== 'about:blank')];
     let only: Locator | undefined;
+    // A scope that cannot be counted may hold a second match: the one found is not taken as the only one.
+    let unread = false;
     for (const scope of scopes) {
       const same = scope.getByRole(was.role as never, { name: was.name, exact: true }).locator('visible=true');
-      const count = await same.count().catch(() => 0);
-      if (count) { matches += count; only = same.first(); }
+      const count = await check('agent/computer/page-refs', same.count());
+      if (!count.known) { unread = true; continue; }
+      if (count.value) { matches += count.value; only = same.first(); }
     }
-    if (matches === 1 && only) return only;
+    if (matches === 1 && only && !unread) return only;
   }
   const what = was?.name ? ` It was the ${was.role} "${was.name}"${matches > 1 ? `, and ${matches} elements answer to that now` : ', which the page no longer shows'}.` : '';
   throw new Error(`Nothing on the page has the reference ${ref} now: the page removed or replaced that element after it was read.${what} Observe the page again, or name the control by its visible text.`);

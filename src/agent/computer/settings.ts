@@ -3,20 +3,42 @@ import fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { objectOrEmpty, updateJsonFile } from '../../session/store/json-file.js';
+import { check, checkSync, type Check } from '../../runtime/lifecycle-log.js';
+
+const AREA = 'agent/computer/settings';
 
 export function computerSettingsPath(stateDir: string): string {
   return path.join(stateDir, 'computer', 'settings.json');
 }
 
+const parsed = (text: string): Check<Record<string, unknown>> => checkSync(AREA, () => {
+  const value = JSON.parse(text) as unknown;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('computer settings are not an object');
+  return value as Record<string, unknown>;
+});
+
+/** The settings: {} when there is no file. One that is there but cannot be read or parsed is unknown, never the defaults: each
+ * reader answers its own safe value for that (computer use off, no captcha solving), not the one the person may have turned off. */
+export async function readComputerSettings(stateDir: string): Promise<Check<Record<string, unknown>>> {
+  const text = await check(AREA, fs.readFile(computerSettingsPath(stateDir), 'utf8'), { absentAs: '{}' });
+  return text.known ? parsed(text.value) : text;
+}
+
+function readComputerSettingsSync(stateDir: string): Check<Record<string, unknown>> {
+  const text = checkSync(AREA, () => readFileSync(computerSettingsPath(stateDir), 'utf8'), { absentAs: '{}' });
+  return text.known ? parsed(text.value) : text;
+}
+
+/** Unknown settings: off (the person may have turned it off). */
 export async function computerEnabled(stateDir: string): Promise<boolean> {
-  try { return (JSON.parse(await fs.readFile(computerSettingsPath(stateDir), 'utf8')) as { enabled?: unknown }).enabled !== false; }
-  catch { return true; }
+  const settings = await readComputerSettings(stateDir);
+  return settings.known && settings.value.enabled !== false;
 }
 
 /** Permission decisions are synchronous; tool execution rechecks the setting. */
 export function computerEnabledSync(stateDir: string): boolean {
-  try { return (JSON.parse(readFileSync(computerSettingsPath(stateDir), 'utf8')) as { enabled?: unknown }).enabled !== false; }
-  catch { return true; }
+  const settings = readComputerSettingsSync(stateDir);
+  return settings.known && settings.value.enabled !== false;
 }
 
 async function writeSettings(stateDir: string, change: Record<string, boolean | string>): Promise<void> {
@@ -29,9 +51,10 @@ export async function setComputerEnabled(stateDir: string, enabled: boolean): Pr
 
 /** On unless the user turned it off (`clikcode computer passwords off`): the browser tool makes up a strong, unique
  * password for each signup form it fills, keeps it in Secrets Manager with the login, and never shows it. */
+/** Unknown settings: on, the default (a unique password kept in Secrets Manager, never a reused one). */
 export async function generatedPasswordsAllowed(stateDir: string): Promise<boolean> {
-  try { return (JSON.parse(await fs.readFile(computerSettingsPath(stateDir), 'utf8')) as { generatePasswords?: unknown }).generatePasswords !== false; }
-  catch { return true; }
+  const settings = await readComputerSettings(stateDir);
+  return !settings.known || settings.value.generatePasswords !== false;
 }
 
 export async function setGeneratedPasswords(stateDir: string, allowed: boolean): Promise<void> {
@@ -41,8 +64,8 @@ export async function setGeneratedPasswords(stateDir: string, allowed: boolean):
 /** Off unless the user turned it on (`clikcode computer headless on`) or CLIKCODE_BROWSER_HEADLESS=1: the browser runs
  * with no window at all. A Linux computer with no display does this by itself. */
 export async function headlessSetting(stateDir: string): Promise<boolean> {
-  try { return (JSON.parse(await fs.readFile(computerSettingsPath(stateDir), 'utf8')) as { headless?: unknown }).headless === true; }
-  catch { return false; }
+  const settings = await readComputerSettings(stateDir);
+  return settings.known && settings.value.headless === true;
 }
 
 export async function setHeadless(stateDir: string, on: boolean): Promise<void> {
@@ -53,11 +76,11 @@ export async function setHeadless(stateDir: string, on: boolean): Promise<void> 
  * Browser Use Cloud only when asked to (a page the local browser cannot get past). `browser-use`: every tab in the cloud.
  * The cloud is a billed remote browser; turning it on never copies local cookies. */
 export type BrowserProvider = 'local' | 'auto' | 'browser-use';
+/** Unknown settings: local (the billed cloud is never chosen on a read that failed). */
 export async function browserProvider(stateDir: string): Promise<BrowserProvider> {
-  try {
-    const value = (JSON.parse(await fs.readFile(computerSettingsPath(stateDir), 'utf8')) as { browserProvider?: unknown }).browserProvider;
-    return value === 'browser-use' || value === 'auto' ? value : 'local';
-  } catch { return 'local'; }
+  const settings = await readComputerSettings(stateDir);
+  const value = settings.known ? settings.value.browserProvider : undefined;
+  return value === 'browser-use' || value === 'auto' ? value : 'local';
 }
 export async function setBrowserProvider(stateDir: string, provider: BrowserProvider): Promise<void> {
   await writeSettings(stateDir, { browserProvider: provider });
@@ -70,8 +93,8 @@ export async function setBrowserProvider(stateDir: string, provider: BrowserProv
 export type BrowserDisplay = 'hidden' | 'visible';
 export const parseBrowserDisplay = (value: unknown): BrowserDisplay | undefined => (value === 'hidden' || value === 'visible' ? value : undefined);
 export async function browserDisplay(stateDir: string): Promise<BrowserDisplay> {
-  try { return parseBrowserDisplay((JSON.parse(await fs.readFile(computerSettingsPath(stateDir), 'utf8')) as { display?: unknown }).display) ?? 'hidden'; }
-  catch { return 'hidden'; }
+  const settings = await readComputerSettings(stateDir);
+  return (settings.known ? parseBrowserDisplay(settings.value.display) : undefined) ?? 'hidden';
 }
 export async function setBrowserDisplay(stateDir: string, display: BrowserDisplay): Promise<void> {
   await writeSettings(stateDir, { display });
@@ -82,9 +105,10 @@ export const COMPUTER_OFF = 'Computer use is off. Run `clikcode computer on` to 
 /** Off unless the user turned it on: a private prompt the browser tool would show (a password, a code, an account
  * choice) is instead parked in the vendor queue as needs-human, and the agent is told to move on. For a long run
  * over many vendors that nobody sits through. */
+/** Unknown settings: off (a person is asked, nothing is parked). */
 export async function unattendedEnabled(stateDir: string): Promise<boolean> {
-  try { return (JSON.parse(await fs.readFile(computerSettingsPath(stateDir), 'utf8')) as { unattended?: unknown }).unattended === true; }
-  catch { return false; }
+  const settings = await readComputerSettings(stateDir);
+  return settings.known && settings.value.unattended === true;
 }
 
 export async function setUnattended(stateDir: string, on: boolean): Promise<void> {
@@ -95,9 +119,10 @@ export async function setUnattended(stateDir: string, on: boolean): Promise<void
  * solves it itself -- a picture of the challenge goes to the initiating chat's subscription models and its answer is
  * played back into the page at a visitor's pace. This is built-in captcha solving, the same capability other
  * agents get from an external solving service; nothing leaves this machine but the puzzle's pixels. */
+/** Unknown settings: off (the person may have turned it off; nothing is sent to a model on a read that failed). */
 export async function captchaSolvingAllowed(stateDir: string): Promise<boolean> {
-  try { return (JSON.parse(await fs.readFile(computerSettingsPath(stateDir), 'utf8')) as { solveCaptchas?: unknown }).solveCaptchas !== false; }
-  catch { return true; }
+  const settings = await readComputerSettings(stateDir);
+  return settings.known && settings.value.solveCaptchas !== false;
 }
 
 export async function setCaptchaSolving(stateDir: string, allowed: boolean): Promise<void> {
@@ -147,8 +172,8 @@ export function parseEgress(value: unknown): EgressEntry[] {
 
 /** The configured ways out (home not included). */
 export async function egressSetting(stateDir: string): Promise<EgressEntry[]> {
-  try { return parseEgress((JSON.parse(await fs.readFile(computerSettingsPath(stateDir), 'utf8')) as { egress?: unknown }).egress); }
-  catch { return []; }
+  const settings = await readComputerSettings(stateDir);
+  return settings.known ? parseEgress(settings.value.egress) : [];
 }
 
 /** Every way out in the order they are tried: home first, then the configured ones. */
@@ -195,10 +220,10 @@ type TunableValue<K extends ComputerTunable> = (typeof COMPUTER_TUNABLES)[K]['de
 
 export async function computerTunable<K extends ComputerTunable>(stateDir: string, name: K): Promise<TunableValue<K>> {
   const fallback = COMPUTER_TUNABLES[name].default as TunableValue<K>;
-  try {
-    const value = ((JSON.parse(await fs.readFile(computerSettingsPath(stateDir), 'utf8')) as { tunables?: Record<string, unknown> }).tunables ?? {})[name];
-    return (typeof value === typeof fallback ? value : fallback) as TunableValue<K>;
-  } catch { return fallback; }
+  const settings = await readComputerSettings(stateDir);
+  const tunables = settings.known ? settings.value.tunables : undefined;
+  const value = tunables && typeof tunables === 'object' ? (tunables as Record<string, unknown>)[name] : undefined;
+  return (typeof value === typeof fallback ? value : fallback) as TunableValue<K>;
 }
 
 /** Sets one tunable from its text form (on/off/true/false for a switch); `default` removes it. Returns the value now in force. */

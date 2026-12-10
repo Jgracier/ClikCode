@@ -8,6 +8,7 @@ import { CAPTCHA_WORDS } from './human-check-words.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { keyShaped } from './secret-finder.js';
+import { fallback, swallowed } from '../../runtime/lifecycle-log.js';
 
 const LOGIN_ROUTES = ['google', 'github', 'email'] as const;
 export type LoginRoute = typeof LOGIN_ROUTES[number];
@@ -22,7 +23,7 @@ export const destructiveStep = (step: RecipeStep): boolean => step.do !== 'fill'
 /** Hosts a recipe's replay may be on: its own host and subdomains, and the sign-in provider of its route. */
 export function replayHostAllowed(recipe: Pick<Recipe, 'host' | 'loginRoute'>, url: string): boolean {
   let host = '';
-  try { const u = new URL(url); if (u.protocol !== 'https:' && u.protocol !== 'http:') return false; host = u.hostname.toLowerCase().replace(/^www\./, ''); } catch { return false; }
+  try { const u = new URL(url); if (u.protocol !== 'https:' && u.protocol !== 'http:') return false; host = u.hostname.toLowerCase().replace(/^www\./, ''); } catch { /* fallback-ok: not a URL is never a replay host */ return false; }
   const own = recipe.host.toLowerCase().replace(/^www\./, '');
   if (host === own || host.endsWith(`.${own}`)) return true;
   if (recipe.loginRoute === 'google') return host === 'accounts.google.com';
@@ -68,14 +69,24 @@ export function recipeProblem(input: { steps?: unknown; loginRoute?: unknown; ke
   if (input.steps.length > MAX_STEPS) return `A recipe holds at most ${MAX_STEPS} steps.`;
   for (const [i, step] of input.steps.entries()) { const why = stepProblem(step, i); if (why) return why; }
   if (input.keyPage !== undefined) {
-    try { const u = new URL(String(input.keyPage)); if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.search.length > 200 || keyShaped(u.pathname.split('/').pop() ?? '')) return 'key_page must be a plain http(s) address without credentials or tokens.'; } catch { return 'key_page must be a web address.'; }
+    try { const u = new URL(String(input.keyPage)); if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.search.length > 200 || keyShaped(u.pathname.split('/').pop() ?? '')) return 'key_page must be a plain http(s) address without credentials or tokens.'; } catch { /* fallback-ok: the parse failure is the answer */ return 'key_page must be a web address.'; }
   }
   if (input.captureHint !== undefined && (typeof input.captureHint !== 'string' || input.captureHint.length > 500 || input.captureHint.split(/\s+/).some(w => keyShaped(w.replace(/^[("'`]+|[)"'`,.;]+$/g, ''))))) return 'capture_hint must be short text without a key or token.';
   return undefined;
 }
 
-async function readAll(stateDir: string, host: string): Promise<Recipe[]> {
-  try { const parsed = JSON.parse(await fs.readFile(file(stateDir, host), 'utf8')) as unknown; return Array.isArray(parsed) ? parsed as Recipe[] : []; } catch { return []; }
+/** A host's recipes: none when there is no file. A file that cannot be read throws for a save (`forWrite`), which rewrites the whole
+ * file and would drop every other route's recipe; a read answers none, logged. A damaged file holds none either way (it is replaced). */
+async function readAll(stateDir: string, host: string, forWrite = false): Promise<Recipe[]> {
+  let text: string;
+  try { text = await fs.readFile(file(stateDir, host), 'utf8'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (forWrite) throw error;
+    swallowed('agent/computer/signup-recipes', error);
+    return [];
+  }
+  try { const parsed = JSON.parse(text) as unknown; return Array.isArray(parsed) ? parsed as Recipe[] : []; } catch { /* fallback-ok: a damaged file holds no recipe */ return []; }
 }
 
 /** The recipe for a host (the named route, else the most recently verified). */
@@ -90,7 +101,7 @@ export async function saveRecipe(stateDir: string, input: { host: string; loginR
   const why = recipeProblem(input, options);
   if (why) throw new Error(`Recipe not saved: ${why}`);
   const recipe: Recipe = { host, loginRoute: input.loginRoute as LoginRoute, steps: (input.steps as RecipeStep[]).map(s => ({ ...s })), ...(input.keyPage ? { keyPage: input.keyPage } : {}), ...(input.captureHint ? { captureHint: input.captureHint } : {}), verifiedAt: now.toISOString() };
-  const rest = (await readAll(stateDir, host)).filter(r => r.loginRoute !== recipe.loginRoute);
+  const rest = (await readAll(stateDir, host, true)).filter(r => r.loginRoute !== recipe.loginRoute);
   await fs.mkdir(path.dirname(file(stateDir, host)), { recursive: true, mode: 0o700 });
   await fs.writeFile(file(stateDir, host), `${JSON.stringify([...rest, recipe], null, 2)}\n`, { mode: 0o600 });
   return recipe;
@@ -102,7 +113,7 @@ export const fillPlaceholders = (text: string | undefined, values: Readonly<Reco
 
 export async function listRecipes(stateDir: string): Promise<Recipe[]> {
   let names: string[] = [];
-  try { names = await fs.readdir(path.join(stateDir, 'computer', 'recipes')); } catch { return []; }
+  try { names = await fs.readdir(path.join(stateDir, 'computer', 'recipes')); } catch (error) { swallowed('agent/computer/signup-recipes', error); return []; } // a listing: none shown
   const out: Recipe[] = [];
   for (const name of names.filter(n => n.endsWith('.json'))) out.push(...await readAll(stateDir, name.slice(0, -5)));
   return out.sort((a, b) => a.host.localeCompare(b.host));
@@ -162,12 +173,12 @@ export async function replayRecipe(recipe: Recipe, run: (steps: RecipeStep[], gu
   const result = await run(steps, async () => {
     left = offSite();
     if (left !== undefined) return `the page left ${recipe.host} (it is on ${left})`;
-    blocker = detectBlocker(await readPage().catch(() => ''));
+    blocker = detectBlocker(await readPage().catch(fallback('agent/computer/signup-recipes', '')));
     // A captcha is answered on the spot (twice at most in one replay) and the replay carries on; only one that stays is a stop.
     if (blocker === 'a captcha' && pastCaptcha && answered < 2) {
       answered++;
       // The solver's word that the check took the answer is what counts: a ticked box still says "I'm not a robot".
-      if (await pastCaptcha().catch(() => false)) blocker = undefined;
+      if (await pastCaptcha().catch(() => false)) blocker = undefined; // fallback-ok: probe: a solver that threw did not pass it, so it stays a stop
     }
     return blocker;
   });
