@@ -3,7 +3,7 @@
  * (the password for sign-ups, a recovery code): only their names are in the profile record, the values live in
  * Secrets Manager, and nothing returns one to the agent; a form field is filled from it without being shown it.
  * Several profiles can exist (personal, company); the user picks one when more than one fits. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
 import { deleteNamedSecret, readNamedSecret, readVaultRecords, removeVaultRecord, saveNamedSecret, writeVaultRecord } from './credential-vault.js';
 import { keyShaped } from './secret-finder.js';
@@ -61,7 +61,7 @@ export async function saveProfile(stateDir: string, input: { id?: string; label?
 
 export async function removeProfile(stateDir: string, id: string): Promise<boolean> {
   const profile = (await listProfiles(stateDir)).find(item => item.id === id);
-  for (const key of Object.keys(profile?.secrets ?? {})) await deleteNamedSecret(stateDir, secretName(id, key)).catch(() => false);
+  for (const key of Object.keys(profile?.secrets ?? {})) await deleteNamedSecret(stateDir, secretName(id, key)).catch(fallback('agent/computer/profiles', false));
   return removeVaultRecord(stateDir, FOLDER, id);
 }
 

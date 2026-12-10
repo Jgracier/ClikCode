@@ -32,7 +32,7 @@ const FORGOT = /forgot|reset (?:your )?password|can.?t (?:sign|log) in|trouble (
 /** Where a forgot-password link goes, for a link whose words say nothing ("Reset it here." after "Forgot your password?" on
  * auth.userlist.com, to /passwords/new): Rails' /password(s)/new request form, and the forgot/reset/recover paths. Path only. */
 const FORGOT_PATH = /\/passwords?\/new\b|forgot|(?:reset|recover)[-_]?(?:your[-_]?)?password|password[-_]?(?:reset|recovery)|(?:^|\/)(?:reset|recover)(?:$|[/_-])/i;
-const forgotPath = (href: string | undefined): boolean => { try { return !!href && FORGOT_PATH.test(new URL(href, 'https://x.invalid').pathname); } catch { return false; } };
+const forgotPath = (href: string | undefined): boolean => { try { return !!href && FORGOT_PATH.test(new URL(href, 'https://x.invalid').pathname); } catch { /* fallback-ok: not a URL is not a forgot path */ return false; } };
 // The button that asks for the reset email, however the site words it: "Send", "Email password reset link" (emailvalidation.io),
 // "Email me a link", "Get a reset link", "Recover password", "Request reset". Sign-in buttons and the other ways in never match.
 const SEND = /^(?:send|reset|recover|continue|submit|next|email|e-mail|mail|request|get)\b|\b(?:reset|recovery|magic) link\b/i;

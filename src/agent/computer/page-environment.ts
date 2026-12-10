@@ -3,7 +3,7 @@
  * Emulation is set over the DevTools protocol on one session per tab; Chrome drops it when that session closes, so
  * it lasts while the tab and this connection do. */
 import { egressOfPage } from './egress.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../../runtime/lifecycle-log.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { CDPSession, Page } from 'playwright-core';
@@ -126,7 +126,7 @@ export async function printPdf(page: Page, stateDir: string, chat: string | unde
   catch (error) { throw new Error(`The browser could not print this page to a PDF (${error instanceof Error ? error.message.split('\n')[0] : String(error)}). Printing needs a Chrome that supports it; headless mode (clikcode computer headless on) always does.`); }
   const dir = downloadsDir(stateDir, chat);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-  const title = (await page.title().catch(() => '')) || new URL(page.url()).hostname || 'page';
+  const title = (await page.title().catch(fallback('agent/computer/page-environment', ''))) || new URL(page.url()).hostname || 'page';
   const wanted = safeFileName(options.file_name?.trim() || title).replace(/\.pdf$/i, '');
   const file = await freeName(dir, `${wanted}.pdf`);
   await fs.writeFile(file, Buffer.from(data, 'base64'), { mode: 0o600 });

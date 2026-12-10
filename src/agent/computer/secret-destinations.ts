@@ -9,7 +9,7 @@
  * ClikCode account store); no other code path runs a command. The user adds their own
  * with one line (`clikcode computer destination add`), kept in `computer/destinations.json`. The agent cannot add or change one, so what can ever
  * run is decided by the user, not by a page the agent happens to be reading. */
-import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { check, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { runCli } from './run-cli.js';
@@ -103,7 +103,7 @@ export function normalizeSendTo(value: unknown): Destination[] | undefined {
   };
   if (Array.isArray(value)) return (value as Destination[]).map(plain);
   // A harness whose cached schema lacks a nested argument can hand it over as JSON text.
-  if (typeof value === 'string' && /^\s*[[{]/.test(value)) { try { return normalizeSendTo(JSON.parse(value)); } catch { return undefined; } }
+  if (typeof value === 'string' && /^\s*[[{]/.test(value)) { try { return normalizeSendTo(JSON.parse(value)); } catch { /* fallback-ok: text that is not JSON is no plan */ return undefined; } }
   if (typeof value === 'string' && value) return [{ to: value }];
   if (value && typeof value === 'object') return [plain(value as Destination)];
   return undefined;
@@ -238,7 +238,7 @@ export async function vendorMfaAccounts(signal?: AbortSignal): Promise<string[]>
  */
 export function vendorMfaAccountFor(siteUrl: string, accounts: readonly string[]): string | undefined {
   let labels: string[];
-  try { labels = new URL(siteUrl).hostname.toLowerCase().split('.'); } catch { return undefined; }
+  try { labels = new URL(siteUrl).hostname.toLowerCase().split('.'); } catch { /* fallback-ok: not a URL matches no account */ return undefined; }
   const matches = accounts.filter(account => { const vendor = account.split('/')[0]!.toLowerCase(); return vendor.length >= 3 && labels.includes(vendor); });
   return matches.length === 1 ? matches[0] : undefined;
 }
@@ -335,7 +335,10 @@ export async function destinationProblem(stateDir: string, list: readonly unknow
       if (read.problem) return `${at}: ${read.problem}`;
       const refs = Object.entries(read.values ?? {}).flatMap(([name, v]) => { const m = VAULT_REF.exec(v); return m ? [[name, m[1]!] as const] : []; });
       if (refs.length) {
-        const have = await namedSecretNames(stateDir).catch(() => [] as string[]);
+        // A list that cannot be read is not "not there": the plan waits for one that can.
+        const names = await check('agent/computer/secret-destinations', namedSecretNames(stateDir));
+        if (!names.known) return `${at}: the Secrets Manager could not be read to check the saved secrets named (${names.reason}).`;
+        const have = names.value;
         const lost = refs.find(([, saved]) => !have.includes(saved));
         if (lost) return `${at}: values.${lost[0]} names a saved secret "${lost[1]}" that is not in the Secrets Manager.`;
       }
@@ -353,7 +356,10 @@ export async function destinationProblem(stateDir: string, list: readonly unknow
         if (unknown.length || missing.length) return `${at}: ${unknown.length ? `values has ${unknown.join(', ')}, which ${d.with.integration} does not take` : `${d.with.integration} needs a value for ${missing.join(', ')}`}. ${describeDeclared(d.with.integration, known)} Example: {"to":"${d.to}","with":{"integration":"${d.with.integration}"},"values":{${Object.keys(known).map(name => `"${name}":"..."`).join(',')}}}`;
       }
     }
-    const saved = template.vaultSlots?.length ? await namedSecretNames(stateDir).catch(() => [] as string[]) : [];
+    const names = template.vaultSlots?.length ? await check('agent/computer/secret-destinations', namedSecretNames(stateDir)) : { known: true as const, value: [] as string[] };
+    // Unread: a saved secret's name could pass as a plain value, and a named one could not be found.
+    if (!names.known) return `${at}: the Secrets Manager could not be read to check the saved secrets this needs (${names.reason}).`;
+    const saved = names.value;
     for (const slot of slotsOf(template)) {
       const value = d.with?.[slot];
       const ref = typeof value === 'string' && template.vaultSlots?.includes(slot) ? VAULT_REF.exec(value) : null;
@@ -470,7 +476,9 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
     for (const [slot, raw] of Object.entries(given)) {
       const ref = template.vaultSlots?.includes(slot) ? VAULT_REF.exec(raw) : null;
       if (!ref) { params[slot] = raw; continue; }
-      const stored = (await readNamedSecret(stateDir, ref[1]!).catch(() => '')).trim();
+      const read = await check('agent/computer/secret-destinations', readNamedSecret(stateDir, ref[1]!));
+      if (!read.known) { unreadable = `The saved secret "${ref[1]}" could not be read (${read.reason}), so ${slot} could not be filled.`; break; }
+      const stored = (read.value ?? '').trim();
       if (!stored || !SAFE_VALUE.test(stored)) { unreadable = `The saved secret "${ref[1]}" is missing or is not a plain id, so ${slot} could not be filled.`; break; }
       params[slot] = stored;
     }
@@ -487,7 +495,9 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
       for (const [name, v] of Object.entries(extra.values)) {
         const ref = VAULT_REF.exec(v);
         if (!ref) continue;
-        const stored = (await readNamedSecret(stateDir, ref[1]!).catch(() => '')).trim();
+        const read = await check('agent/computer/secret-destinations', readNamedSecret(stateDir, ref[1]!));
+        if (!read.known) { bad = `The saved secret "${ref[1]}" could not be read (${read.reason}), so ${name} could not be filled.`; break; }
+        const stored = (read.value ?? '').trim();
         if (!VALUE_TEXT.test(stored)) { bad = `The saved secret "${ref[1]}" is missing or is not a plain value, so ${name} could not be filled (${VALUE_FORMAT}).`; break; }
         extra.values[name] = stored;
       }

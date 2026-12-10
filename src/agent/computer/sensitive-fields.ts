@@ -4,7 +4,7 @@
 import type { Page } from 'playwright-core';
 import { allComputerPages, computerBrowserPids } from './browser.js';
 import { secretRef } from './secret-scrubber.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 
 /** A card box that does not carry the standard cc-* autocomplete: named for the number or the security code. */
 const CARD_BOX = ['cardnumber', 'card-number', 'card_number', 'ccnumber', 'cc-number', 'cc_number'].flatMap(word => [`input[name*="${word}" i]`, `input[id*="${word}" i]`]).join(', ')
@@ -111,7 +111,7 @@ function keyFieldValuesInPage(): string[] {
 /** Values the agent must never read from a page's text inputs. */
 export async function keyFieldValues(page: Page): Promise<string[]> {
   try { return await page.evaluate(keyFieldValuesInPage); }
-  catch { return []; } // The page is navigating.
+  catch (error) { swallowed('agent/computer/sensitive-fields', error); return []; } // The page is navigating: the reads after this one fail with it.
 }
 
 
@@ -188,7 +188,7 @@ function pageSecretsInPage(): PageSecret[] {
 export async function pageSecrets(page: Page): Promise<PageSecret[]> {
   const out = new Map<string, string>();
   let frames: ReturnType<Page['frames']> = [];
-  try { frames = page.frames(); } catch { return []; }
+  try { frames = page.frames(); } catch { /* fallback-ok: a closed page shows nothing */ return []; }
   for (const frame of frames) {
     if (frame.isDetached()) continue;
     try { for (const found of await frame.evaluate(pageSecretsInPage)) if (!out.has(found.value)) out.set(found.value, found.label); }

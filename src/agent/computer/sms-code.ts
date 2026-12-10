@@ -6,18 +6,18 @@ import { spawn } from 'node:child_process';
 import { SSH_PIPE } from '../../remote/ssh.js';
 import { objectOrEmpty, updateJsonFile } from '../../session/store/json-file.js';
 import { verificationCode } from './email-code.js';
-import { computerSettingsPath } from './settings.js';
+import { computerSettingsPath, readComputerSettings } from './settings.js';
+import { check } from '../../runtime/lifecycle-log.js';
 
 const TARGET = /^(?:[A-Za-z0-9._-]{1,64}@)?[A-Za-z0-9._-]{1,253}$/;
 /** Apple's clock starts at 2001-01-01; macOS 10.13 and later count nanoseconds, older ones seconds. */
 const APPLE_EPOCH = 978_307_200;
 
 export async function smsSource(stateDir: string): Promise<string | undefined> {
-  const { readFile } = await import('node:fs/promises');
-  try {
-    const value = (JSON.parse(await readFile(computerSettingsPath(stateDir), 'utf8')) as { smsSsh?: unknown }).smsSsh;
-    return typeof value === 'string' && TARGET.test(value) ? value : undefined;
-  } catch { return undefined; }
+  // Settings that cannot be read name no source (logged there): no texts are read, nothing else is decided on it.
+  const settings = await readComputerSettings(stateDir);
+  const value = settings.known ? settings.value.smsSsh : undefined;
+  return typeof value === 'string' && TARGET.test(value) ? value : undefined;
 }
 
 export async function setSmsSource(stateDir: string, target: string | undefined): Promise<void> {
@@ -126,13 +126,11 @@ export const TWILIO_SID_SECRET = 'sms-twilio/sid';
 export const TWILIO_KEY_SECRET = 'sms-twilio/key';
 
 export async function twilioSms(stateDir: string): Promise<TwilioSms | undefined> {
-  const { readFile } = await import('node:fs/promises');
-  try {
-    const value = (JSON.parse(await readFile(computerSettingsPath(stateDir), 'utf8')) as { smsTwilio?: Partial<TwilioSms> }).smsTwilio;
-    if (!value || !TWILIO_NUMBER.test(value.number ?? '') || !TWILIO_ACCOUNT.test(value.account ?? '')) return undefined;
-    const others = (Array.isArray(value.others) ? value.others : []).filter((n): n is string => typeof n === 'string' && TWILIO_NUMBER.test(n));
-    return { number: value.number!, account: value.account!, ...(others.length ? { others } : {}) };
-  } catch { return undefined; }
+  const settings = await readComputerSettings(stateDir);
+  const value = (settings.known ? settings.value.smsTwilio : undefined) as Partial<TwilioSms> | undefined;
+  if (!value || typeof value !== 'object' || !TWILIO_NUMBER.test(value.number ?? '') || !TWILIO_ACCOUNT.test(value.account ?? '')) return undefined;
+  const others = (Array.isArray(value.others) ? value.others : []).filter((n): n is string => typeof n === 'string' && TWILIO_NUMBER.test(n));
+  return { number: value.number!, account: value.account!, ...(others.length ? { others } : {}) };
 }
 
 export async function setTwilioSms(stateDir: string, value: TwilioSms | undefined): Promise<void> {
@@ -166,7 +164,9 @@ export function applyTwilioSetting(current: TwilioSms | undefined, setting: stri
 /** The texts the Twilio number received since `sinceUnixSeconds`, as rows like the Mac's (unix seconds, sender, text). */
 export async function askTwilio(stateDir: string, sms: TwilioSms, sinceUnixSeconds: number, signal?: AbortSignal, fetcher: typeof fetch = fetch, given?: { sid: string; key: string }): Promise<{ rows: string } | { error: string }> {
   const { readNamedSecret } = await import('./credential-vault.js');
-  const [sid, key] = given ? [given.sid, given.key] : await Promise.all([readNamedSecret(stateDir, TWILIO_SID_SECRET), readNamedSecret(stateDir, TWILIO_KEY_SECRET)]).catch(() => [undefined, undefined]);
+  const keys = given ? { known: true as const, value: [given.sid, given.key] } : await check('agent/computer/sms-code', Promise.all([readNamedSecret(stateDir, TWILIO_SID_SECRET), readNamedSecret(stateDir, TWILIO_KEY_SECRET)]));
+  if (!keys.known) return { error: `The Twilio API key to read ${sms.number}'s texts could not be read (${keys.reason}).` };
+  const [sid, key] = keys.value;
   if (!sid || !key) return { error: `No Twilio API key is saved to read ${sms.number}'s texts (vault names ${TWILIO_SID_SECRET} and ${TWILIO_KEY_SECRET}).` };
   // DateSent filters by day only: the day before covers a code sent just after midnight UTC; rows older than `since` are dropped here.
   const day = new Date((sinceUnixSeconds - 86_400) * 1000).toISOString().slice(0, 10);

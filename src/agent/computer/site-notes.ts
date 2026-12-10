@@ -13,8 +13,13 @@ function notesFile(stateDir: string, host: string): string {
   return path.join(stateDir, 'computer', 'notes', `${safe}.md`);
 }
 
+/** The notes for a host; '' when there are none. A file that is there but cannot be read throws: addSiteNote would write over it. */
 export async function readSiteNotes(stateDir: string, host: string): Promise<string> {
-  try { return (await fs.readFile(notesFile(stateDir, host), 'utf8')).trim(); } catch { return ''; }
+  const text = await fs.readFile(notesFile(stateDir, host), 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  return text.trim();
 }
 
 /** Adds a note (newest last), keeping the newest MAX_CHARS. A note holding a key-like value is refused whole. */

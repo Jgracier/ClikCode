@@ -75,7 +75,7 @@ function loginSubmit(form: FormSignals | undefined): boolean {
 /** A page's path: what it is, by its own address. Never the host (login.twilio.com/u/reset-password is a reset page) and never the
  * query (/register?return_to=/signin is a sign-up page). */
 export function pagePath(url: string): string {
-  try { return new URL(url).pathname; } catch { return ''; }
+  try { return new URL(url).pathname; } catch { /* fallback-ok: not a URL has no path */ return ''; }
 }
 /** A path that makes or replaces a password: sign-up, register, a reset or set-password step (also under /signin/...). */
 const NEW_PASSWORD_PATH = /sign[-_ ]?up|register|create[-_ ]?account|(?:^|[/_-])join(?:$|[/_-])|password\/(?:edit|new|reset)|(?:reset|set|new|change|forgot)[-_ ]?password|(?:^|\/)(?:forgot|reset)(?:$|[/_-])/i;
@@ -141,6 +141,9 @@ export async function readPasswordPageContext(page: Page | Frame): Promise<Passw
     }
     return { boxes: passwords.length, boxText: passwords.map(text).join(' | '), headings, forgot, account,
       form: { fieldText: plainInputs.map(text).join(' | '), inputs: inputs.length, dropdown, termsBox, submitText, hintText: hintText.slice(0, 400) } };
-  }).catch(() => ({ boxes: 0, boxText: '', headings: '', forgot: false, account: false, form: undefined }));
+  }).catch((error: unknown) => {
+    // Not a page with no boxes and no words: whether to sign in, sign up or reset is not decided on a page that was not read.
+    throw new Error(`Could not read the page's password form (${String(error instanceof Error ? error.message : error).split('\n')[0]!.slice(0, 160)}); nothing was filled. Observe the page and try again.`);
+  });
   return { url: page.url(), boxes: seen.boxes, boxText: seen.boxText, headings: seen.headings, forgotLink: seen.forgot, prefilledAccount: seen.account, ...(seen.form ? { form: seen.form } : {}) };
 }

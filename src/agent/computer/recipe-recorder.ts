@@ -2,6 +2,7 @@
  * site is kept in a short in-memory journal (by control text, never a typed value). When the sequence ends in a verified
  * capture_secret or login, the journal is saved as that host's recipe. A step that cannot be saved safely (a control named
  * after an id or a key, a page reference with no readable name) spoils the journal, so a partial recipe is never saved. */
+import { fallback } from '../../runtime/lifecycle-log.js';
 import { sharedState } from './shared-state.js';
 import { keyShaped } from './secret-finder.js';
 import { compactSavedRecipes } from './recipe-tools.js';
@@ -46,7 +47,7 @@ export function recordableStep(step: RecipeStep, label?: string): RecipeStep | '
   return out;
 }
 
-const hostOf = (url: string): string => { try { return new URL(url).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
+const hostOf = (url: string): string => { try { return new URL(url).hostname.replace(/^www\./, '').toLowerCase(); } catch { /* fallback-ok: not a URL has no host */ return ''; } };
 
 export { compactSteps } from './recipe-tools.js';
 
@@ -96,7 +97,7 @@ export async function recordVerified(stateDir: string, key: string, event: Verif
   }
   let keyPage: string | undefined;
   if (event.kind === 'capture') {
-    try { const u = new URL(event.url); keyPage = `${u.origin}${u.pathname}`; } catch { keyPage = undefined; }
+    try { const u = new URL(event.url); keyPage = `${u.origin}${u.pathname}`; } catch { /* fallback-ok: not a URL names no key page */ keyPage = undefined; }
   }
   const hint = event.kind === 'capture' ? `${journal.signedIn ? 'Sign in first with the login action (saved login). ' : ''}${event.hint ?? 'capture_secret reads the key the page shows.'}` : undefined;
   const input = { host: normalizeHost(journal.host), loginRoute, steps: journal.steps.map(s => ({ ...s })), ...(keyPage ? { keyPage } : {}), ...(hint ? { captureHint: hint } : {}) };
@@ -113,7 +114,7 @@ export async function recordVerified(stateDir: string, key: string, event: Verif
   if (event.kind !== 'capture') return saved;
   journal.steps = [];
   // A key was captured: tidy what the journey left behind (retry laps, toggles, a click back to the start). The recipe as recorded is kept in <host>.json.bak.
-  const tidied = await compactSavedRecipes(stateDir, journal.host, saved.loginRoute).catch(() => []);
+  const tidied = await compactSavedRecipes(stateDir, journal.host, saved.loginRoute).catch(fallback('agent/computer/recipe-recorder', []));
   if (tidied.some(r => r.removed > 0)) return (await getRecipe(stateDir, journal.host, saved.loginRoute)) ?? saved;
   return saved;
 }

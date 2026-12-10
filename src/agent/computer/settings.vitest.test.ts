@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { browserDisplay, browserProvider, computerEnabled, computerSettingsPath, generatedPasswordsAllowed, parseBrowserDisplay, setBrowserDisplay, setBrowserProvider, setComputerEnabled, setGeneratedPasswords } from './settings.js';
+import { browserDisplay, browserProvider, captchaSolvingAllowed, computerEnabled, computerEnabledSync, computerSettingsPath, generatedPasswordsAllowed, parseBrowserDisplay, setBrowserDisplay, setBrowserProvider, setComputerEnabled, setGeneratedPasswords } from './settings.js';
 
 it('keeps each setting when the other is changed, and generated passwords are on until turned off', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'clikcode-settings-'));
@@ -50,5 +50,23 @@ it('rejects removed provider-specific model settings', async () => {
       await expect(setComputerTunable(dir, key, 'obsolete-model')).rejects.toThrow(/No setting/);
     }
     expect(await setComputerTunable(dir, 'keygrabLog', 'on')).toBe(true);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+it('reads settings that are there but cannot be read as unknown: computer use and captcha solving off, never the defaults', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'clikcode-settings-'));
+  try {
+    expect(await computerEnabled(dir)).toBe(true);
+    expect(await captchaSolvingAllowed(dir)).toBe(true);
+    await setComputerEnabled(dir, false);
+    await chmod(computerSettingsPath(dir), 0o200);
+    try {
+      expect(await computerEnabled(dir)).toBe(false);
+      expect(computerEnabledSync(dir)).toBe(false);
+      expect(await captchaSolvingAllowed(dir)).toBe(false);
+      expect(await generatedPasswordsAllowed(dir)).toBe(true);
+    } finally { await chmod(computerSettingsPath(dir), 0o600); }
+    await writeFile(computerSettingsPath(dir), '{ damaged');
+    expect(await computerEnabled(dir)).toBe(false);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

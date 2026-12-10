@@ -2,7 +2,7 @@
  * another under looser rules and try again, a bounded number of times. Every password made here is registered with
  * the scrubber and typed straight into the page; the model sees neither the password nor a count of its characters.
  * What it may be told is that the site refused and how many tries it took. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { check, fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import type { Frame, Page } from 'playwright-core';
 import { holdSignup } from './signup-login.js';
 import { keyHoldMs } from './human-input.js';
@@ -68,13 +68,13 @@ async function readPasswordRejection(page: Page | Frame): Promise<string> {
       }
       return [...new Set(lines)].slice(0, 3).join(' ');
     });
-  } catch { return ''; }
+  } catch (error) { swallowed('agent/computer/password-retry', error); return ''; } // unread: no complaint to answer, so no new password is typed
 }
 
 /** The page, or the frame that holds its password boxes when the page itself has none. */
 async function passwordFrame(page: Page): Promise<Page | Frame> {
-  if (await page.locator(PASSWORD_BOX).count().catch(() => 0)) return page;
-  for (const frame of page.frames()) if (frame !== page.mainFrame() && await frame.locator(PASSWORD_BOX).count().catch(() => 0)) return frame;
+  if (await page.locator(PASSWORD_BOX).count().catch(fallback('agent/computer/password-retry', 0))) return page;
+  for (const frame of page.frames()) if (frame !== page.mainFrame() && await frame.locator(PASSWORD_BOX).count().catch(fallback('agent/computer/password-retry', 0))) return frame;
   return page;
 }
 
@@ -131,7 +131,9 @@ export async function retryRejectedPassword(options: RetryOptions): Promise<stri
     await holdSignup(options.stateDir, page, next, options.username);
     if (!await typePassword(form, next)) break;
     if (options.resubmit) { await options.resubmit().catch(quiet('agent/computer/password-retry')); await options.settle(page); }
-    if (page.isClosed() || !await form.locator(PASSWORD_BOX).count().catch(() => 0)) { rejection = ''; break; } // the form is gone: the site took it
+    // The form is gone: the site took it. A count that cannot be read is not "gone": the page is read for a complaint instead.
+    const boxes = page.isClosed() ? undefined : await check('agent/computer/password-retry', form.locator(PASSWORD_BOX).count());
+    if (!boxes || (boxes.known && !boxes.value)) { rejection = ''; break; }
     rejection = await readPasswordRejection(form);
   }
   const said = scrubSecrets(first).slice(0, 120);

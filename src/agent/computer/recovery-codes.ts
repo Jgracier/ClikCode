@@ -55,7 +55,7 @@ export function otpauthIn(markup: string): string | undefined {
     const found = OTPAUTH.exec(text);
     if (found) return found[0];
     let decoded: string;
-    try { decoded = decodeURIComponent(text.replace(/%(?![0-9a-fA-F]{2})/g, '%25')); } catch { return undefined; }
+    try { decoded = decodeURIComponent(text.replace(/%(?![0-9a-fA-F]{2})/g, '%25')); } catch { /* fallback-ok: undecodable markup holds no link */ return undefined; }
     if (decoded === text) return undefined;
     text = decoded;
   }

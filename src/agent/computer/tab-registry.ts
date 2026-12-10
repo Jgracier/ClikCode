@@ -17,7 +17,7 @@
  * after a short grace; the cap takes unrecorded and ownerless tabs first and never a running owner's working tab. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { check, lifecycle, quiet, swallowed, type Check } from '../../runtime/lifecycle-log.js';
 import { pidIsAlive } from '../../session/store/locks.js';
 import { atomicWriteFile } from '../../session/store/files.js';
 import { allLanes, laneDir } from './browser-lane.js';
@@ -94,9 +94,13 @@ async function removeTabRecord(stateDir: string, id: string, lane?: string): Pro
   await fs.unlink(tabFile(stateDir, id, lane)).catch(quiet('agent/computer/tab-registry'));
 }
 
-/** The tab records of one lane (this process's, unless named). */
+/** The tab records of one lane (this process's, unless named). None when there is no directory; one that cannot be read throws, never
+ * "no records" (every page would read as no one's, and be closed as not recorded). */
 export async function readTabRecords(stateDir: string, lane?: string): Promise<TabRecord[]> {
-  const names = await fs.readdir(tabsDirectory(stateDir, lane)).catch(() => [] as string[]);
+  const names = await fs.readdir(tabsDirectory(stateDir, lane)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [] as string[];
+    throw error;
+  });
   const records: TabRecord[] = [];
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
@@ -160,28 +164,40 @@ export function planTabClosures(input: {
 
 // ── the browser's own list of tabs ──────────────────────────────────────────────────────────────────────────────
 
-async function devToolsBase(stateDir: string, profile?: string, lane?: string): Promise<string | undefined> {
-  try {
-    const port = Number((await fs.readFile(path.join(laneDir(stateDir, lane), ...(profile ? ['profiles', profile] : ['chrome']), 'DevToolsActivePort'), 'utf8')).split('\n')[0]);
-    return Number.isInteger(port) && port > 0 && port < 65536 ? `http://127.0.0.1:${port}` : undefined;
-  } catch { return undefined; }
+/** A browser's DevTools address: undefined when it writes none (not running); a port file that cannot be read is unknown. */
+async function devToolsEndpoint(stateDir: string, profile?: string, lane?: string): Promise<Check<string | undefined>> {
+  const text = await check('agent/computer/tab-registry', fs.readFile(path.join(laneDir(stateDir, lane), ...(profile ? ['profiles', profile] : ['chrome']), 'DevToolsActivePort'), 'utf8'), { absentAs: '' });
+  if (!text.known) return text;
+  const port = Number(text.value.split('\n')[0]);
+  return { known: true, value: Number.isInteger(port) && port > 0 && port < 65536 ? `http://127.0.0.1:${port}` : undefined };
 }
 
-/** Discover live profile processes too, so every local browser uses the same registry and cleanup. */
-async function browserEndpoints(stateDir: string, lane?: string): Promise<Array<{ base: string; profile?: string }>> {
+async function devToolsBase(stateDir: string, profile?: string, lane?: string): Promise<string | undefined> {
+  const base = await devToolsEndpoint(stateDir, profile, lane);
+  return base.known ? base.value : undefined;
+}
+
+/** Discover live profile processes too, so every local browser uses the same registry and cleanup. Undefined when one of them cannot be
+ * read (a port file, the profiles folder, a profile's lock): a list without it is partial, and a partial list forgets live tabs. */
+async function browserEndpoints(stateDir: string, lane?: string): Promise<Array<{ base: string; profile?: string }> | undefined> {
   const endpoints: Array<{ base: string; profile?: string }> = [];
-  const shared = await devToolsBase(stateDir, undefined, lane);
-  if (shared) endpoints.push({ base: shared });
+  const shared = await devToolsEndpoint(stateDir, undefined, lane);
+  if (!shared.known) return undefined;
+  if (shared.value) endpoints.push({ base: shared.value });
   const directory = path.join(laneDir(stateDir, lane), 'profiles');
-  for (const name of await fs.readdir(directory).catch(() => [] as string[])) {
+  const names = await check('agent/computer/tab-registry', fs.readdir(directory), { absentAs: [] as string[] });
+  if (!names.known) return undefined;
+  for (const name of names.value) {
     if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) continue;
-    // A dead Chrome leaves its port file behind. It must not prevent other browsers from being swept.
-    const lock = await fs.readlink(path.join(directory, name, 'SingletonLock')).catch(() => '');
-    const pid = Number(/-(\d+)$/.exec(lock)?.[1]);
+    // A dead Chrome leaves its port file behind. It must not prevent other browsers from being swept. No lock: not running.
+    const lock = await check('agent/computer/tab-registry', fs.readlink(path.join(directory, name, 'SingletonLock')), { absentAs: '' });
+    if (!lock.known && process.platform !== 'win32') return undefined;
+    const pid = Number(/-(\d+)$/.exec(lock.known ? lock.value : '')?.[1]);
     // Windows Chrome does not expose the Unix SingletonLock symlink; probe its endpoint conservatively.
     if (process.platform !== 'win32' && (!pid || !pidIsAlive(pid))) continue;
-    const base = await devToolsBase(stateDir, name, lane);
-    if (base) endpoints.push({ base, profile: name });
+    const base = await devToolsEndpoint(stateDir, name, lane);
+    if (!base.known) return undefined;
+    if (base.value) endpoints.push({ base: base.value, profile: name });
   }
   return endpoints;
 }
@@ -189,7 +205,7 @@ async function browserEndpoints(stateDir: string, lane?: string): Promise<Array<
 /** A partial target list is unsafe for cleanup: an unresponsive live browser keeps its records until it answers. */
 async function listBrowserTargets(stateDir: string, lane?: string): Promise<BrowserTarget[] | undefined> {
   const endpoints = await browserEndpoints(stateDir, lane);
-  if (!endpoints.length) return undefined;
+  if (!endpoints?.length) return undefined;
   try {
     return (await Promise.all(endpoints.map(async ({ base, profile }) => {
       const response = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(5_000) });
@@ -197,7 +213,7 @@ async function listBrowserTargets(stateDir: string, lane?: string): Promise<Brow
       const all = await response.json() as BrowserTarget[];
       return all.filter(target => target.type === 'page' && !/^devtools:/.test(target.url)).map(target => ({ ...target, ...(profile ? { profile } : {}) }));
     }))).flat();
-  } catch { return undefined; }
+  } catch (error) { swallowed('agent/computer/tab-registry', error); return undefined; } // unknown: nothing is swept on it
 }
 
 async function targetBase(stateDir: string, id: string, profile?: string, lane?: string): Promise<string | undefined> {
@@ -211,7 +227,7 @@ async function closeBrowserTarget(stateDir: string, id: string, profile?: string
   const base = await targetBase(stateDir, id, profile, lane);
   if (!base) return false;
   try { return (await fetch(`${base}/json/close/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(5_000) })).ok; }
-  catch { return false; }
+  catch (error) { swallowed('agent/computer/tab-registry', error); return false; } // not closed: its record is kept
 }
 
 /** Bring a page to the front of its own local browser window, in whichever lane it is. */
@@ -221,7 +237,7 @@ export async function activateBrowserTarget(stateDir: string, id: string): Promi
   const base = await targetBase(stateDir, id, view.profile, view.lane);
   if (!base) return false;
   try { return (await fetch(`${base}/json/activate/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(5_000) })).ok; }
-  catch { return false; }
+  catch (error) { swallowed('agent/computer/tab-registry', error); return false; }
 }
 
 interface SweepDeps {
@@ -258,7 +274,10 @@ export async function allTabs(stateDir: string, deps: Pick<SweepDeps, 'now' | 'l
   const targets = await (deps.list ?? (() => listBrowserTargets(stateDir, deps.lane)))();
   if (!targets) return undefined;
   const lane = deps.lane !== undefined && deps.lane !== 'main' ? { lane: deps.lane } : {};
-  const byId = new Map((await readTabRecords(stateDir, deps.lane)).map(record => [record.id, record]));
+  // Records that cannot be read: unknown, like a target list that cannot be (every page would read as no one's).
+  const records = await check('agent/computer/tab-registry', readTabRecords(stateDir, deps.lane));
+  if (!records.known) return undefined;
+  const byId = new Map(records.value.map(record => [record.id, record]));
   return targets.map((target): TabView => {
     const record = byId.get(target.id);
     if (record) return { ...record, ...(target.profile ? { profile: target.profile } : {}), url: target.url || record.url, ...(target.title ? { title: target.title } : {}), recorded: true, ...lane };
@@ -291,7 +310,10 @@ export async function sweepTabs(stateDir: string, deps: SweepDeps = {}): Promise
   if (!views) return [];
   const live = new Set(views.map(view => view.id));
   const records = await readTabRecords(stateDir, deps.lane);
-  const deskHeld = await deskHeldTargets(stateDir, now, deps.lane).catch(() => new Set<string>());
+  // What the desk holds for the user, or no sweep: a held tab is never closed on a read that failed.
+  const held = await check('agent/computer/tab-registry', deskHeldTargets(stateDir, now, deps.lane));
+  if (!held.known) return [];
+  const deskHeld = held.value;
   const plan = planTabClosures({ records: views, liveIds: live, now, limits: deps.limits ?? tabLimits(), alive: deps.alive ?? pidIsAlive, deskHeld });
   for (const id of records.map(record => record.id)) if (!live.has(id)) await removeTabRecord(stateDir, id, deps.lane);
   // A page no one recorded gets its stand-in on disk, so the next sweep, in whatever process, sees how long it has been there.
@@ -323,7 +345,8 @@ export async function closeTabById(stateDir: string, id: string, deps: SweepDeps
 export async function closeTabsByLabel(stateDir: string, label: string, deps: SweepDeps = {}): Promise<TabView[]> {
   const views = (await allTabs(stateDir, { ...(deps.lane ? { lane: deps.lane } : {}), ...(deps.list ? { list: deps.list } : {}) })) ?? [];
   const closed: TabView[] = [];
-  const deskHeld = await deskHeldTargets(stateDir, undefined, deps.lane).catch(() => new Set<string>());
+  // Unread throws (callers log it): a tab the desk holds for the user is never closed on a read that failed.
+  const deskHeld = await deskHeldTargets(stateDir, undefined, deps.lane);
   for (const view of views.filter(item => item.tab === label && !item.anchor && !deskHeld.has(item.id))) if (await closeTabLogged(stateDir, view, 'asked to close', deps)) closed.push(view);
   return closed;
 }
@@ -332,7 +355,7 @@ export async function closeTabsByLabel(stateDir: string, label: string, deps: Sw
 export async function closeTabsOfOwner(stateDir: string, pid: number, deps: SweepDeps = {}): Promise<number> {
   const views = (await allTabs(stateDir, { ...(deps.lane ? { lane: deps.lane } : {}), ...(deps.list ? { list: deps.list } : {}) })) ?? [];
   let count = 0;
-  const deskHeld = await deskHeldTargets(stateDir, undefined, deps.lane).catch(() => new Set<string>());
+  const deskHeld = await deskHeldTargets(stateDir, undefined, deps.lane);
   for (const view of views.filter(item => item.ownerPid === pid && !item.parked && !item.anchor && !deskHeld.has(item.id))) if (await closeTabLogged(stateDir, view, 'owner ended', deps)) count++;
   return count;
 }

@@ -4,7 +4,7 @@
  * Bounded: one reload, at most `seconds` (default 12, up to 25) of waiting, at most 12 lines per kind. Addresses are shown without
  * query values; nothing from a request or response body is read. */
 import type { Page, Request } from 'playwright-core';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { captureScripts, readConsole, watchConsole } from './console-log.js';
 import { safeUrl } from './network-capture.js';
 import { sleep } from '../../runtime/sleep.js';
@@ -17,7 +17,7 @@ const BLOCKED = /BLOCKED_BY_CLIENT|BLOCKED_BY_RESPONSE|BLOCKED_BY_ORB|BLOCKED_BY
 /** Same registrable-ish site: the last two labels of the host. */
 const siteOf = (host: string): string => host.split('.').slice(-2).join('.');
 export function isThirdParty(pageUrl: string, requestUrl: string): boolean {
-  try { return siteOf(new URL(pageUrl).hostname) !== siteOf(new URL(requestUrl).hostname); } catch { return false; }
+  try { return siteOf(new URL(pageUrl).hostname) !== siteOf(new URL(requestUrl).hostname); } catch { /* fallback-ok: display: not a URL is not called third party */ return false; }
 }
 
 export function describeProblems(pageUrl: string, problems: readonly Problem[], consoleText: string, waitedMs: number): string {
@@ -34,7 +34,7 @@ export function describeProblems(pageUrl: string, problems: readonly Problem[], 
   if (consoleText && !/console is empty|No console messages match/.test(consoleText)) lines.push('', consoleText);
   if (!lines.length) return `Nothing failed on ${safeUrl(pageUrl)} while it loaded for ${Math.round(waitedMs / 1000)}s: no failed, blocked or error-status requests and no console errors. The page may be waiting on a script that never finishes (try wait with network_idle), on a cookie or sign-in state, or on a human check.`;
   const scripts = problems.filter(p => p.type === 'script' && p.thirdParty && p.kind !== 'status');
-  const cause = scripts.length ? ` Likely cause: ${scripts.length} third-party script${scripts.length === 1 ? '' : 's'} (${[...new Set(scripts.map(p => { try { return new URL(p.url).hostname; } catch { return p.url; } }))].slice(0, 4).join(', ')}) did not load, so what depends on ${scripts.length === 1 ? 'it' : 'them'} (a sign-in button) never renders.` : '';
+  const cause = scripts.length ? ` Likely cause: ${scripts.length} third-party script${scripts.length === 1 ? '' : 's'} (${[...new Set(scripts.map(p => { try { return new URL(p.url).hostname; } catch { /* fallback-ok: display */ return p.url; } }))].slice(0, 4).join(', ')}) did not load, so what depends on ${scripts.length === 1 ? 'it' : 'them'} (a sign-in button) never renders.` : '';
   return `Why ${safeUrl(pageUrl)} is blank or stuck (one reload, ${Math.round(waitedMs / 1000)}s watched):${cause}\n${lines.join('\n')}`;
 }
 
@@ -68,6 +68,7 @@ export async function whyBlank(page: Page, options: { seconds?: number } = {}): 
   }
   const waited = Date.now() - started;
   problems.push(...open.values());
-  const consoleText = await readConsole(page, { level: 'error', limit: 15 }).catch(() => '');
+  // Unread is not "no console errors": said as such.
+  const consoleText = await readConsole(page, { level: 'error', limit: 15 }).catch((error: unknown) => { swallowed('agent/computer/why-blank', error); return `The console could not be read (${String(error instanceof Error ? error.message : error).split('\n')[0]!.slice(0, 120)}).`; });
   return describeProblems(pageUrl, problems, consoleText, waited);
 }
