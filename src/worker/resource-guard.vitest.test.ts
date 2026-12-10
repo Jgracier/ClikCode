@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { bestLabel } from './command-groups.js';
-import { agentBudget, decideAction, desktopReserve, nudgeNote, stopNote } from './resource-guard.js';
+import { agentBudget, decideAction, desktopReserve, nudgeNote, startResourceGuard, stopNote } from './resource-guard.js';
 import { parsePs, parseVmStat, parseWindowsProcesses, processProbe, tableInventory, workerPidFromEnv, type TableEntry, type Unit } from './resource-probes.js';
 
 const GIB = 2 ** 30;
@@ -107,5 +110,34 @@ describe('resource guard', () => {
 
   it('counts reclaimable macOS pages as available', () => {
     expect(parseVmStat('Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 100.\nPages inactive: 200.\nPages speculative: 50.\nPages purgeable: 25.')).toBe(375 * 16384);
+  });
+
+  it('nudges instead of stopping while its last-stop marker cannot be read', async () => {
+    vi.useFakeTimers();
+    const home = mkdtempSync(join(tmpdir(), 'clikcode-resource-guard-'));
+    const oldHome = process.env.CLIKCODE_HOME;
+    process.env.CLIKCODE_HOME = home;
+    // A marker that is a directory: every read fails (EISDIR), as an unreadable one would.
+    mkdirSync(join(home, 'resource-guard.last-stop'));
+    const stops: unknown[] = [];
+    const notes: string[] = [];
+    const stop = startResourceGuard({
+      sessionId: 'test', deliver: (note) => notes.push(note),
+      probe: {
+        sample: () => ({ total: 57 * GIB, available: 1 * GIB, used: 56 * GIB, critical: true }),
+        inventory: () => tableInventory(processes),
+        stop: (target) => { stops.push(target); return true; },
+      },
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(stops).toEqual([]);
+      expect(notes.some((note) => note.includes('Memory is getting tight'))).toBe(true);
+    } finally {
+      stop();
+      vi.useRealTimers();
+      if (oldHome === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = oldHome;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

@@ -2,7 +2,7 @@
  * accounting and stop operation; this controller only chooses and informs. */
 import { mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { lifecycle, swallowed } from '../runtime/lifecycle-log.js';
+import { checkSync, lifecycle, swallowed, type Check } from '../runtime/lifecycle-log.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { cgroupProbe, processProbe, type Inventory, type MemorySample, type Probe, type Unit } from './resource-probes.js';
 
@@ -61,8 +61,13 @@ export function stopNote(budget: AgentBudget, conversations: number, unit: Unit,
 }
 function marker(): string { return join(stateDirectory(), 'resource-guard.last-stop'); }
 function ineffectiveMarker(): string { return join(stateDirectory(), 'resource-guard.ineffective'); }
-function lastStopAt(): number { try { return Number(readFileSync(marker(), 'utf8')) || 0; } catch { return 0; } }
-function ineffective(): boolean { try { return readFileSync(ineffectiveMarker(), 'utf8').length > 0; } catch { return false; } }
+/** When this guard last stopped a command: 0 when never (no marker); unknown when the marker cannot be read. */
+function lastStopAt(): Check<number> { return checkSync('worker/resource-guard', () => Number(readFileSync(marker(), 'utf8')) || 0, { absentAs: 0 }); }
+/** Whether stopping did not help last time; a marker that cannot be read counts as yes (nothing is stopped on it). */
+function ineffective(): boolean {
+  const read = checkSync('worker/resource-guard', () => readFileSync(ineffectiveMarker(), 'utf8').length > 0, { absentAs: false });
+  return !read.known || read.value;
+}
 /** Set when /tmp is a RAM disk holding enough to matter. Stopping a command does not free it. */
 function ramTmpNote(): string {
   try {
@@ -71,7 +76,7 @@ function ramTmpNote(): string {
     const used = Number(stat.bsize) * (Number(stat.blocks) - Number(stat.bavail));
     if (!(used >= 4 * GIB)) return '';
     return ` /tmp is RAM here and holds about ${gb(used)}; remove only temporary files you created and no longer need. Stopping a command does not free those files.`;
-  } catch { return ''; }
+  } catch { /* fallback-ok: display: no /tmp note */ return ''; }
 }
 
 interface ResourceGuardOptions {
@@ -109,12 +114,14 @@ export function startResourceGuard(options: ResourceGuardOptions): () => void {
       nudged = false;
       try { rmSync(ineffectiveMarker(), { force: true }); } catch (error) { swallowed('worker/resource-guard', error); }
     }
-    if (budget.ratio < NUDGE_AT || Date.now() - lastStopAt() < STOP_INTERVAL_MS || pending) return;
+    const lastStop = lastStopAt();
+    if (budget.ratio < NUDGE_AT || (lastStop.known && Date.now() - lastStop.value < STOP_INTERVAL_MS) || pending) return;
     const inventory = await probe.inventory();
     const action = decideAction(budget, inventory);
     if (action.kind === 'none') return;
     const conversations = inventory.workers.length;
-    if (action.kind === 'stop' && !ineffective()) {
+    // Not knowing when the last stop was (an unreadable marker) is not "long ago": a nudge, not a kill.
+    if (action.kind === 'stop' && lastStop.known && !ineffective()) {
       if (!await probe.stop(action.unit.target)) return;
       try { mkdirSync(stateDirectory(), { recursive: true }); writeFileSync(marker(), String(Date.now())); } catch (error) { swallowed('worker/resource-guard', error); }
       pending = { unit: action.unit, before: budget.used, at: Date.now() };

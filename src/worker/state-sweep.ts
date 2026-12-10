@@ -45,7 +45,7 @@ const FIRST_SWEEP_DELAY_MS = 60_000;
  * the whole scan. */
 export async function pathsInUse(root: string): Promise<string[] | undefined> {
   let pids: string[];
-  try { pids = (await readdir('/proc')).filter((name) => /^\d+$/.test(name)); } catch { return undefined; }
+  try { pids = (await readdir('/proc')).filter((name) => /^\d+$/.test(name)); } catch { /* fallback-ok: no /proc: tmp is swept blind, with the longer age (TMP_MAX_AGE_BLIND_MS) */ return undefined; }
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
   const found = new Set<string>();
   const check = async (link: string): Promise<void> => {
@@ -70,11 +70,11 @@ function inUse(used: readonly string[], entry: string): boolean {
 async function directories(path: string): Promise<string[]> {
   try {
     return (await readdir(path, { withFileTypes: true })).filter((item) => item.isDirectory()).map((item) => item.name);
-  } catch { return []; }
+  } catch { /* fallback-ok: cleanup: a directory that cannot be listed is not swept */ return []; }
 }
 
 async function ageMs(path: string, now: number): Promise<number | undefined> {
-  try { return now - (await lstat(path)).mtimeMs; } catch { return undefined; }
+  try { return now - (await lstat(path)).mtimeMs; } catch { /* fallback-ok: cleanup: an age that cannot be read is not removed */ return undefined; }
 }
 
 interface SweepOptions {
@@ -94,7 +94,7 @@ export async function sweepState(options: SweepOptions = {}): Promise<{ ran: boo
   try {
     await writeFile(marker, String(now));
     await utimes(marker, new Date(now), new Date(now));
-  } catch { return { ran: false, removed: 0 }; }
+  } catch { /* fallback-ok: cleanup: the sweep does not run when its marker cannot be claimed */ return { ran: false, removed: 0 }; }
 
   let removed = 0;
   const remove = async (path: string): Promise<void> => {
@@ -107,7 +107,7 @@ export async function sweepState(options: SweepOptions = {}): Promise<{ ran: boo
   for (const conversation of await directories(tmpRoot)) {
     const dir = join(tmpRoot, conversation);
     let entries: string[] = [];
-    try { entries = await readdir(dir); } catch { continue; }
+    try { entries = await readdir(dir); } catch { /* fallback-ok: cleanup: a directory that cannot be listed is not swept */ continue; }
     for (const name of entries) {
       const entry = join(dir, name);
       const age = await ageMs(entry, now);

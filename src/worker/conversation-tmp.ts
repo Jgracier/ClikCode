@@ -8,7 +8,7 @@ import { stateDirectory } from '../session/store/paths.js';
 
 export function useConversationTmp(sessionId: string): string | undefined {
   const dir = join(stateDirectory(), 't', sessionId.slice(0, 8));
-  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { return undefined; }
+  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { /* fallback-ok: the system temp directory stays in use */ return undefined; }
   process.env.TMPDIR = dir;
   if (process.platform === 'win32') {
     process.env.TMP = dir;

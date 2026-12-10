@@ -33,11 +33,11 @@ export const readProc: ProcReader = (pid) => {
     try { exe = readlinkSync(`/proc/${pid}/exe`).split('/').pop()!.replace(/ \(deleted\)$/, ''); } catch { /* fail-open-ok: a zombie has no exe, and is no shell */ }
     const command = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean).join(' ');
     return { pid, ppid, exe, command };
-  } catch { return undefined; }
+  } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return undefined; }
 };
 
 export function groupPids(dir: string): number[] {
-  try { return readFileSync(join(dir, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean).map(Number); } catch { return []; }
+  try { return readFileSync(join(dir, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean).map(Number); } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return []; }
 }
 
 /** Puts this process in the scope's agent group and lets the worker give each
@@ -53,7 +53,7 @@ export function divideScope(scopeDir: string, pid: number = process.pid): boolea
     const controllers = ['memory', 'pids', 'cpu', 'io'].filter(controller => available.includes(controller));
     if (controllers.length) writeFileSync(join(scopeDir, 'cgroup.subtree_control'), controllers.map(controller => `+${controller}`).join(' '));
     return true;
-  } catch { return false; }
+  } catch { /* fallback-ok: the scope cannot be divided: its commands stay in one group (documented) */ return false; }
 }
 
 /** The commands among the agent group's processes: each shell whose parent is
@@ -122,7 +122,7 @@ export function createCommandSweep(scopeDir: string, read: ProcReader = readProc
       const entries = groupPids(join(scopeDir, AGENT_GROUP)).map(read).filter((entry): entry is ProcInfo => !!entry);
       for (const command of findCommands(entries)) {
         const name = `cmd-${command.root.pid}`;
-        try { mkdirSync(join(scopeDir, name), { recursive: true }); } catch { continue; }
+        try { mkdirSync(join(scopeDir, name), { recursive: true }); } catch { /* fallback-ok: the group cannot be made: this command stays in the agent group, retried next sweep */ continue; }
         for (const pid of command.pids) {
           try { writeFileSync(join(scopeDir, name, 'cgroup.procs'), String(pid)); } catch { /* fail-open-ok: it exited between listing and moving */ }
         }

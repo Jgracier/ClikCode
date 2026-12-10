@@ -48,7 +48,7 @@ function treePids(dir: string, read: CgroupReaders, list: (dir: string) => strin
 }
 
 function listDirectories(dir: string): string[] {
-  try { return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { return []; }
+  try { return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { /* fallback-ok: display: a scope that cannot be listed has no commands in the report */ return []; }
 }
 
 interface ScanOptions {

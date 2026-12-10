@@ -93,7 +93,7 @@ function launchWorker(sessionId: string, extra: readonly string[], signal: (exit
     child.unref();
   };
   const viaManager = process.platform === 'linux' ? userManagerLaunch(argv, {
-    cgroup: (() => { try { return readFileSync('/proc/self/cgroup', 'utf8'); } catch { return ''; } })(),
+    cgroup: (() => { try { return readFileSync('/proc/self/cgroup', 'utf8'); } catch { /* fallback-ok: no /proc cgroup: launched without the user manager */ return ''; } })(),
     uid: process.getuid?.() ?? 0, env: process.env, cwd: process.cwd(), execPath: process.execPath,
     unit: `clikcode-start-${sessionId.replace(/[^A-Za-z0-9_.-]/g, '_')}-${process.pid}-${Date.now()}.service`,
     busExists: existsSync, stderrFile: startLog,
@@ -129,7 +129,7 @@ function launchWorker(sessionId: string, extra: readonly string[], signal: (exit
 }
 
 function readStartLog(sessionId: string): string {
-  try { return readFileSync(workerStartLogPath(sessionId), 'utf8'); } catch { return ''; }
+  try { return readFileSync(workerStartLogPath(sessionId), 'utf8'); } catch { /* fallback-ok: display: a start log that cannot be read adds nothing to the error */ return ''; }
 }
 function removeStartLog(sessionId: string): void {
   try { unlinkSync(workerStartLogPath(sessionId)); } catch { /* fail-open-ok: already gone */ }
@@ -298,7 +298,7 @@ async function replaceUnresponsiveWorker(record: WorkerRuntimeRecord): Promise<v
   if (current && current.pid !== record.pid) return;
   for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
     if (!pidIsAlive(record.pid)) break;
-    try { process.kill(record.pid, signal); } catch { break; }
+    try { process.kill(record.pid, signal); } catch { /* fallback-ok: the process is gone or not ours: nothing left to signal */ break; }
     if (await socketReleased(record)) break;
   }
 }

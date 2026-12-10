@@ -268,21 +268,6 @@ const CATCHES_LEFT: Readonly<Record<string, number>> = {
   'search/vectors.ts': 1,
   'tui/render/row-tags.ts': 1,
   'tui/slash/handlers/model.ts': 1,
-  'worker/cgroup-inspect.ts': 5,
-  'worker/client.ts': 3,
-  'worker/command-groups.ts': 4,
-  'worker/conversation-tmp.ts': 1,
-  'worker/disk-watch.ts': 1,
-  'worker/idle-services.ts': 2,
-  'worker/io-guard.ts': 5,
-  'worker/own-scope.ts': 2,
-  'worker/registry.ts': 2,
-  'worker/resource-admission.ts': 1,
-  'worker/resource-guard.ts': 3,
-  'worker/resource-probes.ts': 12,
-  'worker/scope-report.ts': 1,
-  'worker/session-worker.ts': 1,
-  'worker/state-sweep.ts': 5,
 };
 
 function sources(directory: string): string[] {

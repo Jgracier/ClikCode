@@ -143,4 +143,35 @@ describe('disk I/O guard', () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it('stops nothing while its last-stop marker cannot be read (it may have just stopped one)', () => {
+    vi.useFakeTimers();
+    const home = mkdtempSync(join(tmpdir(), 'clikcode-io-guard-'));
+    const oldHome = process.env.CLIKCODE_HOME;
+    process.env.CLIKCODE_HOME = home;
+    const group = join(home, 'cmd-42');
+    mkdirSync(group);
+    writeFileSync(join(group, 'cgroup.procs'), '42\n');
+    // A marker that is a directory: every read fails (EISDIR), as an unreadable one would.
+    mkdirSync(join(home, 'io-guard.last-stop'));
+    const stat = statSync(group);
+    const identity = `${stat.dev}:${stat.ino}`;
+    const stopped: string[] = [];
+    let index = 0;
+    const readings = Array.from({ length: 44 }, (_, i) => sample(1_000 + i * 5_000, 60, i * 100 * MIB, i * 60 * MIB, identity))
+      .map((reading) => ({ ...reading, commands: reading.commands.map((command) => ({ ...command, path: group })) }));
+    const stopGuard = startIoGuard({
+      sessionId: 'test', scopeDir: '/unused', labels: new Map(),
+      read: () => readings[index++], now: () => 1_000,
+      stop: (path) => { stopped.push(path); return true; }, deliver: () => undefined,
+    });
+    try {
+      vi.advanceTimersByTime(220_000);
+      expect(stopped).toEqual([]);
+    } finally {
+      stopGuard();
+      if (oldHome === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = oldHome;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });

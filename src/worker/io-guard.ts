@@ -7,7 +7,7 @@
  * to fix: that note went out 301 times in a week (2026-11-25) and no agent could act on it. */
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { lifecycle, swallowed } from '../runtime/lifecycle-log.js';
+import { checkSync, lifecycle, swallowed, type Check } from '../runtime/lifecycle-log.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { COMMAND_GROUP } from './command-groups.js';
 
@@ -113,7 +113,7 @@ function readCounters(path: string): IoCounters | undefined {
       if (!isPhysicalDevice(device)) counters.delete(device);
     }
     return counters;
-  } catch { return undefined; }
+  } catch { /* fallback-ok: no reading this pass: nothing is stopped on it */ return undefined; }
 }
 
 /** Whole-device sectors, including Docker and every other cgroup. */
@@ -147,7 +147,7 @@ function readReading(scopeDir: string, labels: ReadonlyMap<string, string>, now:
       } catch { /* fail-open-ok: a command exited during the sweep */ }
     }
     return { pressure, machine, commands, at: now };
-  } catch { return undefined; }
+  } catch { /* fallback-ok: no reading this pass: nothing is stopped on it */ return undefined; }
 }
 
 const gbps = (bytesPerSecond: number): string => `${(bytesPerSecond / MIB).toFixed(0)} MiB/s`;
@@ -171,12 +171,13 @@ interface IoGuardOptions {
 
 function lastStopPath(): string { return join(stateDirectory(), 'io-guard.last-stop'); }
 function ineffectivePath(): string { return join(stateDirectory(), 'io-guard.ineffective'); }
-function fileTime(path: string): number { try { return Number(readFileSync(path, 'utf8')) || 0; } catch { return 0; } }
+/** The time a marker holds: 0 when there is none; unknown when it cannot be read (nothing is stopped on that). */
+function fileTime(path: string): Check<number> { return checkSync('worker/io-guard', () => Number(readFileSync(path, 'utf8')) || 0, { absentAs: 0 }); }
 
 export function startIoGuard(options: IoGuardOptions): () => void {
   const now = options.now ?? Date.now;
   const read = options.read ?? ((at: number) => readReading(options.scopeDir, options.labels, at));
-  const stop = options.stop ?? ((path: string) => { try { writeFileSync(join(path, 'cgroup.kill'), '1'); return true; } catch { return false; } });
+  const stop = options.stop ?? ((path: string) => { try { writeFileSync(join(path, 'cgroup.kill'), '1'); return true; } catch { /* fallback-ok: a kill that was not accepted is reported as not done */ return false; } });
   let previous: Reading | undefined;
   let highSince: number | undefined;
   let candidateSince: number | undefined;
@@ -214,10 +215,13 @@ export function startIoGuard(options: IoGuardOptions): () => void {
       lifecycle('io.nudge', { session: options.sessionId, label: candidate.command.label, pressure: current.pressure, bytesPerSecond: candidate.bytesPerSecond });
       options.deliver(ioNudge(candidate, current.pressure));
     }
+    // A marker that cannot be read is not "never stopped" or "stopping helps": no kill on it.
     const lastStop = fileTime(lastStopPath());
+    const ineffective = fileTime(ineffectivePath());
     if (highSince === undefined || current.at - highSince < STOP_AFTER_MS
       || candidateSince === undefined || current.at - candidateSince < STOP_AFTER_MS || pending
-      || (lastStop > 0 && current.at - lastStop < STOP_COOLDOWN_MS) || fileTime(ineffectivePath())) return;
+      || !lastStop.known || (lastStop.value > 0 && current.at - lastStop.value < STOP_COOLDOWN_MS)
+      || !ineffective.known || ineffective.value) return;
     // A group can disappear or be replaced between readings. Its identity
     // must still match before the kernel receives cgroup.kill.
     let identity: string;
@@ -225,7 +229,7 @@ export function startIoGuard(options: IoGuardOptions): () => void {
       const stat = statSync(candidate.command.path);
       identity = `${stat.dev}:${stat.ino}`;
       if (!readFileSync(join(candidate.command.path, 'cgroup.procs'), 'utf8').trim()) return;
-    } catch { return; }
+    } catch { /* fallback-ok: the group cannot be re-identified: not stopped */ return; }
     if (identity !== candidate.command.identity || !stop(candidate.command.path)) return;
     try { mkdirSync(stateDirectory(), { recursive: true }); writeFileSync(lastStopPath(), String(current.at)); } catch (error) { swallowed('worker/io-guard', error); }
     pending = { pressure: current.pressure, at: current.at };

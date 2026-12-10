@@ -61,7 +61,7 @@ function readDisk(path: string): DiskReading | undefined {
     const stat = statfsSync(path);
     const size = Number(stat.bsize);
     return { path, device: String(statSync(path).dev), total: size * Number(stat.blocks), free: size * Number(stat.bavail) };
-  } catch { return undefined; }
+  } catch { /* fallback-ok: no reading: nothing is said about the disk this pass */ return undefined; }
 }
 
 interface DiskWatchOptions {

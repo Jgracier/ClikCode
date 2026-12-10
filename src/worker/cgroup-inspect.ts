@@ -28,7 +28,7 @@ function bootMs(): number | undefined {
   try {
     const seconds = Number(/^btime (\d+)/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1]);
     return Number.isFinite(seconds) ? (boot = seconds * 1000) : undefined;
-  } catch { return undefined; }
+  } catch { /* fallback-ok: no /proc/stat: start times unknown, judged without them (display) */ return undefined; }
 }
 
 export const realReaders: CgroupReaders = {
@@ -39,10 +39,10 @@ export const realReaders: CgroupReaders = {
       const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
       const base = bootMs();
       return Number.isFinite(ticks) && base !== undefined ? base + (ticks / 100) * 1000 : undefined;
-    } catch { return undefined; }
+    } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return undefined; }
   },
-  commandLine: (pid) => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean).join(' '); } catch { return undefined; } },
-  file: (path) => { try { return readFileSync(path, 'utf8'); } catch { return undefined; } },
+  commandLine: (pid) => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean).join(' '); } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return undefined; } },
+  file: (path) => { try { return readFileSync(path, 'utf8'); } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return undefined; } },
 };
 
 export interface CgroupFacts {
@@ -85,5 +85,5 @@ export function cgroupFacts(dir: string, now: number, read: CgroupReaders = real
 
 /** Ends everything in the cgroup and below it, at once, by the kernel (cgroup.kill). True when the write was accepted. */
 export function killCgroup(dir: string): boolean {
-  try { writeFileSync(join(dir, 'cgroup.kill'), '1'); return true; } catch { return false; }
+  try { writeFileSync(join(dir, 'cgroup.kill'), '1'); return true; } catch { /* fallback-ok: a kill that was not accepted is reported as not done */ return false; }
 }
