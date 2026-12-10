@@ -27,6 +27,7 @@ import {
 import { localModelLabel } from '../local-models/catalog.js';
 import type { HarnessSession, HarnessState } from '../session/model.js';
 import { GATEWAY_LABEL, isClikCodeAgent, isGatewayService } from '../session/route.js';
+import { isClikCodeNotice } from '../session/clikcode-notice.js';
 import { conversationPreview, transcriptWasLoaded } from '../session/list-facts.js';
 import { compareProviders, isBlankConversation, sessionPermissionModes } from '../session/options.js';
 import { accountRow, accountUsage, effortChoices, GATEWAY_ID, harnessCanAddAccount, providerRows, usageWindows } from '../session/picker-rows.js';
@@ -129,8 +130,9 @@ export async function conversationList(state: HarnessState, currentId: string | 
     const latest = row.latest;
     const opened = transcriptWasLoaded(latest) || latest.messages !== undefined || latest.pendingTurn !== undefined;
     const messages = opened ? textTranscript(sessionTranscriptMessages(latest)) : [];
-    // The last thing the user asked, as the terminal's row has it.
-    const last = conversationPreview(latest, 140);
+    // The last thing the user asked. While a turn runs that is its request, which joins the messages (and the row) only when it ends.
+    const running = row.pending?.automatic || isClikCodeNotice(row.pending?.prompt ?? '') ? '' : (row.pending?.prompt ?? '').replace(/\s+/g, ' ').trim();
+    const last = running || conversationPreview(latest, 140);
     const titled = latest.name?.replace(/\s+\(from [^)]+\)$/i, '').trim()
       || (opened ? messages.find((message) => message.role === 'user')?.content.replace(/\s+/g, ' ').trim().slice(0, 80) : latest.listPreview)
       || 'Untitled chat';
