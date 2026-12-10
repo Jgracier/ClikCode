@@ -56,11 +56,15 @@ export interface ConversationRow {
   /** It holds the chat open here. */
   current: boolean;
   section: ConversationSection;
+  /** Which workers run could not be read (liveWorkers `known`): not idle, not known. */
+  liveness?: 'unknown';
 }
 
 interface ConversationRowFacts {
   /** Which sessions have a worker process (liveWorkers). */
   workerIsLive?: WorkerLiveness;
+  /** False when that could not be read (liveWorkers `known`). */
+  livenessKnown?: boolean;
   /** Which sessions another client has open without a worker (liveWorkers). */
   isOpen?: WorkerLiveness;
   /** Which workers are executing a turn now, independent of an old journal. */
@@ -129,7 +133,8 @@ export function conversationRows(sessions: readonly HarnessSession[], facts: Con
     if (!activity && current) activity = 'idle';
     const needsYou = Boolean(facts.awaitingYou && chats.some((session) => facts.awaitingYou!(session.id)));
     const section: ConversationSection = activity === 'working' ? 'working' : recencySection(updatedAtMs, now);
-    rows.push({ root, chats, latest, updatedAtMs, ...(activity ? { activity } : {}), ...(pending ? { pending } : {}), needsYou, current, section });
+    const unknown = facts.livenessKnown === false && !activity && chats.some((session) => session.status === 'active');
+    rows.push({ root, chats, latest, updatedAtMs, ...(activity ? { activity } : {}), ...(pending ? { pending } : {}), needsYou, current, section, ...(unknown ? { liveness: 'unknown' as const } : {}) });
   }
   return rows.sort((left, right) => sectionRank(left.section) - sectionRank(right.section)
     || Number(right.needsYou) - Number(left.needsYou) || right.updatedAtMs - left.updatedAtMs);

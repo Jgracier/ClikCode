@@ -15,7 +15,7 @@ import { readState } from './state/read.js';
 import { writeState } from './state/write.js';
 import { takeConversation, type ConversationHold } from '../worker/registry.js';
 import { blankChatSweepable, discardIfBlank, ensureSessionOnDisk } from './blank.js';
-import { liveWorkers } from './liveness.js';
+import { liveForDecision, liveWorkers } from './liveness.js';
 import { pinDraft } from './ephemeral.js';
 import { sweepStateDaily } from './state/sweep.js';
 import { chatNamed, latestChat } from './options.js';
@@ -90,8 +90,9 @@ export async function openConversation(
   // Empty chats are not conversations: the one this opens is not stored
   // until something happens in it, and earlier ones left behind go now --
   // but not one another process stored and is about to use.
-  const { isLive, isOpen } = await liveWorkers();
-  deleteConversations(state, state.sessions.filter((item) => blankChatSweepable(item, isLive, Date.now(), isOpen)).map((item) => item.id));
+  // Which workers run could not be read: every stored one counts as in use (liveForDecision).
+  const workers = await liveWorkers();
+  deleteConversations(state, state.sessions.filter((item) => blankChatSweepable(item, liveForDecision(workers), Date.now(), workers.isOpen)).map((item) => item.id));
   const fresh = launchSession(state, workspace);
   state.sessions.push(fresh);
   // Pinned before it is written: a sibling chat's write must not drop it (ephemeral.ts pinDraft).

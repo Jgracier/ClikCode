@@ -31,6 +31,8 @@ interface ActiveConversation {
   subagents?: string[];
   turnStartedAt?: string;
   awaitingApproval?: { title: string; since: string };
+  /** Which workers run could not be read: a `recent` row may be working; not known. */
+  liveness?: 'unknown';
   updatedAt: string;
   updatedAtMs: number;
 }
@@ -95,6 +97,7 @@ export async function activeConversations(options: ActiveOptions = {}): Promise<
       ...(turn ? { step: stepOf(turn), turnStartedAt: turn.startedAt } : {}),
       ...(turn?.subagents?.length ? { subagents: turn.subagents.map((agent) => oneLine(`${agent.label}${agent.step ? `: ${agent.step}` : ''}`, 120)) } : {}),
       ...(approval ? { awaitingApproval: approval } : {}),
+      ...(!workers.known && state !== 'working' ? { liveness: 'unknown' as const } : {}),
       // A running turn is newer than the transcript it has not saved yet.
       ...latest(group.newest.updatedAt, group.updatedAtMs, turn?.updatedAt),
     });

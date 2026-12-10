@@ -149,7 +149,7 @@ export function conversationOption(
   const stateText = state.text;
   return {
     label: title,
-    detail: [`· ${stateText}`, preview, summarized && summaryHeadline(summarized)].filter(Boolean).join(' · '),
+    detail: [`· ${stateText}`, row.liveness === 'unknown' && 'status unknown', preview, summarized && summaryHeadline(summarized)].filter(Boolean).join(' · '),
     ...(activity ? { activity } : {}),
     value: latest.id,
     alternates: history.length > 1 ? history.map((session) => ({

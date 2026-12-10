@@ -23,7 +23,7 @@
  */
 
 import { describeCommands } from '../harness/protocol/background-agents.js';
-import { quiet, fallback } from '../runtime/lifecycle-log.js';
+import { check, quiet } from '../runtime/lifecycle-log.js';
 import type { HarnessSession } from './model.js';
 import { liveOpenConversations, liveWorkerRecords, type WorkerRuntimeRecord } from '../worker/registry.js';
 import { readStoredPendingTurn } from './store/transcripts.js';
@@ -61,13 +61,37 @@ export function sessionIsLive(
  *
  * Reads the worker directory once and checks those leases. Passing every chat
  * and opening each chat's record was O(conversations) for a handful of live
- * workers; the directory is O(workers). */
-export async function liveWorkers(): Promise<{ isLive: WorkerLiveness; isOpen: WorkerLiveness; awaitingYou: (sessionId: string) => boolean; awaitingApproval: (sessionId: string) => WorkerRuntimeRecord['awaitingApproval']; background: BackgroundOf; runningTurn: RunningTurnLookup }> {
-  const [records, isOpen] = await Promise.all([liveWorkerRecords().catch(fallback('session/liveness', [])), liveOpenConversations().catch(fallback('session/liveness', () => false))]);
+ * workers; the directory is O(workers).
+ *
+ * `known` is false when the directory or a record could not be read (EACCES, EIO):
+ * then "no worker" is not an answer. A caller that would act on a chat nothing
+ * runs -- delete a blank one, settle a journal behind no process as a crash --
+ * skips it this pass (the next one knows); a list shows `liveness: 'unknown'`
+ * rather than idle (runtime/lifecycle-log.ts Check). */
+export interface LiveWorkers {
+  known: boolean;
+  isLive: WorkerLiveness;
+  isOpen: WorkerLiveness;
+  awaitingYou: (sessionId: string) => boolean;
+  awaitingApproval: (sessionId: string) => WorkerRuntimeRecord['awaitingApproval'];
+  background: BackgroundOf;
+  runningTurn: RunningTurnLookup;
+}
+
+/** For a decision that would act on a chat nothing runs (delete it, settle its journal as a crash): who
+ * runs, with every chat counted as running when that could not be read. */
+export function liveForDecision(workers: Pick<LiveWorkers, 'known' | 'isLive'>): WorkerLiveness {
+  return workers.known ? workers.isLive : () => true;
+}
+
+export async function liveWorkers(): Promise<LiveWorkers> {
+  const [read, open] = await Promise.all([check('session/liveness', liveWorkerRecords()), check('session/liveness', liveOpenConversations())]);
+  const records = read.known ? read.value : [];
   const bySession = new Map(records.map((record) => [record.sessionId, record]));
   return {
+    known: read.known && open.known,
     isLive: (sessionId) => bySession.has(sessionId),
-    isOpen,
+    isOpen: open.known ? open.value : () => false,
     awaitingYou: (sessionId) => Boolean(bySession.get(sessionId)?.awaitingApproval),
     awaitingApproval: (sessionId) => bySession.get(sessionId)?.awaitingApproval,
     background: (sessionId) => bySession.get(sessionId)?.background,

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { liveWorkers, livePendingTurns, sessionActivity } from './liveness.js';
+import { conversationRows } from './conversation-rows.js';
 import type { HarnessSession } from './model.js';
 import { ensureWorkersDirectory, listWorkerRecords, takeConversation, writeWorkerRecord } from '../worker/registry.js';
 
@@ -12,11 +13,30 @@ let root: string | undefined;
 afterEach(async () => {
   if (previousHome === undefined) delete process.env.CLIKCODE_HOME;
   else process.env.CLIKCODE_HOME = previousHome;
+  if (root) await chmod(join(root, 'workers'), 0o700).catch(() => undefined); // fallback-ok: cleanup, the directory may not exist
   if (root) await rm(root, { recursive: true, force: true });
   root = undefined;
 });
 
 describe('liveWorkers reads the worker directory once', () => {
+  it('is not known when the directory cannot be read, and a list says unknown rather than idle', async () => {
+    root = await mkdtemp(join(tmpdir(), 'clikcode-live-unknown-'));
+    process.env.CLIKCODE_HOME = root;
+    await ensureWorkersDirectory();
+    expect((await liveWorkers()).known).toBe(true);
+    await chmod(join(root, 'workers'), 0o000);
+    const workers = await liveWorkers();
+    expect(workers.known).toBe(false);
+    const now = new Date().toISOString();
+    const session = { id: 'c1', route: 'gateway', status: 'active', createdAt: now, updatedAt: now, messages: [{ role: 'user', content: 'hi' }] } as unknown as HarnessSession;
+    const [row] = conversationRows([session], { workerIsLive: workers.isLive, livenessKnown: workers.known });
+    expect(row).toMatchObject({ liveness: 'unknown' });
+    expect(row?.activity).toBeUndefined();
+    const [knownRow] = conversationRows([session], { workerIsLive: workers.isLive, livenessKnown: true });
+    expect(knownRow?.liveness).toBeUndefined();
+  });
+
+
   it('reports only workers whose process is still alive', async () => {
     root = await mkdtemp(join(tmpdir(), 'clikcode-live-workers-'));
     process.env.CLIKCODE_HOME = root;

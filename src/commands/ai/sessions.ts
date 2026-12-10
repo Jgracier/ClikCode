@@ -302,7 +302,7 @@ export async function aiSessionsList(): Promise<void> {
   // expire on their own. This replaced a `status` the worker wrote and a sweep
   // that corrected it -- see session/liveness.ts for why caching it was the
   // bug rather than the sweep being in the wrong place.
-  const { isLive: workerIsLive, isOpen, background } = await liveWorkers();
+  const { known, isLive: workerIsLive, isOpen, background } = await liveWorkers();
   // Blank chats are not listed: a launch that was closed without typing is
   // not a conversation anyone can go back to (session/blank.ts).
   // Nor is the copy of a chat that moved to another machine: it is listed there.
@@ -310,7 +310,8 @@ export async function aiSessionsList(): Promise<void> {
     .map((session) => {
       // What a live worker is waiting on: the background commands by pid, with age, cpu and last output.
       const commands = background(session.id)?.commands;
-      return { ...session, live: sessionIsLive(session, workerIsLive, isOpen), ...(commands?.length ? { backgroundCommands: commands } : {}) };
+      // Which workers run could not be read: `live` is not known, and says so beside it.
+      return { ...session, live: sessionIsLive(session, workerIsLive, isOpen), ...(!known && session.status === 'active' ? { liveness: 'unknown' } : {}), ...(commands?.length ? { backgroundCommands: commands } : {}) };
     });
   emitResult({ sessions });
 }

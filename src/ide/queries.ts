@@ -125,7 +125,7 @@ export async function conversationList(state: HarnessState, currentId: string | 
     .filter((session) => session.id === currentId || !isBlankConversation(session));
   const workers = await liveWorkers();
   const pending = await livePendingTurns(sessions, workers.isLive, workers.background, workers.runningTurn);
-  return conversationRows(sessions, { workerIsLive: workers.isLive, isOpen: workers.isOpen, runningTurn: workers.runningTurn, background: workers.background, awaitingYou: workers.awaitingYou, pending, ...(currentId ? { currentId } : {}) }).map((row): IdeConversation => {
+  return conversationRows(sessions, { workerIsLive: workers.isLive, livenessKnown: workers.known, isOpen: workers.isOpen, runningTurn: workers.runningTurn, background: workers.background, awaitingYou: workers.awaitingYou, pending, ...(currentId ? { currentId } : {}) }).map((row): IdeConversation => {
     const latest = row.latest;
     const opened = transcriptWasLoaded(latest) || latest.messages !== undefined || latest.pendingTurn !== undefined;
     const messages = opened ? textTranscript(sessionTranscriptMessages(latest)) : [];
@@ -148,6 +148,7 @@ export async function conversationList(state: HarnessState, currentId: string | 
       ...(row.activity ? { activity: row.activity } : {}),
       ...(row.activity === 'working' && row.pending ? { turn: turnFacts(row.pending) } : {}),
       ...(row.needsYou ? { needsYou: true } : {}),
+      ...(row.liveness ? { liveness: row.liveness } : {}),
       ...(latest.resumeAt ? { resumeAt: latest.resumeAt.at } : {}),
       section: row.section,
       current: row.current,

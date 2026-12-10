@@ -244,6 +244,8 @@ export interface IdeConversation {
   /** First words of the last thing the user asked, for the list. */
   preview?: string;
   activity?: 'working' | 'idle';
+  /** Which workers run could not be read: whether it is working or idle is not known. */
+  liveness?: 'unknown';
   /** The generating turn, when `working`: what the row's state is read from
    * (conversationState). Absent from a bridge before this field. */
   turn?: TurnFacts;
