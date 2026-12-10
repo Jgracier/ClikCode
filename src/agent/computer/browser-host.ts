@@ -123,7 +123,13 @@ export function profileNetLaunch(net: ProfileNet | undefined): { args: string[];
 export async function writeWebRtcPolicy(dir: string, onEgress: boolean): Promise<void> {
   const file = path.join(dir, 'Default', 'Preferences');
   let prefs: { webrtc?: Record<string, unknown> } & Record<string, unknown> = {};
-  try { prefs = JSON.parse(await fs.readFile(file, 'utf8')) as typeof prefs; } catch { prefs = {}; }
+  // None yet, or damaged (Chrome itself starts over from a damaged one): written fresh. One that cannot be read
+  // (EACCES, EIO) is not empty: rewriting it would drop every other setting, so the read's error stands.
+  const text = await fs.readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return '{}';
+    throw error;
+  });
+  try { prefs = JSON.parse(text) as typeof prefs; } catch { /* fallback-ok: a damaged file Chrome would discard */ prefs = {}; }
   const webrtc = { ...(prefs.webrtc ?? {}) };
   if (onEgress) webrtc.ip_handling_policy = 'disable_non_proxied_udp';
   else if (webrtc.ip_handling_policy === undefined) return;

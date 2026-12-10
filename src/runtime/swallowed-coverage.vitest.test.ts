@@ -119,11 +119,11 @@ const FALLBACKS_LEFT: Readonly<Record<string, number>> = {
 /** Catch clauses that answer something -- a value, a flag, a skip -- with no call and no rethrow, by file, as of
  * the day this rule came in. A ratchet: a file may only go down, and one fixed comes off this list. */
 const CATCHES_LEFT: Readonly<Record<string, number>> = {
-  'agent/computer/browser-host.ts': 5,
+  'agent/computer/browser-host.ts': 4,
   'agent/computer/browser-janitor.ts': 4,
   'agent/computer/browser-launch.ts': 1,
   'agent/computer/browser-use-cloud.ts': 3,
-  'agent/computer/browser.ts': 8,
+  'agent/computer/browser.ts': 7,
   'agent/computer/browsers-overview.ts': 2,
   'agent/computer/captcha-log.ts': 4,
   'agent/computer/captcha-model.ts': 2,
