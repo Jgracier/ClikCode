@@ -242,14 +242,15 @@ export function acpParentToolId(update: Json): string | undefined {
 /** A vendor's own compaction, shown as a tool call: Claude Code's "Compact conversation"
  * (`_meta.claudeCode.toolName` `compact`, claude-agent-acp for a client without ACP compaction
  * updates), Vibe's checkpoint (`_meta.checkpoint_kind` `compaction`), Junie's
- * (`_meta.jetbrains.contextCompaction`). What it is now, or undefined for any other update. */
-export function acpVendorCompaction(update: Json): 'running' | 'completed' | 'failed' | undefined {
+ * (`_meta.jetbrains.contextCompaction`). What it is now (`same`: an update of it that says no status,
+ * which is never a row of its own: nothing would end it), or undefined for any other update. */
+export function acpVendorCompaction(update: Json): 'running' | 'completed' | 'failed' | 'same' | undefined {
   if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return undefined;
   const meta = (update._meta ?? {}) as Json;
   const compaction = meta.claudeCode?.toolName === 'compact' || meta.checkpoint_kind === 'compaction' || Boolean(meta.jetbrains?.contextCompaction);
   if (!compaction) return undefined;
   if (update.status === 'completed' || update.status === 'failed') return update.status;
-  return update.sessionUpdate === 'tool_call' || update.status === 'in_progress' ? 'running' : undefined;
+  return update.sessionUpdate === 'tool_call' || update.status === 'in_progress' ? 'running' : 'same';
 }
 
 export function acpActivityEvent(update: Json): HarnessActivityEvent | undefined {
@@ -1600,7 +1601,7 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
     if (compaction && !(target === this.turn && manualCompaction && this.turn.input.prompt.startsWith(manualCompaction.prompt))) {
       if (compaction === 'running') input.onPhase?.(COMPACTING);
       else if (compaction === 'completed') input.onNotice?.(COMPACTED);
-      else {
+      else if (compaction === 'failed') {
         const said = (Array.isArray(update.content) ? update.content as Json[] : [])
           .flatMap((entry) => entry?.type === 'content' && typeof entry.content?.text === 'string' ? [entry.content.text as string] : []).join(' ').trim();
         input.onNotice?.(compactFailedLine(said.replace(/^Compaction failed:\s*/i, '') || 'the vendor stopped it'));

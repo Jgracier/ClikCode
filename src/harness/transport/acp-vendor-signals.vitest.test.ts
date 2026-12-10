@@ -82,6 +82,8 @@ describe('ACP status updates and extension notifications', () => {
     const activity: Array<Record<string, unknown>> = [];
     const { notices, phases } = await run({ steps: [
       update({ sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Compact conversation', kind: 'think', status: 'in_progress', _meta: { claudeCode: { toolName: 'compact' } } }),
+      // Told again with no status: not a row (it was one named "tool" that nothing ever ended).
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', _meta: { claudeCode: { toolName: 'compact' } } }),
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', rawOutput: { trigger: 'automatic', preTokens: 150_100 }, _meta: { claudeCode: { toolName: 'compact' } } }),
       update({ sessionUpdate: 'tool_call', toolCallId: 'v1', title: 'Compacting context', kind: 'think', status: 'in_progress', _meta: { checkpoint_kind: 'compaction' } }),
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'completed', _meta: { checkpoint_kind: 'compaction' } }),
