@@ -75,7 +75,7 @@ export function clikDeploySessionServer(entry: string | undefined = process.env.
   const chat = process.env.CLIKCODE_SESSION_ID;
   const handed = chat && readChatClikDeployKey(chat) ? chat : undefined;
   let connection: ClikDeployConnection;
-  try { connection = clikDeployConnection(handed ? { ...process.env, [CLIKDEPLOY_CHAT_ENV]: handed } : process.env); } catch { return undefined; }
+  try { connection = clikDeployConnection(handed ? { ...process.env, [CLIKDEPLOY_CHAT_ENV]: handed } : process.env); } catch { /* fallback-ok: no connection: the server is not offered */ return undefined; }
   return {
     name: CLIKDEPLOY_SESSION_MCP_NAME, transport: 'stdio', command: process.execPath, args: [entry, 'clikdeploy-mcp-serve'],
     env: {

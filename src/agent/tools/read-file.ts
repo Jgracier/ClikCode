@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { OUTPUT_CAPS } from '../security.js';
 import { defineTool } from '../tool-contract.js';
-import { displayPath, IMAGE_EXTENSIONS, looksBinary, resolveForRead } from './fs-helpers.js';
+import { displayPath, IMAGE_EXTENSIONS, looksBinary, resolveForRead, unreadableOutput } from './fs-helpers.js';
 import { isNotebookPath, parseNotebook, renderNotebook } from './notebook.js';
 import { formatToolRow } from '../../harness/protocol/tools.js';
 import { IMAGE_MIME, MAX_IMAGE_SIDE, MAX_TOOL_IMAGE_BYTES, sniffImage } from '../images.js';
@@ -31,8 +31,8 @@ export const readFileTool = defineTool<ReadFileArgs>({
   async run(args, ctx) {
     const resolved = resolveForRead(args.path, ctx);
     let stat;
-    try { stat = await fs.stat(resolved.real); } catch {
-      return { output: `File not found: ${args.path}. Use glob or list_dir to locate it.`, isError: true };
+    try { stat = await fs.stat(resolved.real); } catch (error) {
+      return unreadableOutput(error, args.path, `File not found: ${args.path}. Use glob or list_dir to locate it.`);
     }
     if (stat.isDirectory()) return { output: `${args.path} is a directory. Use list_dir.`, isError: true };
     const shown = displayPath(resolved.absolute, ctx);

@@ -51,7 +51,7 @@ function clip(text: string, max: number): string {
 export function decodeDuckDuckGoLink(href: string): string | undefined {
   const raw = decodeHtmlEntities(href);
   let url: URL;
-  try { url = new URL(raw, 'https://duckduckgo.com'); } catch { return undefined; }
+  try { url = new URL(raw, 'https://duckduckgo.com'); } catch { /* fallback-ok: no result from this provider; the next is asked */ return undefined; }
   if (/(^|\.)duckduckgo\.com$/i.test(url.hostname)) {
     if (url.pathname !== '/l/') return undefined;
     const target = url.searchParams.get('uddg');
@@ -182,7 +182,7 @@ function readStoredSearchConfig(): { braveApiKey?: unknown; tavilyApiKey?: unkno
   try {
     const value = new Conf({ projectName: 'clikcode', configFileMode: 0o600 }).get('webSearch');
     return value && typeof value === 'object' ? value as { braveApiKey?: unknown; tavilyApiKey?: unknown } : {};
-  } catch {
+  } catch { /* fallback-ok: display: no fields */
     return {};
   }
 }

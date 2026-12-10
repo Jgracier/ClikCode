@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { eventDiff } from '../line-diff.js';
 import { defineTool } from '../tool-contract.js';
-import { displayPath, resolveForWrite } from './fs-helpers.js';
+import { displayPath, resolveForWrite, unreadableOutput } from './fs-helpers.js';
 import { rememberWritten, writeTextAtomic } from './write-file.js';
 import { formatToolRow } from '../../harness/protocol/tools.js';
 
@@ -130,8 +130,8 @@ export const notebookEditTool = defineTool<NotebookEditArgs>({
     let raw: string;
     try {
       raw = await fs.readFile(resolved.real, 'utf8');
-    } catch {
-      return { output: `Notebook not found: ${args.path}.`, isError: true };
+    } catch (error) {
+      return unreadableOutput(error, args.path, `Notebook not found: ${args.path}.`);
     }
     if (!ctx.session.readFiles.has(resolved.real)) {
       return { output: `${args.path} has not been read in this session. Read it first to see its cells.`, isError: true };

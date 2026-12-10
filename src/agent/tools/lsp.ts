@@ -60,7 +60,7 @@ export function toLocations(result: unknown): Location[] {
 }
 
 function uriPath(uri: string): string {
-  try { return uri.startsWith('file:') ? fileURLToPath(uri) : uri; } catch { return uri; }
+  try { return uri.startsWith('file:') ? fileURLToPath(uri) : uri; } catch { /* fallback-ok: display: the uri as given */ return uri; }
 }
 
 /** Reads each file once per call; a file that cannot be read shows no text. */

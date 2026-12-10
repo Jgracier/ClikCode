@@ -176,14 +176,14 @@ function namedServerTable(value: unknown): Record<string, unknown> | undefined {
 
 async function readServerTable(path: string, source: VendorSource): Promise<Record<string, unknown> | undefined> {
   let text: string;
-  try { text = await readFile(path, 'utf8'); } catch { return undefined; }
+  try { text = await readFile(path, 'utf8'); } catch { /* fallback-ok: a vendor file that cannot be read imports nothing; the others still import */ return undefined; }
   if (!text.trim()) return undefined;
   let root: unknown;
   try {
     if (source.format === 'toml') root = parseToml(text);
     else if (source.format === 'yaml') root = (await import('yaml')).parse(text);
     else root = JSON.parse(source.format === 'jsonc' ? stripJsonc(text) : text);
-  } catch {
+  } catch { /* fallback-ok: a vendor file that cannot be read imports nothing; the others still import */
     // A vendor file this cannot read is that vendor's business; the others
     // still import.
     return undefined;
@@ -224,14 +224,15 @@ function vendorConfigCandidates(
  * names. A file that exists but does not parse is unreadable. */
 async function namesInVendorFile(path: string, source: VendorSource): Promise<Set<string> | 'missing' | 'unreadable'> {
   let text: string;
-  try { text = await readFile(path, 'utf8'); } catch { return 'missing'; }
+  // Not there is no names; there but unreadable (EACCES, EIO) is not: nothing is added into it.
+  try { text = await readFile(path, 'utf8'); } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable'; }
   if (!text.trim()) return 'missing';
   let root: unknown;
   try {
     if (source.format === 'toml') root = parseToml(text);
     else if (source.format === 'yaml') root = (await import('yaml')).parse(text);
     else root = JSON.parse(source.format === 'jsonc' ? stripJsonc(text) : text);
-  } catch { return 'unreadable'; }
+  } catch { /* fallback-ok: unreadable: nothing is added into it */ return 'unreadable'; }
   let table: unknown = root;
   for (const key of source.key) {
     if (!isRecord(table) || !(key in table)) return new Set();

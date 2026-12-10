@@ -176,7 +176,7 @@ async function loadMemoryChain(input: { cwd: string; userConfigDir: string; home
     if (depth >= MAX_IMPORT_DEPTH) return true;
     for (const target of importPaths(text)) {
       const absolute = path.resolve(path.dirname(file), target.startsWith('~') ? path.join(input.homeDir, target.slice(1)) : target);
-      try { if (readDenyReason(resolvePath(absolute, scope), scope)) continue; } catch { continue; }
+      try { if (readDenyReason(resolvePath(absolute, scope), scope)) continue; } catch { /* fallback-ok: an import that cannot be resolved is not read: the conservative answer */ continue; }
       await add(absolute, depth + 1);
     }
     return true;
