@@ -188,6 +188,7 @@ export async function removeEgress(stateDir: string, name: string): Promise<bool
 export const COMPUTER_TUNABLES = {
   captchaVoteLog: { default: false, about: 'Print each captcha voter\'s answer to stderr while solving (for diagnosing the solver).' },
   keygrabLog: { default: false, about: 'Print each keygrab step to stderr (for diagnosing a key capture).' },
+  captchaVoters: { default: '', about: 'Gateway models that vote on picture captchas, as a comma list; none turns them off; empty: the built-in roster. --captcha-voters and CLIKCODE_CAPTCHA_GATEWAY_VOTERS win over it.' },
 } as const;
 export type ComputerTunable = keyof typeof COMPUTER_TUNABLES;
 type TunableValue<K extends ComputerTunable> = (typeof COMPUTER_TUNABLES)[K]['default'] extends boolean ? boolean : string;
@@ -210,7 +211,11 @@ export async function setComputerTunable(stateDir: string, name: string, text: s
   else if (typeof fallback === 'boolean') {
     if (!/^(on|off|true|false)$/i.test(text)) throw new Error(`${name} is on or off.`);
     value = /^(on|true)$/i.test(text);
-  } else throw new Error(`${name} is on or off.`);
+  } else if (key === 'captchaVoters') {
+    const { parseVoterList } = await import('./captcha-model.js');
+    const names = parseVoterList(text, name);
+    value = names.length ? names.join(',') : 'none';
+  } else value = text;
 
   await updateJsonFile(computerSettingsPath(stateDir), objectOrEmpty, current => {
     const tunables = { ...((current.tunables as Record<string, unknown> | undefined) ?? {}) };

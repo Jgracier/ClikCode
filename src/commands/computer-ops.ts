@@ -26,11 +26,23 @@ async function readText(file: string): Promise<string> {
 
 // ── clikcode agent run ──
 
-export interface AgentRunFlags { promptFile: string; tab?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; mcpConfig?: string; maxCalls?: string; maxMinutes?: string; stallMinutes?: string; session?: string; model?: string }
+/** --allow-tool / --deny-tool lists, each rule checked (tool-fittings.ts). */
+async function toolRules(flags: { allowTool?: string[]; denyTool?: string[] }): Promise<{ allow: string[]; deny: string[] }> {
+  const { checkToolRule } = await import('../agent/headless/tool-fittings.js');
+  return { allow: (flags.allowTool ?? []).map(rule => checkToolRule(rule, 'allow-tool')), deny: (flags.denyTool ?? []).map(rule => checkToolRule(rule, 'deny-tool')) };
+}
+
+export interface AgentRunFlags { promptFile: string; systemPromptFile?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string; tab?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; mcpConfig?: string; maxCalls?: string; maxMinutes?: string; stallMinutes?: string; session?: string; model?: string }
 export async function agentRun(flags: AgentRunFlags): Promise<void> {
   const { runHeadlessAgent } = await import('../agent/headless/run.js');
   const prompt = (await readText(flags.promptFile)).trim();
   if (!prompt) throw new Error('The prompt is empty.');
+  if (flags.systemPromptFile === '-' && flags.promptFile === '-') throw new Error('Only one of --prompt-file and --system-prompt-file can be standard input.');
+  const systemPrompt = flags.systemPromptFile !== undefined ? (await readText(flags.systemPromptFile)).trim() : undefined;
+  if (systemPrompt === '') throw new Error('The system prompt is empty.');
+  const rules = await toolRules(flags);
+  const { parseVoterList } = await import('../agent/computer/captcha-model.js');
+  const captchaVoters = flags.captchaVoters !== undefined ? parseVoterList(flags.captchaVoters) : undefined;
   for (const pattern of flags.blockUrl ?? []) new RegExp(pattern, 'i');
   let servers: Record<string, { command: string; args?: string[]; env?: Record<string, string> }> | undefined;
   if (flags.mcpConfig) {
@@ -42,6 +54,8 @@ export async function agentRun(flags: AgentRunFlags): Promise<void> {
   // Ctrl-C, SIGTERM or a closed terminal stop the agent and its tool servers (each tab closed), and the run's files are removed.
   const result = await untilStopped(signal => runHeadlessAgent({
     prompt, stateDir: stateDirectory(), signal,
+    ...(systemPrompt ? { systemPrompt } : {}), ...(rules.allow.length ? { allowTools: rules.allow } : {}), ...(rules.deny.length ? { denyTools: rules.deny } : {}),
+    ...(captchaVoters ? { captchaVoters } : {}),
     ...(flags.tab ? { computer: { tab: tabOf(flags.tab, ''), ...(flags.egress ? { egress: flags.egress } : {}), ...(flags.blockUrl?.length ? { blockUrls: flags.blockUrl } : {}), ...(flags.blockMessage ? { blockMessage: flags.blockMessage } : {}) } } : {}),
     ...(servers ? { servers } : {}),
     maxCalls: whole(flags.maxCalls, 'max-calls', 1, 1000) ?? 60,
@@ -56,16 +70,44 @@ export async function agentRun(flags: AgentRunFlags): Promise<void> {
 
 // ── clikcode computer mcp ──
 
-export interface ComputerMcpFlags { tab: string; maxCalls?: string; activity?: string; egress?: string; blockUrl?: string[]; blockMessage?: string }
+export interface ComputerMcpFlags { tab: string; maxCalls?: string; activity?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string }
 export async function computerMcp(flags: ComputerMcpFlags, signal: AbortSignal): Promise<void> {
   const { serveComputerMcp, maxCallsFromEnv } = await import('../agent/headless/computer-mcp.js');
   // The captcha log names the tab of each run (captcha-log.ts `tab`): a connector loop's tab is `loop-<vendor id>`.
   if (flags.tab) process.env.CLIKCODE_COMPUTER_TAB = flags.tab;
+  const rules = await toolRules(flags);
+  if (flags.captchaVoters !== undefined) {
+    // The option wins over the env and the setting: it goes where the solver reads (gatewayVoterNames). A name the Gateway does not list is said, then left out.
+    const { parseVoterList, checkCaptchaVoters, GATEWAY_VOTERS_ENV } = await import('../agent/computer/captcha-model.js');
+    const check = await checkCaptchaVoters(parseVoterList(flags.captchaVoters));
+    for (const { name, why } of check.unavailable) process.stderr.write(`captcha voter ${name} left out: ${why}\n`);
+    process.env[GATEWAY_VOTERS_ENV] = check.seated.join(',');
+  }
   await serveComputerMcp({
     tab: tabOf(flags.tab, ''), maxCalls: whole(flags.maxCalls, 'max-calls', 1, 5000) ?? maxCallsFromEnv() ?? 200,
     ...(flags.activity ? { activity: flags.activity } : {}), ...(flags.egress ? { egress: flags.egress } : {}),
     ...(flags.blockUrl?.length ? { blockUrls: flags.blockUrl } : {}), ...(flags.blockMessage ? { blockMessage: flags.blockMessage } : {}),
+    allow: rules.allow, deny: rules.deny,
   }, signal);
+}
+
+// ── clikcode computer tools ──
+
+/** The computer tools `computer mcp` can serve, for another program to offer as choices: JSON [{name, description, default}]. */
+export async function computerTools(flags: { json?: boolean }): Promise<void> {
+  const { COMPUTER_TOOLS } = await import('../agent/headless/tool-fittings.js');
+  const list = COMPUTER_TOOLS.map(({ name, description, default: on }) => ({ name, description, default: on }));
+  if (flags.json) return print(list);
+  for (const tool of list) process.stdout.write(`${tool.name}${tool.default ? '' : ' (opt-in)'}  ${tool.description}\n`);
+}
+
+// ── clikcode agent mcp-filter (internal: how agent run holds another MCP server's tools to --allow-tool/--deny-tool) ──
+
+export async function agentMcpFilter(specFile: string): Promise<void> {
+  const { serveMcpFilter } = await import('../agent/headless/tool-fittings.js');
+  const spec = JSON.parse(await readFile(specFile, 'utf8')) as import('../agent/headless/tool-fittings.js').McpFilterSpec;
+  if (!spec || typeof spec.command !== 'string' || typeof spec.server !== 'string') throw new Error('The filter spec is {server, command, args, allow, deny}.');
+  process.exitCode = await serveMcpFilter(spec);
 }
 
 // ── clikcode computer keygrab ──

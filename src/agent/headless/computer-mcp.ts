@@ -12,6 +12,7 @@ import type { ToolContext, ToolDefinition } from '../tool-contract.js';
 import { scrubSecrets } from '../computer/secret-scrubber.js';
 import { withFileLock } from '../../session/store/locks.js';
 import { ACTIVITY_ENV, MAX_CALLS_ENV, markActivity, readActivity } from './activity.js';
+import { computerToolNames } from './tool-fittings.js';
 
 /** Scrub values before serialization so escaping cannot corrupt the JSON envelope. */
 function scrubStructured(value: unknown): unknown {
@@ -32,6 +33,7 @@ export interface ComputerMcpOptions {
   /** The way out the tab's pages leave through (egress.ts). */ egress?: string;
   /** Addresses never opened (regular expressions, case-insensitive), and what the caller is told instead. */
   blockUrls?: readonly string[]; blockMessage?: string;
+  /** Which computer tools are served (tool-fittings.ts): deny wins; computer_use only when allowed. */ allow?: readonly string[]; deny?: readonly string[];
   /** Binds the tab to the egress (browser.ts bindTabEgress); tests give a fake. */ bindEgress?: (stateDir: string, tab: string, egress: string) => Promise<void>;
   /** Every page the tab holds now, its popups included (browser.ts ownedPages); tests give a fake. */ tabPages?: (stateDir: string, tab: string) => Promise<TabPages>;
 }
@@ -82,6 +84,9 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
   let bound: Promise<void> | undefined;
   const activity = options.activity ?? process.env[ACTIVITY_ENV];
   const patterns = (options.blockUrls ?? []).map(source => new RegExp(source, 'i'));
+  const served = computerToolNames({ allow: options.allow ?? [], deny: options.deny ?? [] }) as string[];
+  // The desktop is outside the tab: a blocked address could be opened there.
+  if (served.includes('computer_use') && patterns.length) throw new Error('computer_use acts outside the tab and cannot honor --block-url; deny it or drop the blocked addresses.');
   const refusal = options.blockMessage ?? 'Refused: this address is not open to this run.';
   const bindEgress = (stateDir: string): Promise<void> => {
     if (!options.egress || options.egress === 'home') return Promise.resolve();
@@ -94,9 +99,11 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
     return bound;
   };
   const load = async (): Promise<readonly ToolDefinition[]> => {
-    if (options.tools) return options.tools;
+    if (options.tools) return options.tools.filter(tool => served.includes(tool.name));
     const { accountUseTool, browserUseTool } = await import('../tools/computer-web.js');
-    return [browserUseTool, accountUseTool] as unknown as ToolDefinition[];
+    const all = [browserUseTool, accountUseTool] as unknown as ToolDefinition[];
+    if (served.includes('computer_use')) all.push((await import('../tools/computer.js')).computerDesktopTool as unknown as ToolDefinition);
+    return all.filter(tool => served.includes(tool.name));
   };
   // Checking the budget and taking a call are one step: two calls at once (or two servers sharing the activity file) cannot
   // both see the last call free. The activity file's lock covers every server on it; without one the count is in this process.
@@ -119,7 +126,7 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
       case 'tools/call': {
         const name = String(message.params?.name ?? '');
         const tool = (await load()).find(t => t.name === name);
-        if (!tool) return { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `Unknown tool "${name}".` } };
+        if (!tool) return { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `Unknown tool "${name}" (or not allowed in this run).` } };
         if (!await takeCall()) return reply({ content: [{ type: 'text', text: `Call budget of ${options.maxCalls} used. Stop now and give your final answer.` }], isError: true });
         // Which actions headless agents use, and how each ends, is counted (no arguments or output), so the tools can be cut to what is used.
         const began = Date.now();
@@ -132,8 +139,8 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
         const filters = /email/.test(action) ? Object.fromEntries(['from', 'subject', 'address', 'seconds'].filter(k => callArgs[k] !== undefined).map(k => [k, mask(String(callArgs[k]))])) : undefined;
         lifecycle('headless.tool.start', { tool: name, action, tab: options.tab });
         try {
-          // The tab is ours, whatever the caller passes.
-          const args = { ...(message.params?.arguments ?? {}), tab: options.tab } as Record<string, unknown>;
+          // The tab is ours, whatever the caller passes (the desktop tool has none).
+          const args = { ...(message.params?.arguments ?? {}), ...(name === 'computer_use' ? {} : { tab: options.tab }) } as Record<string, unknown>;
           const stateDir = options.stateDir ?? stateDirectory();
           options.signal?.throwIfAborted();
           const context = { cwd: process.cwd(), stateDir, homeDir: homedir(), signal: options.signal, acceptsImages: options.acceptsImages ?? true, emitOutput: () => undefined } as unknown as ToolContext;

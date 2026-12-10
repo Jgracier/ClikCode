@@ -76,8 +76,8 @@ export interface Voter { name: string; key?: string; client: ModelClient }
  * qwen4-max 98.0% of 2,458 (OpenCode Go subscription; its weekly allowance runs out, then it sits out), gpt-5.2 96.3% of 828 and
  * gpt-4.1-mini 95.3% of 1,963 (Microsoft Foundry credit; p50 2.2 s and 2.5 s), nemotron-3.5-super-vl 96.5% of 12,322 (NVIDIA free tier),
  * gemma-4-31b (Google free tier; 8 of 8, slow: p50 22 s), glm-5.3-flash 97.2% of 4,301 (OpenCode Go, NVIDIA free).
- * The first three vote, the others stand in for one that fails. CLIKCODE_CAPTCHA_GATEWAY_VOTERS names others (comma list); an empty value
- * turns the seats off. */
+ * The first three vote, the others stand in for one that fails. Others are chosen by `--captcha-voters`, CLIKCODE_CAPTCHA_GATEWAY_VOTERS
+ * or the captchaVoters setting (gatewayVoterNames); `none` or an empty env value turns the seats off. */
 export const GATEWAY_VOTERS = ['qwen4-max', 'gpt-5.2', 'gpt-4.1-mini', 'nemotron-3.5-super-vl-120b-a12b', 'gemma-4-31b', 'glm-5.3-flash'] as const;
 /** Voters ask with X-ClikDeploy-Spend: subsidized. A refused voter (no subsidized source left) sits out an hour (benchFor), is counted
  * (unsubsidizedRefusals, the run's meter) and written to the lifecycle log, which `clikcode logs check` reports. Never a metered fallback. */
@@ -85,9 +85,51 @@ export const CAPTCHA_SUBSIDIZED_ONLY = true;
 /** Never served by OpenRouter: its free daily allowance is for agents and chat, which one captcha run drained (2026-11-26). */
 const IGNORED_PROVIDERS = ['openrouter'] as const;
 const gatewayClients = new Map<string, Promise<ModelClient>>();
+/** The env variable a run's choice of Gateway voters travels in (`--captcha-voters` sets it for its process). */
+export const GATEWAY_VOTERS_ENV = 'CLIKCODE_CAPTCHA_GATEWAY_VOTERS';
+const VOTER_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
+/** A voter list as written: comma-separated model names, `none` (or nothing) for no Gateway voters. Throws on a name that cannot be one. */
+export function parseVoterList(text: string, what = '--captcha-voters'): string[] {
+  const value = text.trim();
+  if (!value || value.toLowerCase() === 'none') return [];
+  const names = [...new Set(value.split(',').map(name => name.trim()).filter(Boolean))];
+  const bad = names.filter(name => !VOTER_NAME.test(name) || name.toLowerCase() === 'none');
+  if (bad.length) throw new Error(`${what}: ${bad.map(name => JSON.stringify(name)).join(', ')} ${bad.length === 1 ? 'is not a model name' : 'are not model names'} (comma list of Gateway models, or none).`);
+  return names;
+}
+/** Which Gateway models vote, in order: CLIKCODE_CAPTCHA_GATEWAY_VOTERS (set by `--captcha-voters`; empty or `none`: no seats), else the
+ * `captchaVoters` computer setting (empty: the built-in roster), else GATEWAY_VOTERS. */
+export async function gatewayVoterNames(stateDir?: string): Promise<{ names: string[]; from: 'option' | 'setting' | 'default' }> {
+  const named = process.env[GATEWAY_VOTERS_ENV];
+  if (named !== undefined) return { names: parseVoterList(named, GATEWAY_VOTERS_ENV), from: 'option' };
+  const [{ computerTunable }, { stateDirectory }] = await Promise.all([import('./settings.js'), import('../../session/store/paths.js')]);
+  const setting = (await computerTunable(stateDir ?? stateDirectory(), 'captchaVoters')).trim();
+  if (setting) return { names: parseVoterList(setting, 'captchaVoters'), from: 'setting' };
+  return { names: [...GATEWAY_VOTERS], from: 'default' };
+}
+export interface VoterCheck { seated: string[]; unavailable: Array<{ name: string; why: string }>; unchecked?: boolean }
+/** Holds voter names to what the Gateway lists: a name it does not list is reported, never seated silently. With no list at hand
+ * (the Gateway did not answer) the names stay seated and `unchecked` says so; with no Gateway connection none can be seated. */
+export async function checkCaptchaVoters(names: readonly string[], list?: () => Promise<readonly { id: string }[]>): Promise<VoterCheck> {
+  if (!names.length) return { seated: [], unavailable: [] };
+  let models: readonly { id: string }[];
+  try {
+    models = await (list ?? (async () => (await import('../../gateway/models.js')).gatewayModels({ subscriptions: true }).then(l => l.models)))();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/not connected/i.test(message)) return { seated: [], unavailable: names.map(name => ({ name, why: 'ClikDeploy Gateway is not connected' })) };
+    return { seated: [...names], unavailable: [], unchecked: true };
+  }
+  const { sameGatewayModel } = await import('../../gateway/models.js');
+  const seated: string[] = [], unavailable: VoterCheck['unavailable'] = [];
+  for (const name of names) {
+    const listed = models.find(model => model.id === name) ?? models.find(model => sameGatewayModel(model.id, name));
+    if (listed) seated.push(listed.id); else unavailable.push({ name, why: 'not listed by the Gateway' });
+  }
+  return { seated, unavailable };
+}
 export async function gatewayVoters(roster: Roster): Promise<Voter[]> {
-  const named = process.env.CLIKCODE_CAPTCHA_GATEWAY_VOTERS;
-  const models = named === undefined ? GATEWAY_VOTERS : named.split(',').map(name => name.trim()).filter(Boolean);
+  const { names: models } = await gatewayVoterNames();
   const out: Voter[] = [];
   for (const model of models) {
     // A grid square's yes/no is asked with reasoning off: two output tokens, half the time (measured 2026-11-26).
