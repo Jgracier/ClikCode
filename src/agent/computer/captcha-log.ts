@@ -25,6 +25,8 @@ export interface CaptchaRecord {
   /** Asks cancelled because the vote settled without them. */
   cancelled?: number;
   models?: Record<string, number>;
+  /** Voters refused for want of a subsidized source (captcha-model.ts CAPTCHA_SUBSIDIZED_ONLY), by model. */
+  unsubsidized?: Record<string, number>;
   /** Picture runs only: each round's question, the squares asked about and picked, and what the widget said after Verify. */
   rounds?: string[];
   /** A run that did not clear: what the check showed at the end, in the solver's words or the widget's own short status words
