@@ -21,6 +21,7 @@ import { stateDirectory } from '../session/store/paths.js';
 import { signInReach, loginLinkLine, loginUrlNotice, openLoginUrl } from '../gateway/login/url.js';
 import { loginPortForwardHint } from '../gateway/login/link-info.js';
 import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import { fallback } from '../runtime/lifecycle-log.js';
 
 interface McpAddOptions { clientId?: string; callbackPort?: string; scope?: string }
 
@@ -176,7 +177,7 @@ export async function mcpList(): Promise<void> {
 export async function mcpRemove(name: string): Promise<void> {
   const stateDir = stateDirectory();
   const removed = await removeMcpConfigEntry(mcpConfigFilePath(stateDir), MCP_SERVERS_KEY, name);
-  const forgotten = await forgetMcpOAuth(stateDir, name).catch(() => false);
+  const forgotten = await forgetMcpOAuth(stateDir, name).catch(fallback('commands/mcp', false));
   if (isJsonDefaultMode()) emitResult({ mcp: 'remove', name, removed });
   else if (!removed && !forgotten) output.write(`\n${chalk.dim(`${name} is not recorded in ClikCode.`)}\n\n`);
   else output.write(`\n${chalk.green('✓')} ${chalk.bold(name)} ${removed ? 'removed from ClikCode' : 'was not in ClikCode\'s list'}.\n\n`);

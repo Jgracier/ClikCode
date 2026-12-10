@@ -3,7 +3,7 @@
  * being shown. Every answer is one JSON object on stdout. */
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { quiet } from '../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../runtime/lifecycle-log.js';
 import { stateDirectory } from '../session/store/paths.js';
 import type { DriveOutcome, KeygrabDelivery, StopInfo } from '../agent/computer/keygrab-types.js';
 
@@ -161,8 +161,8 @@ export async function computerKeygrabBackoff(name: string, flags: { set?: boolea
 
 /** Page text and the names of what can be pressed, for a stop that has no detail of its own. */
 async function look(page: import('playwright-core').Page): Promise<{ text: string; controls: string[] }> {
-  const text = await page.evaluate(() => ((globalThis as unknown as { document: { body?: { innerText?: string } } }).document.body?.innerText ?? '').slice(0, 4000)).catch(() => '');
-  const controls = await page.evaluate(() => Array.from((globalThis as unknown as { document: { querySelectorAll(s: string): ArrayLike<{ textContent: string | null }> } }).document.querySelectorAll('button, [role=button], a')).map(n => (n.textContent ?? '').replace(/\s+/g, ' ').trim()).filter(t => t && t.length <= 60).slice(0, 12)).catch(() => [] as string[]);
+  const text = await page.evaluate(() => ((globalThis as unknown as { document: { body?: { innerText?: string } } }).document.body?.innerText ?? '').slice(0, 4000)).catch(fallback('commands/computer-ops', ''));
+  const controls = await page.evaluate(() => Array.from((globalThis as unknown as { document: { querySelectorAll(s: string): ArrayLike<{ textContent: string | null }> } }).document.querySelectorAll('button, [role=button], a')).map(n => (n.textContent ?? '').replace(/\s+/g, ' ').trim()).filter(t => t && t.length <= 60).slice(0, 12)).catch(fallback('commands/computer-ops', [] as string[]));
   return { text, controls };
 }
 
@@ -246,8 +246,14 @@ export async function computerTabList(): Promise<void> {
 export async function computerTabClose(tabs: string[]): Promise<void> {
   const { closeTabsByLabel } = await import('../agent/computer/tab-registry.js');
   const closed: string[] = [];
-  for (const tab of tabs) { tabOf(tab, ''); if ((await closeTabsByLabel(stateDirectory(), tab).catch(() => [])).length) closed.push(tab); }
-  print({ closed });
+  // A close that failed is said, not left out of `closed` as if there was nothing to close.
+  const failed: { tab: string; error: string }[] = [];
+  for (const tab of tabs) {
+    tabOf(tab, '');
+    const done = await closeTabsByLabel(stateDirectory(), tab).catch((error: unknown) => { failed.push({ tab, error: error instanceof Error ? error.message : String(error) }); return []; });
+    if (done.length) closed.push(tab);
+  }
+  print({ closed, ...(failed.length ? { failed } : {}) });
 }
 
 // ── clikcode computer network record start|stop|status ──
@@ -328,7 +334,8 @@ export async function computerSecretRename(from: string, to: string): Promise<vo
   if (vault.canonicalSecretName(from) === vault.canonicalSecretName(to)) throw new Error(`"${from}" and "${to}" already name the same secret; nothing to rename.`);
   const dir = stateDirectory();
   const info = (await vault.namedSecretInfo(dir)).find(item => item.name === from);
-  const value = info ? await vault.readNamedSecret(dir, from).catch(() => '') : '';
+  // One that is saved but cannot be read is an error, not 'nothing to rename'.
+  const value = info ? await vault.readNamedSecret(dir, from) : '';
   if (!value) return print({ renamed: false, from, to });
   await vault.saveNamedSecret(dir, to, value, { ...(info?.meta?.vendor ? { vendor: info.meta.vendor } : {}), ...(info?.meta?.owner ? { owner: info.meta.owner } : {}), ...(info?.meta?.url ? { url: info.meta.url } : {}), ...(info?.meta?.page ? { page: info.meta.page } : {}), ...(info?.meta?.refusedAt ? { refusedAt: info.meta.refusedAt } : {}) }, { legacy: true });
   print({ renamed: await vault.deleteNamedSecret(dir, from), from, to });
