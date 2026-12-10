@@ -6,7 +6,7 @@
  * chat it refers into is deleted (transcripts.ts says why). Listing and the
  * per-process caches of both formats are here too. */
 
-import { quiet, swallowed, fallback } from '../../runtime/lifecycle-log.js';
+import { check, quiet, swallowed, fallback } from '../../runtime/lifecycle-log.js';
 import { readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chatLogId, resetChatLogCache, type PendingTurn, type TranscriptMessage } from './chat-log.js';
@@ -100,7 +100,7 @@ async function loadTurnFile(id: string): Promise<PendingTurn | undefined> {
     if (!turn || typeof turn !== 'object' || typeof turn.startedAt !== 'string') return undefined;
     turnCache.set(path, { ino: info.ino, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size, turn });
     return turn;
-  } catch {
+  } catch { /* fallback-ok: display: the journal in <id>.json stands; nothing is removed */
     // Gone meanwhile, or damaged: the journal in `<id>.json` stands.
     return undefined;
   }
@@ -249,9 +249,12 @@ function isLegacyBackupOf(id: string, name: string): boolean {
  * IS the id; one that does is read to be sure. */
 const DIGEST_STEM = /^h-[0-9a-f]{64}$/;
 
-/** Every stored session's id, in either format. */
+/** Every stored session's id, in either format. A directory that cannot be read throws: a caller about to delete
+ * a parent's files (giveLegacyChildrenTheirCopy) must not take "none listed" as "no child refers to it". */
 export async function listStoredSessionIds(): Promise<string[]> {
-  const names = await readdir(sessionsDirectory()).catch(fallback('session/store/records', [] as string[]));
+  const listed = await check('session/store/records', readdir(sessionsDirectory()), { absentAs: [] as string[] });
+  if (!listed.known) throw new Error(`Could not list the stored conversations (${listed.reason}); nothing was changed.`);
+  const names = listed.value;
   const ids = new Set<string>();
   for (const name of names) {
     const suffix = name.endsWith('.json') ? '.json' : name.endsWith('.jsonl') ? '.jsonl' : undefined;

@@ -136,8 +136,7 @@ const CATCHES_LEFT: Readonly<Record<string, number>> = {
   'agent/computer/download-capture.ts': 2,
   'agent/computer/downloads.ts': 2,
   'agent/computer/driver-actions.ts': 1,
-  'agent/computer/driver-install.ts': 3,
-  'agent/computer/driver-results.ts': 1,
+  'agent/computer/driver-install.ts': 2,
   'agent/computer/driver.ts': 1,
   'agent/computer/egress-host.ts': 3,
   'agent/computer/egress.ts': 4,
@@ -148,7 +147,7 @@ const CATCHES_LEFT: Readonly<Record<string, number>> = {
   'agent/computer/google-popup.ts': 1,
   'agent/computer/handoff-desk-store.ts': 2,
   'agent/computer/handoff-desk.ts': 2,
-  'agent/computer/handoff-live.ts': 4,
+  'agent/computer/handoff-live.ts': 3,
   'agent/computer/handoff-serve.ts': 1,
   'agent/computer/hot-tools.ts': 4,
   'agent/computer/human-check-arkose.ts': 3,
@@ -158,7 +157,7 @@ const CATCHES_LEFT: Readonly<Record<string, number>> = {
   'agent/computer/human-check-inpage.ts': 3,
   'agent/computer/human-check.ts': 8,
   'agent/computer/human-input.ts': 1,
-  'agent/computer/key-check.ts': 5,
+  'agent/computer/key-check.ts': 4,
   'agent/computer/keygrab-explore.ts': 2,
   'agent/computer/keygrab-live.ts': 5,
   'agent/computer/keygrab-park.ts': 2,
@@ -181,7 +180,7 @@ const CATCHES_LEFT: Readonly<Record<string, number>> = {
   'agent/computer/recipe-recorder.ts': 2,
   'agent/computer/recipe-tools.ts': 2,
   'agent/computer/recovery-codes.ts': 1,
-  'agent/computer/secret-destinations.ts': 4,
+  'agent/computer/secret-destinations.ts': 2,
   'agent/computer/secret-finder.ts': 1,
   'agent/computer/sensitive-fields.ts': 2,
   'agent/computer/settings.ts': 10,
@@ -194,79 +193,63 @@ const CATCHES_LEFT: Readonly<Record<string, number>> = {
   'agent/computer/video-recordings.ts': 1,
   'agent/computer/why-blank.ts': 2,
   'agent/context.ts': 1,
-  'agent/conversation.ts': 1,
-  'agent/headless/computer-mcp.ts': 2,
+  'agent/headless/computer-mcp.ts': 1,
   'agent/mcp/chat-clikdeploy-key.ts': 2,
   'agent/mcp/clikdeploy-session.ts': 1,
-  'agent/mcp/config.ts': 2,
-  'agent/mcp/import.ts': 5,
+  'agent/mcp/config.ts': 1,
+  'agent/mcp/import.ts': 4,
   'agent/mcp/oauth.ts': 3,
-  'agent/models/openai-client.ts': 1,
-  'agent/permissions.ts': 1,
   'agent/plugins.ts': 1,
   'agent/sandbox.ts': 1,
-  'agent/shell-changes.ts': 2,
+  'agent/shell-changes.ts': 1,
   'agent/skills.ts': 1,
   'agent/tools/apply-patch.ts': 1,
-  'agent/tools/computer-web.ts': 11,
+  'agent/tools/computer-web.ts': 9,
   'agent/tools/fs-helpers.ts': 1,
   'agent/tools/grep.ts': 2,
-  'agent/tools/list-dir.ts': 1,
   'agent/tools/lsp.ts': 1,
   'agent/tools/notebook-gate.ts': 2,
-  'agent/tools/notebook.ts': 2,
+  'agent/tools/notebook.ts': 1,
   'agent/tools/read-file.ts': 1,
-  'agent/tools/send-login.ts': 1,
-  'agent/tools/skill.ts': 3,
-  'agent/tools/store-secret.ts': 1,
+  'agent/tools/skill.ts': 2,
   'agent/tools/web-fetch.ts': 1,
   'agent/tools/web-search.ts': 2,
   'agent/turn-model-step.ts': 1,
   'agent/turn-runtime.ts': 1,
   'agent/turn-tools.ts': 3,
   'agent/worktree.ts': 1,
-  'commands/clikdeploy-mcp-serve.ts': 1,
-  'commands/gateway.ts': 1,
-  'commands/logs.ts': 1,
-  'commands/mcp-serve.ts': 1,
   'gateway/login/link-info.ts': 1,
   'gateway/login/url.ts': 1,
   'gateway/mcp.ts': 1,
   'harness/accounts/account-usage.ts': 1,
   'harness/accounts/acp-query.ts': 1,
   'harness/accounts/aider-discovery.ts': 1,
-  'harness/accounts/api-key-identity.ts': 1,
-  'harness/accounts/auth-files.ts': 5,
-  'harness/accounts/cli-usage-probes.ts': 1,
+  'harness/accounts/auth-files.ts': 4,
   'harness/accounts/effort-choices.ts': 3,
   'harness/accounts/goose-discovery.ts': 2,
   'harness/accounts/hermes-discovery.ts': 2,
   'harness/accounts/mistral-vibe-identity.ts': 1,
   'harness/accounts/model-catalog.ts': 1,
   'harness/accounts/openclaw-discovery.ts': 1,
-  'harness/accounts/opencode-discovery.ts': 2,
   'harness/accounts/profiles.ts': 2,
-  'harness/accounts/vendor-identity.ts': 2,
-  'harness/custom-acp.ts': 6,
+  'harness/accounts/vendor-identity.ts': 1,
+  'harness/custom-acp.ts': 4,
   'harness/mcp-sign-in.ts': 2,
-  'harness/protocol/activity-events.ts': 1,
   'harness/protocol/stderr-line.ts': 1,
   'harness/retired-mcp.ts': 1,
   'harness/subagent-read.ts': 1,
   'harness/transport/acp-mcp-servers.ts': 2,
   'harness/transport/handoff-work.ts': 1,
   'harness/transport/jsonrpc-peer.ts': 2,
-  'harness/transport/native/install.ts': 4,
+  'harness/transport/native/install.ts': 3,
   'harness/transport/native/login.ts': 1,
   'harness/transport/native/mcp-config.ts': 1,
   'harness/transport/native/turn.ts': 1,
   'harness/transport/native/version-memo.ts': 1,
-  'ide/bridge-choose.ts': 1,
-  'ide/bridge.ts': 1,
   'local-models/catalog-source.ts': 1,
   'local-models/catalog.ts': 1,
   'local-models/discover.ts': 1,
-  'local-models/hardware.ts': 5,
+  'local-models/hardware.ts': 3,
   'local-models/index.ts': 1,
   'local-models/lifecycle.ts': 4,
   'local-models/measure.ts': 1,
@@ -275,45 +258,16 @@ const CATCHES_LEFT: Readonly<Record<string, number>> = {
   'remote/board-rows.ts': 1,
   'remote/chat-cache.ts': 1,
   'remote/connection.ts': 1,
-  'remote/install.ts': 1,
   'remote/machines.ts': 1,
-  'remote/peer.ts': 5,
+  'remote/peer.ts': 4,
   'remote/ssh.ts': 1,
   'remote/terminal-chat.ts': 1,
   'runtime/lifecycle-log.ts': 1,
   'runtime/machine-folder.ts': 2,
-  'runtime/turn-latency.ts': 1,
   'search/hybrid.ts': 1,
-  'search/vectors.ts': 2,
-  'session/attachments.ts': 2,
-  'session/conversation-summary.ts': 1,
-  'session/discovery/titles.ts': 1,
-  'session/discovery/transcript.ts': 1,
-  'session/discovery/vendors/claude.ts': 1,
-  'session/discovery/vendors/codex.ts': 2,
-  'session/discovery/vendors/cursor.ts': 2,
-  'session/discovery/vendors/gemini-store.ts': 2,
-  'session/discovery/vendors/hermes-store.ts': 2,
-  'session/discovery/vendors/pi.ts': 1,
-  'session/discovery/vendors/sqlite-carry.ts': 2,
-  'session/discovery/vendors/sqlite-openings.ts': 1,
-  'session/discovery/vendors/stored-transcripts.ts': 1,
-  'session/full-record.ts': 1,
-  'session/list-watch.ts': 1,
-  'session/move-chat.ts': 1,
-  'session/store/chat-log.ts': 3,
-  'session/store/locks.ts': 3,
-  'session/store/paths.ts': 1,
-  'session/store/records.ts': 1,
-  'tui/option-picker.ts': 1,
+  'search/vectors.ts': 1,
   'tui/render/row-tags.ts': 1,
   'tui/slash/handlers/model.ts': 1,
-  'turn/live-input.ts': 1,
-  'turn/native-thread-continuity.ts': 1,
-  'turn/parent-chain.ts': 1,
-  'turn/resource-notes.ts': 1,
-  'turn/turn-environment.ts': 3,
-  'turn/vendor-process.ts': 1,
   'worker/cgroup-inspect.ts': 5,
   'worker/client.ts': 3,
   'worker/command-groups.ts': 4,
@@ -322,7 +276,7 @@ const CATCHES_LEFT: Readonly<Record<string, number>> = {
   'worker/idle-services.ts': 2,
   'worker/io-guard.ts': 5,
   'worker/own-scope.ts': 2,
-  'worker/registry.ts': 3,
+  'worker/registry.ts': 2,
   'worker/resource-admission.ts': 1,
   'worker/resource-guard.ts': 3,
   'worker/resource-probes.ts': 12,
@@ -352,6 +306,36 @@ function records(body: ts.Node): boolean {
   return found;
 }
 
+/** Whether a catch clause looks at what it caught (reads its code, keeps it for later): not silent. */
+function usesError(clause: ts.CatchClause): boolean {
+  const name = clause.variableDeclaration?.name;
+  if (!name || !ts.isIdentifier(name)) return false;
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    if (ts.isIdentifier(node) && node.text === name.text) { found = true; return; }
+    ts.forEachChild(node, visit);
+  };
+  visit(clause.block);
+  return found;
+}
+
+/** Whether a try block only parses (JSON.parse and nothing else called): its failure is an answer -- not JSON --
+ * not a read that could not be made. */
+function onlyParses(block: ts.Block): boolean {
+  let parses = 0;
+  let other = false;
+  const visit = (node: ts.Node): void => {
+    if (other) return;
+    if (ts.isCallExpression(node)) {
+      if (node.expression.getText() === 'JSON.parse') parses += 1; else { other = true; return; }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(block);
+  return parses > 0 && !other;
+}
+
 /** The places a failure goes nowhere: a catch clause with no statements, a `.catch(...)` handler that
  * does nothing (an empty or comment-only body, or `() => undefined`), and a `.catch(...)` or `.then(ok, ...)`
  * handler that answers a fallback value (`() => null`, `() => []`) with no log or count. */
@@ -374,7 +358,8 @@ function silentCatches(name: string, text: string): { swallows: string[]; fallba
   const visit = (node: ts.Node): void => {
     if (ts.isCatchClause(node) && node.block.statements.length === 0) {
       say(swallows, node, text.slice(node.block.getStart(file) + 1, node.block.getEnd() - 1).trim() ? 'catch with only a comment' : 'empty catch');
-    } else if (ts.isCatchClause(node) && !records(node.block)) {
+    } else if (ts.isCatchClause(node) && !records(node.block) && !usesError(node)
+      && !(ts.isTryStatement(node.parent) && onlyParses(node.parent.tryBlock))) {
       // A reason may follow on the same line, after the block ends.
       const lineEnd = text.indexOf('\n', node.getEnd());
       say(answers, node, 'catch that answers with no log, count or rethrow', lineEnd < 0 ? text.length : lineEnd);
@@ -457,7 +442,11 @@ describe('swallowed failures', () => {
       'try { a(); } catch { return false; } // fallback-ok: a probe that may fail',
       'try { a(); } catch { /* fallback-ok: cleanup */ done = true; }',
       'try { a(); } catch { /* nothing */ }',
+      'try { a(); } catch (error) { failure = error; }',
+      'try { a(); } catch (error) { return (error as E).code === "EPERM"; }',
+      'try { value = JSON.parse(line); } catch { value = undefined; }',
+      'try { value = JSON.parse(read()); } catch { value = undefined; }',
     ].join('\n'));
-    expect(answers.map((line) => line.split('  ')[0])).toEqual(['x.ts:1', 'x.ts:2']);
+    expect(answers.map((line) => line.split('  ')[0])).toEqual(['x.ts:1', 'x.ts:2', 'x.ts:11']);
   });
 });

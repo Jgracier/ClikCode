@@ -76,7 +76,7 @@ async function openSqlite(path: string): Promise<Db | undefined> {
   try {
     const sqlite = await import('node:sqlite') as { DatabaseSync: new (p: string) => Db };
     return new sqlite.DatabaseSync(path);
-  } catch {
+  } catch { /* fallback-ok: no node:sqlite in this runtime: the carry declines, re-seeded instead */
     return undefined;
   }
 }
@@ -196,7 +196,7 @@ async function carryHermesSession(input: NativeSessionCarry): Promise<boolean> {
       db.exec('ROLLBACK');
       return false;
     }
-  } catch {
+  } catch { /* fallback-ok: the carry declines (rolled back), re-seeded instead */
     return false;
   } finally {
     try { db.close(); } catch { /* fail-open-ok: the carry already decided. */ }

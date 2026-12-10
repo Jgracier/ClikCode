@@ -39,7 +39,7 @@ async function firstLine(path: string): Promise<string> {
 }
 
 async function holdsSession(path: string, nativeId: string): Promise<boolean> {
-  try { return (JSON.parse(await firstLine(path)) as { sessionId?: string }).sessionId === nativeId; } catch { return false; }
+  try { return (JSON.parse(await firstLine(path)) as { sessionId?: string }).sessionId === nativeId; } catch { /* fallback-ok: locate: a file that cannot be read is not taken as this session (the writer declines) */ return false; }
 }
 
 function geminiRoot(environment: NativeSessionEnvironment): string {
@@ -150,7 +150,7 @@ async function geminiProjectDirectory(geminiDirectory: string, workspace: string
   const bases = [join(geminiDirectory, 'tmp'), join(geminiDirectory, 'history')];
   await mkdir(geminiDirectory, { recursive: true });
   const lock = `${registryPath}.lock`;
-  try { await mkdir(lock); } catch { return undefined; }
+  try { await mkdir(lock); } catch { /* fallback-ok: the writer declines while another holds the registry lock */ return undefined; }
   try {
     const text = await readFile(registryPath, 'utf8').catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? '{"projects":{}}' : fallback('session/discovery/vendors/gemini-store', undefined)(error)));
     if (text === undefined) return undefined;

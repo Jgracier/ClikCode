@@ -31,7 +31,7 @@ export async function routedChoice(host: BridgeHost, choice: IdeChoice): Promise
   if (choice.kind !== 'model') return choice;
   const { session } = await host.current();
   if (session.route !== 'clikcode-local') return choice;
-  const local = (() => { try { return Boolean(catalogModel(resolveLocalModelId(choice.model))); } catch { return false; } })();
+  const local = (() => { try { return Boolean(catalogModel(resolveLocalModelId(choice.model))); } catch { /* fallback-ok: not a model of this computer: the Gateway route, as for any other model */ return false; } })();
   return local ? choice : { kind: 'provider', provider: GATEWAY_ID, model: choice.model };
 }
 

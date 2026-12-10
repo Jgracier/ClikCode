@@ -1,4 +1,4 @@
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
 
 export interface LiveTurnSubmission {
@@ -203,7 +203,9 @@ export class LiveTurnInputBroker {
       const gone = this.portGone.then(() => new Promise<'gone'>((resolve) => setImmediate(() => resolve('gone'))));
       const taken = await Promise.race([port.offer(submission.text, submission), gone]);
       return taken === true;
-    } catch {
+    } catch (error) {
+      // Not taken, so it stays queued and goes as a turn of its own: never lost, at worst sent twice.
+      swallowed('turn/live-input', error);
       return false;
     }
   }

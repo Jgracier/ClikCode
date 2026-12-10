@@ -15,7 +15,7 @@ export function stateDirectory(): string {
 /** The user's own state directory, by the account database and not by $HOME
  * (which a test or a harness points elsewhere). */
 function realStateDirectory(): string | undefined {
-  try { return resolve(userInfo().homedir, '.clikcode'); } catch { return undefined; }
+  try { return resolve(userInfo().homedir, '.clikcode'); } catch { /* fallback-ok: no account database: no real state directory to guard */ return undefined; }
 }
 
 /** ClikCode deletes whatever its index no longer lists, so a test run that

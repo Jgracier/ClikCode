@@ -77,7 +77,7 @@ const lockQueues = new Map<string, Promise<unknown>>();
 let ownPidNamespace: string | null | undefined;
 function pidNamespace(): string | undefined {
   if (ownPidNamespace === undefined) {
-    try { ownPidNamespace = readlinkSync('/proc/self/ns/pid'); } catch { ownPidNamespace = null; }
+    try { ownPidNamespace = readlinkSync('/proc/self/ns/pid'); } catch { /* fallback-ok: no pid namespace (not Linux): owners are judged by pid and host alone */ ownPidNamespace = null; }
   }
   return ownPidNamespace ?? undefined;
 }
@@ -142,7 +142,7 @@ export async function breakStaleLock(lockPath: string, observedRaw: string, stil
     const aside = `${lockPath}.${process.pid}.${randomBytes(6).toString('hex')}.stale`;
     try {
       await rename(lockPath, aside);
-    } catch {
+    } catch { /* fallback-ok: the lock is not broken when it cannot be set aside: the conservative answer */
       return; // Released meanwhile.
     }
     const taken = await stat(aside).catch(quiet('session/store/locks'));
