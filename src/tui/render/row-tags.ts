@@ -25,7 +25,7 @@ export function parseTag(raw: string | undefined): RowTag | undefined {
   if (!match) return undefined;
   try {
     return { group: decodeURIComponent(match[1]!), item: decodeURIComponent(match[2]!), ...(match[3] ? { depth: Number(match[3]) } : {}) };
-  } catch {
+  } catch { /* fallback-ok: a tag that does not decode is no tag */
     return undefined;
   }
 }

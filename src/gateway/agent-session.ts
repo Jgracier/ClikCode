@@ -41,12 +41,16 @@ export async function gatewayAgentSession(config: Conf, session: HarnessSession 
     }),
   });
   if (response.status === 404 || response.status === 405) {
-    const body = await response.json().catch(() => ({}));
+    const body = await response.json().catch(() => ({})); // fallback-ok: display: a body that does not parse is the older-server message
     // An unknown agent is a real refusal; a missing route is an older server.
     if (gatewayErrorMessage(body) === 'Agent not found') throw new Error(`@${session.gatewayAgentName ?? 'agent'} is not available to this Gateway account.`);
     throw new Error('This Gateway server cannot run agents: it has no /v1/agents/{id}/session route.');
   }
-  const body = await response.json().catch(() => ({})) as GatewayAgentSession & { error?: unknown };
+  // A started session whose answer cannot be read is not a session with no fields: it fails here, not later on an empty id.
+  const body = await response.json().catch((error: unknown) => {
+    if (response.ok) throw new Error(`The Gateway agent session's answer could not be read: ${error instanceof Error ? error.message : String(error)}`);
+    return {};
+  }) as GatewayAgentSession & { error?: unknown };
   if (!response.ok) throw new Error(gatewayErrorMessage(body) ?? `The Gateway agent could not be started (${response.status}).`);
   return body;
 }

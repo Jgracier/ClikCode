@@ -23,7 +23,7 @@ import { readServerRecord, serverDir, startSupervisor, sweepOrphan, withDownload
 import { modelsDir } from '../local-models/paths.js';
 import { ensureRuntime, selectRuntimeBuild } from '../local-models/runtime.js';
 import { pidIsAlive } from '../session/store/locks.js';
-import { quiet } from '../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../runtime/lifecycle-log.js';
 
 export interface Embedder {
   /** Names the model and its settings: vectors from different ids never mix. */
@@ -105,7 +105,7 @@ async function runningPort(): Promise<number | undefined> {
 }
 
 async function recentFailure(): Promise<boolean> {
-  const failed = await readFile(failedFile(), 'utf8').then((text) => JSON.parse(text) as { at?: number }, () => undefined);
+  const failed = await readFile(failedFile(), 'utf8').then((text) => JSON.parse(text) as { at?: number }, fallback('search/embedder', undefined)); // unread: tried again now
   return typeof failed?.at === 'number' && Date.now() - failed.at < RETRY_AFTER_MS;
 }
 

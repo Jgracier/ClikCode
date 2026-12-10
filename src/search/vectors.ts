@@ -24,7 +24,7 @@ import { tryLease } from '../session/store/locks.js';
 import type { ConversationGroup } from './conversations.js';
 import { conversationView, type ConversationView, type MessageDoc } from './corpus.js';
 import type { Embedder } from './embedder.js';
-import { quiet } from '../runtime/lifecycle-log.js';
+import { check, fallback, swallowed } from '../runtime/lifecycle-log.js';
 
 export const CHUNK_CHARS = 1000;
 export const CHUNK_OVERLAP = 150;
@@ -156,14 +156,18 @@ const MAX_LOADED = 256;
 
 const recordKey = (fingerprint: string, offset: number): string => `${fingerprint}@${offset}`;
 
+/** None yet when there is no file. One that cannot be stat'd or read throws: an empty answer would start it over (the
+ * header write truncates it) and embed every message again. */
 async function load(file: string): Promise<Loaded> {
-  const info = await stat(file).catch(quiet('search/vectors'));
+  const stated = await check('search/vectors', stat(file), { absentAs: undefined });
+  if (!stated.known) throw new Error(`${file} could not be read: ${stated.reason}`);
+  const info = stated.value;
   const key = info ? `${info.size}:${info.mtimeMs}` : 'none';
   const cached = loaded.get(file);
   if (cached?.key === key) return cached;
   const result: Loaded = { key, records: new Map() };
   if (info) {
-    const text = await readFile(file, 'utf8').catch(() => '');
+    const text = await readFile(file, 'utf8');
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       let parsed: unknown;
@@ -227,7 +231,7 @@ export async function indexConversation(group: ConversationGroup, embedder: Embe
       const batch = todo.slice(start, start + WRITE_BATCH);
       let vectors: Float32Array[];
       try { vectors = await embedder.embed(batch.map((item) => item.chunk.text), 'passage'); }
-      catch { return { embedded, pending: todo.length - embedded, skipped: 'failed' }; }
+      catch (error) { swallowed('search/vectors', error); return { embedded, pending: todo.length - embedded, skipped: 'failed' }; }
       const lines = batch.map((item, index) => {
         const entry = view.entries[item.position]!;
         const chat = sessions.get(entry.sessionId) ?? group.newest;
@@ -268,8 +272,9 @@ const MEDIAN_FROM = 32;
 /** This conversation's messages nearest `query`, best first, at most one per
  * message (its best chunk), only those still in the conversation as it is. */
 export async function semanticMatches(group: Pick<ConversationGroup, 'id'>, view: ConversationView, query: Float32Array, embedderId: string, options: { limit?: number; min?: number; lift?: number } = {}): Promise<SemanticMatch[]> {
-  const have = await load(vectorFilePath(group.id));
-  if (have.embedder !== embedderId || !have.records.size) return [];
+  // A search: a file that cannot be read matches nothing (logged), and is not indexed over (indexConversation throws).
+  const have = await load(vectorFilePath(group.id)).catch(fallback('search/vectors', undefined));
+  if (!have || have.embedder !== embedderId || !have.records.size) return [];
   const positions = new Map<string, number>();
   for (const [position, entry] of view.entries.entries()) if (!positions.has(entry.message.fingerprint)) positions.set(entry.message.fingerprint, position);
   const best = new Map<number, SemanticMatch>();

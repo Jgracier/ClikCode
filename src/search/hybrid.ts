@@ -12,7 +12,7 @@
 import { conversationGroups, findConversation, type ConversationGroup } from './conversations.js';
 import { embedderWithin, type Embedder } from './embedder.js';
 import { indexConversation } from './vectors.js';
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../runtime/lifecycle-log.js';
 
 /** How long a tool call waits for the embedder before going lexical. */
 const READY_WAIT_MS = 1500;
@@ -28,7 +28,7 @@ export async function queryVector(text: string, waitMs = READY_WAIT_MS): Promise
   try {
     const [vector] = await embedder.embed([text], 'query');
     return vector ? { vector, embedderId: embedder.id } : undefined;
-  } catch { return undefined; }
+  } catch (error) { swallowed('search/hybrid', error); return undefined; }
 }
 
 /** Embed what `group` lacks, for at most `ms`. */

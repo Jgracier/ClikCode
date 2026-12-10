@@ -212,7 +212,7 @@ function errnoOf(error: unknown): string | undefined {
 }
 
 function parentProcessName(): string | undefined {
-  try { return readFileSync(`/proc/${process.ppid}/comm`, 'utf8').trim().slice(0, 40) || undefined; } catch { return undefined; }
+  try { return readFileSync(`/proc/${process.ppid}/comm`, 'utf8').trim().slice(0, 40) || undefined; } catch { return undefined; } // fallback-ok: display: a log field, absent off Linux
 }
 
 /** Log this process's start, and its end: an exit with its code, and an

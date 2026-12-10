@@ -17,7 +17,7 @@ export function loginCallbackPort(url: string): number | undefined {
     if (callback.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(callback.hostname)) return undefined;
     const port = Number(callback.port);
     return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
-  } catch { return undefined; }
+  } catch { return undefined; } // fallback-ok: a link that does not parse has no localhost callback
 }
 
 /** Also drawn by the VS Code extension's webview, a browser page with no `process`: reading

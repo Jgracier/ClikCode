@@ -674,7 +674,7 @@ export async function runVendorSignIn(input: {
 
   let succeeded = false;
   const landed = async (): Promise<boolean> => {
-    if (!succeeded && input.signedIn) succeeded = await input.signedIn().catch(() => false);
+    if (!succeeded && input.signedIn) succeeded = await input.signedIn().catch(() => false); // fallback-ok: probe: polled again; a failure never reads as signed in
     return succeeded;
   };
   const watch = input.signedIn ? setInterval(() => {
@@ -685,7 +685,7 @@ export async function runVendorSignIn(input: {
     void readFile(standIns.log, 'utf8').then((text) => {
       const last = text.trim().split('\n').pop();
       if (last && last !== opened) { opened = last; publishLink(); }
-    }, () => undefined);
+    }, quiet('gateway/login/vendor-sign-in'));
   }, 200) : undefined;
 
   let exitCode: number | null;

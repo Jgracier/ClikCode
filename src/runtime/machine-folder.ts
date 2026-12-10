@@ -6,14 +6,19 @@
  * `spawn <binary> ENOENT`; spawnFailure tells them apart. */
 import { statSync } from 'node:fs';
 import { hostname } from 'node:os';
+import { checkSync } from './lifecycle-log.js';
 
 /** This machine's short name, as the board shows it. */
 export function machineName(): string {
-  try { return hostname().split('.')[0] || 'this machine'; } catch { return 'this machine'; }
+  try { return hostname().split('.')[0] || 'this machine'; } catch { return 'this machine'; } // fallback-ok: display
 }
 
+/** Whether `path` is a folder. Not there (or not a folder): false. One that cannot be stat'd (EACCES, EIO) throws: it is not
+ * 'does not exist on this machine', which moves a chat to another folder or refuses its turn as missing. */
 export function folderExists(path: string): boolean {
-  try { return statSync(path).isDirectory(); } catch { return false; }
+  const found = checkSync('runtime/machine-folder', () => statSync(path).isDirectory(), { absentAs: false });
+  if (!found.known) throw new Error(`The folder ${path} could not be read: ${found.reason}`);
+  return found.value;
 }
 
 export function missingFolderMessage(folder: string, machine = machineName()): string {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readFile, rm } from 'node:fs/promises';
+import { chmod, readFile, rm } from 'node:fs/promises';
 import type { HarnessSession, TranscriptMessage } from '../session/model.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
@@ -156,6 +156,21 @@ describe('indexConversation', () => {
     expect(partial).toEqual({ embedded: 0, pending: 40 });
     const rest = await indexConversation(await group(A), embedder);
     expect(rest).toEqual({ embedded: 40, pending: 0 });
+  });
+
+  it('does not start over a vector file it cannot read (its header write would truncate it)', async () => {
+    await store(chat(A, 'Auth', [{ role: 'user', content: 'The login page is broken after the oauth change' }]));
+    await indexConversation(await group(A), embedder);
+    const before = await readFile(vectorFilePath(A), 'utf8');
+    resetVectorCache();
+    await chmod(vectorFilePath(A), 0o200);
+    try {
+      await expect(indexConversation(await group(A), embedder)).rejects.toThrow(/EACCES/);
+      const view = await conversationView(await group(A));
+      const [query] = await embedder.embed(['oauth']);
+      expect(await semanticMatches(await group(A), view, query!, 'fake-1')).toEqual([]);
+    } finally { await chmod(vectorFilePath(A), 0o600); }
+    expect(await readFile(vectorFilePath(A), 'utf8')).toBe(before);
   });
 });
 
