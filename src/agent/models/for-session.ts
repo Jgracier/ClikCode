@@ -13,6 +13,7 @@ import { OpenAIModelClient } from './openai-client.js';
 import { gatewaySubscriptionsOn, subscriptionsHeader } from '../../gateway/subscriptions.js';
 import { STREAM_IDLE_TIMEOUT_MS } from './gateway-client.js';
 import { gatewayStepOptions } from '../../gateway/options.js';
+import { gatewayFeatureHeaders } from '../../gateway/feature-tag.js';
 import { ensureLocalModel, releaseLocalModelsOnExit, type LocalModelProgress } from '../../local-models/index.js';
 import { getApiKeyForUrl, getApiUrl } from '../../gateway/credentials.js';
 import { harnessCommand } from '../../session/state/paths.js';
@@ -83,9 +84,10 @@ export function gatewayModelClient(input: {
   /** The super admin's subscription switch (gateway/subscriptions.ts); the Gateway ignores it for anyone else. */
   subscriptions?: boolean;
   /**
-   * ClikCode's own work, not the user's turn (the captcha voters): tagged with what asked (`X-Tags: feature=<feature>`) so its
-   * calls are told apart from agent turns in the Gateway's usage log. `subsidizedOnly`: served from the Gateway's credit,
-   * subscription and free-tier sources only (`X-ClikDeploy-Spend: subsidized`; nothing left is a refusal, never a metered charge).
+   * What the calls are for (gateway/feature-tag.ts, `X-Tags: feature=<feature>`): `chat` for a user's own turn, else the
+   * ClikCode work that makes them (the captcha voters, a sub-agent), so the Gateway's usage log tells them apart.
+   * `subsidizedOnly`: served from the Gateway's credit, subscription and free-tier sources only
+   * (`X-ClikDeploy-Spend: subsidized`; nothing left is a refusal, never a metered charge).
    */
   internal?: { feature: string; subsidizedOnly?: boolean };
 }): OpenAIModelClient {
@@ -99,7 +101,7 @@ export function gatewayModelClient(input: {
     headers: {
       'x-client': `clikcode/${CLIKCODE_VERSION}`, ...(input.sessionId ? { 'x-session-id': input.sessionId } : {}),
       ...subscriptionsHeader(input.subscriptions ?? true),
-      ...(input.internal ? { 'x-tags': `feature=${input.internal.feature}` } : {}),
+      ...(input.internal ? gatewayFeatureHeaders(input.internal.feature) : {}),
       ...(input.internal?.subsidizedOnly ? { 'x-clikdeploy-spend': 'subsidized' } : {}),
     },
     errorCodes: GATEWAY_ERROR_CODES,
@@ -119,6 +121,8 @@ export function gatewayModelClient(input: {
   // A step waiting on the user's own model asks the Gateway how its start is going (not for Automatic: it picks the model).
   const model = input.model;
   if (model) client.startStatus = async () => (await import('../../gateway/own-models.js')).ownModelStatus(model, { timeoutMs: 4000 }).then((status) => status.start);
+  // The same client for other work (a sub-agent): only what its calls are tagged for differs.
+  client.forFeature = (feature) => gatewayModelClient({ ...input, internal: { ...input.internal, feature } });
   return client;
 }
 
@@ -178,6 +182,8 @@ export async function modelClientForSession(session: HarnessSession, config: Con
     return gatewayModelClient({
       baseUrl, apiKey, sessionId: session.id, ...(session.model ? { model: session.model } : {}), ...facts,
       options: gatewayStepOptions(session, modelId), subscriptions: gatewaySubscriptionsOn(config),
+      // The user's own turn; ClikCode's work on it (a sub-agent) re-tags the client (ModelClient.forFeature).
+      internal: { feature: 'chat' },
     });
   }
   if (session.route === 'clikcode-local') {

@@ -6,6 +6,7 @@
  * holds a puzzle up. */
 import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import type { ImageInput, ModelClient } from '../model-client.js';
+import { gatewayFeatureHeaders } from '../../gateway/feature-tag.js';
 
 // ── who is asked ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -616,7 +617,7 @@ export const TRANSCRIBE_SECOND = ['whisper-large-v3', 'scribe_v2'] as const;
 const TRANSCRIBE_MS = 30_000;
 /** Internal work, served subsidized-only like the voters (Ink is on the subscription) and tagged apart from agent turns. A clip no subsidized
  * source can take is a refusal (that model gives nothing, the next is asked), never a metered charge. */
-export const TRANSCRIBE_HEADERS = (apiKey: string): Record<string, string> => ({ authorization: `Bearer ${apiKey}`, 'x-tags': 'feature=captcha-audio', ...(CAPTCHA_SUBSIDIZED_ONLY ? { 'x-clikdeploy-spend': 'subsidized' } : {}) });
+export const TRANSCRIBE_HEADERS = (apiKey: string): Record<string, string> => ({ authorization: `Bearer ${apiKey}`, ...gatewayFeatureHeaders('captcha-audio'), ...(CAPTCHA_SUBSIDIZED_ONLY ? { 'x-clikdeploy-spend': 'subsidized' } : {}) });
 
 /** The models to ask, in order, when `rejected` clips in this run were typed and refused: Ink alone at first, then the second opinions
  * (each ahead of Ink in turn), Ink last. */
