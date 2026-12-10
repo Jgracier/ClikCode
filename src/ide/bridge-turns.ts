@@ -235,7 +235,7 @@ export class BridgeTurns {
       // to the composer; a queued one stays queued for the user to decide.
       this.host.link.stopped = true;
       this.host.channel.send({ type: 'worker', sessionId: targetId, event: { type: 'submit-rejected', message: 'Stopped' } });
-      if (turn.echo && !turn.queuedTurnId) this.host.channel.send({ type: 'worker', sessionId: targetId, event: { type: 'restore-draft', text: prompt } });
+      if (turn.echo && !turn.queuedTurnId) this.host.channel.send({ type: 'worker', sessionId: targetId, event: { type: 'restore-draft', text: prompt, ...(this.submissionId ? { ids: [this.submissionId] } : {}) } });
       return;
     }
     this.turnStarted = true;

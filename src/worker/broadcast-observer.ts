@@ -33,6 +33,7 @@ import { loginEnding, type LoginEnding, type ServiceLogin } from '../service/log
 import { SubagentFeed } from './subagent-feed.js';
 import type { SubAgentRow } from '../harness/subagent-read.js';
 import { encodeFrame, isTranscriptActivity, type LiveActivity, type LiveThought, type LiveTurn, type WorkerEvent } from './protocol.js';
+import { routeReturnedDrafts, type ReturnedDraft } from './returned-drafts.js';
 
 /** Characters of the thought a joining window is sent: its newest words. */
 const LIVE_THOUGHT_CHARS = 1000;
@@ -185,6 +186,26 @@ export class BroadcastObserver implements TurnObserver {
 
   noteTurnSender(socket: Socket | undefined): void {
     this.turnSender = socket;
+  }
+
+  /** Who sent each message typed into the running turn (by its id): words handed back when the turn stops go to them (returned-drafts.ts). */
+  private readonly steerSenders = new Map<string, { socket: Socket; bridge: boolean }>();
+
+  noteSteerSender(id: string, socket: Socket): void {
+    this.steerSenders.set(id, { socket, bridge: this.signInStateWindows.has(socket) });
+  }
+
+  /** Words a stopped turn hands back (its prompt to `own.to`, the messages held for it that never went in), each to the window that sent it. */
+  returnDrafts(held: readonly ReturnedDraft[], own?: { to: Socket; draft: ReturnedDraft }): void {
+    const attached = [...this.clients].filter((socket) => !socket.destroyed);
+    const routes = routeReturnedDrafts({
+      ...(own && !own.to.destroyed ? { own } : {}), held, attached,
+      senderOf: (id) => this.steerSenders.get(id),
+      isBridge: (socket) => this.signInStateWindows.has(socket),
+    });
+    for (const id of held.map((draft) => draft.id)) if (id) this.steerSenders.delete(id);
+    if (routes.length) this.lastActivityAt = Date.now();
+    for (const route of routes) for (const socket of route.to) sendEvent(socket, { type: 'restore-draft', text: route.text, ...(route.ids.length ? { ids: route.ids } : {}) });
   }
 
   /** Told when the oldest approval still waiting changes (undefined: none
@@ -661,6 +682,8 @@ export class BroadcastObserver implements TurnObserver {
     this.livePlan = [];
     this.resetLiveMarks();
     this.dropPending();
+    // Settled by now (worker-turn.ts hands back what it holds before the turn's end is told).
+    this.steerSenders.clear();
     this.broadcast({ type: 'waiting-stop', ...(stopped ? { stopped: true as const } : {}) });
   }
 

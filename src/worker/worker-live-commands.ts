@@ -232,6 +232,8 @@ export function createLiveCommands(ctx: WorkerContext) {
       return;
     }
     const liveInput = ctx.activeLiveInput;
+    // Held for the turn and never let in, it goes back to this window, not to every one (returned-drafts.ts).
+    if (command.id) observer.noteSteerSender(command.id, socket);
     const handled = (async () => {
       try {
         // `/send queue` is the user's choice, read as the message arrives so a change mid-turn applies to the next one typed. The
