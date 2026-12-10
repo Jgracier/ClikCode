@@ -1,7 +1,7 @@
 /** Language-server diagnostics and code navigation, from servers already
  * installed on PATH (lsp/servers.ts). Positions are 1-based here and 0-based
  * (UTF-16) on the wire. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { check, fallback, quiet, type Check } from '../../runtime/lifecycle-log.js';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { defineTool, type ToolContext } from '../tool-contract.js';
@@ -67,7 +67,7 @@ function uriPath(uri: string): string {
 function lineReader(): (file: string, line: number) => Promise<string> {
   const cache = new Map<string, Promise<string[]>>();
   return async (file, line) => {
-    if (!cache.has(file)) cache.set(file, fs.readFile(file, 'utf8').then((text) => text.split(/\r?\n/), () => []));
+    if (!cache.has(file)) cache.set(file, fs.readFile(file, 'utf8').then((text) => text.split(/\r?\n/), fallback('agent/tools/lsp', [] as string[])));
     return (await cache.get(file)!)[line]?.trim().slice(0, 200) ?? '';
   };
 }
@@ -127,12 +127,15 @@ export function formatWorkspaceSymbols(result: unknown, ctx: Shown, max = MAX_LO
 }
 
 /** Files the file tools changed in this turn (the undo checkpoint's list). */
-async function changedThisTurn(ctx: ToolContext): Promise<string[]> {
+async function changedThisTurn(ctx: ToolContext): Promise<Check<string[]>> {
   const sessionId = ctx.checkpoint?.sessionId ?? ctx.sessionId;
   const turnId = ctx.checkpoint?.turnId ?? ctx.turnId;
-  const turn = (await ctx.checkpoints.listTurns(sessionId).catch(() => [])).find((entry) => entry.turnId === turnId);
+  // A list that cannot be read is not "nothing changed".
+  const turns = await check('agent/tools/lsp', ctx.checkpoints.listTurns(sessionId));
+  if (!turns.known) return turns;
+  const turn = turns.value.find((entry) => entry.turnId === turnId);
   const files = await Promise.all((turn?.files ?? []).map(async (file) => (await fs.stat(file).catch(quiet('agent/tools/lsp')))?.isFile() && languageFor(file) ? file : undefined));
-  return files.filter((file): file is string => Boolean(file));
+  return { known: true, value: files.filter((file): file is string => Boolean(file)) };
 }
 
 function stillWorking(server: LanguageServer, waitedMs: number): string {
@@ -194,7 +197,9 @@ export const lspTool = defineTool<LspArgs>({
   async run(args, ctx) {
     try {
       if (args.operation === 'diagnostics' && !args.file) {
-        const files = await changedThisTurn(ctx);
+        const changed = await changedThisTurn(ctx);
+        if (!changed.known) return { output: `This turn's changed files could not be read (${changed.reason}); name a file to check.`, isError: true };
+        const files = changed.value;
         if (!files.length) return { output: 'No source files were changed this turn; name a file to check.' };
         const output = await diagnostics(files.slice(0, MAX_CHANGED_FILES), ctx);
         return { output: files.length > MAX_CHANGED_FILES ? `${output}\n[Checked the first ${MAX_CHANGED_FILES} of ${files.length} changed files.]` : output };

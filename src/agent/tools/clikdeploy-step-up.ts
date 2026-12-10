@@ -35,7 +35,7 @@ async function unlock(url: string, key: string, code: string, signal?: AbortSign
     method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
     body: JSON.stringify({ code }), signal: signal ?? AbortSignal.timeout(20_000),
   });
-  const body = await response.json().catch(() => ({})) as { data?: { token?: string }; token?: string };
+  const body = await response.json().catch(() => ({})) as { data?: { token?: string }; token?: string }; // fallback-ok: probe: no JSON is no token, which throws below
   if (!response.ok || !String(body.data?.token ?? body.token ?? '')) throw new Error(response.status === 400 ? 'ClikDeploy rejected the authenticator code.' : `ClikDeploy authenticator unlock failed (HTTP ${response.status}).`);
   return String(body.data?.token ?? body.token);
 }

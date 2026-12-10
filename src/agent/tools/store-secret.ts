@@ -45,7 +45,7 @@ export const storeSecretTool = defineTool<Args>({
       const sent = await sendToDestinations(ctx.stateDir, plan, value, ctx.signal);
       // An authenticator seed has one home: once ClikDeploy holds it, the copy kept here for the hand-over is removed.
       const handedOver = plan.every(destination => destination.to === VENDOR_MFA_DESTINATION) && sent.length > 0 && sent.every(delivery => delivery.ok)
-        && await deleteNamedSecret(ctx.stateDir, args.secret).catch(() => false);
+        && await deleteNamedSecret(ctx.stateDir, args.secret).catch(() => false); // fallback-ok: probe: not removed is said as not handed over, and the copy stays
       const output = [...sent.map(delivery => `${delivery.ok ? 'SENT' : 'NOT SENT'} - ${delivery.label}: ${delivery.message}`),
         ...(handedOver ? ['ClikDeploy now keeps this setup key; the copy in ClikCode Secrets Manager was removed.'] : [])].join('\n');
       return { structuredContent: { kind: 'delivery', deliveries: sent }, output: scrubSecrets(output), ...(sent.every(delivery => delivery.ok) ? {} : { isError: true }) };
