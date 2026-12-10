@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import type { BrowserContext, Page } from 'playwright-core';
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { LiveView } from './handoff-live.js';
 import { handoffPage } from './handoff-page.js';
 import { clearDeskInfo, deskToken, finishDeskItem, listDeskItems, tidyDesk, writeDeskInfo, type DeskItem } from './handoff-desk-store.js';
@@ -25,13 +25,13 @@ function sameToken(a: string, b: string): boolean {
 }
 function sameOrigin(origin: string | undefined, host: string | undefined): boolean {
   if (origin === undefined) return true;
-  try { return new URL(origin).host === host; } catch { return false; }
+  try { return new URL(origin).host === host; } catch { return false; } // fallback-ok: an origin that does not parse is refused
 }
 
 async function targetId(context: BrowserContext, page: Page): Promise<string | undefined> {
   const session = await context.newCDPSession(page);
   try { return ((await session.send('Target.getTargetInfo')) as { targetInfo: { targetId: string } }).targetInfo.targetId; }
-  catch { return undefined; }
+  catch (error) { return swallowed('agent/computer/handoff-desk', error); }
   finally { await session.detach().catch(quiet('agent/computer/handoff-desk')); }
 }
 async function pagesById(contexts: readonly BrowserContext[]): Promise<Map<string, Page>> {

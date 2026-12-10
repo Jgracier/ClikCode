@@ -157,6 +157,18 @@ describe('vault writes and reads that survive each other', () => {
     } finally { lockCredentialVault(dir); await rm(dir, { recursive: true, force: true }); }
   });
 
+  it('a saved secret that cannot be opened is never "not saved" (nor marked as no such secret)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-damaged-'));
+    try {
+      await saveNamedSecret(dir, 'acme/key', 'value-one', { url: 'https://acme.example.com' });
+      const [file] = await readdir(join(dir, 'computer', 'vault', 'secrets'));
+      await writeFile(join(dir, 'computer', 'vault', 'secrets', file!), 'not-a-sealed-secret', { mode: 0o600 });
+      await expect(readNamedSecret(dir, 'acme/key')).rejects.toThrow(/saved but could not be opened/);
+      await expect(markSecretRefused(dir, 'acme/key')).rejects.toThrow();
+      await expect(readNamedSecret(dir, 'other/key')).rejects.toThrow(/No secret named/);
+    } finally { lockCredentialVault(dir); await rm(dir, { recursive: true, force: true }); }
+  });
+
   it('writes leave no partial or temporary files behind', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-atomic-'));
     try {

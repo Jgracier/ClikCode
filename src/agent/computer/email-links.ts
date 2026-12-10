@@ -9,7 +9,7 @@ const WANTED = /verif|confirm|activat|validat|magic|login|log-in|sign-?in|token|
 const UNWANTED = /unsubscribe|accounts\.google\.com|mail\.google\.com|privacy|terms|preferences|manage[-_ ]?(?:email|subscri)|view[-_ ]?in[-_ ]?browser/i;
 const SOCIAL = /(?:^|\.)(?:twitter|x|facebook|linkedin|instagram|youtube|tiktok|github|discord|medium)\.(?:com|gg)$/i;
 
-function parse(href: string): URL | undefined { try { return new URL(href); } catch { return undefined; } }
+function parse(href: string): URL | undefined { try { return new URL(href); } catch { return undefined; } } // fallback-ok: a link that does not parse scores lowest
 const opaque = (s: string): boolean => /[A-Za-z0-9_-]{20,}/.test(s) && /\d/.test(s);
 
 function scoreLink(link: MailLink): number {

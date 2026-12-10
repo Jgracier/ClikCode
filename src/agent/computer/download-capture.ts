@@ -3,7 +3,7 @@
  * Copy button. If a download starts while a key is being captured, the worker
  * reads it and deletes the file, so its content goes nowhere but into the Secrets
  * Manager. Nothing has to be asked for: a download is simply noticed. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import fs from 'node:fs/promises';
 import type { Download, Page } from 'playwright-core';
 import { arrivedDownload, holdDownloads } from './downloads.js';
@@ -22,7 +22,7 @@ export function watchDownload(page: Page): DownloadWatch {
       const info = await fs.stat(file);
       if (info.size > MAX_BYTES) return undefined;
       return (await fs.readFile(file, 'utf8')).trim() || undefined;
-    } catch { return undefined; }
+    } catch (error) { return swallowed('agent/computer/download-capture', error); }
     finally { if (file) await fs.unlink(file).catch(quiet('agent/computer/download-capture')); }
   };
   const onDownload = (download: Download): void => { reading ??= read(download); };
@@ -52,5 +52,5 @@ export function secretParts(content: string): string[] {
     };
     walk(JSON.parse(content));
     return parts;
-  } catch { return []; }
+  } catch { return []; } // fallback-ok: a download that is not JSON holds no fields to take
 }

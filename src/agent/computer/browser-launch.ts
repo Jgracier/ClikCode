@@ -1,7 +1,7 @@
 /** Starting ClikCode's browser on whatever machine this is: Chrome, else Edge, else Playwright's own Chromium (fetched
  * once when it is not there), visible or headless. The host process writes what it is doing to a small status file,
  * because it runs detached and the worker that asked for it cannot see its output. */
-import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -89,7 +89,7 @@ export async function readHostStatus(stateDir: string): Promise<HostStatus | und
   try {
     const status = JSON.parse(await fs.readFile(hostStatusFile(stateDir), 'utf8')) as HostStatus;
     return Number.isSafeInteger(status.pid) && typeof status.state === 'string' ? status : undefined;
-  } catch { return undefined; }
+  } catch (error) { return swallowed('agent/computer/browser-launch', error); }
 }
 
 /** The status of a host that is still working, or undefined. */
@@ -135,7 +135,7 @@ export async function launchComputerBrowser(chromium: BrowserType, profile: stri
   try { return await launch(); }
   catch (error) { if (!isNotInstalled(error)) throw error; }
   const marker = installMarkerFile(stateDir);
-  const earlier = await fs.readFile(marker, 'utf8').then(text => JSON.parse(text) as { at: number; ok: boolean }, () => undefined);
+  const earlier = await fs.readFile(marker, 'utf8').then(text => JSON.parse(text) as { at: number; ok: boolean }, fallback('agent/computer/browser-launch', undefined));
   // Once: a download that worked but gave no browser is not repeated, and a failed one (offline) waits an hour.
   if (earlier && (earlier.ok || Date.now() - earlier.at < 60 * 60_000)) throw new Error(noBrowserMessage(earlier.ok ? 'the Chromium that was downloaded earlier does not start' : 'the download failed a short while ago'));
   let lastWrite = 0;

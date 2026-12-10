@@ -1,7 +1,7 @@
 /** Takes what the site's own Copy button copies. The page's own copy is observed, not the
  * computer's shared clipboard, so another program copying something else can never be
  * mistaken for the key. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import type { Page } from 'playwright-core';
 import { compactToken, MAX_KEY_LENGTH } from './secret-finder.js';
 import { sleep } from '../../runtime/sleep.js';
@@ -98,7 +98,7 @@ async function bestCopy(buttons: import('playwright-core').Locator): Promise<{ b
         if (/key|token|secret|password|credential|bearer|\bid\b|name|url|endpoint/i.test(text)) return text;
       }
       return '';
-    }).catch(() => '');
+    }).catch(fallback('agent/computer/clipboard-watch', ''));
     const rank = copyRank(near);
     if (rank > bestRank) { best = index; bestRank = rank; bestLabel = LABEL_WORDS.exec(near)?.[0] ?? ''; }
   }
@@ -132,7 +132,7 @@ export async function copyWithSiteButton(page: Page, waitMs = 3_000): Promise<{ 
     await page.evaluate(hookCopy, undefined, undefined, false);
     await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; }, undefined, undefined, false);
     await chosen.button.click({ timeout: 3_000 });
-  } catch { return undefined; }
+  } catch (error) { return swallowed('agent/computer/clipboard-watch', error); }
   for (let waited = 0; waited < waitMs; waited += 250) {
     await sleep(250);
     const found = plausibleCopy(await page.evaluate(() => (globalThis as unknown as Hooked).__clikcodeCopied, undefined, undefined, false).catch(quiet('agent/computer/clipboard-watch')));

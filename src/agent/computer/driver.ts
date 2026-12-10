@@ -1,5 +1,6 @@
 /** One supervised Cua MCP connection for the lifetime of this ClikCode process.
  * The connection owns Cua's implicit session and closes with the process. */
+import { swallowed } from '../../runtime/lifecycle-log.js';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -154,5 +155,5 @@ export async function driverSupports(tool: string, field: string): Promise<boole
       }));
     }
     return state.fields.get(tool)?.has(field) === true;
-  } catch { return false; }
+  } catch (error) { swallowed('agent/computer/driver', error); return false; } // unreadable schema: the field is not sent, the side every release accepts
 }

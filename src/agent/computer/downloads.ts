@@ -2,7 +2,7 @@
  * directory (never deleted by ClikCode), every download is moved there from the inbox Chrome writes to, and the agent
  * is told the name, size and path once the file is really there. A download that starts while a key is being captured is not saved: download-capture.ts reads it
  * and deletes it, so a credential file never stays on disk. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../../runtime/lifecycle-log.js';
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -43,7 +43,8 @@ export async function freeName(dir: string, name: string): Promise<string> {
   const stem = name.slice(0, name.length - ext.length);
   for (let n = 0; n < 1000; n++) {
     const candidate = path.join(dir, n === 0 ? name : `${stem} (${n})${ext}`);
-    try { await fs.access(candidate); } catch { return candidate; }
+    // Not there: free. One whose presence cannot be read is not taken as free (the file there would be written over).
+    try { await fs.access(candidate); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return candidate; throw error; }
   }
   return path.join(dir, `${stem}-${Date.now()}${ext}`);
 }
@@ -69,7 +70,7 @@ const INBOX_KEEP_MS = 24 * 60 * 60_000;
 
 /** Files left in the inbox by a worker that ended before it moved them: removed after a day. */
 async function sweepInbox(inbox: string, now = Date.now()): Promise<void> {
-  for (const name of await fs.readdir(inbox).catch(() => [] as string[])) {
+  for (const name of await fs.readdir(inbox).catch(fallback('agent/computer/downloads', [] as string[]))) {
     const file = path.join(inbox, name);
     const info = await fs.stat(file).catch(quiet('agent/computer/downloads'));
     if (info?.isFile() && now - info.mtimeMs > INBOX_KEEP_MS) await fs.unlink(file).catch(quiet('agent/computer/downloads'));
@@ -217,7 +218,8 @@ export async function downloadNotes(page: Page, waitMs = 30_000, expectStart = f
 export async function listDownloads(stateDir: string, chat: string | undefined): Promise<(SavedDownload & { modified: string })[]> {
   const dir = downloadsDir(stateDir, chat);
   let names: string[];
-  try { names = await fs.readdir(dir); } catch { return []; }
+  // None yet: []. A folder that cannot be read is not 'no downloads': its error stands.
+  try { names = await fs.readdir(dir); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
   const files: (SavedDownload & { modified: string; at: number })[] = [];
   for (const name of names) {
     try {

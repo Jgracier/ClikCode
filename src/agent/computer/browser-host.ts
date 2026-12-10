@@ -1,5 +1,5 @@
 /** Detached owner of ClikCode's Chrome profile. Workers connect over local CDP. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { BrowserContext } from 'playwright-core';
@@ -42,8 +42,8 @@ export async function profileChromePid(stateDir: string): Promise<number | undef
  * host cannot start in it and runs without its limits. Only this unit's own pids, each by pid. */
 function endScopeLeftovers(): void {
   let cgroup = '';
-  try { cgroup = readFileSync('/proc/self/cgroup', 'utf8'); } catch { return; }
-  const procs = (dir: string): string | undefined => { try { return readFileSync(path.join('/sys/fs/cgroup', dir, 'cgroup.procs'), 'utf8'); } catch { return undefined; } };
+  try { cgroup = readFileSync('/proc/self/cgroup', 'utf8'); } catch (error) { swallowed('agent/computer/browser-host', error); return; }
+  const procs = (dir: string): string | undefined => { try { return readFileSync(path.join('/sys/fs/cgroup', dir, 'cgroup.procs'), 'utf8'); } catch (error) { return swallowed('agent/computer/browser-host', error); } };
   for (const pid of scopeLeftovers(cgroup, procs, process.pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* fail-open-ok: already gone */ } }
 }
 
@@ -63,7 +63,7 @@ export async function runningHostDisplay(stateDir: string, alive: (pid: number) 
     const record = JSON.parse(await fs.readFile(computerHostFile(stateDir, lane), 'utf8')) as { pid?: unknown; display?: unknown };
     if (typeof record.pid !== 'number' || !alive(record.pid)) return undefined;
     return record.display === 'visible' || record.display === 'hidden' || record.display === 'headless' ? record.display : undefined;
-  } catch { return undefined; }
+  } catch (error) { return swallowed('agent/computer/browser-host', error); }
 }
 
 /** Keep one page of the host's own open (the blank page Chrome starts with, else a new one) and record it as the anchor, so closing
@@ -141,10 +141,15 @@ export async function writeWebRtcPolicy(dir: string, onEgress: boolean): Promise
 /** The egress a separate profile keeps (in its own folder): a profile is one identity, and one identity keeps one address. */
 const profileEgressFile = (dir: string): string => path.join(dir, 'clikcode-egress.json');
 async function storedProfileEgress(dir: string): Promise<string | undefined> {
-  try {
-    const name = (JSON.parse(await fs.readFile(profileEgressFile(dir), 'utf8')) as { egress?: unknown }).egress;
-    return typeof name === 'string' && name && name !== HOME_EGRESS ? name : undefined;
-  } catch { return undefined; }
+  // None stored: this computer's own connection. One that cannot be read is not 'home': the profile would leave by the wrong way out.
+  const text = await fs.readFile(profileEgressFile(dir), 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw new Error(`This profile's way out (${profileEgressFile(dir)}) cannot be read (${error.code ?? error.message}); name one (an egress, or home) to set it again.`);
+  });
+  if (text === undefined) return undefined;
+  let name: unknown;
+  try { name = (JSON.parse(text) as { egress?: unknown }).egress; } catch { throw new Error(`This profile's way out (${profileEgressFile(dir)}) is damaged; name one (an egress, or home) to set it again.`); }
+  return typeof name === 'string' && name && name !== HOME_EGRESS ? name : undefined;
 }
 
 export interface ProfileNetwork {
@@ -197,7 +202,7 @@ export function separateProfiles(stateDir: string, launch: (dir: string, net?: P
       const all = [...open.values()];
       open.clear();
       active.clear();
-      await Promise.all(all.map(held => held.then(({ context }) => context.close(), () => undefined).catch(quiet('agent/computer/browser-host'))));
+      await Promise.all(all.map(held => held.then(({ context }) => context.close(), () => undefined).catch(quiet('agent/computer/browser-host')))); // fallback-ok: cleanup: a profile that never opened has nothing to close
     },
   };
 }
@@ -206,7 +211,7 @@ export function separateProfiles(stateDir: string, launch: (dir: string, net?: P
 async function devToolsPort(dir: string): Promise<number> {
   const until = Date.now() + 15_000;
   for (;;) {
-    const port = Number((await fs.readFile(path.join(dir, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]);
+    const port = Number((await fs.readFile(path.join(dir, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]); // fallback-ok: probe: polled until the deadline below, which fails loudly
     if (Number.isInteger(port) && port > 0) return port;
     if (Date.now() > until) throw new Error('The separate profile\'s Chrome did not open its debugging port.');
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -241,7 +246,7 @@ export async function runComputerHost(stateDir: string): Promise<void> {
     // with the plain agent on the command line, which covers every tab any worker opens (a per-page override would miss theirs).
     if (headless) {
       const page = context.pages()[0] ?? await context.newPage();
-      const plain = plainUserAgent(await page.evaluate(() => navigator.userAgent).catch(() => ''));
+      const plain = plainUserAgent(await page.evaluate(() => navigator.userAgent).catch(fallback('agent/computer/browser-host', '')));
       if (plain) {
         await context.close();
         userAgentArgs = [`--user-agent=${plain}`];
@@ -300,7 +305,8 @@ export async function runComputerHost(stateDir: string): Promise<void> {
       stateDir, lane, hostPid: process.pid, recycle: async () => { stop(); },
       // Still the host the workers use, and its Chrome still answers.
       current: async () => {
-        const named = JSON.parse(await fs.readFile(hostFile, 'utf8').catch(() => '{}')) as { pid?: number };
+        // No host.json: nobody names this host. One that cannot be read is not known (the janitor keeps the host, bounded).
+        const named = JSON.parse(await fs.readFile(hostFile, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return '{}'; throw error; })) as { pid?: number };
         if (named.pid !== process.pid) return false;
         // Chrome's main process gone (or a zombie) is the plain signal: its 'close' event may never come while its leftover
         // children hold the pipe open, and workers wait on this host for as long as it looks alive.
@@ -311,7 +317,7 @@ export async function runComputerHost(stateDir: string): Promise<void> {
         if (!page) return chrome !== undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timedOut = new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), CDP_PROBE_MS); timer.unref(); });
-        const probe = context.newCDPSession(page).then(async session => { await session.detach().catch(quiet('agent/computer/browser-host')); return true; }, () => false);
+        const probe = context.newCDPSession(page).then(async session => { await session.detach().catch(quiet('agent/computer/browser-host')); return true; }, () => false); // fallback-ok: probe: a debugging session Chrome will not open is the answer (not answering)
         return Promise.race([probe, timedOut]).finally(() => clearTimeout(timer));
       },
       retire: () => stop(),

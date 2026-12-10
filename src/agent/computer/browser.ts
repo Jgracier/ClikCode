@@ -1,5 +1,5 @@
 /** One persistent Chrome profile shared by ClikCode's terminal and editor workers. */
-import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { check, fallback, lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { accessSync, constants as fsConstants, existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -33,7 +33,7 @@ async function connect(stateDir: string, signal?: AbortSignal): Promise<Connecte
   const file = path.join(computerProfile(stateDir), 'DevToolsActivePort');
   let port: number;
   try { port = Number((await fs.readFile(file, 'utf8')).split('\n')[0]); }
-  catch { return undefined; }
+  catch (error) { return swallowed('agent/computer/browser', error); }
   if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
   try {
     const { chromium } = await import('playwright-core');
@@ -50,16 +50,19 @@ async function connect(stateDir: string, signal?: AbortSignal): Promise<Connecte
 
 /** The parent of a process, from /proc; 0 when it cannot be read. */
 export async function parentPid(pid: number): Promise<number> {
-  try { return Number((await fs.readFile(`/proc/${pid}/stat`, 'utf8')).replace(/^.*\)\s+\S+\s+/, '').split(' ')[0]) || 0; } catch { return 0; }
+  try { return Number((await fs.readFile(`/proc/${pid}/stat`, 'utf8')).replace(/^.*\)\s+\S+\s+/, '').split(' ')[0]) || 0; } catch (error) { swallowed('agent/computer/browser', error); return 0; }
 }
 
 /** Whether the live process holding the profile lock is the child of the running ClikCode host (recorded in host.json): that Chrome is ours, only slow to answer. */
 export async function chromeIsHostChild(stateDir: string, chromePid: number): Promise<boolean> {
-  try {
-    const host = Number((JSON.parse(await fs.readFile(computerHostFile(stateDir), 'utf8')) as { pid?: unknown }).pid);
-    if (!Number.isInteger(host) || host < 2 || !pidIsAlive(host)) return false;
-    return (await parentPid(chromePid)) === host;
-  } catch { return false; }
+  // No host.json: no host owns it. One that cannot be read (EACCES, EIO) is not 'no host': the error stands, rather than calling
+  // our own Chrome a person's.
+  const text = await fs.readFile(computerHostFile(stateDir), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error; });
+  if (text === undefined) return false;
+  let host: number;
+  try { host = Number((JSON.parse(text) as { pid?: unknown }).pid); } catch { return false; } // fallback-ok: a damaged host.json names no host
+  if (!Number.isInteger(host) || host < 2 || !pidIsAlive(host)) return false;
+  return (await parentPid(chromePid)) === host;
 }
 
 /** The message for a browser that is running and ours but did not answer in time: retry later, it is not blocked. */
@@ -91,7 +94,8 @@ export async function chromeIsOrphan(chromePid: number): Promise<boolean> {
   const parent = await parentPid(chromePid);
   if (parent === 1) return true;
   if (parent < 2) return false;
-  try { return (await fs.readFile(`/proc/${parent}/comm`, 'utf8')).trim() === 'systemd'; } catch { return false; }
+  // Unreadable: not known to be an orphan, so it is not ended.
+  try { return (await fs.readFile(`/proc/${parent}/comm`, 'utf8')).trim() === 'systemd'; } catch (error) { swallowed('agent/computer/browser', error); return false; }
 }
 
 /** Ends an orphaned Chrome on ClikCode's profile and clears its lock, so a new host can start. True when the profile is free afterwards. */
@@ -152,7 +156,7 @@ async function startLeased(stateDir: string, signal: AbortSignal): Promise<Conne
     // In a systemd unit of its own, with limits: it belongs to no worker, so it outlives this one and the next adopts it.
     // The host runs in this lane whatever the caller's environment says (a lane named by withLane is not in process.env).
     const hostEnv = { ...process.env, [LANE_ENV]: browserLane() };
-    const own = browserHostLaunch(plain, { platform: process.platform, env: hostEnv, cgroup: await fs.readFile('/proc/self/cgroup', 'utf8').catch(() => ''), uid: process.getuid?.() ?? 0, cwd: process.cwd(), busExists: existsSync });
+    const own = browserHostLaunch(plain, { platform: process.platform, env: hostEnv, cgroup: await fs.readFile('/proc/self/cgroup', 'utf8').catch(fallback('agent/computer/browser', '')), uid: process.getuid?.() ?? 0, cwd: process.cwd(), busExists: existsSync });
     signal.throwIfAborted();
     await fs.unlink(hostStatusFile(stateDir)).catch(quiet('agent/computer/browser'));
     const launch = (argv: readonly string[], env?: NodeJS.ProcessEnv): ChildProcess => {
@@ -230,7 +234,8 @@ async function connectSeparateProfile(stateDir: string, name: string, start: boo
   if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) throw new Error('Invalid browser profile.');
   let port: number;
   if (!start) {
-    port = Number((await fs.readFile(path.join(laneDir(stateDir), 'profiles', name, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]);
+    // No port file: the profile is closed. One that cannot be read is not 'closed': its error stands.
+    port = Number((await fs.readFile(path.join(laneDir(stateDir), 'profiles', name, 'DevToolsActivePort'), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return ''; throw error; })).split('\n')[0]);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`The separate profile "${name}" is closed.`);
   } else {
     const host = await connect(stateDir);
@@ -306,7 +311,7 @@ function markProfilePage(page: Page, name: string): void { profilePages.set(page
  * Google and on 1 of 12 to a fresh profile with no sign-in, so the captcha log records both. */
 export async function pageProfileFacts(page: Page): Promise<{ isolated: boolean; googleSignedIn?: boolean }> {
   // Unreadable (a closed page): left out of the record, not recorded as signed out.
-  const googleSignedIn = await page.context().cookies('https://www.google.com').then(list => list.some(c => c.name === 'SAPISID' || c.name === '__Secure-1PSID'), () => undefined);
+  const googleSignedIn = await page.context().cookies('https://www.google.com').then(list => list.some(c => c.name === 'SAPISID' || c.name === '__Secure-1PSID'), () => undefined); // fallback-ok: display: unknown is left out of the record, never 'signed out'
   return { isolated: profilePages.has(page), googleSignedIn };
 }
 
@@ -378,7 +383,7 @@ async function closeCloudTabs(stateDir: string): Promise<void> {
 /** An address only this computer or its private network can reach: never sent to a remote browser. */
 export function privateAddress(address: string): boolean {
   let host: string;
-  try { host = new URL(address).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return true; }
+  try { host = new URL(address).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return true; } // fallback-ok: an address that does not parse is kept local, the safe side
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.ts.net') || !host.includes('.') && !host.includes(':')) return true;
   if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host) || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host) || /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)) return true;
   return host === '::1' || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe80:/.test(host);
@@ -434,7 +439,7 @@ export async function moveTabToLocal(stateDir: string, tab?: string): Promise<{ 
   chosen.delete(key);
   cloudOwners.delete(key);
   for (const page of cloud) await page.close().catch(quiet('agent/computer/browser'));
-  const stopped = await settleCloud(stateDir).catch(() => false);
+  const stopped = await settleCloud(stateDir).catch(fallback('agent/computer/browser', false));
   adoptPage(stateDir, page, tab);
   lifecycle('browser.cloud.tab', { moved: 'to-local', stopped });
   return { page, moved: true, stopped };
@@ -903,7 +908,7 @@ export async function computerBrowserPids(stateDir: string): Promise<number[] | 
       const { processInfo } = await session.send('SystemInfo.getProcessInfo') as { processInfo: Array<{ id: number }> };
       return processInfo.map(info => info.id).filter(id => Number.isSafeInteger(id) && id > 0);
     } finally { await session.detach().catch(quiet('agent/computer/browser')); }
-  } catch { return undefined; }
+  } catch (error) { return swallowed('agent/computer/browser', error); }
 }
 
 /** Every tab in the shared Chrome, whichever chat holds it (for the rule that keeps a sign-in out of view). */
@@ -914,7 +919,10 @@ export async function allComputerPages(stateDir: string): Promise<Page[]> {
 
 /** The pages the handoff desk is not holding for the user. A held tab is let go of (no longer this chat's) but stays open. */
 async function notDeskHeld(stateDir: string, pages: readonly Page[]): Promise<Page[]> {
-  const heldIds = await deskHeldTargets(stateDir).catch(() => new Set<string>());
+  // Which tabs the desk holds could not be read: none is closed (the tab sweep collects an unowned one later), never all of them.
+  const read = await check('agent/computer/browser', deskHeldTargets(stateDir));
+  if (!read.known) return [];
+  const heldIds = read.value;
   if (!heldIds.size) return [...pages];
   const free: Page[] = [];
   for (const page of pages) {
@@ -999,7 +1007,7 @@ export { allTabs };
 export async function parkComputerPage(stateDir: string, tab: string, marker: string): Promise<boolean> {
   const page = mine(stateDir, tab);
   if (!page) return false;
-  const marked = await page.evaluate(name => { (globalThis as unknown as { name: string }).name = name; return true; }, marker).catch(() => false);
+  const marked = await page.evaluate(name => { (globalThis as unknown as { name: string }).name = name; return true; }, marker).catch(fallback('agent/computer/browser', false));
   owned.delete(ownerKey(stateDir, tab));
   const entry = held.get(page);
   if (entry) { entry.parked = true; entry.lastUsedAt = Date.now(); await flushHeld(stateDir, page, entry, true).catch(quiet('agent/computer/browser')); }
@@ -1012,7 +1020,7 @@ export async function reattachParkedPage(stateDir: string, tab: string, marker: 
   if (!connected) return undefined;
   // The shared profile's tabs first, then those of the egress contexts this connection made (a vendor parked while on another way out).
   const egressPages = [...(egressContexts.get(connected.browser)?.values() ?? [])];
-  const others = (await Promise.all(egressPages.map(opening => opening.then(held => held.context.pages(), () => [] as Page[])))).flat();
+  const others = (await Promise.all(egressPages.map(opening => opening.then(held => held.context.pages(), fallback('agent/computer/browser', [] as Page[]))))).flat();
   for (const page of [...connected.context.pages(), ...others]) {
     if (page.isClosed()) continue;
     const name = await page.evaluate(() => (globalThis as unknown as { name: string }).name).catch(quiet('agent/computer/browser'));
@@ -1085,5 +1093,5 @@ export function hiddenDisplayCommand(command: string[], env = process.env, platf
 }
 
 function whichSync(name: string): boolean {
-  return (process.env.PATH ?? '').split(path.delimiter).some(dir => { try { accessSync(path.join(dir, name), fsConstants.X_OK); return true; } catch { return false; } });
+  return (process.env.PATH ?? '').split(path.delimiter).some(dir => { try { accessSync(path.join(dir, name), fsConstants.X_OK); return true; } catch { return false; } }); // fallback-ok: probe: not runnable from this directory is the answer
 }

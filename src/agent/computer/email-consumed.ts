@@ -16,7 +16,10 @@ const locked = <T>(stateDir: string, store: ConsumedStore, work: () => Promise<T
 export async function claimMessage(stateDir: string, id: string, store: ConsumedStore = 'email'): Promise<boolean> {
   return locked(stateDir, store, async () => {
     let record: Record<string, number> = {};
-    try { record = JSON.parse(await fs.readFile(file(stateDir, store), 'utf8')) as Record<string, number>; } catch (error) { /* none yet */ swallowed('agent/computer/email-consumed', error); }
+    // None yet: {}. One that cannot be read is not 'none taken': writing it back with this one alone would free every other
+    // message taken, so the read's error stands.
+    const text = await fs.readFile(file(stateDir, store), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return '{}'; throw error; });
+    try { record = JSON.parse(text) as Record<string, number>; } catch (error) { /* damaged: starts again */ swallowed('agent/computer/email-consumed', error); }
     const now = Date.now();
     for (const [key, at] of Object.entries(record)) if (now - at > KEEP_MS) delete record[key];
     if (record[id]) return false;
@@ -28,5 +31,5 @@ export async function claimMessage(stateDir: string, id: string, store: Consumed
 }
 
 export async function isClaimed(stateDir: string, id: string, store: ConsumedStore = 'email'): Promise<boolean> {
-  try { return Boolean((JSON.parse(await fs.readFile(file(stateDir, store), 'utf8')) as Record<string, number>)[id]); } catch { return false; }
+  try { return Boolean((JSON.parse(await fs.readFile(file(stateDir, store), 'utf8')) as Record<string, number>)[id]); } catch (error) { swallowed('agent/computer/email-consumed', error); return false; } // advisory: claimMessage decides under the lock
 }

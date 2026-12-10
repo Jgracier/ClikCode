@@ -131,6 +131,15 @@ describe('the captcha log', () => {
     expect(await voterOrder(dir)).toEqual({ tile: ['careful', 'fast'] });
     await recordVotes(dir, votes('new', 17, 0));
     expect((await voterOrder(dir)).tile).toEqual(['new', 'careful', 'fast']);
+    // Scores that cannot be read are not written over with this run's votes alone; the order asked meanwhile is the built-in one.
+    const file = path.join(dir, 'computer', 'captcha-voters.json');
+    await fs.chmod(file, 0o200);
+    try {
+      await recordVotes(dir, votes('other', 1, 0));
+      expect(await voterOrder(dir)).toEqual({});
+    } finally { await fs.chmod(file, 0o600); }
+    expect((await voterOrder(dir)).tile).toEqual(['new', 'careful', 'fast']);
+    expect(JSON.parse(await fs.readFile(file, 'utf8')).tile.other).toBeUndefined();
   });
 
   it('keeps the hard questions of a run with their pictures and outcome, newest 300', async () => {

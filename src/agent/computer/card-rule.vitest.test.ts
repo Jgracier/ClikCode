@@ -38,4 +38,15 @@ describe('the standing rule', () => {
     expect(await ruleAllowsCard(dir, page, now)).toMatchObject({ allowed: false, why: expect.stringMatching(/spent/) });
     await fs.rm(dir, { recursive: true, force: true });
   });
+
+  it('allows no card when today\'s uses cannot be read (the cap cannot be checked)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-card-rule-'));
+    const page = 'Pay as you go. You won\'t be charged until you use the API.';
+    await setCardRule(dir, 'usage-only');
+    await recordCardUse(dir, { at: new Date().toISOString(), host: 'a.example', card: 'Visa 4242', why: 'test' });
+    const uses = path.join(dir, 'computer', 'card-uses.jsonl');
+    await fs.chmod(uses, 0o200);
+    try { expect(await ruleAllowsCard(dir, page)).toMatchObject({ allowed: false, why: expect.stringMatching(/cannot be read/) }); }
+    finally { await fs.chmod(uses, 0o600); await fs.rm(dir, { recursive: true, force: true }); }
+  });
 });

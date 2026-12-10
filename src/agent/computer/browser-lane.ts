@@ -5,6 +5,7 @@
  * minutes (4 recycles in an hour), and each recycle closed interactive chats' tabs mid-task. A lane is chosen per process by
  * CLIKCODE_BROWSER_LANE, read at call time. Unset, empty or `main` is the original layout and unit; any other lane lives under
  * `<stateDir>/computer/lanes/<lane>/`. Only the browser host's own files move: the vault, notes, recipes, settings and card rule stay. */
+import { fallback } from '../../runtime/lifecycle-log.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -44,6 +45,6 @@ export function laneUnit(lane: string = browserLane()): string {
 
 /** `main` first, then every lane that has a directory, by name. */
 export async function allLanes(stateDir: string): Promise<string[]> {
-  const names = await fs.readdir(path.join(stateDir, 'computer', 'lanes')).catch(() => [] as string[]);
+  const names = await fs.readdir(path.join(stateDir, 'computer', 'lanes')).catch(fallback('agent/computer/browser-lane', [] as string[]));
   return [MAIN_LANE, ...names.filter(name => name !== MAIN_LANE && LANE_NAME.test(name)).sort()];
 }

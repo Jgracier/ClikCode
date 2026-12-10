@@ -80,7 +80,7 @@ export function rawBrowserCdp(profile: string): () => Promise<BrowserCdp> {
       const waiting = new Map<number, { resolve(value: Record<string, unknown>): void; reject(error: Error): void }>();
       socket.addEventListener('message', event => {
         let message: { id?: number; result?: Record<string, unknown>; error?: { message?: string }; method?: string; params?: Record<string, unknown>; sessionId?: string };
-        try { message = JSON.parse(String(event.data)) as typeof message; } catch { return; }
+        try { message = JSON.parse(String(event.data)) as typeof message; } catch { return; } // fallback-ok: a frame that is not JSON answers nothing
         if (message.id === undefined && typeof message.method === 'string') {
           for (const listener of listeners) { try { listener(message.method, message.params ?? {}, message.sessionId); } catch { /* fail-open-ok: one listener's fault is its own */ } }
           return;
@@ -101,7 +101,7 @@ export function rawBrowserCdp(profile: string): () => Promise<BrowserCdp> {
         onEvent: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
       };
     })();
-    open.catch(() => { open = undefined; });
+    open.catch(() => { open = undefined; }); // fallback-ok: cleanup: the caller gets the rejection; this only lets the next ask connect again
     return open;
   };
 }
@@ -132,7 +132,7 @@ export async function serveEgress(socketPath: string, contexts: Pick<EgressConte
       if (end < 0) { if (buffer.length > 4_096) client.destroy(); return; }
       client.off('data', onData);
       let asked: { egress?: unknown; profile?: unknown; netrec?: unknown; videorec?: unknown } = {};
-      try { asked = JSON.parse(buffer.slice(0, end)) as typeof asked; } catch { asked = {}; }
+      try { asked = JSON.parse(buffer.slice(0, end)) as typeof asked; } catch { asked = {}; } // fallback-ok: a request that is not JSON names nothing and is refused below
       buffer = '';
       const answer = (work: Promise<unknown>): void => void work.then(
         held => client.end(`${JSON.stringify(held)}\n`),
@@ -198,7 +198,9 @@ export const readHostJson = (stateDir: string): HostFileReader => () => fs.readF
 /** One request line to the host's socket and its one JSON answer. */
 export async function askHost(readHostFile: HostFileReader, request: Record<string, unknown>, ms: number, late: string): Promise<Record<string, unknown>> {
   let socketPath: string | undefined;
-  try { socketPath = (JSON.parse(await readHostFile()) as { egressSocket?: unknown }).egressSocket as string | undefined; } catch { socketPath = undefined; }
+  // No host.json: no host serves it. One that cannot be read is not 'not served': its error stands.
+  const text = await readHostFile().catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return '{}'; throw error; });
+  try { socketPath = (JSON.parse(text) as { egressSocket?: unknown }).egressSocket as string | undefined; } catch { socketPath = undefined; }
   if (typeof socketPath !== 'string' || !socketPath) throw new EgressNotServed('The browser host does not serve egress contexts.');
   return new Promise<Record<string, unknown>>((resolve, reject) => {
     const client = netConnect(socketPath!);

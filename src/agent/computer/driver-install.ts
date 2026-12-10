@@ -12,7 +12,7 @@
  * macOS keeps Cua's .app-in-/Applications layout and the permission identity that goes with it, so there Cua's own
  * installer script does the placing, pinned to the version found here (a pin needs no API call either). */
 import { installerEnv } from '../../runtime/installer-env.js';
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rmdir, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
@@ -117,7 +117,8 @@ async function fetchRetry(deps: InstallDeps, url: string, init?: RequestInit): P
 }
 
 async function exists(url: string, deps: InstallDeps): Promise<boolean> {
-  try { return (await deps.fetch(url, { method: 'HEAD', redirect: 'follow' })).ok; } catch { return false; }
+  // Unreachable: not counted as published, so only a release known to be there is chosen.
+  try { return (await deps.fetch(url, { method: 'HEAD', redirect: 'follow' })).ok; } catch (error) { swallowed('agent/computer/driver-install', error); return false; }
 }
 
 /** The newest stable cua-driver release for this machine, and how it was found. */
@@ -144,18 +145,19 @@ export async function latestDriverVersion(deps: InstallDeps, target: DriverTarge
 const packagesDir = (deps: InstallDeps): string => join(deps.home, 'packages');
 
 async function linkTarget(path: string): Promise<string | undefined> {
-  try { return basename((await readlink(path)).replace(/[\\/]+$/, '')); } catch { return undefined; }
+  // No link (or not a link): none current. One that cannot be read is not 'none' (prune would then remove the release it points at).
+  try { return basename((await readlink(path)).replace(/[\\/]+$/, '')); } catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code === 'ENOENT' || code === 'EINVAL') return undefined; throw error; }
 }
 
 /** The release directories on disk for this target, newest version first, and which one is current. */
 async function installedReleases(deps: InstallDeps, target: DriverTarget): Promise<{ versions: Array<{ version: string; dir: string }>; current?: string; previous?: string }> {
   const releases = join(packagesDir(deps), 'releases');
-  const names = await readdir(releases).catch(() => [] as string[]);
+  const names = await readdir(releases).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return [] as string[]; throw error; });
   const suffix = `-${target.triple}`;
   const versions = names.filter((name) => name.endsWith(suffix) && VERSION.test(name.slice(0, -suffix.length)))
     .map((name) => ({ version: name.slice(0, -suffix.length), dir: join(releases, name) })).sort((a, b) => compareVersions(b.version, a.version));
   const current = await linkTarget(join(packagesDir(deps), 'current'));
-  const previous = (await readFile(join(packagesDir(deps), 'clikcode-previous'), 'utf8').catch(() => '')).trim() || undefined;
+  const previous = (await readFile(join(packagesDir(deps), 'clikcode-previous'), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return ''; throw error; })).trim() || undefined;
   return { versions, ...(current ? { current } : {}), ...(previous ? { previous } : {}) };
 }
 
@@ -207,7 +209,7 @@ async function pointCurrent(deps: InstallDeps, dirName: string): Promise<void> {
   await rm(fresh, { recursive: true, force: true });
   if (deps.platform === 'win32') {
     await symlink(join(packages, 'releases', dirName), fresh, 'junction');
-    if (await lstat(current).then(() => true, () => false)) await unlink(current).catch(() => rmdir(current)); // removes the junction, not what it points at
+    if (await lstat(current).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; })) await unlink(current).catch(() => rmdir(current)); // removes the junction, not what it points at
     await rename(fresh, current);
     return;
   }
@@ -277,7 +279,7 @@ export async function installDriver(deps: InstallDeps, options: { version?: stri
   await mkdir(releases, { recursive: true });
   const notes: string[] = [];
   const before = await installedReleases(deps, target);
-  if (!(await stat(join(finalDir, target.binary)).then(() => true, () => false)) || options.force) {
+  if (!(await stat(join(finalDir, target.binary)).then(() => true, fallback('agent/computer/driver-install', false))) || options.force) {
     const name = assetName(version, target);
     const work = await mkdtemp(join(packages, '.install-'));
     try {
@@ -289,8 +291,8 @@ export async function installDriver(deps: InstallDeps, options: { version?: stri
       await mkdir(unpacked);
       const extract = await deps.run('tar', ['-xf', archive, '-C', unpacked], { timeoutMs: 120_000 });
       if (extract.code !== 0) throw new Error(`Could not unpack ${name}: ${extract.stderr.trim().slice(0, 300)}`);
-      const root = (await stat(join(unpacked, target.binary)).then(() => true, () => false)) ? unpacked
-        : (await Promise.all((await readdir(unpacked)).map(async (entry) => (await stat(join(unpacked, entry, target.binary)).then(() => true, () => false)) ? join(unpacked, entry) : undefined))).find(Boolean);
+      const root = (await stat(join(unpacked, target.binary)).then(() => true, () => false)) ? unpacked // fallback-ok: probe: where the archive put the binary
+        : (await Promise.all((await readdir(unpacked)).map(async (entry) => (await stat(join(unpacked, entry, target.binary)).then(() => true, () => false)) ? join(unpacked, entry) : undefined))).find(Boolean); // fallback-ok: probe: where the archive put the binary
       if (!root) throw new Error(`${name} does not contain ${target.binary}.`);
       if (target.platform !== 'win32') await chmod(join(root, target.binary), 0o755);
       await rm(finalDir, { recursive: true, force: true });
@@ -341,7 +343,7 @@ export async function driverStatus(deps: InstallDeps, options: { checkLatest?: b
   const version = binary ? await runningVersion(deps, binary) : undefined;
   const { versions, current, previous } = await installedReleases(deps, target);
   const status: DriverStatus = {
-    supported: true, target: target.triple, ...(binary ? { binary: await realpath(binary).catch(() => binary) } : {}), ...(version ? { version } : {}),
+    supported: true, target: target.triple, ...(binary ? { binary: await realpath(binary).catch(fallback('agent/computer/driver-install', binary)) } : {}), ...(version ? { version } : {}),
     releases: versions.map((entry) => entry.version), ...(current ? { current } : {}), ...(previous ? { previous } : {}),
   };
   if (options.checkLatest !== false) {
@@ -358,5 +360,5 @@ export async function driverStatus(deps: InstallDeps, options: { checkLatest?: b
 export async function activeReleaseDir(deps: InstallDeps): Promise<string | undefined> {
   const binary = findDriverBinary(deps.env, deps.platform);
   if (!binary) return undefined;
-  return dirname(await realpath(binary).catch(() => binary));
+  return dirname(await realpath(binary).catch(fallback('agent/computer/driver-install', binary)));
 }

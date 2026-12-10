@@ -1,5 +1,5 @@
 /** Local encrypted login vault. Only opaque item ids cross the model boundary. */
-import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,6 +9,8 @@ import { withFileLock } from '../../session/store/locks.js';
 const SESSION_MS = 10 * 60_000;
 const sessions = new Map<string, { key: Buffer; expires: number }>();
 export class CredentialError extends Error {}
+/** A secret whose file is there but cannot be read or opened: never 'not saved'. */
+export class UnreadableSecretError extends CredentialError {}
 /** A saved sign-in: the site's base URL (`origin`), a name for it, how it signs in (`method`: `password`, or the provider an OAuth sign-in
  * went through, such as `google`), and the account's fields. `name` and `method` are worked out when an older record has none. */
 type Item = { origin: string; name?: string; method?: string; fields?: Record<string, string>; rejected?: true };
@@ -31,7 +33,7 @@ export function siteKey(url: string): string {
   return `${protocol}//${hostname.replace(REGION_LABEL, '').replace(WWW_LABEL, '')}${port ? `:${port}` : ''}`;
 }
 export function sameSite(a: string, b: string): boolean {
-  try { return siteKey(a) === siteKey(b); } catch { return false; }
+  try { return siteKey(a) === siteKey(b); } catch { return false; } // fallback-ok: an address that does not parse is no site, so never the same one
 }
 /** Every read-modify-write of the vault holds this lock, so two processes (a worker, the CLI, a sync's remote end) never lose
  * each other's change. Not re-entrant: the public writers take it, the `...Held` helpers they share assume it. */
@@ -42,7 +44,8 @@ async function withVaultLock<T>(stateDir: string, run: () => Promise<T>): Promis
 /** A sealed file written whole or not at all (temp file, fsync, rename): a crash or a reader mid-write never sees half of one.
  * `exclusive`: refuse (EEXIST) when the file is already there -- checked under the vault lock, so it cannot race another writer. */
 async function writeSealed(file: string, data: string, options: { exclusive?: boolean } = {}): Promise<void> {
-  if (options.exclusive && await fs.lstat(file).then(() => true, () => false)) throw Object.assign(new Error(`${path.basename(file)} exists`), { code: 'EEXIST' });
+  // Not there: written. One whose presence cannot be read is not 'not there' (the rename would replace it).
+  if (options.exclusive && await fs.lstat(file).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; })) throw Object.assign(new Error(`${path.basename(file)} exists`), { code: 'EEXIST' });
   await atomicWriteFile(file, data, { mode: 0o600 });
 }
 /** A vault file that is a record, not a temporary of an atomic write or the lock. */
@@ -110,7 +113,7 @@ const TWO_PART_TLD = /^(?:co|com|org|net|gov|ac|edu)\.[a-z]{2}$/;
 /** What to call a site: its own name, not the part of the address around it (login.wordnik.com is Wordnik, app.kit.com is Kit). */
 export function siteName(urlOrOrigin: string): string {
   let host = '';
-  try { host = new URL(urlOrOrigin).hostname.replace(/^www\./, ''); } catch { return urlOrOrigin; }
+  try { host = new URL(urlOrOrigin).hostname.replace(/^www\./, ''); } catch { return urlOrOrigin; } // fallback-ok: display: shown as given
   const labels = host.split('.');
   const tail = labels.slice(-2).join('.');
   const own = labels.length >= 3 && TWO_PART_TLD.test(tail) ? labels.at(-3)! : labels.length >= 2 ? labels.at(-2)! : labels[0]!;
@@ -304,7 +307,8 @@ export function canonicalSecretName(name: string): string {
 }
 /** The saved name a given name means: itself when it exists, else the one saved secret with the same canonical form. */
 async function savedNameFor(stateDir: string, name: string): Promise<string | undefined> {
-  const names = await namedSecretNames(stateDir).catch(() => [] as string[]);
+  // Names that cannot be read stand as the error: not 'none saved', which would save a second spelling or report no secret.
+  const names = await namedSecretNames(stateDir);
   const exact = names.find(saved => saved.toLowerCase() === name.trim().toLowerCase());
   if (exact) return exact;
   const same = names.filter(saved => canonicalSecretName(saved) === canonicalSecretName(name));
@@ -313,7 +317,7 @@ async function savedNameFor(stateDir: string, name: string): Promise<string | un
 /** Names that share a vendor with a missing one, for the error: names only, never values. */
 async function nearNames(stateDir: string, name: string): Promise<string[]> {
   const vendor = canonicalSecretName(name).split('/')[0];
-  return (await namedSecretNames(stateDir).catch(() => [] as string[])).filter(saved => canonicalSecretName(saved).split('/')[0] === vendor).slice(0, 8);
+  return (await namedSecretNames(stateDir).catch(fallback('agent/computer/credential-vault', [] as string[]))).filter(saved => canonicalSecretName(saved).split('/')[0] === vendor).slice(0, 8);
 }
 
 /** What a secret is for and who owns it, kept beside the value so a long list of credentials can be audited and rotated. */
@@ -322,7 +326,7 @@ type SecretMeta = { vendor?: string; owner?: string; env?: string; url?: string;
   refusedAt?: string };
 /** A website's base URL (https, or http for a local test page); nothing else, and never with a login in it. */
 function webOrigin(value: string | undefined): string | undefined {
-  try { const url = new URL(value ?? ''); return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password ? url.origin : undefined; } catch { return undefined; }
+  try { const url = new URL(value ?? ''); return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password ? url.origin : undefined; } catch { return undefined; } // fallback-ok: not an address, so no website
 }
 /** Secrets the program keeps for itself (profile answers, the mailbox) have no website. Every other key must say which site it is for. */
 const INTERNAL_SECRET = /^(?:profile|email)\//i;
@@ -333,7 +337,7 @@ async function baseUrlFor(stateDir: string, name: string, given: string | undefi
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(first)) return `https://${first.toLowerCase()}`;
   const vendor = first.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (vendor.length < 3) return undefined;
-  const sites = new Set((await readItems(stateDir).catch(() => [])).map(({ item }) => item.origin).filter(origin => new URL(origin).hostname.toLowerCase().replace(/[^a-z0-9]/g, '').includes(vendor)));
+  const sites = new Set((await readItems(stateDir).catch(fallback('agent/computer/credential-vault', []))).map(({ item }) => item.origin).filter(origin => new URL(origin).hostname.toLowerCase().replace(/[^a-z0-9]/g, '').includes(vendor)));
   return sites.size === 1 ? [...sites][0] : undefined;
 }
 type SecretInput = { vendor?: string; owner?: string; env?: string; url?: string; page?: string; refusedAt?: string };
@@ -350,7 +354,7 @@ async function saveNamedSecretHeld(stateDir: string, name: string, value: string
   let before: { value?: string; meta?: SecretMeta; pin?: TokenPin } = {};
   try { before = JSON.parse(open(key, aad, await fs.readFile(file, 'utf8'))) as typeof before; } catch { /* fail-open-ok: a new secret */ }
   // A secret saved before records existed was made when its file was.
-  if (before.value !== undefined && !before.meta) { const made = await fs.stat(file).then(info => info.mtime.toISOString(), () => undefined); if (made) before.meta = { createdAt: made }; }
+  if (before.value !== undefined && !before.meta) { const made = await fs.stat(file).then(info => info.mtime.toISOString(), fallback('agent/computer/credential-vault', undefined)); if (made) before.meta = { createdAt: made }; }
   const now = new Date().toISOString();
   const kept = (field: 'vendor' | 'owner' | 'env' | 'page'): Partial<SecretMeta> => { const v = meta[field]?.trim() || before.meta?.[field]; return v ? { [field]: v } : {}; };
   const url = INTERNAL_SECRET.test(name) ? undefined : await baseUrlFor(stateDir, name, meta.url, before.meta?.url);
@@ -367,8 +371,10 @@ async function saveNamedSecretHeld(stateDir: string, name: string, value: string
 export async function markSecretRefused(stateDir: string, name: string): Promise<boolean> {
   return withVaultLock(stateDir, async () => {
     const saved = await savedNameFor(stateDir, name);
-    if (!saved) return false;
-    const value = await readNamedSecret(stateDir, saved).catch(() => '');
+    // Not listed: none, unless its file is there but cannot be opened (lists skip those): that stands as the error.
+    if (!saved) { await readNamedSecret(stateDir, name).catch((error: unknown) => { if (error instanceof UnreadableSecretError) throw error; }); return false; }
+    // One that cannot be read stands as the error: not 'no such secret'.
+    const value = await readNamedSecret(stateDir, saved);
     if (!value) return false;
     await saveNamedSecretHeld(stateDir, saved, value, { refusedAt: new Date().toISOString() }, { legacy: true });
     return true;
@@ -418,7 +424,10 @@ export async function pinnedToken(stateDir: string, name: string): Promise<{ ori
   const { file, aad } = secretFile(stateDir, name);
   const key = await vaultKey(stateDir, false);
   let record: { name?: string; value?: string; pin?: TokenPin };
-  try { record = JSON.parse(open(key, aad, await fs.readFile(file, 'utf8'))) as typeof record; } catch { return undefined; }
+  // None saved: no pin. One that cannot be read or opened is not 'not pinned' (pinning would then move it to another site).
+  const text = await fs.readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw new CredentialError(`"${name}" could not be read (${error.code ?? error.message}).`); });
+  if (text === undefined) return undefined;
+  try { record = JSON.parse(open(key, aad, text)) as typeof record; } catch { throw new CredentialError(`"${name}" could not be opened.`); }
   const { pin, value } = record;
   if (!pin || typeof pin.origin !== 'string' || typeof pin.mac !== 'string' || typeof value !== 'string' || !value) return undefined;
   const want = Buffer.from(pinMac(key, record.name ?? name, pin.origin, value));
@@ -430,7 +439,7 @@ export async function pinnedToken(stateDir: string, name: string): Promise<{ ori
 export async function namedSecretInfo(stateDir: string): Promise<{ name: string; meta?: SecretMeta }[]> {
   const dir = path.join(vaultDir(stateDir), 'secrets');
   let files: string[];
-  try { files = await fs.readdir(dir); } catch { return []; }
+  try { files = await fs.readdir(dir); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw new CredentialError(`The vault's ${path.basename(dir)} could not be read.`); }
   const key = await vaultKey(stateDir, false);
   const out: { name: string; meta?: SecretMeta }[] = [];
   for (const file of files.filter(isRecordFile)) {
@@ -440,21 +449,29 @@ export async function namedSecretInfo(stateDir: string): Promise<{ name: string;
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 export async function readNamedSecret(stateDir: string, name: string): Promise<string> {
-  const read = async (wanted: string): Promise<string> => {
-    const { file, aad } = secretFile(stateDir, wanted);
+  // Only a file that is not there means 'not under that spelling'; one there that cannot be read or opened is never 'not saved'.
+  const read = async (wanted: string): Promise<string | undefined> => {
+    let target: { file: string; aad: string };
+    try { target = secretFile(stateDir, wanted); } catch { return undefined; } // fallback-ok: a name no file can have is not saved under that spelling
+    const text = await fs.readFile(target.file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw new UnreadableSecretError(`The secret "${wanted}" is saved but could not be read (${error.code ?? 'read failed'}).`);
+    });
+    if (text === undefined) return undefined;
     const key = await vaultKey(stateDir, false);
-    return (JSON.parse(open(key, aad, await fs.readFile(file, 'utf8'))) as { value: string }).value;
+    try { return (JSON.parse(open(key, target.aad, text)) as { value: string }).value; } catch { throw new UnreadableSecretError(`The secret "${wanted}" is saved but could not be opened.`); }
   };
-  try { return await read(name); } catch { /* fail-open-ok: not under that spelling: try the saved one */ }
+  const first = await read(name);
+  if (first !== undefined) return first;
   const saved = await savedNameFor(stateDir, name);
-  if (saved) { try { return await read(saved); } catch { /* fail-open-ok: fall through to the plain error */ } }
+  if (saved) { const again = await read(saved); if (again !== undefined) return again; }
   const near = await nearNames(stateDir, name);
   throw new CredentialError(`No secret named "${name}" is saved.${near.length ? ` Saved for that vendor: ${near.join(', ')}.` : ''}`);
 }
 export async function namedSecretNames(stateDir: string): Promise<string[]> {
   const dir = path.join(vaultDir(stateDir), 'secrets');
   let files: string[];
-  try { files = await fs.readdir(dir); } catch { return []; }
+  try { files = await fs.readdir(dir); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw new CredentialError(`The vault's ${path.basename(dir)} could not be read.`); }
   const key = await vaultKey(stateDir, false);
   const names: string[] = [];
   for (const file of files.filter(isRecordFile)) {
@@ -489,7 +506,7 @@ export async function readVaultRecords<T>(stateDir: string, folder: string): Pro
   if (!RECORD_FOLDER.test(folder)) throw new CredentialError('Invalid vault record.');
   const dir = path.join(vaultDir(stateDir), folder);
   let files: string[];
-  try { files = await fs.readdir(dir); } catch { return []; }
+  try { files = await fs.readdir(dir); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw new CredentialError(`The vault's ${path.basename(dir)} could not be read.`); }
   if (!files.length) return [];
   const key = await vaultKey(stateDir, false);
   const out: { id: string; value: T }[] = [];
@@ -590,12 +607,13 @@ export async function snapshotVault(stateDir: string): Promise<VaultSnapshot> {
   const key = await vaultKey(stateDir, false).catch(quiet('agent/computer/credential-vault'));
   const secrets: VaultSnapshot['secrets'] = [];
   const dir = path.join(vaultDir(stateDir), 'secrets');
-  for (const file of key ? (await fs.readdir(dir).catch(() => [] as string[])).filter(isRecordFile) : []) {
+  // A backup with no secrets in it because their folder could not be listed would look whole: the error stands.
+  for (const file of key ? (await fs.readdir(dir).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return [] as string[]; throw error; })).filter(isRecordFile) : []) {
     try { secrets.push(JSON.parse(open(key!, `secret:${file.replace(/\.json$/, '')}`, await fs.readFile(path.join(dir, file), 'utf8'))) as VaultSnapshot['secrets'][number]); }
     catch (error) { /* an unreadable file is left out of the backup, as it is out of every list */ swallowed('agent/computer/credential-vault', error); }
   }
   const records: VaultSnapshot['records'] = [];
-  for (const entry of await fs.readdir(vaultDir(stateDir), { withFileTypes: true }).catch(() => [])) {
+  for (const entry of await fs.readdir(vaultDir(stateDir), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return []; throw error; })) {
     if (!entry.isDirectory() || entry.name === 'items' || entry.name === 'secrets' || !RECORD_FOLDER.test(entry.name)) continue;
     for (const { id, value } of await readVaultRecords<unknown>(stateDir, entry.name)) records.push({ folder: entry.name, id, value });
   }

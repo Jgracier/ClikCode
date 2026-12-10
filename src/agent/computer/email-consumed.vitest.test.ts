@@ -18,3 +18,13 @@ it('one of several waiters takes a message, and a lock left by a process that di
   expect(await isClaimed(dir, 'msg-1')).toBe(true);
   expect(Date.now() - began).toBeLessThan(5_000);
 });
+
+it('a record that cannot be read is not written over with one message alone (every other taken one would be freed)', async () => {
+  dir = await mkdtemp(join(tmpdir(), 'cc-email-consumed-'));
+  expect(await claimMessage(dir, 'msg-1')).toBe(true);
+  const { chmod, readFile } = await import('node:fs/promises');
+  const file = join(dir, 'computer', 'email-consumed.json');
+  await chmod(file, 0o200);
+  try { await expect(claimMessage(dir, 'msg-2')).rejects.toThrow(/EACCES/); } finally { await chmod(file, 0o600); }
+  expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toEqual(['msg-1']);
+});

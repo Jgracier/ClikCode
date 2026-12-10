@@ -2,6 +2,7 @@
  * accessibility tree is empty or useless. The document is fetched again as the tab (tab-fetch.ts: its egress and its
  * context's cookies, so a PDF behind a sign-in works) and read: a PDF as text with page markers, capped, a text-like
  * document as its text. The PDF reader is pdf.js, through the `unpdf` package, loaded only when a PDF is opened. */
+import { swallowed } from '../../runtime/lifecycle-log.js';
 import type { Page } from 'playwright-core';
 import { hideKeyLikeText } from './secret-finder.js';
 import { scrubSecrets } from './secret-scrubber.js';
@@ -68,7 +69,7 @@ const TEXTLIKE = /^(?:text\/[\w.+-]+|application\/(?:json|[\w.+-]+\+json|xml|[\w
 async function documentType(page: Page): Promise<string | undefined> {
   let type: string;
   try { type = String(await page.evaluate(() => (globalThis as unknown as { document: { contentType: string } }).document.contentType)).split(';')[0]!.trim().toLowerCase(); }
-  catch { return undefined; }
+  catch (error) { return swallowed('agent/computer/document-text', error); }
   if (!type || type === 'text/html' || type === 'application/xhtml+xml') return undefined;
   return type;
 }

@@ -10,7 +10,7 @@ import { connect as tlsConnect } from 'node:tls';
 import fs from 'node:fs/promises';
 import { readFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { pidIsAlive } from '../../session/store/locks.js';
 import { sleep as sleepFor } from '../../runtime/sleep.js';
 import { sharedState } from './shared-state.js';
@@ -32,7 +32,7 @@ export const ownChromePages = sharedState('browser-own-chrome-pages', () => new 
 export function egressOfPage(page: { context(): object }): string | undefined {
   const own = pageEgress.get(page);
   if (own) return own;
-  try { return contextEgress.get(page.context()); } catch { return undefined; }
+  try { return contextEgress.get(page.context()); } catch (error) { return swallowed('agent/computer/egress', error); }
 }
 
 /** What the tunnel manager needs of a child process. */
@@ -147,12 +147,13 @@ export function portOpen(port: number, host = '127.0.0.1'): Promise<boolean> {
 /** A tunnel left behind by a process that was killed before it could end it: its ssh process is ended when it is still that tunnel. */
 async function sweepStaleTunnels(stateDir: string): Promise<void> {
   const dir = tunnelDir(stateDir);
-  for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
+  for (const name of await fs.readdir(dir).catch(fallback('agent/computer/egress', [] as string[]))) {
     const file = path.join(dir, name);
     const record = await fs.readFile(file, 'utf8').then(raw => JSON.parse(raw) as { pid?: number; owner?: number; port?: number }).catch(quiet('agent/computer/egress'));
     if (!record || !Number.isSafeInteger(record.pid) || (record.owner && pidIsAlive(record.owner))) { if (!record) await fs.unlink(file).catch(quiet('agent/computer/egress')); continue; }
     let command = '';
-    try { command = readFileSync(`/proc/${record.pid}/cmdline`, 'utf8').split('\0').join(' '); } catch { command = ''; }
+    // Unreadable: not known to be the tunnel, so nothing is ended.
+    try { command = readFileSync(`/proc/${record.pid}/cmdline`, 'utf8').split('\0').join(' '); } catch (error) { swallowed('agent/computer/egress', error); command = ''; }
     if (record.pid! > 1 && pidIsAlive(record.pid!) && /\bssh\b/.test(command) && command.includes(`-D 127.0.0.1:${record.port}`)) {
       try { process.kill(record.pid!, 'SIGTERM'); } catch { /* fail-open-ok: it ended in between */ }
     }
@@ -326,7 +327,7 @@ export async function checkEgress(stateDir: string, options: { url?: string; tun
 /** A time zone name this runtime knows (an answer from the network is checked before Chrome is told to use it). */
 function knownTimeZone(zone: unknown): string | undefined {
   if (typeof zone !== 'string' || !/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(zone)) return undefined;
-  try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); return zone; } catch { return undefined; }
+  try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); return zone; } catch { return undefined; } // fallback-ok: a zone this runtime refuses is not known
 }
 
 const geoFile = (stateDir: string): string => path.join(stateDir, 'computer', 'egress-geo.json');
@@ -336,7 +337,10 @@ const geoFile = (stateDir: string): string => path.join(stateDir, 'computer', 'e
  * egress is kept on disk and used when the lookup fails; undefined when neither is known. */
 export async function egressTimeZone(stateDir: string, name: string, server: string | undefined, read: typeof fetchVia = fetchVia): Promise<string | undefined> {
   let saved: Record<string, { ip?: string; timeZone?: string; at?: string }> = {};
-  try { saved = JSON.parse(await fs.readFile(geoFile(stateDir), 'utf8')) as typeof saved; } catch { saved = {}; }
+  // None yet: {}. One that cannot be read is not rewritten with this egress alone (every other egress's answer would go).
+  let keep = true;
+  const text = await fs.readFile(geoFile(stateDir), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') { swallowed('agent/computer/egress', error); keep = false; } return '{}'; });
+  try { saved = JSON.parse(text) as typeof saved; } catch { saved = {}; } // fallback-ok: a damaged cache starts again
   for (const url of ['https://ipinfo.io/json', 'http://ip-api.com/json?fields=query,timezone']) {
     try {
       const answer = JSON.parse(await read(server, url, 10_000)) as { ip?: unknown; query?: unknown; timezone?: unknown };
@@ -344,7 +348,7 @@ export async function egressTimeZone(stateDir: string, name: string, server: str
       if (!timeZone) continue;
       const ip = typeof answer.ip === 'string' ? answer.ip : typeof answer.query === 'string' ? answer.query : undefined;
       saved[name] = { ...(ip ? { ip } : {}), timeZone, at: new Date().toISOString() };
-      await fs.mkdir(path.dirname(geoFile(stateDir)), { recursive: true }).then(() => fs.writeFile(geoFile(stateDir), JSON.stringify(saved, null, 2), { mode: 0o600 })).catch(quiet('agent/computer/egress'));
+      if (keep) await fs.mkdir(path.dirname(geoFile(stateDir)), { recursive: true }).then(() => fs.writeFile(geoFile(stateDir), JSON.stringify(saved, null, 2), { mode: 0o600 })).catch(quiet('agent/computer/egress'));
       return timeZone;
     } catch (error) { swallowed('agent/computer/egress', error); /* the next lookup, then the saved answer */ }
   }

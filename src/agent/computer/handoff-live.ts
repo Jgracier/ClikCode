@@ -5,7 +5,7 @@
  *
  * A view for watching (`watch`, the show action) is the same stream with the tab left as it is: the agent is working in it, so it keeps its own
  * size and layout, the viewer scales the picture to its window, and its pointer and keys reach the page as a mouse and a keyboard. */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import type { CDPSession, Frame, Page } from 'playwright-core';
 import { cleanPoints, cleanSize, keyEvent, MAX_CLIP, MAX_REPEAT, MAX_TEXT, modifierBit, nextClickCount, OUTSIDE, physicalKey, type KeyEvent, type Size } from './handoff-input.js';
 import type { LiteSocket } from './ws-lite.js';
@@ -426,7 +426,7 @@ export class LiveView {
 
   private sendPage(url: string): void {
     let host = '';
-    try { host = new URL(url).host; } catch { host = ''; }
+    try { host = new URL(url).host; } catch { host = ''; } // fallback-ok: display: no host shown
     this.send({ t: 'page', host });
   }
 
@@ -434,7 +434,7 @@ export class LiveView {
     try {
       const result = await this.cdp!.send('Runtime.evaluate', { expression, returnByValue: true }) as { result?: { value?: T } };
       return result.result?.value;
-    } catch { return undefined; }
+    } catch (error) { return swallowed('agent/computer/handoff-live', error); }
   }
 
   private async pressKey(key: KeyEvent, times: number): Promise<void> {
@@ -612,7 +612,7 @@ export class LiveView {
     const local = index % FRAME_IDS;
     if (!frame) return undefined;
     if (frame === this.page.mainFrame()) return this.evaluate<T>(script(local));
-    try { return await frame.evaluate(script(local)) as T; } catch { return undefined; }
+    try { return await frame.evaluate(script(local)) as T; } catch (error) { return swallowed('agent/computer/handoff-live', error); }
   }
 
   private async ackChrome(sessionId: number): Promise<void> {
