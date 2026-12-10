@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../harness/definition.js';
-import { closePersistentTransport, leavePersistentTransport, persistentTransports, persistentWorkRunning, vendorChildKey } from './vendor-process.js';
+import { closePersistentTransport, leavePersistentTransport, persistentTransports, persistentWorkRunning, UNREADABLE_MAX_MS, UNREADABLE_STRIKES, vendorChildKey } from './vendor-process.js';
 
 const harness = { command: 'codex' } as AiLocalHarnessDefinition;
 const account: AiHarnessAccount = {
@@ -57,5 +57,66 @@ describe('account handoff while vendor work is running', () => {
     await leavePersistentTransport('work-test', { accountId: 'acct-a' });
     expect(current.calls).toEqual([]);
     expect(persistentTransports.has('work-test')).toBe(true);
+  });
+});
+
+describe('a vendor process whose work status cannot be read', () => {
+  afterEach(() => { vi.useRealTimers(); persistentTransports.delete('unreadable-test'); void closePersistentTransport('unreadable-test'); });
+
+  const unreadable = (reads: Array<boolean | 'fail'>) => {
+    const calls: string[] = [];
+    const session = {
+      backgroundWorkRunning: async () => {
+        const next = reads.length > 1 ? reads.shift()! : reads[0]!;
+        if (next === 'fail') throw Object.assign(new Error('ps failed'), { code: 'EIO' });
+        return next;
+      },
+      reapCommands: async (which: string, reason: string) => { calls.push(`reap:${which}:${reason}`); return []; },
+      retire: async () => { calls.push('retire'); return true; },
+      close: async () => { calls.push('close'); },
+      retiredWork: { agents: 0, terminals: 1 },
+    };
+    return { session, calls };
+  };
+
+  it('is kept as running for a bounded number of unreadable checks, then reaped and closed, and forgotten', async () => {
+    const vendor = unreadable(['fail']);
+    persistentTransports.set('unreadable-test', { key: 'k', transport: 'acp', session: vendor.session } as never);
+    for (let index = 1; index < UNREADABLE_STRIKES; index += 1) expect(await persistentWorkRunning('unreadable-test')).toBe(true);
+    expect(vendor.calls).toEqual([]);
+    expect(await persistentWorkRunning('unreadable-test')).toBe(false);
+    expect(vendor.calls).toEqual(['reap:all:stopped: status unreadable', 'close']);
+    expect(persistentTransports.has('unreadable-test')).toBe(false);
+  });
+
+  it('starts counting again when a check reads', async () => {
+    const vendor = unreadable(['fail', 'fail', true, 'fail', 'fail', true]);
+    persistentTransports.set('unreadable-test', { key: 'k', transport: 'acp', session: vendor.session } as never);
+    for (let index = 0; index < 6; index += 1) expect(await persistentWorkRunning('unreadable-test')).toBe(true);
+    expect(vendor.calls).toEqual([]);
+  });
+
+  it('is stopped past the age bound even with fewer unreadable checks', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-09T10:00:00Z'));
+    const vendor = unreadable(['fail']);
+    persistentTransports.set('unreadable-test', { key: 'k', transport: 'acp', session: vendor.session } as never);
+    expect(await persistentWorkRunning('unreadable-test')).toBe(true);
+    vi.setSystemTime(new Date(Date.parse('2026-12-09T10:00:00Z') + UNREADABLE_MAX_MS));
+    expect(await persistentWorkRunning('unreadable-test')).toBe(false);
+    expect(vendor.calls).toContain('close');
+  });
+
+  it('a retired one is kept, not forgotten unclosed, while unreadable; then stopped through the reap path', async () => {
+    const vendor = unreadable(['fail']);
+    persistentTransports.set('unreadable-test', { key: 'k', transport: 'acp', session: vendor.session } as never);
+    await leavePersistentTransport('unreadable-test');
+    expect(vendor.calls).toEqual(['retire']);
+    for (let index = 1; index < UNREADABLE_STRIKES; index += 1) expect(await persistentWorkRunning('unreadable-test')).toBe(true);
+    expect(await persistentWorkRunning('unreadable-test')).toBe(false);
+    expect(vendor.calls).toEqual(['retire', 'reap:all:stopped: status unreadable', 'close']);
+    // Forgotten after it is closed: a later close finds nothing of it left.
+    await closePersistentTransport('unreadable-test');
+    expect(vendor.calls.filter((call) => call === 'close')).toHaveLength(1);
   });
 });

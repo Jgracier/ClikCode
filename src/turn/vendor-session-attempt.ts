@@ -21,7 +21,7 @@ import { turnShareOf } from '../harness/protocol/turn-usage.js';
 import type { TurnUsage } from '../harness/protocol/turn-usage.js';
 import { codexRateLimitsReading } from '../harness/accounts/usage-probes.js';
 import { harnessAcpLaunch, localHarnessCapabilityManifest, promptExceedsArgvLimit } from '../runtime/lazy-bridge.js';
-import { closePersistentTransport, openStandby, persistentTransportFor, vendorChildKey } from './vendor-process.js';
+import { closePersistentTransport, openStandby, persistentTransportFor, transportWorkRunning, vendorChildKey } from './vendor-process.js';
 import { isTurnCancelled } from '../agent/cancellation.js';
 import { recordLiveModelCatalog } from '../harness/accounts/model-catalog.js';
 import { turnPermissionMode } from './turn-permission.js';
@@ -180,7 +180,7 @@ export async function runVendorSessionAttempt(input: {
     // still running. Keep that child alive so the work and its transcript can
     // finish before the turn retries or moves to another account. A cancel
     // already has its own settle path in PersistentSession.
-    if (persistent && !isTurnCancelled(error) && !await persistent.session.backgroundWorkRunning()) await closePersistentTransport(session.id);
+    if (persistent && !isTurnCancelled(error) && !await transportWorkRunning(session.id, persistent)) await closePersistentTransport(session.id);
     throw error;
   }
   return result;
