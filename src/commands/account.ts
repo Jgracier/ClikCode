@@ -3,7 +3,7 @@
  * accounts a harness runs as.
  */
 
-import { quiet } from '../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
 import { saveVersionMemo } from '../harness/transport/native/version-memo.js';
 import { mkdir } from 'node:fs/promises';
@@ -136,7 +136,7 @@ export async function aiDoctor(): Promise<void> {
     // The probe reports the first line of output; where that is noise rather
     // than a version, read the version from the output itself.
     if (inspection.installed && inspection.version && !/\d+\.\d+/.test(inspection.version)) {
-      const found = versionFromOutput(await vendorCommandText({ gate: { inert: 'version' }, binary: harness.binary, argv: harness.versionArgv ?? ['--version'], environment: {}, deadlineMs: INERT_DEADLINE_MS }).catch(() => ''));
+      const found = versionFromOutput(await vendorCommandText({ gate: { inert: 'version' }, binary: harness.binary, argv: harness.versionArgv ?? ['--version'], environment: {}, deadlineMs: INERT_DEADLINE_MS }).catch(fallback('commands/account', '')));
       if (found) inspection.version = found;
     }
     return {
@@ -676,7 +676,7 @@ export async function aiAccountRemove(labelOrId: string, options: AccountRemoveO
       // Best effort: a login the vendor refuses to end (offline, expired)
       // is reported as not logged out, and removal still proceeds.
       loggedOut = await logoutNativeHarness(harness, profileEnvironment(harness, removed))
-        .then(() => true, () => false);
+        .then(() => true, () => false); // fallback-ok: the failure is the answer: reported as not logged out
     }
   }
   state.sessions = state.sessions.map((session) => session.accountId === removed.id ? { ...session, accountId: null } : session);

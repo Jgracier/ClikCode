@@ -23,7 +23,8 @@ let turnChat: Promise<string | undefined> | undefined;
 function chatOfWorker(workerPid: number): Promise<string | undefined> {
   turnChat ??= listWorkerRecords().then((records) => records.find(record => record.pid === workerPid)?.sessionId).then(
     (found) => { if (!found) turnChat = undefined; return found; },
-    () => { turnChat = undefined; return undefined; },
+    // Records that cannot be read are not 'started by no chat': that would lift the own-chat guard (callerSession).
+    (error: unknown) => { turnChat = undefined; throw new Error(`Could not tell which chat this worker runs: ${error instanceof Error ? error.message : String(error)}`); },
   );
   return turnChat;
 }
@@ -193,7 +194,7 @@ async function callAttached(sessionId: string, id: string, input: { tool: string
 
 /** For tests: forget every connection. */
 export function closeToolLines(): void {
-  for (const opening of lines.values()) void opening.then((line) => line.close(), () => undefined);
+  for (const opening of lines.values()) void opening.then((line) => line.close(), () => undefined); // fallback-ok: cleanup: a line that never opened has nothing to close
   lines.clear();
   attachOnly.clear();
   turnChat = undefined;

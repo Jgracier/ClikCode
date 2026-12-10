@@ -192,7 +192,7 @@ export async function clikDeployMcpServe(signal?: AbortSignal): Promise<void> {
     if (!line.trim()) return;
     let message: Rpc;
     try { message = JSON.parse(line) as Rpc; } catch { return; }
-    const work = handle(message).then((response) => { if (response) process.stdout.write(`${JSON.stringify(response)}\n`); }, () => undefined);
+    const work = handle(message).then((response) => { if (response) process.stdout.write(`${JSON.stringify(response)}\n`); }, quiet('commands/clikdeploy-mcp-serve'));
     pending.add(work);
     void work.finally(() => pending.delete(work));
   });

@@ -3,7 +3,7 @@
  * Choosing a provider that is installed but signed out signs in right then, on the surface the choice came from (the editor's
  * card, the terminal's screen) -- not at the first message, which an empty chat may never send. A sign-in the user cancels or
  * that fails leaves the chat where it was: this runs BEFORE the chat is touched, so there is nothing to roll back. */
-import { lifecycle } from '../../runtime/lifecycle-log.js';
+import { fallback, lifecycle } from '../../runtime/lifecycle-log.js';
 import type { HarnessPrompter } from '../../harness/prompter.js';
 import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../../harness/definition.js';
 import type { HarnessState } from '../../session/model.js';
@@ -46,7 +46,7 @@ function noteSwitch(result: ProviderSwitch): void {
 export async function prepareProviderSwitch(
   harness: AiLocalHarnessDefinition, state: HarnessState, account: AiHarnessAccount | undefined, prompter: HarnessPrompter | undefined, moves: boolean,
 ): Promise<ProviderSwitch> {
-  const installed = (await inspectNativeHarnessForPicker(harness).catch(() => ({ installed: false }))).installed;
+  const installed = (await inspectNativeHarnessForPicker(harness).catch(fallback('commands/ai/provider-switch', { installed: false }))).installed;
   const standing = await providerState(harness, state.accounts, installed);
   const base: ProviderSwitch = {
     provider: harness.command, name: harness.displayName, status: standing.status, ...(standing.compat ? { compat: true as const } : {}),

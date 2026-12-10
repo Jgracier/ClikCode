@@ -6,6 +6,7 @@ import { isJsonDefaultMode } from '../cli/output-mode.js';
 import { activeReleaseDir, defaultDeps, driverStatus, installDriver, rollbackDriver, type InstallResult } from '../agent/computer/driver-install.js';
 import { WAYLAND_DRIVER_VERSION, driverVersionNotice, waylandSession } from '../agent/computer/driver.js';
 import { helperExplanation, waylandHelperVerdict } from '../agent/computer/driver-wayland.js';
+import { check, knownAs } from '../runtime/lifecycle-log.js';
 
 /** Progress goes to stderr, so `--json` output on stdout stays one document. */
 const say = (line: string): void => { process.stderr.write(`${line}\n`); };
@@ -54,8 +55,9 @@ export async function computerDriverWaylandHelper(options: { yes?: boolean } = {
   const deps = await defaultDeps(say);
   const dir = await activeReleaseDir(deps);
   const script = dir ? join(dir, 'wayland-helper', 'install.sh') : undefined;
-  const present = script ? await import('node:fs/promises').then((fs) => fs.stat(script).then(() => true, () => false)) : false;
-  if (!script || !present) throw new Error('The installed cua-driver has no bundled wayland-helper/install.sh. Install or update it first: clikcode computer driver install');
+  const present = script ? await import('node:fs/promises').then((fs) => check('commands/computer-driver', fs.stat(script).then(() => true), { absentAs: false })) : knownAs(false);
+  if (!present.known) throw new Error(`${script} could not be read: ${present.reason}`);
+  if (!script || !present.value) throw new Error('The installed cua-driver has no bundled wayland-helper/install.sh. Install or update it first: clikcode computer driver install');
   if (!options.yes) {
     process.stdout.write(`GNOME ${verdict.major} is supported by the helper.\n${helperExplanation}\n\nRun it with: clikcode computer driver wayland-helper --yes\n`);
     return;
