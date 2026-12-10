@@ -188,7 +188,7 @@ async function scanAll(roots: SkillRoots): Promise<SkillCatalog> {
   const shadowed: Skill[] = [];
   for (const skill of scanned.flat()) {
     // cwd == home makes the project and user .claude/skills the same place.
-    const real = await fs.realpath(skill.dir).catch(() => skill.dir);
+    const real = await fs.realpath(skill.dir).catch(fallback('agent/skills', skill.dir));
     if (seenDirs.has(real)) continue;
     seenDirs.add(real);
     if (byName.has(skill.name)) shadowed.push(skill);

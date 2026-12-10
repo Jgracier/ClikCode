@@ -94,7 +94,7 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
     if (!bound) {
       const binding = options.bindEgress ? options.bindEgress(stateDir, options.tab, options.egress) : import('../computer/browser.js').then(browser => browser.bindTabEgress(stateDir, options.tab, options.egress));
       bound = binding;
-      binding.catch(() => { if (bound === binding) bound = undefined; });
+      binding.catch(() => { if (bound === binding) bound = undefined; }); // fallback-ok: cleanup: the error reaches the caller through `bound`
     }
     return bound;
   };
@@ -110,7 +110,9 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
   const takeCall = async (): Promise<boolean> => {
     if (!activity) { if (calls >= options.maxCalls) return false; calls++; return true; }
     return withFileLock(`${activity}.lock`, async () => {
-      if ((await readActivity(activity)).started >= options.maxCalls) return false;
+      // A budget that cannot be read is not free: the call is refused, not taken past it.
+      const read = await readActivity(activity);
+      if (!read.known || read.value.started >= options.maxCalls) return false;
       calls++;
       await markActivity(activity, '+');
       return true;

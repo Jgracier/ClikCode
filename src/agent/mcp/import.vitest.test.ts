@@ -4,7 +4,7 @@
  * fixture vendor files in the shapes each vendor really writes, so nothing
  * here can read or touch the developer's own configuration.
  */
-import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -178,6 +178,19 @@ describe('what already is in mcp.json', () => {
     expect(first.problem).toMatch(/is not a JSON object/);
     expect(await readFile(join(state, 'mcp.json'), 'utf8')).toBe('{ not json');
     await put(join(state, 'mcp.json'), '{}');
+    expect((await importVendorMcpServers(state, home)).imported).toEqual([{ name: 'a', from: 'Claude Code' }]);
+  });
+
+  it('does not write over an mcp.json it cannot read, and runs once it can', async () => {
+    await put(join(state, 'mcp.json'), { mcpServers: { mine: { command: 'mine' } } });
+    await put(join(home, '.claude.json'), { mcpServers: { a: { command: 'a' } } });
+    await chmod(join(state, 'mcp.json'), 0o200);
+    try {
+      const first = await importVendorMcpServers(state, home);
+      expect(first).toMatchObject({ ran: false, imported: [] });
+      expect(first.problem).toMatch(/could not be read/);
+    } finally { await chmod(join(state, 'mcp.json'), 0o600); }
+    expect(await servers()).toEqual({ mine: { command: 'mine' } });
     expect((await importVendorMcpServers(state, home)).imported).toEqual([{ name: 'a', from: 'Claude Code' }]);
   });
 });
