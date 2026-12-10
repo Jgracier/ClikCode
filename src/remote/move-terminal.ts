@@ -8,7 +8,7 @@
  * does not answer is listed as offline and moves nothing. Choosing one from
  * the tailnet adds it first: which user to log in as, then
  * the install. */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../runtime/lifecycle-log.js';
 import Conf from 'conf';
 import type { HarnessPrompter, PickerOption } from '../harness/prompter.js';
 import type { ChatMovedTo } from '../session/model.js';
@@ -74,7 +74,7 @@ function machineList(
   };
   // A machine whose install ends in the background is read again: ready now.
   let listed = machines;
-  const jobs = installJobChanges().map((change) => change.then(async () => { listed = await readMachines().catch(() => listed); }));
+  const jobs = installJobChanges().map((change) => change.then(async () => { listed = await readMachines().catch(fallback('remote/move-terminal', listed)); }));
   const rows = (): Array<PickerOption<string> & { offline?: string }> => [
     { label: localMachineName(), detail: current === 'local' ? '· this chat is here' : '· this machine', value: 'local' },
     ...listed.map((machine) => {
@@ -123,7 +123,7 @@ function readTailnet(added: readonly RemoteMachine[]): Tailnet {
   const tailnet: Tailnet = { found: [], landed: Promise.resolve() };
   tailnet.landed = readTailscaleStatus().then(({ status }) => {
     tailnet.found = status ? notYetAdded(discoverMachines(status), added) : [];
-  }, () => undefined);
+  }, quiet('remote/move-terminal'));
   return tailnet;
 }
 
@@ -257,7 +257,7 @@ export async function liveChat(movedTo: ChatMovedTo, reclaim: () => Promise<Here
     const place = await movedChatPlace(next);
     if (!place) break;
     if ('remote' in place) {
-      if (await reach(place.remote.machineId).catch(() => false)) return { here: place };
+      if (await reach(place.remote.machineId).catch(() => false)) return { here: place }; // fallback-ok: the failure is the answer: 'does not answer'
       why = 'does not answer';
       break;
     }

@@ -5,7 +5,7 @@
  * updated, forgotten, or reports its chats (kept as the offline cache).
  * Written with atomicWriteFile into a 0700 directory, the file 0600. It
  * holds no secrets -- an SSH target, names, versions and chat titles. */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../runtime/lifecycle-log.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -74,15 +74,19 @@ export async function readForgotten(): Promise<ForgottenMachine[]> {
   return (await readMachinesFile()).forgotten;
 }
 
-async function readMachinesFile(): Promise<{ machines: RemoteMachine[]; forgotten: ForgottenMachine[] }> {
+/** None when there is no file. One that cannot be read or parsed is not 'no machines': a read for a list says none (logged); a
+ * read for a write (`strict`) throws -- writing one machine over it would forget every other. */
+async function readMachinesFile(strict = false): Promise<{ machines: RemoteMachine[]; forgotten: ForgottenMachine[] }> {
   try {
     const parsed = JSON.parse(await readFile(machinesPath(), 'utf8')) as Partial<MachinesFile>;
     return {
       machines: Array.isArray(parsed.machines) ? parsed.machines.filter((machine) => machine && typeof machine.id === 'string' && typeof machine.sshTarget === 'string') : [],
       forgotten: Array.isArray(parsed.forgotten) ? parsed.forgotten.filter((item) => item && (typeof item.installationId === 'string' || typeof item.nodeId === 'string')) : [],
     };
-  } catch {
-    return { machines: [], forgotten: [] };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { machines: [], forgotten: [] };
+    if (strict) throw new Error(`${machinesPath()} could not be read, so it is not written: ${error instanceof Error ? error.message : String(error)}`);
+    return fallback('remote/machines', { machines: [] as RemoteMachine[], forgotten: [] as ForgottenMachine[] })(error);
   }
 }
 
@@ -102,7 +106,7 @@ export function updateMachines(
   options: { durable?: boolean; forget?: RemoteMachine } = {},
 ): Promise<RemoteMachine[]> {
   const next = writing.then(async () => {
-    const file = await readMachinesFile();
+    const file = await readMachinesFile(true);
     const changed = change(file.machines, file.forgotten) ?? file.machines;
     // A machine listed is not a forgotten one: added again (by hand), it may
     // add itself back too.

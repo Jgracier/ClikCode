@@ -178,7 +178,7 @@ export function runSsh(target: string, script: RemoteScript, options: { timeoutM
 export async function defaultLoginUser(target: string): Promise<string> {
   const named = targetUser(target);
   if (named) return named;
-  const local = (() => { try { return userInfo().username; } catch { return process.env.USER ?? 'root'; } })();
+  const local = (() => { try { return userInfo().username; } catch { return process.env.USER ?? 'root'; } })(); // fallback-ok: display: a default offered, the user may change it
   const configured = await new Promise<string | undefined>((resolve) => {
     let out = '';
     let child;

@@ -208,7 +208,7 @@ export class RemoteLink {
     const lines = createInterface({ input: child.stdout!, crlfDelay: Infinity });
     lines.on('line', (line) => {
       let event: IdeHostEvent;
-      try { event = JSON.parse(decodeWireLine(line)) as IdeHostEvent; } catch { return; }
+      try { event = JSON.parse(decodeWireLine(line)) as IdeHostEvent; } catch { return; } // fallback-ok: a line that is not an event (a shell's own output) is not one
       this.onEvent(event);
     });
     this.readyTimer = setTimeout(() => { stderr += '\nno answer from ClikCode there'; child.kill('SIGTERM'); }, READY_TIMEOUT_MS);
@@ -490,7 +490,7 @@ export class RemoteLink {
       record.needsUpdate = outdated;
       if (!outdated) delete record.updateError;
       if (machine.installationId) record.installationId = machine.installationId;
-    }, { durable: false }).then(() => undefined, () => undefined);
+    }, { durable: false }).then(() => undefined, quiet('remote/connection'));
   }
 
   /** Ends the connection: the remote bridge sees its stdin close and exits. */
