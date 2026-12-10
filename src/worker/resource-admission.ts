@@ -20,7 +20,7 @@ export async function readHostPressure(platform: NodeJS.Platform = process.platf
   const kinds = ['cpu', 'io', 'memory'] as const;
   const values = await Promise.all(kinds.map(async kind => {
     try { return pressureAverage(await read(`/proc/pressure/${kind}`), kind === 'cpu' ? 'some' : 'full'); }
-    catch { return undefined; } // Older kernels and unavailable probes do not block work.
+    catch { /* fallback-ok: older kernels without pressure files do not block work */ return undefined; } // Older kernels and unavailable probes do not block work.
   }));
   return Object.fromEntries(kinds.map((kind, i) => [kind, values[i]]));
 }

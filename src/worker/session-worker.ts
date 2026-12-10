@@ -18,7 +18,7 @@
 import type { BackgroundCommand } from '../harness/protocol/background-agents.js';
 import { createKeepWarm } from './cache-keepwarm.js';
 import { dropRetiredVendorMcp, homeForOwnState } from '../harness/retired-mcp.js';
-import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { checkSync, lifecycle, quiet, type Check } from '../runtime/lifecycle-log.js';
 import { LEGACY_INTERRUPTED_TURN_REQUEST } from '../turn/failover-prompt.js';
 import { statSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
@@ -139,17 +139,20 @@ export async function runSessionWorker(sessionId: string, options: { warm?: bool
    * exists again is not the same home: the worker's own writes (a log, a
    * record) recreate a deleted one, which made a path check pass for the
    * whole idle time while the sandbox that owned it was long gone. */
-  const homeIdentity = (): string | undefined => {
-    try { const stat = statSync(stateDirectory()); return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`; } catch { return undefined; }
-  };
-  const startedHome = homeIdentity();
+  const homeIdentity = (): Check<string | undefined> => checkSync('worker/session-worker', () => {
+    const stat = statSync(stateDirectory());
+    return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
+  }, { absentAs: undefined });
+  const started = homeIdentity();
+  const startedHome = started.known ? started.value : undefined;
 
   const ctx = {
     sessionId, config, observer, token, hold, socketPath,
     agentSession: sessionState(stateDirectory(), sessionId),
     liveSettings: new LiveSettings(session),
     connections: new Map<ConnectionState['socket'], ConnectionState>(),
-    homeGone: () => homeIdentity() !== startedHome,
+    // Gone only when known gone or replaced: a home that cannot be stat'd now (EACCES, EIO) does not end the worker.
+    homeGone: () => { const now = homeIdentity(); return started.known && now.known && now.value !== startedHome; },
     spawnedBuild: currentWorkerBuild(),
     turnRunning: false, activeQueuedTurnId: undefined, draining: false, lastTurnStopped: false, queuedUserTurn: false, stalledQueuedTurnId: undefined,
     idleTimer: undefined, activeController: undefined, activeLiveInput: undefined, activeSubmissions: undefined,

@@ -47,7 +47,7 @@ export function idleServiceNote(reading: ServiceReading): string {
   return `The service ${reading.unit} that you started ${hours} hours ago has used almost no CPU for the last half hour and holds ${(reading.held / GIB).toFixed(1)} GB of the memory agents share. If your task is done with it, stop it: \`systemctl --user stop ${reading.unit}\`. If it is still needed, ignore this; you will not be told again.`;
 }
 
-const fileText = (path: string): string | undefined => { try { return readFileSync(path, 'utf8'); } catch { return undefined; } };
+const fileText = (path: string): string | undefined => { try { return readFileSync(path, 'utf8'); } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return undefined; } };
 
 function ownerOf(pids: readonly string[]): number | undefined {
   for (const pid of pids) {
@@ -69,7 +69,7 @@ function ageOf(pid: string, now: number): number | undefined {
 function readServices(sliceDir: string, now: number): ServiceReading[] {
   const readings: ServiceReading[] = [];
   let names: string[];
-  try { names = readdirSync(sliceDir).filter((name) => name.endsWith('.service')); } catch { return readings; }
+  try { names = readdirSync(sliceDir).filter((name) => name.endsWith('.service')); } catch { /* fallback-ok: no slice: no services to note */ return readings; }
   for (const unit of names) {
     const dir = join(sliceDir, unit);
     const pids = (fileText(join(dir, 'cgroup.procs')) ?? '').split('\n').filter(Boolean);

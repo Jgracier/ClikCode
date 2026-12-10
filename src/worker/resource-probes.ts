@@ -74,11 +74,11 @@ function readNumber(path: string): number | undefined {
   try {
     const text = readFileSync(path, 'utf8').trim();
     return text === 'max' ? undefined : Number(text);
-  } catch { return undefined; }
+  } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return undefined; }
 }
 
 function statField(dir: string, name: string): number {
-  try { return Number(new RegExp(`^${name} (\\d+)`, 'm').exec(readFileSync(join(dir, 'memory.stat'), 'utf8'))?.[1] ?? 0); } catch { return 0; }
+  try { return Number(new RegExp(`^${name} (\\d+)`, 'm').exec(readFileSync(join(dir, 'memory.stat'), 'utf8'))?.[1] ?? 0); } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return 0; }
 }
 
 /** Memory allocated before a process was moved to its command group remains
@@ -89,7 +89,7 @@ function processFreeable(pid: number): number {
     const stat = readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
     const kb = (name: string): number => Number(new RegExp(`^${name}:\\s*(\\d+)`, 'm').exec(stat)?.[1] ?? 0);
     return (kb('Pss_Anon') + kb('SwapPss')) * 1024;
-  } catch { return 0; }
+  } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return 0; }
 }
 
 /** What killing a group frees: its anonymous memory and its swap. */
@@ -115,7 +115,7 @@ function sampleSlice(sliceDir: string): MemorySample | undefined {
       ...(ceilings.length ? { ceiling: Math.min(...ceilings) } : {}),
       critical: stalled >= STALL_CRITICAL_PERCENT,
     };
-  } catch { return undefined; }
+  } catch { /* fallback-ok: no sample this pass: nothing is stopped on it */ return undefined; }
 }
 
 /** The worker pid our systemd-run shim stamped on a scope, if it did. */
@@ -129,13 +129,13 @@ export function workerPidFromEnv(envText: string): number | undefined {
  * in the slice is left alone. */
 export function sliceInventory(sliceDir: string, read: ProcReader = readProc, remembered?: { scopeDir: string; labels: ReadonlyMap<string, string> }, readEnv: (pid: number) => string | undefined = readProcessEnv): Inventory {
   let names: string[] = [];
-  try { names = readdirSync(sliceDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { return { units: [], workers: [] }; }
+  try { names = readdirSync(sliceDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { /* fallback-ok: no inventory: nothing is stopped */ return { units: [], workers: [] }; }
   const units: Unit[] = [];
   const workers: number[] = [];
   for (const name of names) {
     const dir = join(sliceDir, name);
     if (!name.startsWith('clikcode-worker-')) continue;
-    const divided = (() => { try { return statSync(join(dir, AGENT_GROUP)).isDirectory(); } catch { return false; } })();
+    const divided = (() => { try { return statSync(join(dir, AGENT_GROUP)).isDirectory(); } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return false; } })();
     const agentPids = groupPids(divided ? join(dir, AGENT_GROUP) : dir);
     const worker = agentPids.find((pid) => isWorker(read(pid)?.command));
     if (worker === undefined) continue;
@@ -166,7 +166,7 @@ export function sliceInventory(sliceDir: string, read: ProcReader = readProc, re
 }
 
 function readProcessEnv(pid: number): string | undefined {
-  try { return readFileSync(join('/proc', String(pid), 'environ'), 'utf8'); } catch { return undefined; }
+  try { return readFileSync(join('/proc', String(pid), 'environ'), 'utf8'); } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return undefined; }
 }
 
 export function cgroupProbe(sliceDir: string, remembered?: { scopeDir: string; labels: ReadonlyMap<string, string> }): Probe {
@@ -175,7 +175,7 @@ export function cgroupProbe(sliceDir: string, remembered?: { scopeDir: string; l
     inventory: () => sliceInventory(sliceDir, readProc, remembered),
     stop: (target) => {
       if (!('cgroup' in target)) return false;
-      try { writeFileSync(join(target.cgroup, 'cgroup.kill'), '1'); return true; } catch { return false; }
+      try { writeFileSync(join(target.cgroup, 'cgroup.kill'), '1'); return true; } catch { /* fallback-ok: a kill that was not accepted is reported as not done */ return false; }
     },
   };
 }
@@ -211,7 +211,7 @@ export function parseWindowsProcesses(output: string): TableEntry[] {
         ...(startedAt ? { startedAt } : {}),
       }];
     });
-  } catch { return []; }
+  } catch { /* fallback-ok: no table: nothing is stopped */ return []; }
 }
 
 /** CIM dates are not JSON dates. Emit UTC ISO-8601, which Date.parse accepts. */
@@ -236,7 +236,7 @@ async function readProcessTable(platform: NodeJS.Platform = process.platform): P
       : ['-axo', 'pid=,ppid=,rss=,ucomm=,args='];
     const { stdout } = await execFileAsync(command, args, { encoding: 'utf8', timeout: platform === 'win32' ? 15_000 : 10_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
     return platform === 'win32' ? parseWindowsProcesses(stdout) : parsePs(stdout);
-  } catch { return []; }
+  } catch { /* fallback-ok: no table: nothing is stopped */ return []; }
 }
 
 /** Each live worker's commands, sized by resident memory: a command is a shell
@@ -290,7 +290,7 @@ async function macPressure(): Promise<{ availableBytes?: number; critical: boole
     const { stdout } = await execFileAsync('vm_stat', [], { encoding: 'utf8', timeout: 5_000 });
     const availableBytes = parseVmStat(stdout);
     return { ...(availableBytes === undefined ? {} : { availableBytes }), critical: pressure === 4 };
-  } catch { return { critical: pressure === 4 }; }
+  } catch { /* fallback-ok: no vm_stat: pressure by the level alone */ return { critical: pressure === 4 }; }
 }
 
 export function processProbe(platform: NodeJS.Platform = process.platform, options: {
@@ -327,7 +327,7 @@ export function processProbe(platform: NodeJS.Platform = process.platform, optio
       if (!stillThere) return false;
       if (options.stopTree) return options.stopTree(target);
       if (platform === 'win32') {
-        try { await execFileAsync('taskkill', ['/PID', String(target.root), '/T', '/F'], { timeout: 10_000, windowsHide: true }); return true; } catch { return false; }
+        try { await execFileAsync('taskkill', ['/PID', String(target.root), '/T', '/F'], { timeout: 10_000, windowsHide: true }); return true; } catch { /* fallback-ok: a kill that was not accepted is reported as not done */ return false; }
       }
       let stopped = false;
       for (const pid of target.pids) { try { process.kill(pid, 'SIGKILL'); stopped = true; } catch { /* fail-open-ok: it already exited */ } }

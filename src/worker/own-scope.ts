@@ -199,7 +199,7 @@ async function applyDefaultCeiling(sliceDir: string): Promise<void> {
       totalmem(),
       Number(readFileSync(join(sliceDir, 'memory.current'), 'utf8')),
     );
-  } catch { return; }
+  } catch { /* fallback-ok: no slice limits: the limit is left as it is */ return; }
   if (!update) return;
   const props: string[] = [];
   if (update.max !== undefined) props.push('MemoryMax', 't', String(update.max));
@@ -237,7 +237,7 @@ async function moveToOwnScope(sessionId: string, cgroup: string): Promise<string
  * nine to one -- and idle cores still all go to the agent. */
 function lowerOwnPriority(sessionId: string): void {
   let lowered = true;
-  try { setPriority(constants.priority.PRIORITY_BELOW_NORMAL); } catch { lowered = false; }
+  try { setPriority(constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* fallback-ok: the result is logged on the next line (worker.priority lowered: false) */ lowered = false; }
   lifecycle('worker.priority', { worker: sessionId, lowered });
 }
 

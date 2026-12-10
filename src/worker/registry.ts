@@ -93,7 +93,7 @@ export function currentWorkerBuild(): string | undefined {
     try { mcp = createHash('sha256').update(readFileSync(mcpConfigFilePath(stateDirectory()))).digest('hex'); }
     catch { /* fail-open-ok: no config yet, or a transient write; the next check sees the completed file */ }
     return `${identity}:mcp-${mcp}`;
-  } catch {
+  } catch { /* fallback-ok: no build identity: no worker is retired as stale on it */
     return undefined;
   }
 }
@@ -316,7 +316,7 @@ export async function conversationHandoffRequested(sessionId: string, workerHost
     const request = JSON.parse(raw) as Partial<HandoffRequest>;
     return typeof request.toHost === 'string' && request.toHost !== workerHost
       && typeof request.at === 'number' && Date.now() - request.at < HANDOFF_FRESH_MS;
-  } catch { return false; }
+  } catch { /* fallback-ok: a damaged handoff request is not a request */ return false; }
 }
 
 /** The descriptor a window that started this worker reads for its readiness
