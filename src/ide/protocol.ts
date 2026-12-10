@@ -78,8 +78,9 @@ export type IdeRequest =
     tail?: number;
     /** Revision 13: the ClikDeploy key this chat's ClikDeploy tools run as, instead of the machine's sign-in
      * (agent/mcp/chat-clikdeploy-key.ts): the ClikDeploy canvas running its agent on this machine's
-     * subscription hands in its turn's key. An older bridge ignores it. */
-    clikdeploy?: { url: string; key: string } }
+     * subscription hands in its turn's key. An older bridge ignores it.
+     * `lean`: the chat works through those tools, so it starts with them loaded and the harness's own behind its tool search. */
+    clikdeploy?: { url: string; key: string; lean?: true } }
   /** A composer line, exactly as typed: conversation, `/command`, or `!shell`.
    * During a turn it steers (or queues); `id` comes back on the worker's
    * `submission` event. */
