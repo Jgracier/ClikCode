@@ -137,6 +137,46 @@ export const fallback = <T>(area: string, value: T) => (error: unknown): T => {
   return value;
 };
 
+/** The answer to a read or check that may fail: the value, or "not known" and why. A failed check is never a
+ * confident answer.
+ *
+ * The rule, for every read that feeds a decision:
+ * - A decision (an `if` that deletes, rebuilds, kills, skips work, marks state) takes a Check, not a fallback.
+ * - A destructive action -- rebuild, delete, kill, mark crashed, forget -- never proceeds on unknown: it waits
+ *   for a pass that knows.
+ * - Keeping something alive on unknown is bounded (a count of unknowns in a row, or an age), then stopped
+ *   explicitly and said so.
+ * - A display shows unknown as unknown, never as the safe-looking value (idle, none, signed out).
+ * `fallback()` stays for values that decide nothing: a display that may be blank, a cleanup that may fail. */
+export type Check<T> = { known: true; value: T } | { known: false; reason: string };
+
+/** Errors that mean "not there" -- the file, the directory, the process -- and so are an answer when the
+ * caller says what absent means (check's `absentAs`). */
+const ABSENT_CODES = new Set(['ENOENT', 'ENOTDIR', 'ESRCH']);
+
+export const knownAs = <T>(value: T): Check<T> => ({ known: true, value });
+
+/** `error` as a Check: `absentAs` when it says "not there" and the caller gave one, otherwise unknown -- counted
+ * (fallbackCounts) and written down (swallowed). */
+export function checkFailed<T>(area: string, error: unknown, options: { absentAs?: T } = {}): Check<T> {
+  const code = errnoOf(error);
+  if ('absentAs' in options && code && ABSENT_CODES.has(code)) return { known: true, value: options.absentAs as T };
+  fallbackCounts.set(area, (fallbackCounts.get(area) ?? 0) + 1);
+  swallowed(area, error);
+  const message = error instanceof Error ? error.message : String(error ?? 'unknown error');
+  return { known: false, reason: code ? `${code}: ${message}` : message };
+}
+
+/** `work`'s value as a Check: its value when it settles, checkFailed when it fails. */
+export function check<T>(area: string, work: Promise<T>, options: { absentAs?: T } = {}): Promise<Check<T>> {
+  return work.then((value): Check<T> => ({ known: true, value }), (error: unknown) => checkFailed(area, error, options));
+}
+
+/** check(), for a synchronous read. */
+export function checkSync<T>(area: string, read: () => T, options: { absentAs?: T } = {}): Check<T> {
+  try { return { known: true, value: read() }; } catch (error) { return checkFailed(area, error, options); }
+}
+
 let childrenObserved = false;
 
 /** Every child process this one starts, by the runtime's own channel -- `spawn`, `execFile`, the
