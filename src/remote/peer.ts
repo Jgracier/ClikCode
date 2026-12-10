@@ -22,7 +22,7 @@
  * updates. It follows what the machine says of itself (addedBy 'peer'); one
  * the user added keeps the address and policy the user gave, and is only
  * refreshed (installation, version, last seen). */
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../runtime/lifecycle-log.js';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { hostname, userInfo } from 'node:os';
 import { readFile } from 'node:fs/promises';
@@ -63,7 +63,7 @@ export function announceWhenReady(child: Pick<ChildProcessWithoutNullStreams, 's
       pending = '';
       void self().then((peer) => {
         if (peer && !child.stdin.destroyed) child.stdin.write(`${JSON.stringify({ type: 'host-peer', machine: peer } satisfies IdeHostRequest)}\n`);
-      }, () => undefined);
+      }, quiet('remote/peer'));
       return;
     }
   };
@@ -91,7 +91,7 @@ export function peerFromStatus(status: TailscaleStatus | undefined, facts: { use
   const dnsName = self?.DNSName?.replace(/\.$/, '');
   if (!self?.ID || !dnsName) return undefined;
   let sshTarget: string;
-  try { sshTarget = withUser(validateSshTarget(dnsName), facts.user); } catch { return undefined; }
+  try { sshTarget = withUser(validateSshTarget(dnsName), facts.user); } catch { return undefined; } // fallback-ok: a name ssh would refuse is no peer
   const os = OS_NAMES[facts.platform ?? process.platform];
   return {
     name: dnsName.split('.')[0] || self.HostName || facts.host || dnsName, sshTarget,
@@ -109,7 +109,7 @@ async function readInstallationId(): Promise<string | undefined> {
   try {
     const index = JSON.parse(await readFile(harnessIndexPath(), 'utf8')) as { installationId?: unknown };
     return typeof index.installationId === 'string' ? index.installationId : undefined;
-  } catch { return undefined; /* Identity is optional when no readable index exists. */ }
+  } catch (error) { swallowed('remote/peer', error); return undefined; /* Identity is optional when no readable index exists. */ }
 }
 
 /** This machine as a peer: read once per process. */
@@ -119,7 +119,7 @@ function selfAsPeer(): Promise<PeerMachine | undefined> {
       readTailscaleStatus(),
       readInstallationId(),
     ]);
-    const user = (() => { try { return userInfo().username; } catch { return process.env.USER ?? ''; } })();
+    const user = (() => { try { return userInfo().username; } catch { return process.env.USER ?? ''; } })(); // fallback-ok: no passwd entry: the login's own name
     if (!user) return undefined;
     return peerFromStatus(status, { user, ...(installationId ? { installationId } : {}), host: hostname() });
   })().catch(quiet('remote/peer'));
@@ -202,7 +202,7 @@ export async function recordPeer(peer: PeerMachine, reach: ReachBack = sshReachB
     return 'refreshed';
   }
   // Outside the write: an ssh login takes seconds.
-  if (!await reach(peer.sshTarget, peer.os).catch(() => false)) return 'unreachable';
+  if (!await reach(peer.sshTarget, peer.os).catch(() => false)) return 'unreachable'; // fallback-ok: the failure is the answer: unreachable, nothing added
   await updateMachines((list, gone) => withPeer(list, peer, own, { forgotten: gone, add: true }));
   return 'added';
 }
@@ -212,6 +212,6 @@ export function validPeer(peer: unknown): peer is PeerMachine {
   const value = peer as Partial<PeerMachine> | undefined;
   if (!value || typeof value.name !== 'string' || !value.name || typeof value.sshTarget !== 'string' || typeof value.version !== 'string') return false;
   if (typeof value.tailscale?.nodeId !== 'string' || typeof value.tailscale.dnsName !== 'string') return false;
-  try { validateSshTarget(value.sshTarget); } catch { return false; }
+  try { validateSshTarget(value.sshTarget); } catch { return false; } // fallback-ok: an invalid target is not a peer
   return true;
 }

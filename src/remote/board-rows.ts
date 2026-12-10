@@ -33,7 +33,7 @@ export function parseRemoteRowValue(value: string): { machineId: string; chatId:
 
 /** This machine's name on the board. */
 export function localMachineName(): string {
-  try { return hostname().split('.')[0] || 'This machine'; } catch { return 'This machine'; }
+  try { return hostname().split('.')[0] || 'This machine'; } catch { return 'This machine'; } // fallback-ok: display
 }
 
 /** One remote chat as a row, worded as conversationOption words a local one. */

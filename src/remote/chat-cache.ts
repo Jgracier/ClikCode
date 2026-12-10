@@ -29,7 +29,7 @@ export async function readChatCache(machineId: string, chatId: string): Promise<
   try {
     const saved = JSON.parse(gunzipSync(await readFile(fileOf(machineId, chatId))).toString('utf8')) as { v?: number; chatId?: string; gen?: string; messages?: Messages };
     return saved.v === VERSION && saved.chatId === chatId && Array.isArray(saved.messages) ? { messages: saved.messages, ...(saved.gen ? { gen: saved.gen } : {}) } : undefined;
-  } catch {
+  } catch { /* fallback-ok: a cache: one that cannot be read is fetched from the machine again */
     return undefined;
   }
 }

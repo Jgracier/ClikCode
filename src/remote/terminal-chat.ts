@@ -2,7 +2,7 @@
  * multiplexed bridge that VS Code uses carries its session and worker events;
  * only the screen and keyboard stay on this machine. */
 import { remoteDeadline } from './deadline.js';
-import { quiet } from '../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../runtime/lifecycle-log.js';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import chalk from 'chalk';
@@ -209,7 +209,7 @@ async function answerUi(bridge: TerminalBridge, terminal: TerminalHarnessPrompte
   if (request.kind === 'input') {
     try {
       result = { text: await terminal.question(`${request.prompt} › `, [], { cancellable: true, secret: request.secret }) };
-    } catch { result = { cancelled: true }; }
+    } catch (error) { swallowed('remote/terminal-chat', error); result = { cancelled: true }; }
   } else {
     const choices = request.items.flatMap((item, index) => [
       { label: item.label, detail: item.detail, group: item.group, value: { index } as IdeUiResult },
@@ -409,7 +409,7 @@ export async function runRemoteChat(
           throw error;
         });
         // The mode this window has chosen, read as the message is sent: the machine's setting is not the user's choice here.
-        const mode = await readState({ transcripts: [] }).then((state) => sendModeOf(state.globalSettings), () => undefined);
+        const mode = await readState({ transcripts: [] }).then((state) => sendModeOf(state.globalSettings), fallback('remote/terminal-chat', undefined));
         bridge.post({ type: 'send', text: wire, id, ...(mode ? { mode } : {}) });
         images.handoff(wire);
         const answer = await remoteDeadline(answered, 'Delivery was not confirmed. The message may already be queued; reopen the chat before resending.');
@@ -521,7 +521,7 @@ export async function runRemoteChat(
           } else if (worker.type === 'question-request') {
             const closing = new AbortController();
             openPrompts.set(worker.id, closing);
-            void terminal.askQuestions(worker.request, closing.signal).catch((): HarnessQuestionResult => ({ kind: 'cancelled' })).then((result) => {
+            void terminal.askQuestions(worker.request, closing.signal).catch(fallback('remote/terminal-chat', { kind: 'cancelled' } as HarnessQuestionResult)).then((result) => {
               openPrompts.delete(worker.id);
               if (!closing.signal.aborted) { terminal.markDrawn?.(`outcome:${worker.id}`); bridge.post({ type: 'question-response', id: worker.id, result }); }
             });
@@ -662,7 +662,7 @@ export async function runRemoteChat(
             ? `ClikCode on ${machine.name} is updated${outcome.info.commit ? ` to ${outcome.info.commit.slice(0, 8)}` : ''}; its chats switch over once they are quiet.`
             // What to do first: the reason (a path, a command's output) can be longer than the row.
             : `ClikCode on ${machine.name} could not be updated -- type /update to try again: ${outcome.message}`);
-        }, () => undefined);
+        }, quiet('remote/terminal-chat'));
       }
       // A chat that moved on from there: the live one, where it went (move-terminal.ts liveChat).
       if (!rejoining && session?.movedTo) {
@@ -772,7 +772,7 @@ export async function runRemoteChat(
           continue;
         }
         // The window's own choice of steer or queue, for the case that the machine meets a turn running (another window's) when this arrives.
-        const mode = await readState({ transcripts: [] }).then((state) => sendModeOf(state.globalSettings), () => undefined);
+        const mode = await readState({ transcripts: [] }).then((state) => sendModeOf(state.globalSettings), fallback('remote/terminal-chat', undefined));
         try { bridge.post({ type: 'send', text: pinnedUpdateLine(wire, localBuildCommit()), id, ...(mode ? { mode } : {}) }); images.handoff(wire); } catch (error) { dropEarly(); throw error; }
         // Until the machine says it is done -- which for a turn this message starts is when that turn ends -- or the user steps away from it
         // (Left): waiting on `complete` alone held the loop at the turn, so Left dropped the turn's screen and nothing answered the keys.
