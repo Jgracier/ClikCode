@@ -121,6 +121,18 @@ export class ConversationLogMissingError extends Error {
   }
 }
 
+/** Whether the conversation ever had a log cannot be read (its mark beside the log: EACCES, EIO). Not
+ * known to be new, so not rebuilt from `<id>.json`: the read or write stops here, as for a missing log,
+ * and a listing leaves it unopened the same way. */
+export class ConversationLogUnreadableError extends ConversationLogMissingError {
+  constructor(sessionId: string, reason: string) {
+    super(sessionId);
+    this.message = `ClikCode can't read this chat's log (conversation ${sessionId}: ${reason}), so it will not open or rebuild it. `
+      + 'Check the permissions and disk of the ClikCode state directory, then try again.';
+    this.name = 'ConversationLogUnreadableError';
+  }
+}
+
 /** The log of `id`, marked as having existed. */
 async function openLog(id: string): Promise<ChatLog | undefined> {
   const log = await loadChatLog(id);
@@ -128,9 +140,14 @@ async function openLog(id: string): Promise<ChatLog | undefined> {
   return log;
 }
 
-/** For a read or write that found no log: stops when there was one. */
+/** For a read or write that found no log: stops when there was one, or when that cannot be known. */
 async function refuseLostLog(id: string): Promise<void> {
-  if (await hadLog(id)) {
+  const had = await hadLog(id);
+  if (!had.known) {
+    lifecycle('store.log-unreadable', { session: id });
+    throw new ConversationLogUnreadableError(id, had.reason);
+  }
+  if (had.value) {
     lifecycle('store.log-missing', { session: id });
     throw new ConversationLogMissingError(id);
   }

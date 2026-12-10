@@ -32,7 +32,7 @@ import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, stat, unlink } from 'node:fs/promises';
 import type { HarnessSession } from '../model.js';
-import { lifecycle, quiet, fallback } from '../../runtime/lifecycle-log.js';
+import { check, knownAs, lifecycle, quiet, type Check } from '../../runtime/lifecycle-log.js';
 import { atomicWriteFile } from './files.js';
 import { sessionLoggedPath, sessionLogPath, sessionPendingPath } from './paths.js';
 
@@ -344,13 +344,15 @@ export async function markLogged(id: string): Promise<void> {
 }
 
 /** Whether `id` has ever had a log. A conversation that has, and has none now, lost
- * it: its history is not to be rebuilt from `<id>.json`, which is older. */
-export async function hadLog(id: string): Promise<boolean> {
+ * it: its history is not to be rebuilt from `<id>.json`, which is older. Known false only
+ * when the mark is not there; a mark that cannot be read (EACCES, EIO) is unknown, and
+ * unknown never rebuilds (transcripts.ts refuseLostLog). */
+export async function hadLog(id: string): Promise<Check<boolean>> {
   const path = sessionLoggedPath(id);
-  if (logged.has(path)) return true;
-  if (!await stat(path).then(() => true, fallback('session/store/chat-log', false))) return false;
-  logged.add(path);
-  return true;
+  if (logged.has(path)) return knownAs(true);
+  const had = await check('session/store/chat-log', stat(path).then(() => true), { absentAs: false });
+  if (had.known && had.value) logged.add(path);
+  return had;
 }
 
 /** Forgets that `id` had a log: the conversation is being deleted. */
