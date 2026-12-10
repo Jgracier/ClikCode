@@ -81,7 +81,7 @@ function readCache(file: string): CatalogCache | undefined {
     const { checkedAt, etag, document } = parsed as Partial<CatalogCache>;
     if (typeof checkedAt !== 'number' || document === undefined) return undefined;
     return { checkedAt, document, ...(typeof etag === 'string' ? { etag } : {}) };
-  } catch { return undefined; }
+  } catch { return undefined; } // fallback-ok: a cache: one that cannot be read is fetched again, or the bundled snapshot used
 }
 
 /** The catalog to use now: the cache if it verifies, else the bundled snapshot. */

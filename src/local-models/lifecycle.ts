@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { safeName, serversDir } from './paths.js';
 import { pidIsAlive, tryLease, type Lease } from '../session/store/locks.js';
 import { sleep } from '../runtime/sleep.js';
+import { check, fallback, knownAs, type Check } from '../runtime/lifecycle-log.js';
 
 /** The command line of a process, to tell a live llama-server from a
  * recycled pid before stopping it. */
@@ -62,22 +63,25 @@ async function writeLeaseFile(directory: string, sessionId: string, turn = false
  * only, when one is named; other than this process, when `elsewhere`. Asked
  * about a session, a turn's lease does not count: it says the turn is using
  * the server, not that anyone is showing the chat. */
-async function leaseHeld(directory: string, options: { sessionId?: string; elsewhere?: boolean } = {}): Promise<boolean> {
+async function leaseHeld(directory: string, options: { sessionId?: string; elsewhere?: boolean } = {}): Promise<Check<boolean>> {
   const suffix = options.sessionId === undefined ? '' : `-${safeName(options.sessionId)}.json`;
-  for (const name of await readdir(directory).catch(() => [] as string[])) {
+  // No leases folder: none held. One that cannot be listed is not known -- each caller says what unknown means.
+  const names = await check('local-models/lifecycle', readdir(directory), { absentAs: [] as string[] });
+  if (!names.known) return names;
+  for (const name of names.value) {
     if (!name.endsWith(suffix)) continue;
     if (options.sessionId !== undefined && isTurnLease(name)) continue;
     const pid = Number(name.slice(0, name.indexOf('-')));
-    if (!(options.elsewhere && pid === process.pid) && pidIsAlive(pid)) return true;
+    if (!(options.elsewhere && pid === process.pid) && pidIsAlive(pid)) return knownAs(true);
   }
-  return false;
+  return knownAs(false);
 }
 
 /** This process's leases in one directory, removed synchronously -- for an
  * exit handler, where nothing asynchronous runs. */
 function removeOwnLeasesSync(directory: string): void {
   let names: string[] = [];
-  try { names = readdirSync(directory); } catch { return; }
+  try { names = readdirSync(directory); } catch { return; } // fallback-ok: cleanup: an exit handler; the supervisor drops dead leases itself
   for (const name of names) if (name.startsWith(`${process.pid}-`)) rmSync(join(directory, name), { force: true });
 }
 
@@ -103,20 +107,24 @@ export async function writeTurnLease(modelId: string, sessionId: string): Promis
  * one, so the model stops when the terminal does and not when the worker
  * eventually exits. */
 export async function sessionHeldElsewhere(modelId: string, sessionId: string): Promise<boolean> {
-  return leaseHeld(leasesDir(modelId), { sessionId, elsewhere: true });
+  // Unknown: not held elsewhere, so this process takes its own lease (one lease too many keeps a model up; none too few stops it).
+  const held = await leaseHeld(leasesDir(modelId), { sessionId, elsewhere: true });
+  return held.known && held.value;
 }
 
 /** Whether any live process holds a lease on a model. A server nobody
  * holds is only outliving its last lease (LEASE_GRACE_MS) and will stop. */
 export async function heldByLiveProcess(modelId: string): Promise<boolean> {
-  return leaseHeld(leasesDir(modelId));
+  // Unknown: held -- a server is not stopped on leases that could not be read (its supervisor still stops it when they lapse).
+  const held = await leaseHeld(leasesDir(modelId));
+  return !held.known || held.value;
 }
 
 /** Drop this process's leases for a session, on every model, except the
  * one named in `keep` (a session that moved to another model keeps only
  * its new one). */
 export async function removeLeases(sessionId: string, keep?: string): Promise<void> {
-  for (const model of await readdir(serversDir()).catch(() => [] as string[])) {
+  for (const model of await readdir(serversDir()).catch(fallback('local-models/lifecycle', [] as string[]))) {
     if (model === (keep && safeName(keep))) continue;
     await rm(leaseFile(join(serversDir(), model, 'leases'), sessionId), { force: true });
   }
@@ -124,7 +132,7 @@ export async function removeLeases(sessionId: string, keep?: string): Promise<vo
 
 /** This process's turn leases for a session, on every model but `keep`. */
 export async function removeTurnLeases(sessionId: string, keep?: string): Promise<void> {
-  for (const model of await readdir(serversDir()).catch(() => [] as string[])) {
+  for (const model of await readdir(serversDir()).catch(fallback('local-models/lifecycle', [] as string[]))) {
     if (model === (keep && safeName(keep))) continue;
     await rm(leaseFile(join(serversDir(), model, 'leases'), sessionId, true), { force: true });
   }
@@ -134,7 +142,7 @@ export async function removeTurnLeases(sessionId: string, keep?: string): Promis
  * handler, where nothing asynchronous runs. */
 export function removeAllOwnLeasesSync(): void {
   let models: string[] = [];
-  try { models = readdirSync(serversDir()); } catch { return; }
+  try { models = readdirSync(serversDir()); } catch { return; } // fallback-ok: cleanup: an exit handler; the supervisor drops dead leases itself
   for (const model of models) removeOwnLeasesSync(join(serversDir(), model, 'leases'));
 }
 
@@ -152,8 +160,13 @@ export interface ServerRecord {
   memoryEvent?: MemoryEvent;
 }
 
+/** None when there is no record (or a torn one, mid-write). A record that cannot be read throws: no server is 'not running'
+ * on it -- a second would start beside it, and a stop would leave it running and say it stopped. */
 export async function readServerRecord(modelId: string): Promise<ServerRecord | undefined> {
-  try { return JSON.parse(await readFile(join(serverDir(modelId), 'supervisor.json'), 'utf8')) as ServerRecord; } catch { return undefined; }
+  const text = await check('local-models/lifecycle', readFile(join(serverDir(modelId), 'supervisor.json'), 'utf8'), { absentAs: undefined as string | undefined });
+  if (!text.known) throw new Error(`The ${modelId} server record could not be read: ${text.reason}`);
+  if (text.value === undefined) return undefined;
+  try { return JSON.parse(text.value) as ServerRecord; } catch { return undefined; }
 }
 
 /** A server whose supervisor is gone (killed outright) but which is still
@@ -173,7 +186,7 @@ async function killTree(pid: number): Promise<void> {
     await new Promise<void>((resolve) => execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve()));
     return;
   }
-  try { process.kill(pid, 'SIGTERM'); } catch { return; }
+  try { process.kill(pid, 'SIGTERM'); } catch { return; } // fallback-ok: cleanup: gone already, or not ours to signal
   for (let waited = 0; waited < 10_000 && pidIsAlive(pid); waited += 250) await sleep(250);
   if (pidIsAlive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* fail-open-ok: Already gone. */ } }
 }
@@ -304,7 +317,7 @@ export async function startSupervisor(config: SupervisorConfig): Promise<ServerR
   });
   child.unref();
   for (let waited = 0; waited < 30_000; waited += 200) {
-    const record = await readServerRecord(config.modelId);
+    const record = await readServerRecord(config.modelId).catch(fallback('local-models/lifecycle', undefined)); // polled again
     if (record && record.supervisorPid === child.pid) return record;
     if (child.exitCode !== null) break;
     await sleep(200);

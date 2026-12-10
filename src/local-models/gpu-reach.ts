@@ -8,6 +8,7 @@
  * answer is kept so a model picker can use it without asking. */
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { check, knownAs, type Check } from '../runtime/lifecycle-log.js';
 import { delimiter, dirname, join } from 'node:path';
 import type { GpuInfo, HardwareProfile } from './hardware.js';
 import { localModelsHome } from './paths.js';
@@ -54,8 +55,10 @@ function vulkanBuild(hardware: Pick<HardwareProfile, 'platform' | 'arch'>): Runt
 function reachFile(): string { return join(localModelsHome(), 'gpu-reach.json'); }
 function reachKey(build: RuntimeBuild, gpu: GpuInfo): string { return `${build.key}|${gpu.name}|${gpu.driverVersion ?? ''}`; }
 
-async function readReach(): Promise<Record<string, number>> {
-  return JSON.parse(await readFile(reachFile(), 'utf8').catch(() => '{}')) as Record<string, number>;
+/** What was learned per GPU; none yet when there is no file. One that cannot be read is unknown: asked again, never written over. */
+async function readReach(): Promise<Check<Record<string, number>>> {
+  const text = await check('local-models/gpu-reach', readFile(reachFile(), 'utf8'), { absentAs: '{}' });
+  return text.known ? knownAs(JSON.parse(text.value) as Record<string, number>) : text;
 }
 
 function withReach(hardware: HardwareProfile, build: RuntimeBuild, known: Record<string, number>): HardwareProfile {
@@ -73,7 +76,8 @@ function withReach(hardware: HardwareProfile, build: RuntimeBuild, known: Record
 export async function withKnownReach(hardware: HardwareProfile): Promise<HardwareProfile> {
   const build = vulkanBuild(hardware);
   if (!build || !unknownReach(hardware).length) return hardware;
-  return withReach(hardware, build, await readReach());
+  const known = await readReach();
+  return withReach(hardware, build, known.known ? known.value : {});
 }
 
 function listDevices(serverPath: string): Promise<string> {
@@ -93,7 +97,8 @@ function listDevices(serverPath: string): Promise<string> {
 export async function learnGpuReach(hardware: HardwareProfile, progress?: (progress: RuntimeProgress) => void): Promise<HardwareProfile> {
   const build = vulkanBuild(hardware);
   if (!build) return hardware;
-  const known = await readReach();
+  const read = await readReach();
+  const known = read.known ? read.value : {};
   const missing = unknownReach(hardware).filter((gpu) => known[reachKey(build, gpu)] === undefined);
   if (missing.length) {
     progress?.({ message: 'checking the integrated GPU…' });
@@ -101,8 +106,10 @@ export async function learnGpuReach(hardware: HardwareProfile, progress?: (progr
     const devices = parseListedDevices(await listDevices(runtime.serverPath));
     // 0 records "asked, not listed", so it is not asked again every start.
     for (const gpu of missing) known[reachKey(build, gpu)] = matchDevice(gpu, devices)?.totalBytes ?? 0;
-    await mkdir(dirname(reachFile()), { recursive: true });
-    await writeFile(reachFile(), JSON.stringify(known));
+    if (read.known) {
+      await mkdir(dirname(reachFile()), { recursive: true });
+      await writeFile(reachFile(), JSON.stringify(known));
+    }
   }
   return withReach(hardware, build, known);
 }

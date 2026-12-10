@@ -141,7 +141,7 @@ interface WindowsProbe {
  * an array, so both shapes are accepted. */
 export function parseWindowsProbe(text: string): WindowsProbe | undefined {
   let parsed: { os?: Record<string, unknown>; cpu?: unknown; gpu?: unknown };
-  try { parsed = JSON.parse(text.trim()) as typeof parsed; } catch { return undefined; }
+  try { parsed = JSON.parse(text.trim()) as typeof parsed; } catch { return undefined; } // fallback-ok: probe output that is not JSON is no probe
   const many = <T>(value: unknown): T[] => (Array.isArray(value) ? value : value ? [value] : []) as T[];
   const processors = many<{ Name?: string; NumberOfCores?: number; NumberOfLogicalProcessors?: number }>(parsed.cpu);
   const adapters = many<{ Name?: string; AdapterRAM?: number }>(parsed.gpu);
@@ -186,7 +186,7 @@ function run(command: string, args: readonly string[], timeoutMs = 8000): Promis
 }
 
 function readText(path: string): string | undefined {
-  try { return readFileSync(path, 'utf8'); } catch { return undefined; }
+  try { return readFileSync(path, 'utf8'); } catch { return undefined; } // fallback-ok: probe: a sysfs field a driver does not expose
 }
 
 /** The GPUs amdgpu and i915 expose in sysfs, for machines with no vendor
@@ -194,7 +194,7 @@ function readText(path: string): string | undefined {
 function linuxSysfsGpus(cpuModel: string): GpuInfo[] {
   const gpus: GpuInfo[] = [];
   let cards: string[] = [];
-  try { cards = readdirSync('/sys/class/drm').filter((name) => /^card\d+$/.test(name)); } catch { return gpus; }
+  try { cards = readdirSync('/sys/class/drm').filter((name) => /^card\d+$/.test(name)); } catch { return gpus; } // fallback-ok: probe: no DRM in sysfs, no sysfs GPUs (vendor tools are asked first)
   for (const card of cards) {
     const device = join('/sys/class/drm', card, 'device');
     const vendor = readText(join(device, 'vendor'))?.trim();
