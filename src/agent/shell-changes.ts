@@ -110,7 +110,7 @@ async function readRegular(file: string): Promise<{ content?: Buffer; mode: numb
   if (stat.size > FILE_MAX_BYTES) return { mode: stat.mode, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
   try {
     return { content: await fs.readFile(file), mode: stat.mode, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
-  } catch { return 'other'; }
+  } catch { /* fallback-ok: not readable: counted as changed (other), never as unchanged */ return 'other'; }
 }
 
 /** Before a foreground command: undefined when the working directory is

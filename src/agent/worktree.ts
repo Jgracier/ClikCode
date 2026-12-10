@@ -81,7 +81,7 @@ export async function createAgentWorktree(cwd: string, label = 'agent'): Promise
   try {
     top = (await git(['rev-parse', '--show-toplevel'], cwd)).trim();
     base = (await git(['rev-parse', '--verify', 'HEAD^{commit}'], cwd)).trim();
-  } catch {
+  } catch { /* fallback-ok: not a git work tree with a commit: no worktree, as documented */
     return undefined;
   }
   const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'agent';

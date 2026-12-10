@@ -39,7 +39,7 @@ async function scan(root: string): Promise<boolean> {
       let entries: import('node:fs').Dirent[];
       try {
         entries = await fs.readdir(dir, { withFileTypes: true });
-      } catch {
+      } catch { /* fallback-ok: unreadable directories hold nothing that could be edited */
         continue; // unreadable directories hold nothing we could edit
       }
       for (const entry of entries) {
@@ -61,7 +61,7 @@ export async function workspaceHasNotebooks(dirs: readonly string[]): Promise<bo
     try {
       const stat = await fs.stat(dir);
       key = `${dir}\0${stat.dev}:${stat.ino}:${stat.mtimeMs}`;
-    } catch {
+    } catch { /* fallback-ok: a workspace directory that cannot be read holds no notebook to offer the tool for (it stays callable) */
       continue;
     }
     let found = scans.get(key);

@@ -91,12 +91,16 @@ export function parseMcpServerEntry(name: string, raw: unknown): McpServerSpec |
 }
 
 /** Every usable server in the file. A missing file is the normal case (no
- * servers); a malformed one is reported, because silently offering no tools
+ * servers); a malformed or unreadable one is reported, because silently offering no tools
  * would look like the servers themselves were broken. */
 export async function loadMcpServers(stateDir: string): Promise<{ servers: McpServerSpec[]; problem?: string }> {
   const path = mcpConfigFilePath(stateDir);
   let text: string;
-  try { text = await readFile(path, 'utf8'); } catch { return { servers: [] }; }
+  try { text = await readFile(path, 'utf8'); } catch (error) {
+    // Not there: no servers. There but unreadable: said, as a malformed one is -- not "none configured".
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? { servers: [] } : { servers: [], problem: `${path} could not be read (${code ?? String(error)}); no MCP servers were started` };
+  }
   if (!text.trim()) return { servers: [] };
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { return { servers: [], problem: `${path} is not valid JSON; no MCP servers were started` }; }

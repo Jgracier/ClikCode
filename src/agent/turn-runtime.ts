@@ -131,7 +131,7 @@ export interface TurnRuntime {
 /** Opens a turn: its scope, tools, prompt and conversation, the user's hooks,
  * and the prompt's own item. `promptBlocked` is a UserPromptSubmit hook's refusal. */
 function readLivePlan(input: AgentTurnInput): boolean | undefined {
-  try { return input.currentPlanMode?.(); } catch { return undefined; }
+  try { return input.currentPlanMode?.(); } catch { /* fallback-ok: the plan mode the turn started with stands */ return undefined; }
 }
 
 export async function openTurn(input: AgentTurnInput): Promise<{ rt: TurnRuntime; promptBlocked: string | undefined }> {

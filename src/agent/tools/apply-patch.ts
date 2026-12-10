@@ -171,7 +171,7 @@ const diffOf = (changes: readonly Change[]) => changes.flatMap((change) => event
 function patchPaths(args: ApplyPatchArgs): string[] {
   try {
     return parsePatch(String(args.patch ?? '')).flatMap((op) => (op.kind === 'update' && op.moveTo ? [op.path, op.moveTo] : [op.path]));
-  } catch { return []; }
+  } catch { /* fallback-ok: a patch that does not parse names no paths and does not run (it is reported) */ return []; }
 }
 
 export const applyPatchTool = defineTool<ApplyPatchArgs>({

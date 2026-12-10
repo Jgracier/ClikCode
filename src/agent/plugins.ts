@@ -176,7 +176,7 @@ function manifestPaths(root: string, value: unknown): string[] {
 }
 
 function isDirectory(file: string): boolean {
-  try { return statSync(file).isDirectory(); } catch { return false; }
+  try { return statSync(file).isDirectory(); } catch { /* fallback-ok: not a directory: the plugin path is not used */ return false; }
 }
 
 /** Directories of `<name>/SKILL.md` folders. */

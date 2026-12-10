@@ -141,7 +141,7 @@ function simpleCommandIsSafe(tokens: string[], scope?: PathScope): string | unde
       const resolved = resolvePath(value, scope);
       if (!resolved.confined) return `${arg} is outside the workspace`;
       if (readDenyReason(resolved, scope)) return `${arg} is a protected location`;
-    } catch { return `${arg} could not be resolved`; }
+    } catch { /* fallback-ok: the argument reads as unresolved, which asks for approval: the conservative answer */ return `${arg} could not be resolved`; }
   }
   switch (program) {
     case 'find': return args.some((arg) => FIND_DANGEROUS.test(arg)) ? 'find with an action that executes, writes or deletes' : undefined;

@@ -171,7 +171,7 @@ export async function runModelStep(rt: TurnRuntime, modelClient: ModelClient, sy
         scale *= 1.35;
         let smaller: ContextView;
         try { smaller = fitContext({ system, items: rt.items, tools: view.tools, requiredTools, window: rt.contextWindow, scale, ...(rt.readBudget ? { readBudget: rt.readBudget } : {}) }); }
-        catch { break; }
+        catch { /* fallback-ok: the context stays at the last size that fit */ break; }
         if (JSON.stringify(smaller.items) !== JSON.stringify(view.items) || JSON.stringify(smaller.tools) !== JSON.stringify(view.tools)) {
           await preservePartial();
           rt.contextScale = scale;

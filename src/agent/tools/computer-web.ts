@@ -912,7 +912,7 @@ export function emailSiteScope(args: { from?: string; site?: string }, pageUrl: 
     if (!/^https?:$/.test(new URL(pageUrl).protocol) || !new URL(pageUrl).hostname.includes('.')) return {};
     const brands = siteBrands(pageNames, pageUrl);
     return { site: pageUrl, ...(brands.length ? { brands } : {}) };
-  } catch { return {}; }
+  } catch { /* fallback-ok: display: no site hint for a page that is not a web URL */ return {}; }
 }
 
 /** The names a page gives itself: its title and its site-name metas. */
@@ -1411,7 +1411,7 @@ async function pageProblem(page: Page | undefined): Promise<string> {
     const text = await page.evaluate(() => (globalThis as unknown as { document: { body: { innerText: string } } }).document.body.innerText);
     const line = text.split('\n').map(item => item.trim()).find(item => item.length > 8 && item.length < 200 && /\b(error|failed|failure|unable|invalid|purchase|insufficient|required|not allowed|denied)\b/i.test(item));
     return line ?? '';
-  } catch { return ''; }
+  } catch { /* fallback-ok: display: no text */ return ''; }
 }
 
 /** Why a form will not go on: fields the browser or the page marks invalid, and a main button that is disabled. */
@@ -1433,7 +1433,7 @@ async function formProblems(page: Page): Promise<string[]> {
       }
       return problems.slice(0, 6);
     });
-  } catch { return []; }
+  } catch { /* fallback-ok: display: nothing listed */ return []; }
 }
 
 /** Does the steps in order, following a new tab or popup, and returns the page as it ends up. */
@@ -1543,7 +1543,7 @@ export async function runSteps(page: Page, steps: readonly Step[], ctx: ToolCont
  * the user's calendar, mail or files. */
 export async function withSignInHints(result: ToolRunResult, page: Page, stateDir: string, recording: () => Promise<boolean> = async () => false): Promise<ToolRunResult> {
   let url: URL;
-  try { url = new URL(page.url()); } catch { return result; }
+  try { url = new URL(page.url()); } catch { /* fallback-ok: display: no sign-in hint for a page that is not a URL */ return result; }
   if (url.hostname !== 'accounts.google.com') {
     // A sign-in or sign-up page: say which way in to take (Google, else GitHub, else the profile's email and password).
     const text = await page.evaluate(() => (globalThis as unknown as { document: { body: { innerText: string } } }).document.body.innerText.slice(0, 20_000)).catch(() => '');
@@ -1660,7 +1660,7 @@ async function listRecipesFor(stateDir: string, url: string): Promise<string> {
   try {
     const recipes = (await listRecipes(stateDir)).filter(r => { const host = new URL(url).hostname.toLowerCase().replace(/^www\./, ''); return host === r.host || host.endsWith(`.${r.host}`); });
     return recipes.length ? `A recipe is saved for this site (${recipes.map(r => `via ${r.loginRoute}`).join(', ')}, verified ${recipes[0]!.verifiedAt.slice(0, 10)}): browser_use action recipe, recipe_op run replays it and stops at a captcha, code, payment or review page; recipe_op get shows its steps.` : '';
-  } catch { return ''; }
+  } catch { /* fallback-ok: display: no text */ return ''; }
 }
 
 /** The pointer, scroll and wait options of a call, as a step carries them. */
@@ -1731,7 +1731,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
     }
     case 'recipe': {
       const op = args.recipe_op ?? 'list';
-      const host = args.host?.trim() || (() => { try { return new URL(page.url()).hostname; } catch { return ''; } })();
+      const host = args.host?.trim() || (() => { try { return new URL(page.url()).hostname; } catch { /* fallback-ok: display: no text */ return ''; } })();
       if (op === 'list') { const all = await listRecipes(ctx.stateDir); return { output: all.length ? all.map(r => `${r.host} via ${r.loginRoute} (${r.steps.length} steps, verified ${r.verifiedAt.slice(0, 10)})`).join('\n') : 'No recipes saved yet.' }; }
       if (op === 'save') {
         const list = typeof args.steps === 'string' ? (() => { try { return JSON.parse(args.steps) as unknown; } catch { return undefined; } })() : args.steps;
@@ -1818,7 +1818,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
         const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
         return { href: el.href, text: text || (el.querySelector('img') as { alt?: string } | null)?.alt || '', button: /button|btn/i.test(`${el.className ?? ''} ${el.getAttribute('role') ?? ''}`) || /padding|border-radius|background/i.test(el.getAttribute('style') ?? ''), image: !text && !!el.querySelector('img') };
       }));
-      const real = links.map(link => { try { const u = new URL(link.href); return { ...link, href: u.hostname.endsWith('google.com') && u.pathname === '/url' ? u.searchParams.get('q') ?? link.href : link.href }; } catch { return link; } })
+      const real = links.map(link => { try { const u = new URL(link.href); return { ...link, href: u.hostname.endsWith('google.com') && u.pathname === '/url' ? u.searchParams.get('q') ?? link.href : link.href }; } catch { /* fallback-ok: display: the link as given */ return link; } })
         .filter(link => /^https?:/.test(link.href));
       const pick = pickLink(real, args.link);
       if (!pick) throw new Error(`The email has no ${args.link ? `link mentioning "${args.link}"` : 'usable link'}. Links found: ${real.slice(0, 6).map(link => link.text || displayUrl(link.href)).join(', ') || 'none'}.`);
@@ -1925,7 +1925,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       // Signed in: the page you landed on comes with it, so there is nothing more to ask for.
       const landed = failed ? undefined : await (async () => {
         try { return await observeComputerPage(page.isClosed() ? await computerPage(ctx.stateDir, args.tab) : page, false); }
-        catch { return undefined; } // the sign-in worked whether or not the page can be read
+        catch { /* fallback-ok: display: no value */ return undefined; } // the sign-in worked whether or not the page can be read
       })();
       return { output: `${loginOutcomeMessage(outcome)}${landed ? `\n\n${landed.output}` : ''}`, ...(failed ? { isError: true } : {}) };
     }
@@ -2188,7 +2188,7 @@ export async function openHandoffHere(url: string, deps: { env?: NodeJS.ProcessE
 export async function waitForDeskItem<T extends { status: string }>(item: T | undefined, read: () => Promise<T | undefined>, signal?: AbortSignal, ms = 90_000, every = 1_000): Promise<T | undefined | typeof STOPPED> {
   for (let waited = 0; item?.status === 'waiting' && waited < ms; waited += every) {
     try { await sleep(every, signal, () => new StoppedError()); }
-    catch { return STOPPED; }
+    catch { /* fallback-ok: the sleep ends only by the stop signal */ return STOPPED; }
     item = await read();
   }
   return item;

@@ -2,7 +2,7 @@
  * the protocol (fixtures/fake-mcp-server.mjs) and real local HTTP servers --
  * the framing, the crash and shutdown paths are exactly what a mock would
  * hide. */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -134,6 +134,9 @@ describe('config', () => {
     expect((await loadMcpServers(dir)).problem).toMatch(/not valid JSON/);
     await writeFile(join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { f: { command: 'node' } } }));
     expect((await loadMcpServers(dir)).servers).toHaveLength(1);
+    // There but unreadable: said, not taken as none configured.
+    await chmod(join(dir, 'mcp.json'), 0o000);
+    try { expect((await loadMcpServers(dir)).problem).toMatch(/could not be read \(EACCES\)/); } finally { await chmod(join(dir, 'mcp.json'), 0o600); }
   });
 });
 

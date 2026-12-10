@@ -169,7 +169,7 @@ async function getJson(url: string, fetchImpl: Fetch): Promise<Record<string, an
     if (!response.ok) { await response.body?.cancel().catch(quiet('agent/mcp/oauth')); return undefined; }
     const parsed: unknown = await response.json();
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, any> : undefined;
-  } catch { return undefined; }
+  } catch { /* fallback-ok: no stored token: the server asks for a sign-in */ return undefined; }
 }
 
 /** RFC 9728 §3.1: the well-known name goes between the host and the path. */
@@ -359,7 +359,7 @@ export function mcpOAuthProvider(
       try {
         const info = await stat(mcpOAuthFile(stateDir, spec.name));
         return `${info.mtimeMs}:${info.size}`;
-      } catch { return ''; }
+      } catch { /* fallback-ok: display: no body text to show */ return ''; }
     },
   };
 }
@@ -566,7 +566,7 @@ function waitForCode(input: {
       let prompt = 'Or paste the address your browser ended on (or its code)';
       while (!done.signal.aborted) {
         let text: string;
-        try { text = await ui.ask(prompt, done.signal); } catch { return; }
+        try { text = await ui.ask(prompt, done.signal); } catch { /* fallback-ok: the paste prompt ends when the sign-in settles another way */ return; }
         if (done.signal.aborted) return;
         const problem = accept(parsePastedRedirect(text));
         if (!problem) return;

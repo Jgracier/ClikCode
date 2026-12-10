@@ -28,7 +28,7 @@ export function validChatClikDeployKey(value: unknown): ChatClikDeployKey | unde
   const { url, key } = value as { url?: unknown; key?: unknown };
   if (typeof url !== 'string' || typeof key !== 'string' || !key.trim() || key.length > 512) return undefined;
   let parsed: URL;
-  try { parsed = new URL(url); } catch { return undefined; }
+  try { parsed = new URL(url); } catch { /* fallback-ok: no key for this chat: the machine's own sign-in is used */ return undefined; }
   const loopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]';
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) return undefined;
   return { url: url.replace(/\/+$/, ''), key: key.trim() };
@@ -46,7 +46,7 @@ export function readChatClikDeployKey(sessionId: string | undefined): ChatClikDe
   if (!path) return undefined;
   try {
     return validChatClikDeployKey(JSON.parse(readFileSync(path, 'utf8')));
-  } catch {
+  } catch { /* fallback-ok: no key for this chat: the machine's own sign-in is used */
     return undefined; // none written for this chat: the machine's own sign-in
   }
 }

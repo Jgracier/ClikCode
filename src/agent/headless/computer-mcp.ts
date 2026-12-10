@@ -53,7 +53,7 @@ export async function leaveBlockedPages(patterns: readonly RegExp[], held: TabPa
   const open = held.pages.filter(page => !page.isClosed());
   for (const page of open) {
     let url = '';
-    try { url = page.url(); } catch { continue; }
+    try { url = page.url(); } catch { /* fallback-ok: a page closing meanwhile is not a match */ continue; }
     if (!url || !patterns.some(pattern => pattern.test(url))) continue;
     found = true;
     const keep = page === held.current || open.length === 1;

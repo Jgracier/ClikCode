@@ -6,7 +6,7 @@ import { killProcessTreePortable, spawnPortable } from '../../harness/transport/
 import { matchGlob } from '../glob-match.js';
 import { capHeadTail } from '../security.js';
 import { defineTool, type ToolContext } from '../tool-contract.js';
-import { displayPath, looksBinary, resolveForRead, throwIfAborted, walkFiles } from './fs-helpers.js';
+import { displayPath, looksBinary, resolveForRead, throwIfAborted, unreadableOutput, walkFiles } from './fs-helpers.js';
 import { formatToolRow } from '../../harness/protocol/tools.js';
 import { turnCancelledError } from '../cancellation.js';
 
@@ -116,7 +116,7 @@ async function grepWithNode(args: GrepArgs, root: string, ctx: Pick<ToolContext,
     try {
       if ((await fs.stat(file.absolute)).size > MAX_FILE_BYTES) { tooBig.push(displayPath(file.absolute, ctx)); continue; }
       buffer = await fs.readFile(file.absolute);
-    } catch { continue; }
+    } catch { /* fallback-ok: a file that cannot be read has no matches in a search */ continue; }
     if (looksBinary(buffer)) continue;
     const lines = buffer.toString('utf8').split(/\r?\n/);
     const shown = displayPath(file.absolute, ctx);
@@ -158,7 +158,7 @@ export const grepTool = defineTool<GrepArgs>({
   paths: (args) => [args.path ?? '.'],
   async run(args, ctx) {
     const root = resolveForRead(args.path ?? '.', ctx);
-    try { await fs.stat(root.real); } catch { return { output: `Path not found: ${args.path}`, isError: true }; }
+    try { await fs.stat(root.real); } catch (error) { return unreadableOutput(error, args.path ?? '.', `Path not found: ${args.path}`); }
     const result = await hasRipgrep() ? await grepWithRipgrep(args, root.real, ctx) : await grepWithNode(args, root.real, ctx);
     return { ...result, output: capHeadTail(result.output).text };
   },

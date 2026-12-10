@@ -50,6 +50,13 @@ export function looksBinary(sample: Uint8Array): boolean {
 export const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.tiff', '.heic', '.avif']);
 const ALWAYS_SKIPPED_DIRS = new Set(['.git', 'node_modules', '.hg', '.svn']);
 
+/** What a tool tells the model when it could not open `shown`: `notFound` only when it is not there. A file that is
+ * there but unreadable (EACCES, EIO) is never "not found" -- a model told so writes a new one over it. */
+export function unreadableOutput(error: unknown, shown: string, notFound: string): { output: string; isError: true } {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return { output: code === 'ENOENT' || code === 'ENOTDIR' ? notFound : `${shown} exists but could not be read (${code ?? 'error'}). Do not recreate it.`, isError: true };
+}
+
 export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw turnCancelledError();
 }
@@ -113,7 +120,7 @@ export async function* walkFiles(root: string, options: WalkOptions = {}): Async
       try { rules = [...inherited, ...parseGitignore(await fs.readFile(path.join(dir, '.gitignore'), 'utf8'), relativeDir)]; } catch { /* fail-open-ok: none */ }
     }
     let entries;
-    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
+    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { /* fallback-ok: a directory that cannot be listed adds no files to a search */ return; }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (++seen > maxEntries) return;

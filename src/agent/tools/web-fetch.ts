@@ -133,7 +133,7 @@ export function decodeHtmlEntities(text: string): string {
   return text.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, code: string) => {
     if (code[0] !== '#') return ENTITIES[code.toLowerCase()] ?? match;
     const point = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
-    try { return Number.isFinite(point) ? String.fromCodePoint(point) : match; } catch { return match; }
+    try { return Number.isFinite(point) ? String.fromCodePoint(point) : match; } catch { /* fallback-ok: display: the text as given */ return match; }
   });
 }
 

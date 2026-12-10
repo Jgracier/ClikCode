@@ -214,7 +214,7 @@ export function sandboxDenialHint(output: string, writable: readonly string[]): 
 
 function onPath(binary: string): boolean {
   const candidates = path.isAbsolute(binary) ? [binary] : (process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, binary));
-  return candidates.some((candidate) => { try { accessSync(candidate, constants.X_OK); return true; } catch { return false; } });
+  return candidates.some((candidate) => { try { accessSync(candidate, constants.X_OK); return true; } catch { /* fallback-ok: not executable here: the next candidate is tried */ return false; } });
 }
 
 /** bwrap can be installed and still unable to run: no user namespaces in a

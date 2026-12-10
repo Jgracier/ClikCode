@@ -34,7 +34,7 @@ export function applyLivePlan(rt: TurnRuntime): void {
   const read = rt.input.currentPlanMode;
   if (!read) return;
   let on: boolean;
-  try { on = read(); } catch { return; }
+  try { on = read(); } catch { /* fallback-ok: the plan mode the turn started with stands */ return; }
   // The setting at the turn's start is the baseline. Only a change after it is
   // the user's: enforcing the level on every step turned plan mode back on the
   // moment the agent's approved plan turned it off.
@@ -47,7 +47,7 @@ function sandboxNow(input: AgentTurnInput): AgentTurnInput['sandbox'] {
   if (!input.currentSandbox) return input.sandbox;
   try {
     return input.currentSandbox() ?? input.sandbox;
-  } catch {
+  } catch { /* fallback-ok: the sandbox the turn started with stands */
     return input.sandbox;
   }
 }
@@ -293,7 +293,7 @@ export function createToolRunner(rt: TurnRuntime, runTurn: (input: AgentTurnInpu
       const tool = tools.find((candidate) => candidate.name === currentToolName(call.name));
       if (!tool) return false;
       if (tool.class === 'read') return true;
-      try { return tool.concurrent?.(call.args) === true; } catch { return false; }
+      try { return tool.concurrent?.(call.args) === true; } catch { /* fallback-ok: not known to touch nothing: runs alone, the conservative answer */ return false; }
     };
     for (let index = 0; index < calls.length;) {
       rt.throwIfAborted();

@@ -19,7 +19,7 @@ async function listSupportingFiles(skillDir: string): Promise<{ files: string[];
   let truncated = false;
   const walk = async (dir: string, depth: number): Promise<void> => {
     let entries;
-    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
+    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { /* fallback-ok: a directory that cannot be listed adds no files to the listing */ return; }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (files.length >= MAX_LISTED_FILES) { truncated = true; return; }
@@ -44,7 +44,7 @@ async function resolveSkillFile(skill: Skill, file: string): Promise<{ real: str
   try {
     base = await fs.realpath(skill.dir);
     real = await fs.realpath(path.resolve(skill.dir, file));
-  } catch {
+  } catch { /* fallback-ok: the file is not served: the conservative answer */
     return { error: `No file "${file}" in skill ${skill.name}.` };
   }
   const relative = path.relative(base, real);
