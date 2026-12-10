@@ -27,7 +27,7 @@ it('ships a few destinations as plain data, each naming the slots the agent fill
   expect(slotsOf(all['clikdeploy-secret']!)).toEqual(['key']);
   expect(slotsOf(all['clikdeploy-compute']!)).toEqual(['provider', 'field']);
   expect(slotsOf(all['clikdeploy-connector']!)).toEqual(['integration', 'client_id']);
-  expect(slotsOf(all['clikdeploy-ai-account']!)).toEqual(['provider']);
+  expect(slotsOf(all['clikdeploy-ai-account']!)).toEqual(['provider', 'owner', 'label']);
   expect(slotsOf(all['clikdeploy-connection']!)).toEqual(['integration']);
   expect(slotsOf(all['clikdeploy-connection-basic']!)).toEqual(['integration', 'username']);
   expect(slotsOf(all['github-secret']!)).toEqual(['key', 'repo']);
@@ -90,7 +90,7 @@ it('adds a provider API key to the Gateway account vault, not just the platform 
   expect(argv).toContain('--confirm');
   expect(argv[argv.indexOf('--args-json') + 1]).toBe('-');
   expect(argv.join(' ')).not.toContain(secret);
-  expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8'))).toEqual({ provider: 'cartesia', apiKey: secret });
+  expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8'))).toEqual({ provider: 'cartesia', apiKey: secret, owner: '', label: '' });
 });
 
 it('registers a connector\'s OAuth app: the client id from the agent, the secret JSON-escaped, no code or password asked', async () => {
@@ -606,4 +606,27 @@ it('a custom-auth connector is sent through clikdeploy-connection (its key becom
 it('preserves the platform error code independently of delivery text', async () => {
   await fakeConnect(pretty({ status: 'error', error: { code: 'session-answer-invalid', message: 'Localized failure' } }), shown(undefined));
   expect((await sendKey())[0]).toMatchObject({ ok: false, cause: 'session-answer-invalid' });
+});
+
+it('clikdeploy-ai-account carries the owner saved with the key, and a saved copy without an owner field gets it too', async () => {
+  await fake('clikdeploy', recordArgsJson());
+  const [sent] = await sendToDestinations(dir, [{ to: 'clikdeploy-ai-account', with: { provider: 'nebius' } }], VALUE, undefined, { owner: 'me@example.com' });
+  expect(sent).toMatchObject({ ok: true });
+  expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8'))).toEqual({ provider: 'nebius', apiKey: VALUE, owner: 'me@example.com', label: '' });
+  // An owner the plan names wins over the saved one.
+  await sendToDestinations(dir, [{ to: 'clikdeploy-ai-account', with: { provider: 'nebius', owner: 'other@example.com' } }], VALUE, undefined, { owner: 'me@example.com' });
+  expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8')).owner).toBe('other@example.com');
+  // A destination saved before the built-in had an owner (the same name, so it wins): the owner joins its JSON.
+  await addDestination(dir, 'clikdeploy-ai-key', { run: ['clikdeploy', 'tools', 'run', 'admin_ai_add_api_key', '--args-json', '-', '--confirm'], stdin: '{"provider":"{{provider}}","apiKey":"{{secret|json}}","label":"{{label}}"}' });
+  await sendToDestinations(dir, [{ to: 'clikdeploy-ai-key', with: { provider: 'nebius', label: 'x' } }], VALUE, undefined, { owner: 'me@example.com' });
+  expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8'))).toEqual({ provider: 'nebius', apiKey: VALUE, label: 'x', owner: 'me@example.com' });
+});
+
+it('an AI Gateway provider key sent to clikdeploy-connection is refused and pointed at clikdeploy-ai-account', async () => {
+  await fake('clikdeploy', `printf '%s' '{"status":"success","data":{"auth":{"kind":"api-key"},"wiring":{"ai":{"options":{"envKey":"NEBIUS_API_KEY"}}}}}'`);
+  expect(await declaredAuthKind('nebius')).toBe('ai-gateway');
+  const problem = await destinationProblem(dir, [{ to: 'clikdeploy-connection', with: { integration: 'nebius' } }], undefined, (id) => declaredAuthKind(id));
+  expect(problem).toContain('AI Gateway provider');
+  expect(problem).toContain('{"to":"clikdeploy-ai-account","with":{"provider":"nebius"}}');
+  expect(await destinationProblem(dir, [{ to: 'clikdeploy-ai-account', with: { provider: 'nebius' } }], undefined, (id) => declaredAuthKind(id))).toBeUndefined();
 });

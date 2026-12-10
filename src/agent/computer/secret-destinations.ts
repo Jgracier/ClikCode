@@ -38,6 +38,8 @@ type Template = { run: string[]; stdin?: string; about?: string; vaultSlots?: st
 
 /** The destination that hands an authenticator seed to ClikDeploy, which then is its only home. */
 export const VENDOR_MFA_DESTINATION = 'clikdeploy-vendor-mfa';
+/** The destination that adds an AI provider key to ClikDeploy's AI Gateway. */
+export const AI_KEY_DESTINATION = 'clikdeploy-ai-account';
 /** `{{secret|json}}` is the key as it must sit inside a JSON string. */
 const JSON_ARGS = (fields: string): string => `{${fields}}`;
 
@@ -60,8 +62,10 @@ const DEFAULT_DESTINATIONS: Readonly<Record<string, Template>> = {
   // writes a process secret). The server performs the provider's first credential check and creates
   // the account's default resale allocation. API key and TOTP proof travel through the CLI's stdin/
   // authenticated step-up path; neither is placed in argv or returned to the agent.
-  'clikdeploy-ai-account': { about: 'add an AI provider API key as a ClikDeploy AI Gateway account (provider, e.g. cartesia); tested by the provider and saved to the account vault',
-    run: ['clikdeploy', 'tools', 'run', 'admin_ai_add_api_key', '--args-json', '-', '--confirm'], stdin: JSON_ARGS('"provider":"{{provider}}","apiKey":"{{secret|json}}"') },
+  // `owner` is the vendor login the key belongs to: left out, it is the owner saved with the key (capture_secret's owner).
+  // ClikDeploy updates that owner's account of the provider, or adds one named by it; it never adds a numbered duplicate.
+  [AI_KEY_DESTINATION]: { about: 'add an AI provider API key as a ClikDeploy AI Gateway account (provider, e.g. cartesia; owner optional: the vendor login email, default the one saved with the key; label optional); tested by the provider and saved to the account vault. The owner\'s existing account for that provider is updated, never duplicated', optionalSlots: ['owner', 'label'],
+    run: ['clikdeploy', 'tools', 'run', 'admin_ai_add_api_key', '--args-json', '-', '--confirm'], stdin: JSON_ARGS('"provider":"{{provider}}","apiKey":"{{secret|json}}","owner":"{{owner}}","label":"{{label}}"') },
   'clikdeploy-connection': { about: 'connect an API key to a ClikDeploy connector (integration) for the signed-in account; the result is `connected` or `NOT connected: <reason>`, read back from ClikDeploy', verify: 'connection',
     run: ['clikdeploy', 'tools', 'run', 'connect_connector', '--args-json', '-', '--confirm'], stdin: JSON_ARGS('"integrationId":"{{integration}}","apiKey":"{{secret|json}}"') },
   // Some vendors expose a token id as the basic-auth username. It can be read from the vault at send time.
@@ -257,7 +261,9 @@ export function vendorMfaAccountFor(siteUrl: string, accounts: readonly string[]
  * shapes it into what the connector's own spec declares (declaredCustomProps / customAuthBody), so no kind is refused before sending. */
 // Basic connectors may declare one-key auth (basic.keyAs). The connect route
 // owns that check; the broad auth kind alone cannot reject an API-key delivery.
-const ACCEPTS: Record<string, string[]> = { 'api-key': ['clikdeploy-connection'], basic: ['clikdeploy-connection', 'clikdeploy-connection-basic', 'clikdeploy-connection-basic-key'], custom: ['clikdeploy-connection'], jwt: ['clikdeploy-connection'], 'aws-sigv4': ['clikdeploy-connection'], oauth: ['clikdeploy-connection'] };
+/** declaredAuthKind's answer for a connector the AI Gateway serves with an API key: its key goes to the AI account destination only. */
+export const AI_GATEWAY_KIND = 'ai-gateway';
+const ACCEPTS: Record<string, string[]> = { [AI_GATEWAY_KIND]: [AI_KEY_DESTINATION], 'api-key': ['clikdeploy-connection'], basic: ['clikdeploy-connection', 'clikdeploy-connection-basic', 'clikdeploy-connection-basic-key'], custom: ['clikdeploy-connection'], jwt: ['clikdeploy-connection'], 'aws-sigv4': ['clikdeploy-connection'], oauth: ['clikdeploy-connection'] };
 
 /** A connector's named credential fields, when its auth is custom, jwt, oauth1 or mtls (ClikDeploy's connect takes { props }). */
 export interface CustomProps { kind: string; props: Record<string, { required?: boolean; secret?: boolean; type?: string; label?: string }> }
@@ -306,7 +312,9 @@ function describeShapes(integration: string, kind: string): string {
     'aws-sigv4': `a saved accessKeyId/secretAccessKey pair, optionally sessionToken, packed as JSON and sent through clikdeploy-connection for ${integration}`,
     custom: `named props: the captured key fills the secret prop (with.prop names it when there are several), and the other props go as values, e.g. {"to":"clikdeploy-connection","with":{"integration":"${integration}","prop":"app_secret"},"connectionValues":{"app_id":"secret:<saved name>"}}`,
     jwt: `named props, like custom auth: the captured key fills the secret prop, the public one goes as a value`,
+    [AI_GATEWAY_KIND]: `{"to":"${AI_KEY_DESTINATION}","with":{"provider":"${integration}"}} (an AI Gateway provider: the key becomes the Gateway account of its owner, the email saved with the key, not a separate connection)`,
   };
+  if (kind === AI_GATEWAY_KIND) return `${integration} is an AI Gateway provider. Accepted: ${shapes[kind]}.`;
   return `${integration} declares ${kind} auth. Accepted: ${shapes[kind] ?? `none of the known shapes (auth kind "${kind}")`}.`;
 }
 
@@ -314,7 +322,10 @@ function describeShapes(integration: string, kind: string): string {
 export async function declaredAuthKind(integration: string, signal?: AbortSignal): Promise<string | undefined> {
   const shown = await runCli('clikdeploy', ['integrations', 'show', integration], { signal, timeoutMs: 30_000, maxChars: 4_000_000 });
   if (shown.missing) return undefined;
-  const parsed = firstJsonObject<{ status?: string; data?: { auth?: { kind?: string } } }>(shown.text);
+  const parsed = firstJsonObject<{ status?: string; data?: { auth?: { kind?: string }; wiring?: { ai?: { options?: { envKey?: unknown } } } } }>(shown.text);
+  // A connector the AI Gateway serves with an API key (its wiring names the env key) takes its key as a Gateway account, not as a
+  // connection: connected here it became a second, ownerless home for the same key (Nebius, 2026-12-10).
+  if (parsed?.status !== 'error' && typeof parsed?.data?.wiring?.ai?.options?.envKey === 'string') return AI_GATEWAY_KIND;
   const kind = parsed?.status === 'error' ? undefined : parsed?.data?.auth?.kind;
   if (kind !== 'custom' || !integration.startsWith('amazonaws-')) return kind;
   // The public catalogue omits signing metadata: read the stored definition for this special shape.
@@ -513,8 +524,11 @@ function noStdinMessage(program: string, support: Exclude<CliStdinSupport, 'yes'
 }
 
 /** `hidden`: slot values the worker itself supplies (a saved login's username, for send_login). They fill a slot the agent left out,
- * and are not part of the delivery's label, so they are in nothing the agent reads back. */
-export async function sendToDestinations(stateDir: string, list: readonly Destination[], value: string, signal?: AbortSignal, options: { retryDelayMs?: number; hidden?: Record<string, string> } = {}): Promise<Delivery[]> {
+ * and are not part of the delivery's label, so they are in nothing the agent reads back.
+ * `owner`: the login recorded with the saved key (its meta.owner). It fills an `owner` slot the plan left empty, and joins the JSON of an
+ * admin_ai_add_api_key command that has no owner field (a destination saved before it had one), so ClikDeploy names and updates the
+ * owner's account instead of adding a numbered one. */
+export async function sendToDestinations(stateDir: string, list: readonly Destination[], value: string, signal?: AbortSignal, options: { retryDelayMs?: number; hidden?: Record<string, string>; owner?: string } = {}): Promise<Delivery[]> {
   const all = await loadDestinations(stateDir);
   const out: Delivery[] = [];
   for (const d of list) {
@@ -535,6 +549,8 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
     }
     if (unreadable) { out.push({ label, ok: false, message: unreadable }); continue; }
     for (const [slot, hidden] of Object.entries(options.hidden ?? {})) if (!(slot in given)) params[slot] = hidden;
+    const owner = options.owner?.trim();
+    if (owner && SAFE_VALUE.test(owner) && !params.owner && slotsOf(template).includes('owner')) params.owner = owner;
     const [program, ...args] = template.run.map(part => fill(part, params, value));
     // Base-URL values (Algolia's app_id) ride in the same JSON as the key, under the name ClikDeploy's connect route reads.
     let stdin = template.stdin !== undefined ? fill(template.stdin, params, value) : undefined;
@@ -581,6 +597,9 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
       args[dash + 1] = '-'; stdin = json;
     } else if (stdin !== undefined && extra.values && Object.keys(extra.values).length) {
       out.push({ label, ok: false, message: `NOT connected: the destination "${d.to}" has no --args-json to carry the values.` }); continue;
+    }
+    if (owner && SAFE_VALUE.test(owner) && args.includes('admin_ai_add_api_key') && stdin && dash >= 0 && args[dash + 1] === '-') {
+      try { const body = JSON.parse(stdin) as Record<string, unknown>; if (!body.owner) stdin = JSON.stringify({ ...body, owner }); } catch { /* fail-open-ok: not JSON; ClikDeploy refuses it in its own words */ }
     }
     if (stdin === '') stdin = undefined;
     // Any other template: \`--args-json -\` is read from stdin on clikdeploy 1.0.35 and later. The JSON carries the key, so it
