@@ -188,8 +188,14 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
   destination.command('add <name> [command...]').description('Add one: the command to run, with {{secret}} where the key goes and {{slot}} for anything the agent fills in. Example: add my-vault --stdin "{{secret}}" -- vault kv put secret/{{key}} value=-')
     .option('--stdin <text>', 'Send this on standard input instead of in the command line, e.g. "{{secret}}"')
     .option('--about <text>', 'A short description shown in the list')
+    .option('--token <name>', 'Instead of a command: send it as one HTTPS request made with this saved token (`computer token generate`), to its own site; the --stdin text is the body ({{values}} = the connection values as JSON)')
+    .option('--path <path>', 'With --token: the path on the token\'s site')
+    .option('--method <method>', 'With --token: POST (default), PUT or PATCH')
+    .option('--header <line>', 'With --token: name: value (repeatable)', (value: string, all: string[] = []) => [...all, value])
+    .option('--vault-slot <slot>', 'A slot whose value may be secret:<saved name>, read from the vault when sent (repeatable)', (value: string, all: string[] = []) => [...all, value])
+    .option('--optional-slot <slot>', 'A slot that may be left out (repeatable)', (value: string, all: string[] = []) => [...all, value])
     .allowUnknownOption()
-    .action(async (name: string, command: string[], options: { stdin?: string; about?: string }) => (await import('../commands/computer.js')).computerDestinationAdd(name, command, options));
+    .action(async (name: string, command: string[], options: { stdin?: string; about?: string; token?: string; path?: string; method?: string; header?: string[]; vaultSlot?: string[]; optionalSlot?: string[] }) => (await import('../commands/computer.js')).computerDestinationAdd(name, command, options));
   destination.command('remove <name>').description('Remove one you added')
     .action(async (name: string) => (await import('../commands/computer.js')).computerDestinationRemove(name));
   computer.command('logins').description('Review and remove saved logins in the current chat (shown only to you)')

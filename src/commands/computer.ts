@@ -416,9 +416,19 @@ export async function computerDestinations(): Promise<void> {
   process.stdout.write(`${describeKnown(all).split('; ').map(line => `  ${line}`).join('\n')}\n`);
 }
 
-export async function computerDestinationAdd(name: string, command: string[], options: { stdin?: string; about?: string }): Promise<void> {
+export async function computerDestinationAdd(name: string, command: string[], options: { stdin?: string; about?: string; token?: string; path?: string; method?: string; header?: string[]; vaultSlot?: string[]; optionalSlot?: string[] }): Promise<void> {
   const { addDestination } = await import('../agent/computer/secret-destinations.js');
-  await addDestination(stateDirectory(), name, { run: command, ...(options.stdin !== undefined ? { stdin: options.stdin } : {}), ...(options.about ? { about: options.about } : {}) });
+  const headers: Record<string, string> = {};
+  for (const line of options.header ?? []) { const at = line.indexOf(':'); if (at < 1) throw new Error('--header is name: value'); headers[line.slice(0, at).trim().toLowerCase()] = line.slice(at + 1).trim(); }
+  if (!options.token && (options.path || options.method || options.header?.length)) throw new Error('--path, --method and --header go with --token.');
+  await addDestination(stateDirectory(), name, {
+    run: command,
+    ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
+    ...(options.about ? { about: options.about } : {}),
+    ...(options.vaultSlot?.length ? { vaultSlots: options.vaultSlot } : {}),
+    ...(options.optionalSlot?.length ? { optionalSlots: options.optionalSlot } : {}),
+    ...(options.token ? { request: { token: options.token, path: options.path ?? '', ...(options.method ? { method: options.method.toUpperCase() } : {}), ...(Object.keys(headers).length ? { headers } : {}) } } : {}),
+  });
   if (isJsonDefaultMode()) return emitResult({ computer: { destination: name, added: true } });
   process.stdout.write(`Added "${name}". The agent can now send keys there with send_to.\n`);
 }

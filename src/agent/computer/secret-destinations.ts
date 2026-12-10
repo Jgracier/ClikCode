@@ -16,6 +16,7 @@ import { runCli } from './run-cli.js';
 import { cliStdinSupport, type CliStdinSupport } from './cli-stdin-support.js';
 import { namedSecretNames, readNamedSecret } from './credential-vault.js';
 import { scrubSecrets } from './secret-scrubber.js';
+import { tokenRequest } from './token-request.js';
 import { sleep } from '../../runtime/sleep.js';
 import { objectOrEmpty, updateJsonFile } from '../../session/store/json-file.js';
 
@@ -28,7 +29,12 @@ type Template = { run: string[]; stdin?: string; about?: string; vaultSlots?: st
   /** Slots that may be left out (they are then empty), such as the blank password of a basic login whose key is the username. */
   optionalSlots?: string[];
   /** `connection`: success is not the command's word for it. After it runs, ClikDeploy is asked whether `integration` now has an active connection. */
-  verify?: 'connection' };
+  verify?: 'connection';
+  /** Deliver as ONE HTTPS request instead of a command: the filled stdin is the body, sent to `path` on the site the vault token
+   * `token` was made for (\`clikcode computer token generate\`), with that token as its Bearer credential (token-request.ts). The key
+   * reaches the service under the service's own credential for this computer, not the signed-in person's. `{{values}}` in the stdin is
+   * the connection values given at send time, as a JSON object. The answer is read as JSON, or as an MCP tools/call result. */
+  request?: { token: string; path: string; method?: string; headers?: Record<string, string> } };
 
 /** The destination that hands an authenticator seed to ClikDeploy, which then is its only home. */
 export const VENDOR_MFA_DESTINATION = 'clikdeploy-vendor-mfa';
@@ -137,7 +143,7 @@ function readConnectionValues(raw: unknown): { values?: Record<string, string>; 
   }
   return { values };
 }
-const takesConnectionValues = (template: Template): boolean => template.verify === 'connection';
+const takesConnectionValues = (template: Template): boolean => template.verify === 'connection' || (!!template.request && (template.stdin ?? '').includes('{{values}}'));
 
 const SLOT = /\{\{([a-z][a-z0-9_]*)(\|json)?\}\}/g;
 
@@ -159,13 +165,17 @@ export async function loadDestinations(stateDir: string): Promise<Record<string,
 /** The slots a template asks the agent to fill (everything but the key). */
 export function slotsOf(template: Template): string[] {
   const text = [...template.run, template.stdin ?? ''].join('\n');
-  return [...new Set([...text.matchAll(SLOT)].map(match => match[1]!))].filter(slot => slot !== 'secret');
+  return [...new Set([...text.matchAll(SLOT)].map(match => match[1]!))].filter(slot => slot !== 'secret' && !(template.request && slot === 'values'));
 }
 const carriesSecret = (template: Template): boolean => [...template.run, template.stdin ?? ''].some(part => part.includes('{{secret}}') || part.includes('{{secret|json}}'));
 
 export async function addDestination(stateDir: string, name: string, template: Template): Promise<void> {
   if (!NAME.test(name)) throw new Error('A destination name is lower-case letters, digits and dashes, such as my-vault.');
-  if (!template.run.length || !template.run[0]) throw new Error('A destination needs a command to run.');
+  if (template.request) {
+    if (template.run.length) throw new Error('A destination is a command or a request with a token, not both.');
+    if (!/^[A-Za-z0-9][\w./-]{0,95}$/.test(template.request.token)) throw new Error('A request destination names the saved token it is sent with (--token).');
+    if (!template.request.path.startsWith('/') || template.request.path.startsWith('//')) throw new Error('A request destination needs --path, a path on the token\'s own site starting with one /.');
+  } else if (!template.run.length || !template.run[0]) throw new Error('A destination needs a command to run.');
   if (!carriesSecret(template)) throw new Error('A destination needs {{secret}} in its command (or its stdin), or the key is never sent.');
   await updateJsonFile(destinationsFile(stateDir), (raw) => objectOrEmpty(raw) as Record<string, Template>, (own) => ({ ...own, [name]: template }));
 }
@@ -343,7 +353,7 @@ export async function destinationProblem(stateDir: string, list: readonly unknow
         if (lost) return `${at}: values.${lost[0]} names a saved secret "${lost[1]}" that is not in the Secrets Manager.`;
       }
     }
-    if (authKind && takesConnectionValues(template) && typeof d.with?.integration === 'string' && SAFE_VALUE.test(d.with.integration)) {
+    if (authKind && CONNECTION_TO.has(d.to) && takesConnectionValues(template) && typeof d.with?.integration === 'string' && SAFE_VALUE.test(d.with.integration)) {
       const kind = await authKind(d.with.integration).catch(quiet('agent/computer/secret-destinations'));
       if (kind && kind in ACCEPTS && !ACCEPTS[kind]!.includes(d.to)) return `${at}: ${d.to} does not fit ${d.with.integration}. ${describeShapes(d.with.integration, kind)}`;
     }
@@ -379,8 +389,8 @@ export async function destinationProblem(stateDir: string, list: readonly unknow
 }
 
 /** One pass, so a key that happens to contain {{...}} text is never read as a slot. */
-function fill(text: string, params: Record<string, string>, secret: string): string {
-  return text.replace(SLOT, (_all, slot: string, json?: string) => slot === 'secret' ? (json ? JSON.stringify(secret).slice(1, -1) : secret) : params[slot] ?? '');
+function fill(text: string, params: Record<string, string>, secret: string, raw: Record<string, string> = {}): string {
+  return text.replace(SLOT, (_all, slot: string, json?: string) => slot === 'secret' ? (json ? JSON.stringify(secret).slice(1, -1) : secret) : slot in raw ? raw[slot]! : params[slot] ?? '');
 }
 
 export type Delivery = { label: string; ok: boolean; message: string; cause?: string };
@@ -422,6 +432,47 @@ export async function connectionState(integration: string, signal?: AbortSignal)
   const statuses = [parsed.data?.connection?.status, ...(parsed.data?.accounts ?? []).map(account => account.status)].filter(Boolean);
   if (statuses.includes('active')) return { connected: true };
   return { connected: false, reason: statuses.length ? `${integration} shows a connection with status "${statuses[0]}", not active` : `ClikDeploy shows no connection for ${integration}` };
+}
+
+type Answer = { jsonrpc?: unknown; error?: unknown; result?: { isError?: boolean; content?: Array<{ type?: string; text?: string }> }; status?: unknown; success?: unknown; message?: unknown; detail?: unknown; code?: unknown; approvalRequired?: unknown; data?: Answer };
+/** A request destination's answer as one delivery: HTTP status, then the body as JSON (an SSE stream: its last data line), an MCP
+ * tools/call result read through to the tool's own text. `ok` only when nothing in it says otherwise; the words are the service's. */
+export function requestDelivery(label: string, answer: { status: number; body: string }): Delivery {
+  const parse = (text: string): Answer | undefined => { try { const v = JSON.parse(text) as unknown; return v && typeof v === 'object' ? v as Answer : undefined; } catch { return undefined; } };
+  const lines = answer.body.split('\n').map(line => line.trim());
+  const sse = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trim()).reverse().map(parse).find(Boolean);
+  let node = sse ?? parse(answer.body.trim());
+  let failed = answer.status >= 400;
+  let said = '';
+  let cause: string | undefined;
+  if (node?.jsonrpc !== undefined) {
+    const rpcError = node.error as { message?: string; code?: unknown } | undefined;
+    if (rpcError) { failed = true; said = rpcError.message ?? 'the service answered with an error'; node = undefined; }
+    else {
+      const text = (node.result?.content ?? []).filter(part => part.type === 'text').map(part => part.text ?? '').join('\n');
+      if (node.result?.isError) failed = true;
+      node = parse(text) ?? undefined;
+      if (!node) said = text;
+    }
+  }
+  const words = (n: Answer | undefined): string | undefined => {
+    for (let at = n, depth = 0; at && depth < 4; at = at.data, depth++) {
+      const error = typeof at.error === 'string' ? at.error : typeof at.error === 'object' && at.error ? (at.error as { message?: string }).message : undefined;
+      const text = (typeof at.detail === 'string' && at.detail) || error || (typeof at.message === 'string' && at.message);
+      if (text) return text;
+    }
+    return undefined;
+  };
+  for (let at = node, depth = 0; at && depth < 4; at = at.data, depth++) {
+    if (at.approvalRequired === true) return { label, ok: false, cause: 'approval-required', message: `NOT delivered: ${HELD_FOR_APPROVAL}. The key is still saved; send it again once the write is approved.` };
+    if (at.error === true || (typeof at.error === 'string' && at.error) || (at.error && typeof at.error === 'object') || at.status === 'error' || at.success === false) failed = true;
+    const code = typeof at.code === 'string' ? at.code : typeof at.error === 'object' && at.error ? (at.error as { code?: unknown }).code : undefined;
+    if (typeof code === 'string' && !cause) cause = code;
+  }
+  said = scrubSecrets(words(node) ?? said).replace(/\s+/g, ' ').trim().slice(0, 400);
+  if (!failed) return { label, ok: true, message: said || `delivered (HTTP ${answer.status})` };
+  const message = said || `the service answered HTTP ${answer.status}`;
+  return { label, ok: false, message: /^NOT\b/.test(message) ? message : `NOT delivered: ${message}`, ...(cause ? { cause } : {}) };
 }
 
 /** What a connect ClikDeploy held for approval says, word for word (ClikDeploy's connector worker reads it: credential-reuse.ts reuseCause). */
@@ -502,6 +553,17 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
         extra.values[name] = stored;
       }
       if (bad) { out.push({ label, ok: false, message: `NOT connected: ${bad}` }); continue; }
+    }
+    if (template.request) {
+      // The values go in as one JSON object; every other slot as filled above (one pass, so a key holding {{...}} stays text).
+      const body = template.stdin !== undefined ? fill(template.stdin, params, value, { values: JSON.stringify(extra.values ?? {}) }) : undefined;
+      try {
+        const answer = await tokenRequest(stateDir, template.request.token, { path: template.request.path, ...(template.request.method ? { method: template.request.method } : {}), headers: template.request.headers ?? {}, ...(body !== undefined ? { body } : {}), timeoutMs: 120_000, ...(signal ? { signal } : {}) });
+        out.push(requestDelivery(label, answer));
+      } catch (error) {
+        out.push({ label, ok: false, cause: 'tool-unavailable', message: `NOT delivered: ${scrubSecrets(error instanceof Error ? error.message : String(error)).slice(0, 300)}` });
+      }
+      continue;
     }
     // The connect request is one JSON object, wherever the template keeps it: on stdin (`--args-json -`) or inline in the flag.
     // The connection values join it as `baseUrlVariables`, the name the connect tool reads; it is then sent on stdin when the
