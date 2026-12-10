@@ -32,9 +32,12 @@ const note = (text: string): void => {
 };
 const gb = (bytes: number): string => `${(bytes / 1e9).toFixed(1)} GB`;
 
-function liveLeases(): number {
+/** Live leases, or the error when the folder cannot be read (none there is 0). */
+function liveLeases(): number | Error {
   let names: string[];
-  try { names = fs.readdirSync(leases); } catch { return 0; }
+  try { names = fs.readdirSync(leases); } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : error as Error;
+  }
   let count = 0;
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
@@ -154,7 +157,7 @@ let healthy = false, busy = false;
 let baseline: number | null = null;
 let lastLog = '', lastStatusAt = 0;
 let peak = { anon: 0, file: 0 }, written = 0;
-const read = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+const read = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } }; // fallback-ok: an unread sample is no sample (sampleMemory answers undefined; nothing acts on it)
 
 function sampleMemory(pid: number): MemorySample | undefined {
   const at = Date.now();
@@ -266,12 +269,21 @@ function memoryTick(): void {
 const LEASE_GRACE_MS = config.leaseGraceMs || 10_000;
 let lastActive = Date.now(), lastSignature = '';
 let leaselessSince: number | undefined;
+let unreadSince: number | undefined;
+const UNREAD_LEASES_MS = 10 * 60_000;
 async function tick(): Promise<void> {
   if (stopping) return;
-  if (liveLeases() === 0) {
+  const held = liveLeases();
+  // Leases that cannot be read are not 'none': the server is kept, for UNREAD_LEASES_MS in a row at most, then stopped and said.
+  if (held instanceof Error) {
+    if (unreadSince === undefined) note(`leases could not be read: ${held.message}`);
+    unreadSince ??= Date.now();
+    if (Date.now() - unreadSince >= UNREAD_LEASES_MS) { stop(`its leases could not be read for ${Math.round(UNREAD_LEASES_MS / 60_000)} min`); return; }
+  } else unreadSince = undefined;
+  if (held === 0) {
     leaselessSince ??= Date.now();
     if (Date.now() - leaselessSince >= LEASE_GRACE_MS) { stop('no live ClikCode process holds a lease'); return; }
-  } else leaselessSince = undefined;
+  } else if (!(held instanceof Error)) leaselessSince = undefined;
   if (restartArgs) { lastActive = Date.now(); return; }
   const list = await slots();
   if (Array.isArray(list)) {

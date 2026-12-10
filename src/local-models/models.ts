@@ -7,7 +7,8 @@
  * ClikCode's store (copied when it is on another disk). Anything else is
  * downloaded from the pinned Hugging Face revision. */
 
-import { quiet } from '../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../runtime/lifecycle-log.js';
+import type { Dirent } from 'node:fs';
 import { copyFile, link, mkdir, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -51,7 +52,7 @@ function adoptionDirs(): string[] {
 }
 
 async function findBySizeAndName(directory: string, name: string, size: number, depth: number): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  const entries = await readdir(directory, { withFileTypes: true }).catch(fallback('local-models/models', [] as Dirent[]));
   const found: string[] = [];
   for (const entry of entries) {
     const path = join(directory, entry.name);

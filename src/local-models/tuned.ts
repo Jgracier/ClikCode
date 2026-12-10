@@ -7,7 +7,7 @@
  * The record is `tuned-models.json`; catalog.ts reads it with the built-in and discovered models. */
 
 import { copyFile, link, mkdir, readFile, rm, rmdir, stat } from 'node:fs/promises';
-import { quiet } from '../runtime/lifecycle-log.js';
+import { check, quiet } from '../runtime/lifecycle-log.js';
 import { basename, dirname, relative, isAbsolute } from 'node:path';
 import { remoteModelFromHeader } from './discover.js';
 import { sha256File } from './download.js';
@@ -40,8 +40,12 @@ async function readHeaderOf(path: string): Promise<Header> {
   return gguf(path, { allowLocalFile: true });
 }
 
+/** None when there is no record. One that cannot be read or parsed throws: writing over it would forget every tuned model. */
 async function readRecord(): Promise<CatalogModel[]> {
-  try { return ((JSON.parse(await readFile(tunedModelsFile(), 'utf8')) as { models?: CatalogModel[] }).models ?? []); } catch { return []; }
+  const text = await check('local-models/tuned', readFile(tunedModelsFile(), 'utf8'), { absentAs: undefined as string | undefined });
+  if (!text.known) throw new Error(`${tunedModelsFile()} could not be read: ${text.reason}`);
+  if (text.value === undefined) return [];
+  return (JSON.parse(text.value) as { models?: CatalogModel[] }).models ?? [];
 }
 
 async function writeRecord(models: readonly CatalogModel[]): Promise<void> {
@@ -95,13 +99,13 @@ export async function registerTunedModel(input: RegisterTunedInput, deps: TunedD
 async function removeWeights(model: CatalogModel, keep?: string): Promise<void> {
   if (!model.weights?.repo?.startsWith(TUNED_REPO_PREFIX)) return;
   let file: string;
-  try { file = modelFilePath(model.weights); } catch { return; }
+  try { file = modelFilePath(model.weights); } catch { return; } // fallback-ok: an entry naming no file deletes nothing
   const inside = relative(modelsDir(), file);
   if (file === keep || !inside || inside.startsWith('..') || isAbsolute(inside)) return;
   await rm(file, { force: true });
   // Revision folder, then repo folder: each goes only when empty.
   for (let dir = dirname(file); relative(modelsDir(), dir) && !relative(modelsDir(), dir).startsWith('..'); dir = dirname(dir)) {
-    if (!await rmdir(dir).then(() => true, () => false)) break;
+    if (!await rmdir(dir).then(() => true, () => false)) break; // fallback-ok: cleanup: a folder that is not empty stays
   }
 }
 

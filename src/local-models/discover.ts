@@ -3,7 +3,7 @@
  * and the tensor directory with HTTP ranges. Unknown architectures are skipped
  * because their KV memory cannot yet be fitted safely. */
 
-import { quiet } from '../runtime/lifecycle-log.js';
+import { fallback, quiet, swallowed } from '../runtime/lifecycle-log.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { allLocalModels, registerRemoteModels, type CatalogModel, type KvGeometry } from './catalog.js';
@@ -236,7 +236,7 @@ async function inspect({ repo, file, parts }: Candidate, deps: DiscoverDeps): Pr
     const model = remoteModelFromHeader(repo, file, headers[0]!,
       parts ? { parts, tensorInfos: headers.flatMap((header) => header.tensorInfos) } : undefined);
     return model ? { model } : { rejected: candidateId(repo, file) };
-  } catch { return { failed: true }; }
+  } catch (error) { swallowed('local-models/discover', error); return { failed: true }; }
 }
 
 interface DiscoveryCache {
@@ -255,7 +255,7 @@ interface DiscoveryCache {
 }
 
 async function readCache(): Promise<DiscoveryCache> {
-  return readFile(discoveredModelsFile(), 'utf8').then((text) => JSON.parse(text) as DiscoveryCache, () => ({}));
+  return readFile(discoveredModelsFile(), 'utf8').then((text) => JSON.parse(text) as DiscoveryCache, fallback('local-models/discover', {} as DiscoveryCache)); // a cache: unread means refreshed
 }
 
 /** Whether the cache is current: made for a machine this big, and not past its time. A failed refresh is not retried at once. */
@@ -271,7 +271,7 @@ const pendingQueries = new Set<string>();
 
 /** Run one refresh after any running one, never two at once: both write the same cache file. */
 function enqueue(job: () => Promise<boolean>): Promise<boolean> {
-  const next: Promise<boolean> = (refreshing ?? Promise.resolve(false)).catch(() => false).then(job)
+  const next: Promise<boolean> = (refreshing ?? Promise.resolve(false)).catch(() => false).then(job) // fallback-ok: the earlier job's own caller got its failure
     .finally(() => { if (refreshing === next) refreshing = undefined; });
   refreshing = next;
   return next;

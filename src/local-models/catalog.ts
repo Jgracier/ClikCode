@@ -30,7 +30,7 @@ function tunedModels(): CatalogModel[] {
     return (saved.models ?? []).filter((model) =>
       model.id?.startsWith(TUNED_ID_PREFIX) && model.weights?.repo?.startsWith(TUNED_REPO_PREFIX) && model.weights.sha256?.match(/^[0-9a-f]{64}$/)
       && model.weights.revision?.match(/^[0-9a-f]{40}$/) && model.weights.sizeBytes > 0);
-  } catch { return []; }
+  } catch (error) { swallowed('local-models/catalog', error); return []; }
 }
 export function allLocalModels(): readonly CatalogModel[] {
   const builtIn = new Set(catalogModels().map((model) => `${model.weights.repo}/${model.weights.revision}/${model.weights.file}`));

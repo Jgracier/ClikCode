@@ -16,6 +16,7 @@
  * Callers therefore call ensureLocalModel before every turn, not once. */
 
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { check, fallback } from '../runtime/lifecycle-log.js';
 import { delimiter, dirname, join } from 'node:path';
 import { startCatalogRefresh } from './catalog-source.js';
 import { allLocalModels, catalogModel, type CatalogModel } from './catalog.js';
@@ -88,7 +89,9 @@ async function downloaded(modelId: string): Promise<boolean> {
 }
 
 async function readPreference(): Promise<string | undefined> {
-  try { return (JSON.parse(await readFile(preferencesFile(), 'utf8')) as { modelId?: string }).modelId; } catch { return undefined; }
+  const text = await readFile(preferencesFile(), 'utf8').catch(fallback('local-models/index', undefined));
+  if (!text) return undefined;
+  try { return (JSON.parse(text) as { modelId?: string }).modelId; } catch { return undefined; }
 }
 
 /** Remember (or, with undefined, forget) the user's model pick. */
@@ -149,7 +152,10 @@ async function liveServer(modelId: string): Promise<ServerRecord | undefined> {
 
 async function runningModels(): Promise<ServerRecord[]> {
   const records: ServerRecord[] = [];
-  for (const name of await readdir(serversDir()).catch(() => [] as string[])) {
+  // None yet: none run. A folder that cannot be read is not 'none run': a second model would start beside one that does.
+  const names = await check('local-models/index', readdir(serversDir()), { absentAs: [] as string[] });
+  if (!names.known) throw new Error(`Could not tell which local models are running (${serversDir()}): ${names.reason}`);
+  for (const name of names.value) {
     const model = allLocalModels().find((item) => item.id === name);
     const record = model ? await liveServer(model.id) : undefined;
     if (record) records.push(record);
@@ -159,7 +165,7 @@ async function runningModels(): Promise<ServerRecord[]> {
 
 function logTail(modelId: string): Promise<string> {
   return readFile(join(serverDir(modelId), 'server.log'), 'utf8')
-    .then((text) => text.trim().split(/\r?\n/).slice(-8).join('\n'), () => '');
+    .then((text) => text.trim().split(/\r?\n/).slice(-8).join('\n'), fallback('local-models/index', ''));
 }
 
 function describe(model: CatalogModel, measured: Measurement | undefined): string | undefined {
@@ -179,7 +185,7 @@ async function takeMemoryStops(): Promise<MemoryEvent[]> {
   const events: MemoryEvent[] = [];
   for (const model of allLocalModels()) {
     const file = memoryStopFile(model.id);
-    const event = await readFile(file, 'utf8').then((text) => JSON.parse(text) as MemoryEvent, () => undefined);
+    const event = await readFile(file, 'utf8').then((text) => JSON.parse(text) as MemoryEvent, () => undefined); // fallback-ok: an unread stop is kept for the next pass, never removed
     if (!event) continue;
     await rm(file, { force: true });
     events.push(event);
@@ -217,7 +223,7 @@ export async function ensureLocalModel(options: EnsureLocalModelOptions): Promis
     const label = catalogModel(restarting.modelId)?.label ?? restarting.modelId;
     healthy = await waitForHealth(restarting.port, () => pidIsAlive(restarting.supervisorPid),
       (seconds) => progress({ stage: 'start', message: `${label} is restarting smaller to leave memory for other programs… ${seconds}s` }))
-      .then(() => true, () => false);
+      .then(() => true, () => false); // fallback-ok: the failure is the answer: not healthy, started anew
     joinable = await liveServer(restarting.modelId);
   }
   if (joinable && healthy) {

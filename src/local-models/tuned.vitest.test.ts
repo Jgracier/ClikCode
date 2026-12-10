@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -105,6 +105,17 @@ describe('registering a model fine-tuned on this computer', () => {
     ];
     await writeFile(tunedModelsFile(), JSON.stringify({ models: [model, ...bad] }));
     expect(allLocalModels().filter((item) => item.id.startsWith('tuned:') || item.id === 'not-tuned').map((item) => item.id)).toEqual(['tuned:support-bot']);
+  });
+
+  it('never writes over a record it cannot read: every other tuned model would be forgotten', async () => {
+    await register('one');
+    const before = await readFile(tunedModelsFile(), 'utf8');
+    await chmod(tunedModelsFile(), 0o200);
+    try {
+      await expect(register('two')).rejects.toThrow(/could not be read/);
+      await expect(forgetTunedModel('one')).rejects.toThrow(/could not be read/);
+    } finally { await chmod(tunedModelsFile(), 0o600); }
+    expect(await readFile(tunedModelsFile(), 'utf8')).toBe(before);
   });
 
   it('leaves no half-written record behind', async () => {

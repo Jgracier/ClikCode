@@ -12,7 +12,8 @@
  * also reads zip. */
 
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, type Dirent } from 'node:fs';
+import { fallback } from '../runtime/lifecycle-log.js';
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { release } from 'node:os';
 import { join } from 'node:path';
@@ -143,7 +144,7 @@ function runtimeDir(build: RuntimeBuild): string {
 const SERVER_BINARY = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
 
 async function findFile(directory: string, name: string, depth = 3): Promise<string | undefined> {
-  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  const entries = await readdir(directory, { withFileTypes: true }).catch(fallback('local-models/runtime', [] as Dirent[]));
   const direct = entries.find((entry) => entry.isFile() && entry.name === name);
   if (direct) return join(directory, direct.name);
   if (depth <= 0) return undefined;
@@ -185,7 +186,7 @@ export interface RuntimeProgress { message: string; bytes?: number; totalBytes?:
 export async function ensureRuntime(build: RuntimeBuild, onProgress?: (progress: RuntimeProgress) => void): Promise<InstalledRuntime> {
   const directory = runtimeDir(build);
   const marker = join(directory, 'installed.json');
-  const recorded = await readFile(marker, 'utf8').then((text) => JSON.parse(text) as { serverPath?: string }, () => undefined);
+  const recorded = await readFile(marker, 'utf8').then((text) => JSON.parse(text) as { serverPath?: string }, () => undefined); // fallback-ok: an unread marker is installed again (redone, never trusted)
   if (recorded?.serverPath && existsSync(recorded.serverPath)) {
     return { build, serverPath: recorded.serverPath, directory: join(recorded.serverPath, '..') };
   }

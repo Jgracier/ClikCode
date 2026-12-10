@@ -8,6 +8,7 @@
  * gets measured afresh while an ordinary restart does not. */
 
 import { createHash } from 'node:crypto';
+import { fallback } from '../runtime/lifecycle-log.js';
 import { readFile } from 'node:fs/promises';
 import type { Footprint, Measurement } from './shared/index.js';
 import type { HardwareProfile } from './hardware.js';
@@ -28,7 +29,9 @@ export function machineKey(hardware: HardwareProfile, runtimeKey: string): strin
 type MeasurementStore = Record<string, Record<string, Measurement>>;
 
 async function readStore(): Promise<MeasurementStore> {
-  try { return JSON.parse(await readFile(measurementsFile(), 'utf8')) as MeasurementStore; } catch { return {}; }
+  // Read only: an unread store measures again; writes go through updateJsonFile.
+  const text = await readFile(measurementsFile(), 'utf8').catch(fallback('local-models/measure', '{}'));
+  try { return JSON.parse(text) as MeasurementStore; } catch { return {}; }
 }
 
 export async function readMeasurements(machine: string): Promise<Record<string, Measurement>> {
