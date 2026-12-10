@@ -87,7 +87,10 @@ export async function gatewayVoters(roster: Roster): Promise<Voter[]> {
       client = (async () => {
         const [{ gatewayConnection, gatewayModelClient }, Conf] = await Promise.all([import('../models/for-session.js'), import('conf').then(m => m.default)]);
         const { baseUrl, apiKey } = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
-        return gatewayModelClient({ baseUrl, apiKey, vision: true, model, options: { provider: { ignore: [...IGNORED_PROVIDERS] }, ...(quick ? { reasoning_effort: 'none' } : {}) } });
+        // Tagged so the solver's calls are counted apart from agent turns. Not yet subsidizedOnly: on 2026-12-09 the Gateway listed
+        // only gpt-4.1-mini (Foundry credit) of this roster on a subsidized source; qwen3.6-35b-a3b and gemma-4-26b-a4b are served
+        // metered (Scaleway, Cloudflare) and the opencode-go models were not listed. Turning it on needs a roster that is.
+        return gatewayModelClient({ baseUrl, apiKey, vision: true, model, internal: { feature: 'captcha-vote' }, options: { provider: { ignore: [...IGNORED_PROVIDERS] }, ...(quick ? { reasoning_effort: 'none' } : {}) } });
       })();
       gatewayClients.set(key, client);
       client.catch(() => gatewayClients.delete(key));
@@ -103,6 +106,14 @@ export async function gatewayVoters(roster: Roster): Promise<Voter[]> {
 const benched = new Map<string, number>();
 const benchReasons = new Map<string, string>();
 const BENCH_MS = 5 * 60_000;
+/** A refusal a few minutes will not change: out of credit (402), or no source the voter may spend serves the model (404, e.g. none
+ * subsidized). Asked again every five minutes it was a refused request per seat per five minutes, for the whole run. */
+const LONG_BENCH_MS = 60 * 60_000;
+/** How long a voter that failed with `error` sits out. */
+export function benchFor(error: unknown): number {
+  const { kind, statusCode } = (error ?? {}) as { kind?: string; statusCode?: number };
+  return kind === 'quota' || statusCode === 402 || statusCode === 404 ? LONG_BENCH_MS : BENCH_MS;
+}
 /** A model declining the task in words (some decline anything that names a captcha) rather than answering it. */
 const REFUSAL = /\bI(?:'m| am)? (?:cannot|can't|can not|won't|will not|am unable|am not able|unable|not able)\b|\bprohibited\b|\b(?:against|violates?) (?:my|the|our) (?:guidelines|polic(?:y|ies)|rules)\b/i;
 /** Whether a model is sitting out right now (it failed or declined lately). */
@@ -215,7 +226,7 @@ async function poll<T>(question: Question<T>, options: AskOptions): Promise<Poll
       // A request deadline says nothing about whether this account/model is
       // available for the next grid. Never disable every voter for it.
       if (voter.name && !requestSignal.aborted && !(error instanceof Error && /^(?:AbortError|TimeoutError)$/.test(error.name))) {
-        benched.set(voter.key ?? voter.name, (options.now ?? Date.now)() + BENCH_MS);
+        benched.set(voter.key ?? voter.name, (options.now ?? Date.now)() + benchFor(error));
         benchReasons.set(voter.key ?? voter.name, message.slice(0, 240));
       }
       const spare = spares.shift();

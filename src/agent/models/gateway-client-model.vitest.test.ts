@@ -41,6 +41,18 @@ describe('a Gateway step', () => {
     expect(gatewayStepOptions({ effort: 'none' }, 'claude-sonnet-5-5')).toEqual({ reasoning_effort: 'none' });
   });
 
+  it("ClikCode's own work says what asked, and asks for subsidized sources only when told to; a user's turn sends neither", async () => {
+    const fetchImpl = vi.fn(async () => finished());
+    await gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', model: 'gemma-4-26b-a4b', internal: { feature: 'captcha-vote', subsidizedOnly: true }, fetchImpl: fetchImpl as never }).step(step);
+    await gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', model: 'gemma-4-26b-a4b', internal: { feature: 'captcha-vote' }, fetchImpl: fetchImpl as never }).step(step);
+    await gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', sessionId: 's1', fetchImpl: fetchImpl as never }).step(step);
+    expect(sent(fetchImpl).headers).toMatchObject({ 'x-clikdeploy-spend': 'subsidized', 'x-tags': 'feature=captcha-vote' });
+    expect(sent(fetchImpl, 1).headers).toMatchObject({ 'x-tags': 'feature=captcha-vote' });
+    expect(sent(fetchImpl, 1).headers['x-clikdeploy-spend']).toBeUndefined();
+    expect(sent(fetchImpl, 2).headers['x-clikdeploy-spend']).toBeUndefined();
+    expect(sent(fetchImpl, 2).headers['x-tags']).toBeUndefined();
+  });
+
   it('names the request an error came from', async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: { message: 'bad', code: 'upstream_error' } }), { status: 502, headers: { 'x-request-id': 'chatcmpl-abc' } }));
     await expect(gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', fetchImpl: fetchImpl as never }).step(step)).rejects.toMatchObject({
