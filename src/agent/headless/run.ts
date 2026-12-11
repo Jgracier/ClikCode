@@ -28,6 +28,8 @@ export interface HeadlessAgentOptions {
   /** An explicitly selected model, validated against the account catalog. */ model?: string;
   /** Stops the run (Ctrl-C): the agent and its tool servers are stopped as on a timeout, the temporary directory removed. */ signal?: AbortSignal;
   stateDir: string;
+  /** Write every step of the run here (JSON lines, secrets hidden): what the agent said, each tool call with its input, each answer. Claude Code only. */
+  recordFile?: string;
 }
 export interface HeadlessAgentResult {
   /** Tool calls the agent started; null when the activity file could not be read. */
@@ -37,6 +39,10 @@ export interface HeadlessAgentResult {
   systemPrompt?: 'system' | 'developer' | 'prompt';
   /** With computer tools: the Gateway voters seated, and those left out with why (`unchecked`: the Gateway list could not be read). */
   captchaVoters?: import('../computer/captcha-model.js').VoterCheck;
+  /** Tokens the run used (Claude Code's own count). */
+  usage?: import('./claude-output.js').RunUsage;
+  /** Steps written to the record file. */
+  recorded?: number;
 }
 
 /** The ClikCode program a spawned MCP server runs (this same installed build). */
@@ -157,8 +163,11 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       const { code, timedOut, stalled, stopped } = await superviseAgent(child, { activity, maxMs: options.maxMs, stallMs: options.stallMs, signal: options.signal ? AbortSignal.any([options.signal, unavailable.signal]) : unavailable.signal });
       lines?.close();
       if (output) text = output.text;
-      if (output?.error) return { text: scrubSecrets(text), calls: await callsMade(activity), timedOut: false, error: `the agent could not run: ${output.error}`, harness: route.harness, account: account.label, ...told, ...extra() };
-      if (stopped) return { text: scrubSecrets(text), calls: await callsMade(activity), timedOut: false, error: 'The agent run was stopped.', harness: route.harness, account: account.label, ...told, ...extra() };
+      // The record is written whatever the ending: a run that failed is the one whose steps matter most.
+      const recorded = output && options.recordFile ? await writeRecord(options.recordFile, output.steps) : undefined;
+      const kept = { ...(output?.usage ? { usage: output.usage } : {}), ...(recorded !== undefined ? { recorded } : {}) };
+      if (output?.error) return { text: scrubSecrets(text), calls: await callsMade(activity), timedOut: false, error: `the agent could not run: ${output.error}`, harness: route.harness, account: account.label, ...told, ...extra(), ...kept };
+      if (stopped) return { text: scrubSecrets(text), calls: await callsMade(activity), timedOut: false, error: 'The agent run was stopped.', harness: route.harness, account: account.label, ...told, ...extra(), ...kept };
       // Codex's last message file: none means it wrote no answer; one that cannot be read is an error, never an empty answer.
       let unread: string | undefined;
       if (useCodex) {
@@ -178,10 +187,18 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       return {
         text: scrubSecrets(text), calls, timedOut, ...(stalled ? { stalled } : {}),
         ...(unread ? { error: unread } : output?.resultError && !timedOut ? { error: `the agent could not run: ${output.resultError}` } : output?.startupError() && !timedOut ? { error: `the agent could not run: ${output.startupError()}` } : code !== 0 && !timedOut ? { error: `the agent could not run: ${useCodex ? 'Codex' : 'Claude Code'} (${account.label}) exited ${code}` } : {}),
-        harness: route.harness, account: account.label, ...(model ? { model } : {}), ...(route.movedFrom ? { movedFrom: route.movedFrom } : {}), ...told, ...extra(),
+        harness: route.harness, account: account.label, ...(model ? { model } : {}), ...(route.movedFrom ? { movedFrom: route.movedFrom } : {}), ...told, ...extra(), ...kept,
       };
     } finally { await rm(dir, { recursive: true, force: true }).catch(quiet('agent/headless/run')); }
   }
+}
+
+/** Writes the run's steps, each field scrubbed of every secret this process holds, as JSON lines readable only by this user. */
+async function writeRecord(file: string, steps: readonly import('./claude-output.js').RunStep[]): Promise<number> {
+  const { writeFile } = await import('node:fs/promises');
+  const clean = steps.map(step => Object.fromEntries(Object.entries(step).map(([k, v]) => [k, typeof v === 'string' ? scrubSecrets(v) : v])));
+  await writeFile(file, clean.map(step => JSON.stringify(step)).join('\n') + (clean.length ? '\n' : ''), { mode: 0o600 });
+  return clean.length;
 }
 
 /** The calls a run's tools started, or null when that cannot be read: never 0, which would retry the task on another

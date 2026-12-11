@@ -7,7 +7,7 @@ const many = (value: string, all: string[] = []): string[] => [...all, value];
 
 export function registerComputerAbilities(program: Command, computer: Command): void {
   const agent = program.command('agent').description('Headless agents on your own subscription');
-  agent.command('run').description('Run one headless agent turn on the account and harness of your chat (uses catalog-selected budget models; moves to another signed-in account of the same vendor on a usage limit), with only the MCP tools given: ClikCode\'s browser tools in one tab (--tab) and any servers in --mcp-config. Prints JSON {text, calls, timedOut, stalled, error, harness, account, model, systemPrompt?, captchaVoters?}')
+  agent.command('run').description('Run one headless agent turn on the account and harness of your chat (uses catalog-selected budget models; moves to another signed-in account of the same vendor on a usage limit), with only the MCP tools given: ClikCode\'s browser tools in one tab (--tab) and any servers in --mcp-config. Prints JSON {text, calls, timedOut, stalled, error, harness, account, model, systemPrompt?, captchaVoters?, usage?, recorded?}')
     .requiredOption('--prompt-file <file>', 'The prompt (- for standard input)')
     .option('--system-prompt-file <file>', 'A system prompt apart from the task (- for standard input): Claude Code --system-prompt, Codex developer instructions; other harnesses get it ahead of the prompt')
     .option('--allow-tool <name>', 'Serve only tools matching one of these (repeatable): server__tool, tool, or a prefix ending in *; ClikCode\'s computer tools are server clikcode (computer tools --json). Default: all, computer_use excepted', many)
@@ -23,6 +23,7 @@ export function registerComputerAbilities(program: Command, computer: Command): 
     .option('--stall-minutes <n>', 'Stop after this many minutes without tool activity; pending calls get three times this allowance (default 5)')
     .option('--session <chat>', 'Run on this chat\'s harness and account (default CLIKCODE_SESSION_ID, else the most recent local chat)')
     .option('--model <name>', 'Use this model from the initiating account catalog instead of the budget selection')
+    .option('--record-file <file>', 'Write every step of the run to this file as JSON lines, secrets hidden: what the agent said, each tool call with its input, each answer (Claude Code)')
     .action(async (flags: import('../commands/computer-ops.js').AgentRunFlags) => (await import('../commands/computer-ops.js')).agentRun(flags));
 
   agent.command('mcp-filter <spec>', { hidden: true }).description('Run an MCP server with its tools held to allow/deny rules (used by agent run)')
