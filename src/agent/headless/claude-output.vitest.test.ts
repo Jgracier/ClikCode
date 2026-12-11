@@ -52,3 +52,23 @@ describe('required headless MCP tools', () => {
     expect(output.resultError).toBeDefined();
   });
 });
+
+describe('the run record', () => {
+  it('keeps each step: text, tool call with input, answer, and the tokens used', () => {
+    const output = new ClaudeOutput([]);
+    output.accept(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Reading the docs' }, { type: 'tool_use', id: 't1', name: 'mcp__clikcode__browser_use', input: { action: 'open', url: 'https://x.test' } }] } }));
+    output.accept(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'page text' }, { type: 'image' }], is_error: true }] } }));
+    output.accept(JSON.stringify({ type: 'result', result: 'done', usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 7 }, total_cost_usd: 0.01, num_turns: 3 }));
+    expect(output.steps.map(s => s.kind)).toEqual(['text', 'call', 'answer']);
+    expect(output.steps[1]).toMatchObject({ tool: 'mcp__clikcode__browser_use', input: '{"action":"open","url":"https://x.test"}' });
+    expect(output.steps[2]).toMatchObject({ id: 't1', text: 'page text\n[image]', error: true });
+    expect(output.usage).toEqual({ input: 10, output: 5, cacheRead: 100, cacheWrite: 7, costUsd: 0.01, turns: 3 });
+  });
+  it('cuts a long answer in the middle and says so', () => {
+    const output = new ClaudeOutput([]);
+    output.accept(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'x'.repeat(20_000) }] } }));
+    const step = output.steps[0] as { text: string };
+    expect(step.text.length).toBeLessThan(8_100);
+    expect(step.text).toContain('characters cut');
+  });
+});
