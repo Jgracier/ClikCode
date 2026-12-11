@@ -20,7 +20,7 @@ const models = new Map<string, DeployableModel>();
 export const clikdeploy: HostedAdapter = {
   target: 'clikdeploy',
 
-  signIn: offeredModelSourceSignIn,
+  async signIn() { return offeredModelSourceSignIn(); },
 
   async list(query) {
     const found = await searchDeployableModels(query.trim());
