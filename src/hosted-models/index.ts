@@ -37,7 +37,12 @@ function ordered(rows: HostedRow[]): HostedRow[] {
 export async function hostedList(query: string, adapters: readonly HostedAdapter[] = HOSTED_ADAPTERS, signal?: AbortSignal): Promise<HostedList> {
   const { targets, text } = parseHostedQuery(query);
   const wanted = adapters.filter((adapter) => !targets.size || targets.has(adapter.target));
-  const answers = await Promise.allSettled(wanted.map((adapter) => adapter.list(text, signal)));
+  const [answers, signIns] = await Promise.all([
+    Promise.allSettled(wanted.map((adapter) => adapter.list(text, signal))),
+    // Only an offer: a target that cannot say has none, and its list says what is wrong.
+    Promise.all(wanted.map((adapter) => adapter.signIn?.().catch(quiet('hosted-models')))),
+  ]);
+  const signIn = signIns.find(Boolean);
   const rows: HostedRow[] = [];
   const unavailable: HostedList['unavailable'] = [];
   answers.forEach((answer, index) => {
@@ -48,7 +53,7 @@ export async function hostedList(query: string, adapters: readonly HostedAdapter
   // ClikDeploy's search is the one model twice: it stays where it fits this computer.
   const local = new Set(rows.flatMap((row) => (row.target === 'this-computer' && row.repo ? [row.repo] : [])));
   const merged = rows.filter((row) => !(row.target === 'clikdeploy' && local.has(row.id)));
-  return { rows: ordered(merged), unavailable, ...(discoveryRefresh() ? { refreshing: true as const } : {}) };
+  return { rows: ordered(merged), unavailable, ...(signIn ? { signIn } : {}), ...(discoveryRefresh() ? { refreshing: true as const } : {}) };
 }
 
 /** How long to wait for ClikDeploy's price for a model that already fits this computer. A model that does not fit is waited for: its price

@@ -2,6 +2,7 @@
 import { quiet } from '../runtime/lifecycle-log.js';
 import Conf from 'conf';
 import { gatewayConnection } from '../agent/models/for-session.js';
+import type { HostedSignIn } from '../hosted-models/types.js';
 import { CLIKCODE_USER_AGENT } from '../version.js';
 
 export interface DeployableModel {
@@ -43,7 +44,7 @@ export function quoteSummary(model: Pick<DeployableModel, 'modelId' | 'displayNa
   return { title: `${model.displayName || model.modelId} on ClikDeploy`, body: lines.join('\n') };
 }
 
-async function request<T>(path: string, init: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function request<T>(path: string, init: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const { baseUrl, apiKey } = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
   const response = await fetch(`${baseUrl}${path}`, {
     method: init.method ?? 'GET',
@@ -95,4 +96,15 @@ export async function deployPrivateModel(model: DeployableModel, quote: PrivateM
     throw new Error('ClikDeploy returned a deployment without an ID.');
   }
   return { ...deployment, gatewayModelId: `private-deployment:${deployment.id}` };
+}
+
+interface ModelSource { id: string; displayName: string; connected: boolean; signIn?: { connectorId: string } | null }
+
+/** Where models come from, and whether this account is connected there. */
+export const modelSources = (signal?: AbortSignal): Promise<ModelSource[]> => request<ModelSource[]>('/api/models/sources', signal ? { signal } : {});
+
+/** The sign-in ClikDeploy offers for the models it deploys, unless the account is connected already. */
+export async function offeredModelSourceSignIn(): Promise<HostedSignIn | undefined> {
+  const source = (await modelSources()).find((item) => item.signIn && !item.connected);
+  return source?.signIn ? { sourceId: source.id, connectorId: source.signIn.connectorId, name: source.displayName } : undefined;
 }

@@ -8,6 +8,7 @@ import { addAccountForHarness, manageAccountAction, useAddedAccount } from '../t
 import { selectProviderConversation } from '../tui/pickers/conversation.js';
 import type { IdeChoice } from './protocol.js';
 import { hostedAdapter, hostedSelectionCommand } from '../hosted-models/index.js';
+import { signInToModelSource } from '../gateway/model-source-sign-in.js';
 import { GATEWAY_ID } from '../session/picker-rows.js';
 import { gatewayCheckoutUrl } from './queries.js';
 import { ProviderSignInError, type ProviderSwitch } from '../commands/ai/provider-switch.js';
@@ -64,6 +65,9 @@ export async function chooseProvider(cx: ChooseContext, choice: IdeChoice): Prom
         void host.refreshUsage().catch(quiet('ide/bridge-choose-provider'));
         return { sessionId: host.sessionId };
       });
+      return true;
+    case 'hosted-sign-in':
+      queued(() => signInToModelSource(choice.signIn, host.prompter));
       return true;
     case 'add-account':
       queued(async () => {

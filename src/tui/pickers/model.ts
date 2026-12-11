@@ -25,6 +25,7 @@ import { withSignIn } from '../../commands/account.js';
 import { chooseOption } from './choose.js';
 import { withSlowWait } from '../slow-wait.js';
 import { hostedAdapter, hostedList, hostedPlan, hostedSelectionCommand, type HostedPlan, type HostedRow } from '../../hosted-models/index.js';
+import { signInToModelSource } from '../../gateway/model-source-sign-in.js';
 import { GATEWAY_ID } from '../../session/picker-rows.js';
 import { providerConversationKey } from './engine.js';
 import { selectProviderConversation } from './conversation.js';
@@ -175,7 +176,7 @@ export async function interactiveHostedPicker(rl: HarnessPrompter, id: string): 
   const open = (await readState({ transcripts: [id] })).sessions.find((item) => item.id === id);
   // A chat on a model on this computer: that model is current, and the Gateway's own (token-billed) models are one row away.
   const onThisComputer = open?.route === 'clikcode-local' ? open.model : undefined;
-  const rows = (rowsOf: readonly HostedRow[]): PickerOption<HostedRow | typeof GATEWAY_MODELS>[] => rowsOf.map((row) => ({
+  const rows = (rowsOf: readonly HostedRow[]): PickerOption<HostedRow | typeof GATEWAY_MODELS | typeof SOURCE_SIGN_IN>[] => rowsOf.map((row) => ({
     label: row.label,
     // Where it runs is the group it is under, not a tag on every row.
     detail: `· ${[row.target === 'this-computer' && row.id === onThisComputer ? 'current' : '', row.recommended ? 'recommended' : '', row.detail].filter(Boolean).join(' · ')}`,
@@ -188,9 +189,16 @@ export async function interactiveHostedPicker(rl: HarnessPrompter, id: string): 
   }
   const gatewayRow: PickerOption<typeof GATEWAY_MODELS>[] = open?.route === 'clikcode-local'
     ? [{ label: 'ClikDeploy Gateway models…', detail: '· billed by the token, from every lab', value: GATEWAY_MODELS, group: 'ClikDeploy Gateway' }] : [];
-  const picked = await chooseOption(rl, 'Hosted AI', [...rows(initial.rows), ...gatewayRow], undefined, {
-    onFilter: async (query) => rows((await withSlowWait(waiting, 'searching…', () => hostedList(query))).rows),
+  const signIn = initial.signIn;
+  const signInRow: PickerOption<typeof SOURCE_SIGN_IN>[] = signIn
+    ? [{ label: `Sign in to ${signIn.name}…`, detail: '· find and run your private and restricted models', value: SOURCE_SIGN_IN, group: 'On ClikDeploy' }] : [];
+  const picked = await chooseOption(rl, 'Hosted AI', [...rows(initial.rows), ...signInRow, ...gatewayRow], undefined, {
+    onFilter: async (query) => rows((await withSlowWait(waiting, 'searching…', () => hostedList(query))).rows).concat(signInRow),
   });
+  if (picked === SOURCE_SIGN_IN) {
+    await signInToModelSource(signIn!, rl);
+    return interactiveHostedPicker(rl, id);
+  }
   if (picked === GATEWAY_MODELS) {
     // Moves the chat to the Gateway (a sign-in if it has none), then lists the Gateway's models.
     const moved = await selectProviderConversation(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }), rl, id, '__gateway__');
@@ -221,6 +229,8 @@ export async function interactiveHostedPicker(rl: HarnessPrompter, id: string): 
  * platform agents run on ClikDeploy with their own tools. */
 /** The row, in a chat on a model on this computer, that goes to the Gateway's own models. */
 const GATEWAY_MODELS = '__gateway_models__' as const;
+/** The row that signs in to where the user's private models are. */
+const SOURCE_SIGN_IN = '__source_sign_in__' as const;
 
 type GatewayChoice = { kind: 'agent'; id?: string } | { kind: 'model'; id: string } | { kind: 'subscriptions' } | { kind: 'hosted' };
 

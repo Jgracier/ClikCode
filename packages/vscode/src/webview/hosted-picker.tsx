@@ -49,6 +49,14 @@ export function HostedPicker(props: { onBack: () => void; onClose: () => void; o
     return () => { live = false; clearInterval(timer); };
   }, [refreshing, search]);
 
+  // The sign-in runs on the chat's own sign-in screen, so this list makes way for it.
+  const signIn = list?.signIn;
+  const startSignIn = (): void => {
+    if (!signIn) return;
+    choose({ kind: 'hosted-sign-in', signIn }).catch((failure: Error) => props.onError(failure.message));
+    props.onClose();
+  };
+
   const start = (row: HostedRow): void => {
     setStep((now) => (now ? { ...now, starting: true } : now));
     choose({ kind: 'hosted', row }).then(
@@ -68,7 +76,7 @@ export function HostedPicker(props: { onBack: () => void; onClose: () => void; o
   };
 
   // Where it runs is the group a row is under, not a tag on every row.
-  const rows = useMemo((): ListRow[] => (list?.rows ?? []).flatMap((row, index, all): ListRow[] => {
+  const rows = useMemo((): ListRow[] => [...(list?.rows ?? []).flatMap((row, index, all): ListRow[] => {
     const heading: ListRow[] = row.target !== all[index - 1]?.target
       ? [{ key: `h:${row.target}`, heading: true, render: () => <>{row.target === 'this-computer' ? 'Fits this computer' : 'On ClikDeploy'}</> }] : [];
     return [...heading, {
@@ -84,7 +92,16 @@ export function HostedPicker(props: { onBack: () => void; onClose: () => void; o
         </div>
       ),
     }];
-  }), [list]);
+  }), ...(signIn ? [{
+    key: 'sign-in',
+    onSelect: startSignIn,
+    render: () => (
+      <div class="row">
+        <span class="row-check"><Icon name="lock" /></span>
+        <span class="row-main"><span class="row-label">Sign in to {signIn.name}</span><span class="row-detail">Find and run your private and restricted models</span></span>
+      </div>
+    ),
+  }] : [])], [list]);
 
   if (step) {
     const { row, plan: shown, error, starting } = step;
