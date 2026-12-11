@@ -70,13 +70,16 @@ export function clikDeployConnection(env: NodeJS.ProcessEnv = process.env): Clik
 }
 
 /** The stdio server that gives a harness session ClikDeploy's tools; undefined while neither
- * this chat (CLIKCODE_SESSION_ID, set by its worker) was handed a key nor the machine is signed in. */
+ * this chat (CLIKCODE_SESSION_ID, set by its worker) was handed a key nor the machine is signed in.
+ * The spec always names the chat: its key can come after the session was opened (a chat shown on the
+ * canvas is warmed before its first message brings one), and the proxy reads it on every call. A spec
+ * that named the chat only when the key was already there left such a chat on the machine's sign-in
+ * for good, without the tools only its own key serves (2026-12-11: the canvas bar could not see the screen). */
 export function clikDeploySessionServer(entry: string | undefined = process.env.CLIKCODE_MCP_ENTRY || process.argv[1]): McpServerSpec | undefined {
   if (!entry) return undefined;
   const chat = process.env.CLIKCODE_SESSION_ID;
-  const handed = chat && readChatClikDeployKey(chat) ? chat : undefined;
   let connection: ClikDeployConnection;
-  try { connection = clikDeployConnection(handed ? { ...process.env, [CLIKDEPLOY_CHAT_ENV]: handed } : process.env); } catch { /* fallback-ok: no connection: the server is not offered */ return undefined; }
+  try { connection = clikDeployConnection(chat ? { ...process.env, [CLIKDEPLOY_CHAT_ENV]: chat } : process.env); } catch { /* fallback-ok: no connection: the server is not offered */ return undefined; }
   return {
     name: CLIKDEPLOY_SESSION_MCP_NAME, transport: 'stdio', command: process.execPath, args: [entry, 'clikdeploy-mcp-serve'],
     env: {
@@ -84,7 +87,14 @@ export function clikDeploySessionServer(entry: string | undefined = process.env.
       CLIKCODE_HOME: stateDirectory(),
       [CLIKDEPLOY_CONFIG_DIR_ENV]: dirname(connection.config.path),
       [CLIKCODE_CONFIG_DIR_ENV]: dirname(connection.codeConfig.path),
-      ...(handed ? { [CLIKDEPLOY_CHAT_ENV]: handed } : {}),
+      ...(chat ? { [CLIKDEPLOY_CHAT_ENV]: chat } : {}),
     },
   };
+}
+
+/** What of ClikDeploy's tools is settled when this chat's harness session opens: whether it has them, and whether it opens lean
+ * (acp-client.ts). A child opened before the chat's key came and answering differently is not reused (turn/vendor-process.ts). */
+export function clikDeployToolsAtOpen(): 'none' | 'tools' | 'lean' {
+  if (readChatClikDeployKey(process.env.CLIKCODE_SESSION_ID)?.lean) return 'lean';
+  return clikDeploySessionServer() ? 'tools' : 'none';
 }

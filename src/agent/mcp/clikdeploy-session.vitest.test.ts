@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir, readdir, utimes } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CLIKDEPLOY_CHAT_ENV, CLIKDEPLOY_CONFIG_DIR_ENV, clikDeployConnection, clikDeploySessionServer } from './clikdeploy-session.js';
+import { CLIKDEPLOY_CHAT_ENV, CLIKDEPLOY_CONFIG_DIR_ENV, clikDeployConnection, clikDeploySessionServer, clikDeployToolsAtOpen } from './clikdeploy-session.js';
 import { stateDirectory } from '../../session/store/paths.js';
 import { forgetChatClikDeployKey, readChatClikDeployKey, saveChatClikDeployKey, validChatClikDeployKey } from './chat-clikdeploy-key.js';
 import { ampMcpConfig, BUILT_IN_MCP_NAME, codexMcpLaunch, globalMcpServers } from '../../harness/transport/acp-mcp-servers.js';
@@ -125,5 +125,28 @@ describe('a ClikDeploy key handed to one chat (the canvas turn running on this m
     expect(machine.chat).toBeUndefined();
     forgetChatClikDeployKey('chat-2');
     expect(readChatClikDeployKey('chat-2')).toBeUndefined();
+  });
+
+  it('reaches a chat whose session was opened before the key came: the spec names the chat, and the key is read when a tool is called', async () => {
+    await signIn();
+    process.env.CLIKCODE_SESSION_ID = 'chat-warm';
+    const env = { ...process.env, ...(clikDeploySessionServer() as { env: Record<string, string> }).env };
+    expect(clikDeployConnection(env).key).toBe(KEY);
+    saveChatClikDeployKey('chat-warm', HANDED);
+    expect(clikDeployConnection(env)).toMatchObject({ key: HANDED.key, chat: true });
+  });
+
+  it('opens a new session only for what is settled when one opens: having the tools at all, and lean', async () => {
+    process.env.CLIKCODE_SESSION_ID = 'chat-open';
+    expect(clikDeployToolsAtOpen()).toBe('none');
+    saveChatClikDeployKey('chat-open', HANDED);
+    expect(clikDeployToolsAtOpen()).toBe('tools');
+    forgetChatClikDeployKey('chat-open');
+    await signIn();
+    expect(clikDeployToolsAtOpen()).toBe('tools');
+    saveChatClikDeployKey('chat-open', { ...HANDED, key: 'cdk_next_turn' });
+    expect(clikDeployToolsAtOpen()).toBe('tools');
+    saveChatClikDeployKey('chat-open', { ...HANDED, lean: true });
+    expect(clikDeployToolsAtOpen()).toBe('lean');
   });
 });
