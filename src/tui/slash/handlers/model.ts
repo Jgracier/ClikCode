@@ -23,7 +23,7 @@ import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../../../harnes
 import { applyClikCodeAgentSessionPolicy, assertRealModel, chooseGatewayModel } from '../../../commands/ai/sessions.js';
 import { releaseHeldLocalModel } from '../../../commands/ai/local-model.js';
 import { gatewayModelDetail, gatewayModelForWord, gatewayModelLabel, gatewayModels, gatewayUncensoredConsent, isAutomaticModelWord } from '../../../gateway/models.js';
-import { wakeOwnModel } from '../../../gateway/own-models.js';
+import { ownModelStatus } from '../../../gateway/own-models.js';
 import { GATEWAY_DEFAULT_EFFORT, GATEWAY_EFFORTS } from '../../../gateway/options.js';
 import { type HeadlessSlashHandler, saveSettings } from './shared.js';
 
@@ -203,8 +203,9 @@ export const modelHandlers = {
       // One of the user's own models, asleep: started now, so its GPU is starting while they type rather than
       // from their first message (which waits for it, "Starting model", and goes as soon as it is up).
       if (chosen?.own && chosen.own.state !== 'running') {
-        const state = await wakeOwnModel(chosen.id).catch(quiet('tui/slash/handlers/model'));
-        if (state === 'starting') {
+        const woken = await ownModelStatus(chosen.id).catch(quiet('tui/slash/handlers/model'));
+        if (woken?.state === 'failed') return emitHarnessOutput({ panel: 'settings-updated', text: `${chosen.id} could not start. ${woken.detail ?? 'Retry it from Hosted AI.'}` });
+        if (woken?.state === 'starting') {
           return emitHarnessOutput({ panel: 'settings-updated', text: `Starting ${chosen.id} on its GPU. Type away: your message waits and goes the moment it is ready.` });
         }
       }

@@ -43,7 +43,7 @@ interface GatewayModel {
   sources?: Array<{ id: string; access: GatewayAccess }>;
   /** One of the user's own models: one they run on ClikDeploy compute (GPUs they rent, or their own
    * server), not charged per token. `asleep` and `starting` ones are chosen like any other: the first
-   * message waits for the model to come up (agent/turn-recovery.ts startMayContinue).
+   * message waits for the model to come up (agent/turn-model-step.ts waitForModelStart).
    * `tools` false: the runtime it was started on cannot answer tool calls for it. */
   own?: { state: 'running' | 'asleep' | 'starting' | 'failed'; detail?: string; tools: boolean; /** The model the deployment serves: the list id is an opaque deployment id. */ modelId?: string };
 }

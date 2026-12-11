@@ -778,7 +778,7 @@ describe('runAgentLoop', () => {
   it("says a private model is finding a server from the start of the turn, not 'thinking'", async () => {
     const phases: string[] = [];
     const h = harness([{ text: 'answered' }], { onPhase: (phase) => phases.push(phase) });
-    const asked = vi.fn(async () => ({ phase: 'finding-server' as const }));
+    const asked = vi.fn(async () => ({ state: 'starting' as const, start: { phase: 'finding-server' as const } }));
     Object.assign(h.client, { startStatus: asked });
     const result = await runAgentLoop(h.input);
     expect(result.stopReason).toBe('completed');
@@ -886,7 +886,7 @@ describe('runAgentLoop', () => {
       const starting = { error: gatewayError('MODEL_STARTING', { retryAfter: 30 }) };
       const h = harness([...Array.from({ length: 12 }, () => starting), { servedModel: 'qwen', text: 'up' }], { onPhase: (phase) => phases.push(phase) });
       // The Gateway reports a start that usually takes 20 minutes.
-      Object.assign(h.client, { startStatus: async () => ({ phase: 'starting-model', elapsedS: 0, expectedS: 1200 }) });
+      Object.assign(h.client, { startStatus: async () => ({ state: 'starting', start: { phase: 'starting-model', elapsedS: 0, expectedS: 1200 } }) });
       const result = await driven(runAgentLoop(h.input));
       // 12 waits of 30s: past the 300s a failing step gets, within what the Gateway says the start takes.
       expect(result).toMatchObject({ text: 'up', stopReason: 'completed' });
@@ -916,21 +916,20 @@ describe('runAgentLoop', () => {
       expect(result).toMatchObject({ stopReason: 'completed' });
     });
 
-    it('gives up on a start that has taken twice what the Gateway says it takes, with what the Gateway said', async () => {
-      const h = harness([], {}, { error: gatewayError('MODEL_STARTING', { retryAfter: 30 }) });
-      // The Gateway's elapsed figure grows 30 s per reading, a start that usually takes 60 s: past 120 s at the second.
+    it('waits far past the usual time for as long as the Gateway says it is starting, and ends with its answer when the start fails', async () => {
+      const starting = { error: gatewayError('MODEL_STARTING', { retryAfter: 30 }) };
+      const h = harness(Array.from({ length: 200 }, () => starting), {}, { error: gatewayError('MODEL_UNAVAILABLE') });
       let readings = 0;
-      Object.assign(h.client, { startStatus: async () => ({ phase: 'starting-model', elapsedS: 90 + 30 * readings++, expectedS: 60 }) });
+      Object.assign(h.client, { startStatus: async () => ({ state: 'starting', start: { phase: 'starting-model', elapsedS: 90 + 30 * readings++, expectedS: 60 } }) });
       const result = await driven(runAgentLoop(h.input));
-      expect(result).toMatchObject({ isError: true, stopReason: 'model-error' });
-      expect(h.client.requests.length).toBeLessThanOrEqual(3);
+      expect(result).toMatchObject({ isError: true, stopReason: 'model-error', text: 'gateway: MODEL_UNAVAILABLE' });
+      expect(h.client.requests).toHaveLength(201);
     });
 
-    it('a start nothing reports on spends the step retry budget, then shows the Gateway\'s answer', async () => {
-      const h = harness([], {}, { error: gatewayError('MODEL_STARTING', { retryAfter: 30 }) });
-      const result = await driven(runAgentLoop(h.input));
-      expect(result).toMatchObject({ isError: true, stopReason: 'model-error' });
-      expect(h.client.requests).toHaveLength(300 / 30 + 1);
+    it('a start nothing reports on is waited for all the same: the Gateway still says it is starting', async () => {
+      const starting = { error: gatewayError('MODEL_STARTING', { retryAfter: 30 }) };
+      const h = harness([...Array.from({ length: 20 }, () => starting), { text: 'up' }]);
+      expect(await driven(runAgentLoop(h.input))).toMatchObject({ stopReason: 'completed', text: 'up' });
     });
 
     it('capacity contention on a model that is up spends the step retry budget: the loop ends with the Gateway\'s answer', async () => {
@@ -942,7 +941,7 @@ describe('runAgentLoop', () => {
 
     it('capacity contention on a model the Gateway reports still starting is waited for as a start', async () => {
       const h = harness([...Array.from({ length: 15 }, () => ({ error: gatewayError('MODEL_BUSY', { retryAfter: 30 }) })), { text: 'up' }]);
-      Object.assign(h.client, { startStatus: async () => ({ phase: 'starting-model', elapsedS: 0, expectedS: 1200 }) });
+      Object.assign(h.client, { startStatus: async () => ({ state: 'starting', start: { phase: 'starting-model', elapsedS: 0, expectedS: 1200 } }) });
       expect(await driven(runAgentLoop(h.input))).toMatchObject({ stopReason: 'completed', text: 'up' });
       expect(h.client.requests).toHaveLength(16);
     });
