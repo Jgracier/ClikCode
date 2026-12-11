@@ -106,9 +106,12 @@ export async function lockLooksStale(lockPath: string, raw: string): Promise<boo
   if (age > LOCK_TUNING.staleMs) return true;
   const owner = parseLockOwner(raw);
   if (!owner) return age > LOCK_TUNING.ownerlessStaleMs;
-  if (owner.host !== hostname()) return false;
-  if (owner.pidns !== undefined && owner.pidns !== pidNamespace()) return false;
-  return !pidIsAlive(owner.pid);
+  return ownerIsVisible(owner) && !pidIsAlive(owner.pid);
+}
+
+/** The owner's pid means the same process here: same host, same pid namespace. */
+function ownerIsVisible(owner: LockOwner): boolean {
+  return owner.host === hostname() && (owner.pidns === undefined || owner.pidns === pidNamespace());
 }
 
 /** Removes a stale lock without ever removing a fresh one.
@@ -258,8 +261,9 @@ export interface Lease {
 /** Takes `lockPath` as a lease when it is free or stale, or returns undefined
  * when a live holder has it. Held, it is refreshed every heartbeatMs with no
  * maxHoldMs, so it is judged by the same rule as any lock (lockLooksStale):
- * a holder that dies or stops refreshing loses it. */
-export async function tryLease(lockPath: string): Promise<Lease | undefined> {
+ * a holder that dies or stops refreshing loses it. `outranks` may take it
+ * from a live holder on this machine, by pid; that one finds out from held(). */
+export async function tryLease(lockPath: string, outranks?: (holderPid: number) => Promise<boolean>): Promise<Lease | undefined> {
   await ensurePrivateDirectory(dirname(lockPath));
   const pidns = pidNamespace();
   const owner: LockOwner = { pid: process.pid, host: hostname(), nonce: randomBytes(12).toString('hex'), at: new Date().toISOString(), ...(pidns ? { pidns } : {}) };
@@ -268,8 +272,13 @@ export async function tryLease(lockPath: string): Promise<Lease | undefined> {
     if (await createLock(lockPath, mine)) return leaseOf(lockPath, mine);
     const raw = await readFile(lockPath, 'utf8').catch(quiet('session/store/locks'));
     if (raw === undefined) continue; // Released between the two calls.
-    if (!await lockLooksStale(lockPath, raw)) return undefined;
-    await breakStaleLock(lockPath, raw, (current) => lockLooksStale(lockPath, current));
+    if (await lockLooksStale(lockPath, raw)) {
+      await breakStaleLock(lockPath, raw, (current) => lockLooksStale(lockPath, current));
+      continue;
+    }
+    const holder = parseLockOwner(raw);
+    if (!outranks || !holder || !ownerIsVisible(holder) || !await outranks(holder.pid)) return undefined;
+    await breakStaleLock(lockPath, raw);
   }
   return undefined;
 }
