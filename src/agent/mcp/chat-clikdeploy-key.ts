@@ -52,13 +52,14 @@ function unseal(sessionId: string, sealed: Buffer): string {
   return Buffer.concat([decipher.update(sealed.subarray(12, -16)), decipher.final()]).toString('utf8');
 }
 
-/** Dead keys go, and with them every file an older ClikCode wrote as text (`<chat>.json`). */
-function sweep(): void {
+/** Dead keys go, and the file an older ClikCode wrote as text for this chat (`<chat>.json`). Another chat's may be in use by a process of
+ * that version until its turn ends: it goes when that chat is opened again, or with age. */
+function sweep(sessionId: string): void {
   try {
     for (const name of readdirSync(directory())) {
       if (!/\.(?:json|sealed)$/.test(name)) continue;
       const path = join(directory(), name);
-      if (name.endsWith('.json') || Date.now() - statSync(path).mtimeMs > KEPT_MS) rmSync(path, { force: true });
+      if (name === `${sessionId}.json` || Date.now() - statSync(path).mtimeMs > KEPT_MS) rmSync(path, { force: true });
     }
   } catch (error) { swallowed('agent/mcp/chat-clikdeploy-key', error); }
 }
@@ -79,7 +80,7 @@ export function saveChatClikDeployKey(sessionId: string, value: ChatClikDeployKe
   const path = keyPath(sessionId);
   if (!path) throw new Error('Not a chat id.');
   mkdirSync(directory(), { recursive: true, mode: 0o700 });
-  sweep();
+  sweep(sessionId);
   writeFileSync(path, seal(sessionId, JSON.stringify(value)), { mode: 0o600 });
 }
 

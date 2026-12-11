@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile, mkdir, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile, mkdir, readdir, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -90,7 +90,9 @@ describe('a ClikDeploy key handed to one chat (the canvas turn running on this m
   it('is on disk only sealed, for its own chat, and the text files of older versions go', async () => {
     const directory = join(stateDirectory(), 'clikdeploy-chat');
     await mkdir(directory, { recursive: true });
-    await writeFile(join(directory, 'old-chat.json'), JSON.stringify(HANDED));
+    await writeFile(join(directory, 'chat-s.json'), JSON.stringify(HANDED));
+    await writeFile(join(directory, 'dead.json'), JSON.stringify(HANDED));
+    await utimes(join(directory, 'dead.json'), 1, 1);
     saveChatClikDeployKey('chat-s', HANDED);
     const names = await readdir(directory);
     expect(names.sort()).toEqual(['chat-s.sealed', 'seal']);
