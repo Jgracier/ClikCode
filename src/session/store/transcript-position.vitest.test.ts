@@ -6,7 +6,7 @@ import { readState } from '../state/read.js';
 import { writeState } from '../state/write.js';
 import { resetHarnessStateCaches } from '../state/index-file.js';
 import type { HarnessSession } from '../model.js';
-import { readTranscriptAt, transcriptPosition } from './transcripts.js';
+import { readTranscriptAt, transcriptPosition, transcriptPrefix } from './transcripts.js';
 import { DurableTurnCheckpoint } from '../../turn/turn-journal.js';
 
 describe('where a history stands in its log', () => {
@@ -75,6 +75,42 @@ describe('where a history stands in its log', () => {
       // A history the log does not hold is not placed.
       expect(transcriptPosition([...held.slice(0, 3), { role: 'assistant', content: 'something else' }], 't')).toBeUndefined();
       expect(transcriptPosition([...held, { role: 'user', content: 'not stored yet' }], 't')).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = previous;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the part of a history the log holds', () => {
+  it('names the start of a history whose last messages were folded in memory before their write landed, and nothing it does not hold', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'clikcode-prefix-'));
+    const previous = process.env.CLIKCODE_HOME;
+    process.env.CLIKCODE_HOME = root;
+    try {
+      const now = new Date().toISOString();
+      let state = await readState();
+      state.sessions.push({
+        id: 'p', route: 'gateway', accountId: null, provider: 'gateway', model: null, effort: 'platform-managed', permissionMode: 'bypass',
+        createdAt: now, updatedAt: now, status: 'active', messages: [{ role: 'user', content: 'one' }, { role: 'assistant', content: 'first answer' }, { role: 'user', content: 'two' }],
+      } as HarnessSession);
+      await writeState(state);
+      resetHarnessStateCaches();
+      state = await readState({ transcripts: ['p'] });
+      const stored = state.sessions.find((item) => item.id === 'p')!.messages!;
+      // The worker's history: the log's messages, then two folded in that the log does not have yet.
+      const held = [...stored, { role: 'assistant' as const, content: 'answer' }, { role: 'user' as const, content: 'three' }];
+      expect(transcriptPosition(held, 'p')).toBeUndefined();
+      const at = transcriptPrefix(held, 'p');
+      expect(at).toMatchObject({ end: 3 });
+      expect((await readTranscriptAt('p', at!))?.map((message) => message.content)).toEqual(['one', 'first answer', 'two']);
+      // A history that is exactly the log's is placed as it was (the whole of it).
+      expect(transcriptPrefix(stored, 'p')).toMatchObject({ end: 3 });
+      // Stops at the first message that is not the log's: what follows is sent, not read from the log.
+      expect(transcriptPrefix([stored[0]!, { role: 'assistant', content: 'a different answer' }, stored[2]!], 'p')).toMatchObject({ end: 1 });
+      // None of it is the log's: not placed, so sent whole.
+      expect(transcriptPrefix([{ role: 'user', content: 'elsewhere' }], 'p')).toBeUndefined();
+      expect(transcriptPrefix(held, 'no-such-conversation')).toBeUndefined();
     } finally {
       if (previous === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = previous;
       await rm(root, { recursive: true, force: true });

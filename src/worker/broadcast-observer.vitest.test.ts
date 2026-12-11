@@ -4,8 +4,10 @@ import { MarkSequencer } from '../turn/turn-marks.js';
 
 /** Where a history stands in its log: every one placed, but the ones a test marks as not. */
 const unplaced = vi.hoisted(() => new WeakSet<object>());
+/** Histories the log holds only the start of: how many of their messages it has. */
+const logHolds = vi.hoisted(() => new WeakMap<object, number>());
 vi.mock('../session/store/transcripts.js', () => ({
-  transcriptPosition: (messages: unknown[]) => unplaced.has(messages) ? undefined : { gen: 'g1', end: messages.length },
+  transcriptPrefix: (messages: unknown[]) => unplaced.has(messages) ? undefined : { gen: 'g1', end: logHolds.get(messages) ?? messages.length },
 }));
 import { BroadcastObserver, windowReadsSaved } from './broadcast-observer.js';
 
@@ -384,6 +386,74 @@ describe('a window that stops reading', () => {
   });
 });
 
+describe('the allowance of a window that was sent whole snapshots', () => {
+  /** A socket whose reader takes `read(n)` bytes of what was queued. */
+  function slowSocket() {
+    let destroyed = false;
+    const socket = {
+      writableLength: 0,
+      get destroyed() { return destroyed; },
+      write(frame: string) { this.writableLength += Buffer.byteLength(frame); return false; },
+      destroy() { destroyed = true; },
+      read(bytes: number) { this.writableLength = Math.max(0, this.writableLength - bytes); },
+    };
+    return socket;
+  }
+  const whole = () => Array.from({ length: 20 }, () => ({ role: 'assistant', content: 'x'.repeat(1024 * 1024) }));
+
+  it('counts every snapshot still unread: a small one after large ones does not shrink it (2026-12-11: three 81 MB, then 17 KB, three windows dropped)', () => {
+    const observer = new BroadcastObserver();
+    const window = slowSocket();
+    windowReadsSaved(window as unknown as Socket);
+    observer.attach(window as unknown as Socket);
+    for (let index = 0; index < 3; index += 1) { const messages = whole(); unplaced.add(messages); observer.render({ id: 's', messages } as never); }
+    expect(window.writableLength).toBeGreaterThan(60 * 1024 * 1024);
+    // A small snapshot, then more events: the three large ones are still queued.
+    observer.render({ id: 's' } as never);
+    observer.startTurn('working');
+    observer.response('next words');
+    expect(window.destroyed).toBe(false);
+  });
+
+  it('gives the allowance back as the window reads, and still lets go of one that falls behind beyond it', () => {
+    const observer = new BroadcastObserver();
+    const window = slowSocket();
+    windowReadsSaved(window as unknown as Socket);
+    observer.attach(window as unknown as Socket);
+    const messages = whole();
+    unplaced.add(messages);
+    observer.render({ id: 's', messages } as never);
+    const snapshot = window.writableLength;
+    observer.startTurn('working');
+    // It reads the whole snapshot: the allowance is spent, and the limit is the plain one again.
+    window.read(snapshot);
+    const chunk = 'y'.repeat(1024 * 1024);
+    for (let index = 0; index < 10; index += 1) observer.response(chunk);
+    expect(window.destroyed).toBe(false);
+    for (let index = 0; index < 20; index += 1) observer.response(chunk);
+    expect(window.destroyed).toBe(true);
+  });
+
+  it('counts only the part of a snapshot the window has not read', () => {
+    const observer = new BroadcastObserver();
+    const window = slowSocket();
+    windowReadsSaved(window as unknown as Socket);
+    observer.attach(window as unknown as Socket);
+    const messages = whole();
+    unplaced.add(messages);
+    observer.render({ id: 's', messages } as never);
+    const snapshot = window.writableLength;
+    observer.startTurn('working');
+    // Half of it read; 24 MB of deltas then queue behind the rest: behind by more than the limit beyond the unread snapshot.
+    window.read(Math.floor(snapshot / 2));
+    const chunk = 'y'.repeat(1024 * 1024);
+    for (let index = 0; index < 10; index += 1) observer.response(chunk);
+    expect(window.destroyed).toBe(false);
+    for (let index = 0; index < 10; index += 1) observer.response(chunk);
+    expect(window.destroyed).toBe(true);
+  });
+});
+
 describe('an approval another process can see', () => {
   it('tells the worker which approval waits, oldest first, and when none does', async () => {
     const observer = new BroadcastObserver();
@@ -758,6 +828,19 @@ describe('a snapshot for a window that reads the saved conversation itself', () 
     observer.render({ id: 's', messages } as never);
     expect(reads.frames[0]).toMatchObject({ session: { messages } });
     expect((reads.frames[0] as { saved?: unknown }).saved).toBeUndefined();
+  });
+
+  it('sends only the messages the log does not hold yet, after naming the ones it does', () => {
+    const observer = new BroadcastObserver();
+    const reads = fakeClient();
+    windowReadsSaved(reads.socket);
+    observer.attach(reads.socket);
+    const messages = Array.from({ length: 10 }, (_, index) => ({ role: 'user', content: `m${index}` }));
+    logHolds.set(messages, 7);
+    observer.render({ id: 's', messages } as never);
+    const frame = reads.frames[0] as { session: { messages: { content: string }[] }; saved: { count: number; gen: string; end: number } };
+    expect(frame.saved).toEqual({ count: 10, gen: 'g1', end: 7 });
+    expect(frame.session.messages.map((message) => message.content)).toEqual(['m7', 'm8', 'm9']);
   });
 
   it('sends a conversation with no messages as it is', () => {

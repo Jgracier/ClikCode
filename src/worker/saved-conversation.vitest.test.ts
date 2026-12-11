@@ -55,4 +55,29 @@ describe('a window reading the history a snapshot names', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('reads the part the log holds and appends the messages the snapshot carried after it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'clikcode-saved-tail-'));
+    const previous = process.env.CLIKCODE_HOME;
+    process.env.CLIKCODE_HOME = root;
+    try {
+      const now = new Date().toISOString();
+      const state = await readState();
+      state.sessions.push({
+        id: 's', route: 'gateway', accountId: null, provider: 'gateway', model: null, effort: 'platform-managed', permissionMode: 'bypass',
+        createdAt: now, updatedAt: now, status: 'active', messages: [{ role: 'user', content: 'one' }, { role: 'assistant', content: 'first answer' }],
+      } as HarnessSession);
+      await writeState(state);
+      const stored = await read();
+      const at = transcriptPosition(stored.messages!)!;
+      const tail = [{ role: 'user' as const, content: 'two' }, { role: 'assistant' as const, content: 'folded, not written yet' }];
+      const snapshot = { type: 'snapshot' as const, session: { id: 's', messages: tail } as HarnessSession, saved: { count: 4, ...at } };
+      const whole = await withSavedConversation(snapshot);
+      expect(whole.session.messages?.map((message) => message.content)).toEqual(['one', 'first answer', 'two', 'folded, not written yet']);
+      expect(whole).not.toHaveProperty('saved');
+    } finally {
+      if (previous === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = previous;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -22,7 +22,7 @@ import type { HarnessActivityEvent } from '../harness/prompter.js';
 import type { TurnUsage } from '../harness/protocol/turn-usage.js';
 import type { HarnessSession, OpenThought, TurnMark } from '../session/model.js';
 import { remapOffset } from '../turn/checkpoint.js';
-import { transcriptPosition } from '../session/store/transcripts.js';
+import { transcriptPrefix } from '../session/store/transcripts.js';
 import { MarkSequencer, stepThought, settledThought, upsertMark, type TurnMarkJournal } from '../turn/turn-marks.js';
 import type { PlanEntry } from '../tui/render/plan-block.js';
 import type { ApprovalPreview } from '../tui/render/approval-block.js';
@@ -59,24 +59,43 @@ export function windowReadsSaved(socket: Socket): void {
 /** The event as this window is sent it: a snapshot for a window that reads the
  * saved conversation leaves the messages out, saying where they stand in the
  * log (its generation and how many), so the window reads exactly those. A
- * history this process cannot place in the log -- a turn's answer folded in
- * memory before its write landed -- is sent whole. */
+ * history the log holds only the start of -- a turn's answer folded in memory
+ * before its write landed -- is sent as that start plus the messages after it
+ * (`saved.end` below `count`): not the conversation again. Only a history none
+ * of which this process can place in the log is sent whole. */
 function forWindow(socket: Socket, event: WorkerEvent): WorkerEvent {
   if (event.type !== 'snapshot' || !event.session.messages || !readsSaved.has(socket)) return event;
-  const at = transcriptPosition(event.session.messages, event.session.id);
-  if (!at) return event;
   const { messages, ...rest } = event.session;
-  return { ...event, session: rest as HarnessSession, saved: { count: messages.length, ...at } };
+  const at = transcriptPrefix(messages, event.session.id);
+  if (!at) return event;
+  if (at.end >= messages.length) return { ...event, session: rest as HarnessSession, saved: { count: messages.length, ...at } };
+  return { ...event, session: { ...rest, messages: messages.slice(at.end) } as HarnessSession, saved: { count: messages.length, ...at } };
 }
 
-/** Bytes of the last snapshot a window was sent. A snapshot that carries the
- * whole conversation (one this worker cannot place in the log, or a window
- * that does not read it) is queued in one write; on a long conversation it
- * alone is past MAX_UNREAD_BYTES, and the very next event -- the running
- * turn's next delta, a fraction of a second later -- dropped a window that
- * had not fallen behind at all, before it could read the answer to its
- * attach. Behind is what it has not read beyond that snapshot. */
-const snapshotBytes = new WeakMap<Socket, number>();
+/** What a window has been sent and not yet read, by snapshot. A snapshot that
+ * carries a whole conversation (one this worker cannot place in the log) is
+ * queued in one write, and on a long conversation it alone is past
+ * MAX_UNREAD_BYTES; the events after it must not drop a window that has not
+ * fallen behind at all. So the allowance is every snapshot still unread, each
+ * counted for the part of it the window has not yet taken: a later, smaller
+ * snapshot does not replace the allowance of an earlier large one still queued
+ * (the three 81 MB snapshots of one attach, then a 17 KB one, 2026-12-11).
+ * Behind is what it has not read beyond those. `written` is the bytes this
+ * module has queued for the socket (it is the only writer of events); the
+ * unread ones are the last `writableLength` of them. */
+const written = new WeakMap<Socket, number>();
+const queuedSnapshots = new WeakMap<Socket, Array<{ end: number; bytes: number }>>();
+
+/** Bytes of snapshots this window has been sent and has not read. */
+function unreadSnapshotBytes(socket: Socket): number {
+  const list = queuedSnapshots.get(socket);
+  if (!list?.length) return 0;
+  const taken = (written.get(socket) ?? 0) - socket.writableLength;
+  while (list.length && list[0]!.end <= taken) list.shift();
+  let unread = 0;
+  for (const snapshot of list) unread += snapshot.end - Math.max(snapshot.end - snapshot.bytes, taken);
+  return unread;
+}
 
 /** A snapshot this large sent whole is said, with whether the window reads the saved conversation. */
 const LARGE_SNAPSHOT_BYTES = 4 * 1024 * 1024;
@@ -85,17 +104,22 @@ const LARGE_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 export function sendEvent(socket: Socket, event: WorkerEvent): void {
   if (socket.destroyed) return;
   const unread = socket.writableLength;
-  if (unread > MAX_UNREAD_BYTES + (snapshotBytes.get(socket) ?? 0)) {
-    lifecycle('worker.client.dropped', { unreadBytes: unread, snapshotBytes: snapshotBytes.get(socket) ?? 0 });
+  const snapshots = unreadSnapshotBytes(socket);
+  if (unread > MAX_UNREAD_BYTES + snapshots) {
+    lifecycle('worker.client.dropped', { unreadBytes: unread, snapshotBytes: snapshots });
     socket.destroy();
     return;
   }
   const sent = forWindow(socket, event);
   const frame = encodeFrame(sent);
+  const bytes = Buffer.byteLength(frame);
+  const end = (written.get(socket) ?? 0) + bytes;
+  written.set(socket, end);
   if (sent.type === 'snapshot') {
-    const bytes = Buffer.byteLength(frame);
-    snapshotBytes.set(socket, bytes);
-    if (bytes >= LARGE_SNAPSHOT_BYTES) lifecycle('worker.snapshot.whole', { bytes, messages: sent.session.messages?.length ?? 0, readsSaved: readsSaved.has(socket) });
+    const list = queuedSnapshots.get(socket) ?? [];
+    list.push({ end, bytes });
+    queuedSnapshots.set(socket, list);
+    if (bytes >= LARGE_SNAPSHOT_BYTES) lifecycle('worker.snapshot.whole', { bytes, messages: sent.session.messages?.length ?? 0, readsSaved: readsSaved.has(socket), saved: sent.saved !== undefined });
   }
   socket.write(frame);
 }

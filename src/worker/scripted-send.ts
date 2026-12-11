@@ -78,7 +78,9 @@ export async function sendScriptedTurn(config: Conf, sessionId: string, prompt: 
 
 /** True once the turn has run; false when the worker went away before it
  * started, and the message was taken back out of its queue to be sent again. */
-function turnThroughWorker(client: WorkerClient, sessionId: string, text: string, signal?: AbortSignal): Promise<boolean> {
+function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: string, signal?: AbortSignal): Promise<boolean> {
+  /** The connection the turn is followed on: the one it was sent on, or the one that took its place after the worker let that window go. */
+  let client = firstClient;
   const startedAt = new Date().toISOString();
   const compacting = isCompactRequest(text);
   const initial = client.initialEvent;
@@ -101,6 +103,8 @@ function turnThroughWorker(client: WorkerClient, sessionId: string, text: string
       client.off('event', onEvent);
       client.off('close', onClose);
       signal?.removeEventListener('abort', onAbort);
+      // The caller closes the connection it passed; one that replaced it is closed here.
+      if (client !== firstClient) { client.send({ type: 'detach' }); client.close(); }
       settle();
     };
     const dequeue = async (): Promise<void> => {
@@ -225,7 +229,44 @@ function turnThroughWorker(client: WorkerClient, sessionId: string, text: string
       void dequeue().then(() => finish(() => rejectTurn(turnCancelledError())), (error: unknown) => finish(() => rejectTurn(error)));
     };
     client.on('event', onEvent);
-    const onClose = (): void => onGone();
+    /** The connection ended with no word from the worker. A worker lets go of a window that has not read what it was sent (broadcast-observer.ts
+     * sendEvent): the worker is then alive and the turn still running in it. The turn is followed on a new connection; only a worker that
+     * cannot be reached is gone. */
+    let reattaching = false;
+    const onClose = (): void => {
+      if (settled || reattaching) return;
+      reattaching = true;
+      void (async () => {
+        for (let attempt = 0; attempt < 3 && !settled; attempt += 1) {
+          const next = await WorkerClient.attachExisting(sessionId).catch(quiet('worker/scripted-send'));
+          if (settled) { next?.send({ type: 'detach' }); next?.close(); return; }
+          if (next) { follow(next); return; }
+          await sleep(250);
+        }
+        reattaching = false;
+        if (!settled) onGone();
+      })();
+    };
+    /** Carry on watching the same turn on `next`: it is told where the turn stands by its first snapshot. */
+    const follow = (next: WorkerClient): void => {
+      client.off('event', onEvent);
+      client.off('close', onClose);
+      if (client !== firstClient) client.close();
+      client = next;
+      reattaching = false;
+      next.on('event', onEvent);
+      next.on('close', onClose);
+      const snapshot = next.initialEvent;
+      if (snapshot?.type !== 'snapshot') return;
+      if (snapshot.live) {
+        running = !snapshot.live.vendorWork;
+        if (snapshot.live.prompt?.trim() === text) ours = true;
+        return;
+      }
+      // Nothing is running: the turn ended while this was away.
+      if (ours || answered) void done().catch((error: unknown) => finish(() => rejectTurn(error)));
+      else onGone();
+    };
     client.on('close', onClose);
     signal?.addEventListener('abort', onAbort, { once: true });
     client.send({ type: 'submit', text, echo: true });
