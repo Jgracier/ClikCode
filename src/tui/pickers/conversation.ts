@@ -77,6 +77,9 @@ export async function selectProviderConversation(config: Conf, rl: HarnessPrompt
   if (selected === '__gateway__') return moveToAgentRoute(config, rl, id, 'gateway', options.offerLocal === true);
   if (selected === '__clikcode_local__') return moveToAgentRoute(config, rl, id, 'clikcode-local');
   // A provider that has to be downloaded first is, in the background (commands/ai/harness.ts).
-  options.onSwitch?.(await moveToProvider(id, selected, { prompter: rl, background: true }));
+  // The move is awaited on its own line: `options.onSwitch?.(await moveToProvider(...))` never evaluates its argument when no `onSwitch`
+  // was given (an optional call skips its arguments), so the terminal's /provider, which passes none, moved nothing (from 2026-12-09).
+  const switched = await moveToProvider(id, selected, { prompter: rl, background: true });
+  options.onSwitch?.(switched);
   return id;
 }
