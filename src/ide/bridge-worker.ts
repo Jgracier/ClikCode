@@ -14,6 +14,8 @@ export class WorkerLink {
   /** Seen waiting-start without its waiting-stop: a turn is running on this
    * conversation's worker, whichever client started it. */
   workerTurnRunning = false;
+  /** The same for the vendor's own background work, which no message waits behind: one sent over it starts a turn. */
+  vendorWorkRunning = false;
   /** The last turn ended stopped: nothing queued behind it runs until the user acts. */
   stopped = false;
   /** `taken`: the worker has said it has the submit (a turn started, queued, or failed). Until then it may only be in the socket. */
@@ -31,7 +33,9 @@ export class WorkerLink {
     const client = await WorkerClient.attach(sessionId, { signInStates: true });
     const initial = await client.initialSnapshot;
     this.worker = { sessionId, client };
-    this.workerTurnRunning = initial.type === 'snapshot' && Boolean(initial.live);
+    const live = initial.type === 'snapshot' ? initial.live : undefined;
+    this.workerTurnRunning = Boolean(live) && !live?.vendorWork;
+    this.vendorWorkRunning = Boolean(live?.vendorWork);
     this.host.channel.send({ type: 'worker', sessionId, event: initial });
     // An editor that shows what a running sub-agent says (the `subagent-rows` feature) is told as it is said; asked before the first event, so none is missed.
     if (this.host.features.has('subagent-rows')) client.send({ type: 'watch-subagents', on: true });
@@ -49,7 +53,7 @@ export class WorkerLink {
       const midTurn = this.workerTurnRunning || Boolean(this.turnWaiter);
       const untaken = this.untakenSubmit();
       this.worker = undefined;
-      this.workerTurnRunning = false;
+      this.workerTurnRunning = this.vendorWorkRunning = false;
       // A worker that left before saying it had the message never ran it: it goes to the worker that replaces this one (bridge-turns.ts).
       if (untaken) this.failTurn(new WorkerRetiring('The worker left before it took the message.'));
       else if (midTurn) this.failTurn(new Error('session worker connection closed unexpectedly'));
@@ -81,7 +85,7 @@ export class WorkerLink {
     const worker = this.worker;
     if (!worker) return;
     this.worker = undefined;
-    this.workerTurnRunning = false;
+    this.workerTurnRunning = this.vendorWorkRunning = false;
     // The panel no longer shows that conversation: its sign-ins come down,
     // and the worker gives them to a window that does (its detach).
     this.signIns.withdrawAll();
@@ -91,11 +95,13 @@ export class WorkerLink {
   onWorkerEvent(sessionId: string, client: WorkerClient, event: WorkerEvent): void {
     // The prompt was not started: the editor keeps showing it, and the turn is sent again to the worker that replaces this one (bridge-turns.ts).
     if (event.type === 'submit-rejected' && event.retry) { this.failTurn(new WorkerRetiring(event.message)); return; }
-    if (this.turnWaiter && (event.type === 'waiting-start' || event.type === 'submit-queued' || event.type === 'turn-error')) this.turnWaiter.taken = true;
+    if (this.turnWaiter && ((event.type === 'waiting-start' && !event.vendorWork) || event.type === 'submit-queued' || event.type === 'turn-error')) this.turnWaiter.taken = true;
     this.host.channel.send({ type: 'worker', sessionId, event, ...(event.type === 'note' ? { level: noticeLevel(event.message) } : {}) });
     switch (event.type) {
       case 'waiting-start':
-        this.workerTurnRunning = true;
+        this.vendorWorkRunning = event.vendorWork === true;
+        this.workerTurnRunning = !this.vendorWorkRunning;
+        if (this.vendorWorkRunning) return;
         this.stopped = false;
         return;
       case 'sign-in-pending':
@@ -132,6 +138,9 @@ export class WorkerLink {
         if (this.turnWaiter) this.turnWaiter.error = new TurnFailed(event.message);
         return;
       case 'waiting-stop': {
+        // The vendor's own work ended: a message sent meanwhile is still on its way to its own turn.
+        this.vendorWorkRunning = false;
+        if (event.vendorWork) { this.refreshFigures(); return; }
         this.workerTurnRunning = false;
         this.stopped = event.stopped === true;
         const waiter = this.turnWaiter;
@@ -142,9 +151,7 @@ export class WorkerLink {
         // started) ended: what was queued behind it is this client's to send.
         // Its own turn's caller drains once the turn returns.
         else this.host.scheduleDrain();
-        // The turn's cost is on the conversation's figure now. Started on a later tick, so even a synchronous throw is a
-        // logged rejection rather than an exception out of the socket's event handler.
-        void Promise.resolve().then(() => (this.host.shown ? this.host.refreshUsage() : this.host.emitContext())).catch(quiet('ide/bridge-worker'));
+        this.refreshFigures();
         return;
       }
       case 'queue-changed':
@@ -173,6 +180,12 @@ export class WorkerLink {
     }
   }
 
+  /** The turn's cost is on the conversation's figure now. Started on a later tick, so even a synchronous throw is a
+   * logged rejection rather than an exception out of the socket's event handler. */
+  private refreshFigures(): void {
+    void Promise.resolve().then(() => (this.host.shown ? this.host.refreshUsage() : this.host.emitContext())).catch(quiet('ide/bridge-worker'));
+  }
+
   /** A submit was sent and the worker has not said it has it: it may never have been read. */
   private untakenSubmit(): boolean {
     return Boolean(this.turnWaiter) && !this.turnWaiter?.taken && !this.workerTurnRunning;
@@ -187,5 +200,10 @@ export class WorkerLink {
   /** A turn is running here, or this client is waiting on one it sent. */
   get running(): boolean {
     return this.workerTurnRunning || Boolean(this.turnWaiter);
+  }
+
+  /** Anything runs here, the vendor's background work included: what would be cut off if the chat moved or was deleted. */
+  get busy(): boolean {
+    return this.running || this.vendorWorkRunning;
   }
 }

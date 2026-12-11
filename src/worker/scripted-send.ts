@@ -82,8 +82,8 @@ function turnThroughWorker(client: WorkerClient, sessionId: string, text: string
   const startedAt = new Date().toISOString();
   const compacting = isCompactRequest(text);
   const initial = client.initialEvent;
-  /** Whether any turn is running, and whether it is this one. */
-  let running = initial?.type === 'snapshot' && Boolean(initial.live);
+  /** Whether a turn this message waits behind is running (the vendor's background work is not one), and whether it is this one. */
+  let running = initial?.type === 'snapshot' && Boolean(initial.live) && !initial.live?.vendorWork;
   let ours = false;
   let queuedTurnId: string | undefined;
   let failure: Error | undefined;
@@ -145,7 +145,7 @@ function turnThroughWorker(client: WorkerClient, sessionId: string, text: string
           queuedTurnId = event.queuedTurnId;
           return;
         case 'waiting-start':
-          running = true;
+          running = !event.vendorWork;
           if (following) {
             clearTimeout(following);
             following = undefined;
@@ -158,7 +158,7 @@ function turnThroughWorker(client: WorkerClient, sessionId: string, text: string
           if (event.prompt?.trim() === text || (compacting && event.message === COMPACTING)) ours = true;
           return;
         case 'snapshot':
-          if (event.live) running = true;
+          if (event.live) running = !event.live.vendorWork;
           if (event.live?.prompt?.trim() === text) ours = true;
           return;
         case 'activity':

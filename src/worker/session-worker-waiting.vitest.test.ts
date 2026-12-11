@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import type { HarnessSession } from '../session/model.js';
+import { enqueueSessionTurn } from '../turn/checkpoint.js';
 import { WorkerClient } from './client.js';
 import { listWorkerRecords, readWorkerRecord, writeWorkerRecord } from './registry.js';
 import type { WorkerEvent } from './protocol.js';
@@ -207,6 +208,17 @@ async function storedSession(id: string): Promise<HarnessSession> {
   return (await readState()).sessions.find((item) => item.id === id)!;
 }
 
+/** The queue changes with no turn running: a message waiting in it is taken back. */
+async function changeQueue(sessionId: string, client: WorkerClient, id: string): Promise<void> {
+  const state = await readState({ transcripts: [sessionId] });
+  const submittedAt = new Date().toISOString();
+  enqueueSessionTurn(state.sessions.find((item) => item.id === sessionId)!, { id, text: 'never mind', submittedAt }, submittedAt);
+  await writeState(state);
+  const taken = eventsUntil(client, 'unqueued');
+  client.send({ type: 'unqueue', id });
+  await taken;
+}
+
 /** A background command that finishes when the test says so. */
 const gatedCommand = (gate: string, then: string): string => `while [ ! -e ${JSON.stringify(gate)} ]; do sleep 0.05; done; ${then}`;
 
@@ -303,17 +315,22 @@ describe('a session worker waits for what it should', () => {
     } finally { process.env.CLIKCODE_LIFECYCLE_LOG = '0'; }
   }, 60_000);
 
-  it('a steer that found no turn, and its take-back, are in the lifecycle log by the window\'s id', async () => {
+  it('a message queued behind a turn, and its take-back, are in the lifecycle log by the window\'s id', async () => {
     process.env.CLIKCODE_LIFECYCLE_LOG = '1';
     try {
       const session = await gatewaySession();
       const client = await attach(session.id);
+      client.send({ type: 'submit', text: 'say hi', echo: true });
+      const turn = await gateway!.next();
       const answered = eventsUntil(client, 'submission');
       client.send({ type: 'steer', text: 'a private note', id: 'steer-7', mode: 'queue' });
       await answered;
       const taken = eventsUntil(client, 'unqueued');
       client.send({ type: 'unqueue', id: 'steer-7' });
       await taken;
+      const over = eventsUntil(client, 'waiting-stop');
+      turn.respond(text('hi'));
+      await over;
       const logPath = join(process.env.CLIKCODE_HOME!, 'logs', 'lifecycle.log');
       type Line = { event: string; role: string; session?: string; id?: string; sendId?: string; disposition?: string; outcome?: string };
       const seen = (await import('node:fs/promises')).readFile(logPath, 'utf8')
@@ -606,9 +623,8 @@ describe('a window at its prompt', () => {
     const other = await attach(session.id);
     // The queue as this window read it (taking the mark attaches it).
     const mark = await workerQueueMark(session.id);
-    // Idle window: the typed-as-the-turn-ended race queues a message.
     const queued = questionOrWorker(session.id, idlePrompt, mark);
-    other.send({ type: 'steer', text: 'queued while idle', id: 'late-1' });
+    await changeQueue(session.id, other, 'late-1');
     expect(await queued).toEqual({ woke: 'queue' });
 
     // And a turn started by someone else wakes it with that turn's prompt.
@@ -626,9 +642,7 @@ describe('a window at its prompt', () => {
     const session = await gatewaySession();
     const other = await attach(session.id);
     const mark = await workerQueueMark(session.id);
-    const answered = new Promise<void>((resolve) => other.once('event', () => resolve()));
-    other.send({ type: 'steer', text: 'queued before the prompt', id: 'late-2' });
-    await answered;
+    await changeQueue(session.id, other, 'late-2');
     // Wait until this window's connection has seen it too, then open the prompt.
     const deadline = Date.now() + 10_000;
     while (await workerQueueMark(session.id) === mark && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -641,9 +655,7 @@ describe('a window at its prompt', () => {
     // The window's first pass: the mark, then the queue read from state --
     // all before this window had any connection of its own.
     const mark = await workerQueueMark(session.id);
-    const answered = new Promise<void>((resolve) => other.once('event', () => resolve()));
-    other.send({ type: 'steer', text: 'queued while connecting', id: 'late-3' });
-    await answered;
+    await changeQueue(session.id, other, 'late-3');
     await expect(promptWithin(questionOrWorker(session.id, idlePrompt, mark))).resolves.toEqual({ woke: 'queue' });
   }, 60_000);
 
@@ -652,9 +664,7 @@ describe('a window at its prompt', () => {
     // No worker yet when the mark is taken; another window starts one and queues.
     const mark = await workerQueueMark(session.id);
     const other = await attach(session.id);
-    const answered = new Promise<void>((resolve) => other.once('event', () => resolve()));
-    other.send({ type: 'steer', text: 'queued on a new worker', id: 'late-4' });
-    await answered;
+    await changeQueue(session.id, other, 'late-4');
     await expect(promptWithin(questionOrWorker(session.id, idlePrompt, mark))).resolves.toEqual({ woke: 'queue' });
     // Read again, the next mark is this connection's: the prompt waits for a key.
     await expect(questionOrWorker(session.id, async () => 'typed', await workerQueueMark(session.id))).resolves.toEqual({ line: 'typed' });
@@ -757,19 +767,13 @@ describe('a message typed as the turn ends', () => {
       client.off('event', record);
       // The next round starts from an empty queue and an idle worker. A message queued while the turn was ending is sent by the worker
       // as a turn of its own, answered here; wait for that turn to END, not a fixed while: on a slow machine it was still running when
-      // the next round submitted, which queued behind it and never reached the model. One that landed after the turn had ended is
-      // not sent by the worker (a window at its prompt does that, and this client has none), so it stays queued -- waiting the whole
-      // deadline for it cost every such round 10 s. So wait for a turn only once the worker has started one.
+      // the next round submitted, which queued behind it and never reached the model.
       const settleBy = Date.now() + 10_000;
-      const noTurnBy = Date.now() + 1_500;
-      while (((await storedSession(session.id)).queuedTurns?.length ?? 0) > 0 && Date.now() < settleBy && (workerRunning() || Date.now() < noTurnBy)) await new Promise((resolve) => setTimeout(resolve, 20));
+      while (((await storedSession(session.id)).queuedTurns?.length ?? 0) > 0 && Date.now() < settleBy) await new Promise((resolve) => setTimeout(resolve, 20));
       await new Promise((resolve) => setTimeout(resolve, 150));
       while (workerRunning() && Date.now() < settleBy) await new Promise((resolve) => setTimeout(resolve, 20));
       gateway!.autoAnswer = undefined;
-      const state = await readState();
-      const found = state.sessions.find((item) => item.id === session.id)!;
-      delete found.queuedTurns;
-      await writeState(state);
+      expect((await storedSession(session.id)).queuedTurns ?? [], 'the worker sends what was typed as the turn ended').toEqual([]);
     }
     expect(lost).toBe(0);
   }, 120_000);

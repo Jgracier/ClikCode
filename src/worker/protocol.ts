@@ -261,7 +261,9 @@ export type WorkerEvent =
       vendorWork?: true }
   /** The turn is over. `stopped`: it was stopped (Esc or Ctrl+C in any
    * window), so every window ends it as stopped, not finished. */
-  | { type: 'waiting-stop'; stopped?: true }
+  | { type: 'waiting-stop'; stopped?: true;
+      /** What ended is the vendor's own background work (see waiting-start), not a turn a client sent. */
+      vendorWork?: true }
   /** A Stop was accepted (a turn is being aborted, or one about to start
    * will be): the one source of a client's "stopping". Ended by waiting-stop
    * or `stop-done`. */

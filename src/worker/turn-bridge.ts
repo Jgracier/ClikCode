@@ -317,14 +317,14 @@ function showLive(rl: TerminalHarnessPrompter, tracker: WorkerTracker): void {
 }
 
 /** Whether the conversation's worker is running a turn right now, and with
- * what prompt (`{}` from a worker too old to name it) -- the worker's own
+ * what prompt (`{}` from a worker too old to name it; `vendorWork` for the vendor's own background work) -- the worker's own
  * answer. The journal alone cannot say: a crashed worker leaves one behind on
  * purpose. Attaches to a running worker; never starts one. */
-export async function workerTurn(sessionId: string): Promise<{ prompt?: string } | undefined> {
+export async function workerTurn(sessionId: string): Promise<{ prompt?: string; vendorWork?: true } | undefined> {
   const client = await connect(sessionId, false).catch(quiet('worker/turn-bridge'));
   const tracker = client ? trackers.get(client) : undefined;
   if (!tracker?.running) return undefined;
-  return tracker.prompt !== undefined ? { prompt: tracker.prompt } : {};
+  return { ...(tracker.prompt !== undefined ? { prompt: tracker.prompt } : {}), ...(tracker.vendorWork ? { vendorWork: true as const } : {}) };
 }
 
 /** Follows the turn the worker is running to its end, exactly as if this
@@ -524,11 +524,15 @@ async function driveWorkerTurn(
             if (event.retry) finish('worker-replaced', () => rejectTurn(new Error('The conversation\'s worker was being replaced, so the message was not sent. Send it again.')));
             return;
           case 'queue-changed':
+            // A message queued over the vendor's background work does not wait behind it: the loop sends it.
+            if (stillRunning && tracker.vendorWork) finish('queued-over-vendor-work', () => resolveTurn());
+            return;
           case 'retire-declined':
             return;
           case 'waiting-start':
-            // Already reflected: the caller calls rl.startWaiting() itself,
-            // below, before this event could possibly arrive.
+            // This window's own turn: the caller calls rl.startWaiting() itself. Over the vendor's background work
+            // it only followed, another turn began: the loop follows that one, drawn as itself.
+            if (stillRunning) finish('another-turn', () => resolveTurn());
             return;
         }
       };
@@ -589,6 +593,8 @@ async function driveWorkerTurn(
             }
           }
           const result = await commandDuringTurn(sessionId, text);
+          // Queued behind the turn; the vendor's background work is not one to wait for.
+          if (result.commandOutcome !== 'applied' && stillRunning && tracker.vendorWork) finish('command-over-vendor-work', () => resolveTurn());
           // /model, /effort, /permissions applied now: the turn learns of it from the worker.
           if (result.commandOutcome === 'applied') {
             const changed = (await readState({ transcripts: [] })).sessions.find((item) => item.id === sessionId);

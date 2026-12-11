@@ -48,7 +48,7 @@ afterEach(async () => {
   await terminateSpawnedWorkers();
   if (previousHome === undefined) delete process.env.CLIKCODE_HOME;
   else process.env.CLIKCODE_HOME = previousHome;
-  if (root) await rm(root, { recursive: true, force: true });
+  if (root) await rm(root, { recursive: true, force: true, maxRetries: 10 });
   root = undefined;
 });
 

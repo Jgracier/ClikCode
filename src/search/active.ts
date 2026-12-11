@@ -56,6 +56,7 @@ function stepOf(turn: NonNullable<HarnessSession['pendingTurn']>): string | unde
   const last = calls.at(-1);
   if (turn.response?.trim() && (!last || last.responseOffset < turn.response.length)) return 'writing its answer';
   if (last) return `after ${oneLine(last.event.label, 120)}${last.event.kind === 'tool-error' ? ' (failed)' : ''}`;
+  if (turn.waitingOn) return `waiting on ${oneLine(turn.waitingOn, 120)}`;
   return turn.outputStarted ? 'working' : 'thinking';
 }
 

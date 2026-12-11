@@ -10,6 +10,7 @@ import { turnNeedsWindow } from '../session/queue-next.js';
 import { consumeQueuedTurn } from './consume-queued.js';
 import { sendEvent } from './broadcast-observer.js';
 import { markTurnRunning, markTurnOver, releaseTurnControls } from './worker-turn.js';
+import type { HarnessSession } from '../session/model.js';
 import type { ClientCommand } from './protocol.js';
 import type { Socket } from 'node:net';
 import type { WorkerContext } from './worker-context.js';
@@ -69,6 +70,7 @@ export function createWorkerQueue(ctx: WorkerContext) {
   const reportDrainFailure = (error: unknown): void => {
     diagnostic('worker.queue-unreadable', error instanceof Error ? error.message : String(error));
   };
+  const needsWindow = async (session: HarnessSession): Promise<boolean> => turnNeedsWindow(session, (await readState({ transcripts: [] })).accounts);
   const drainQueue = async (): Promise<void> => {
     if (ctx.turnRunning || ctx.draining) return;
     ctx.draining = true;
@@ -85,7 +87,7 @@ export function createWorkerQueue(ctx: WorkerContext) {
       if (!head || head.id === ctx.stalledQueuedTurnId) return;
       if (head.kind !== 'notification') {
         const message = head.kind === undefined;
-        const runnable = message && !ctx.lastTurnStopped && !turnNeedsWindow(current, (await readState({ transcripts: [] })).accounts);
+        const runnable = message && !ctx.lastTurnStopped && !await needsWindow(current);
         ctx.queuedUserTurn = runnable;
         if (!runnable) { broadcastQueueChanged(); return; }
       }
@@ -94,6 +96,18 @@ export function createWorkerQueue(ctx: WorkerContext) {
     } finally {
       ctx.draining = false;
     }
+  };
+
+  /** A message just typed and queued, with no turn of the user's running: it starts now, over whatever the vendor
+   * still runs in the background and ahead of what a Stop left queued, as a `submit` does. While a turn runs it
+   * stays queued and that turn's end drains it; one that needs a window is left for the windows, told of the queue. */
+  const startTyped = async (socket: Socket, queuedTurnId: string): Promise<void> => {
+    if (ctx.turnRunning || ctx.shuttingDown) return;
+    await ctx.resumeWaiter.cancel();
+    if (await needsWindow((await currentSessionAndAccount()).session)) return;
+    // Read last, with nothing awaited before the start: taken back meanwhile, it is not run.
+    const entry = (await currentSessionAndAccount()).session.queuedTurns?.find((item) => item.id === queuedTurnId);
+    if (entry && startTurn({ type: 'submit', text: entry.text, echo: true, queuedTurnId })) observer.noteTurnSender(socket);
   };
 
   /** `submit`. A queued turn this worker is already running is followed,
@@ -148,7 +162,7 @@ export function createWorkerQueue(ctx: WorkerContext) {
     // to date with what has streamed.
     follow();
   };
-  return { startTurn, drainQueue, handleSubmit, deliverNotifications, reportDrainFailure };
+  return { startTurn, startTyped, drainQueue, handleSubmit, deliverNotifications, reportDrainFailure };
 }
 
 export type WorkerQueue = ReturnType<typeof createWorkerQueue>;
