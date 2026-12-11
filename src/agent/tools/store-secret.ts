@@ -7,6 +7,7 @@ import { canonicalSecretName, deleteNamedSecret, namedSecretInfo, readNamedSecre
 import { declaredAuthKind, declaredConnectionValues, destinationProblem, normalizeSendTo, sendToDestinations, VENDOR_MFA_DESTINATION, type Destination } from '../computer/secret-destinations.js';
 import { registerSecret, scrubSecrets } from '../computer/secret-scrubber.js';
 import { maskedSecret } from '../computer/secret-finder.js';
+import { fallback } from '../../runtime/lifecycle-log.js';
 
 type Args = { secret: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; connectionValues?: Record<string, string> | string; send_to?: Destination[] | Destination | string };
 
@@ -43,7 +44,7 @@ export const storeSecretTool = defineTool<Args>({
       };
       registerSecret(value);
       // The owner saved with the key goes with it (clikdeploy-ai-account names and updates the owner's Gateway account by it).
-      const owner = (await namedSecretInfo(ctx.stateDir).catch(() => [])).find(info => canonicalSecretName(info.name) === canonicalSecretName(args.secret))?.meta?.owner;
+      const owner = (await namedSecretInfo(ctx.stateDir).catch(fallback('agent/tools/store-secret', []))).find(info => canonicalSecretName(info.name) === canonicalSecretName(args.secret))?.meta?.owner;
       const sent = await sendToDestinations(ctx.stateDir, plan, value, ctx.signal, owner ? { owner } : {});
       // An authenticator seed has one home: once ClikDeploy holds it, the copy kept here for the hand-over is removed.
       const handedOver = plan.every(destination => destination.to === VENDOR_MFA_DESTINATION) && sent.length > 0 && sent.every(delivery => delivery.ok)
