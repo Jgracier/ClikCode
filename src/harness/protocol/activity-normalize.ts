@@ -27,6 +27,7 @@
  * Pure and idempotent; an event already in shape is returned as the same
  * object. */
 
+import { maskSecretText, maskSecretValue } from '../../runtime/secret-mask.js';
 import type { HarnessActivityEvent, ToolCategory } from '../prompter.js';
 import { thoughtLabel } from './activity-events.js';
 import { COMMAND_HEAD_LINES } from './activity-view.js';
@@ -199,4 +200,13 @@ export function subAgentSteerPlan(ref: SubAgentRef, vendor: string, mainRunning:
   if (!mainRunning) return { refuse: 'The main agent is not running, so there is nothing to carry the message to the sub-agent.' };
   if (ref.steer !== 'relay') return { refuse: `ClikCode does not send to a ${vendor} sub-agent by ${ref.steer} yet.` };
   return { steer: subAgentRelayText(ref, text) };
+}
+
+/** A new event as it is recorded and drawn: the normal form, with the credentials in what the tool printed and in the file text around an
+ * edit masked. Whatever the vendor kept of them, ClikCode's own record does not. Not done on a read: a saved event was masked here. */
+export function recordedActivityEvent<T extends HarnessActivityEvent>(raw: T): T {
+  const event = normalizeActivityEvent(raw);
+  const output = event.output?.length ? maskSecretText(event.output.join('\n')).split('\n') : event.output;
+  const diff = maskSecretValue(event.diff);
+  return diff === event.diff && (output === event.output || output?.join('\n') === event.output?.join('\n')) ? event : { ...event, ...(output ? { output } : {}), ...(diff ? { diff } : {}) };
 }

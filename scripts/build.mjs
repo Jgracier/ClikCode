@@ -181,6 +181,14 @@ await build({
   outfile: 'dist/local-model-supervisor.cjs',
 });
 
+// What masks secrets in a vendor CLI's tool output (src/harness/transport/output-guard.ts runs this file by path, with every command).
+await build({
+  ...common,
+  entryPoints: ['src/runtime/output-guard-entry.ts'],
+  format: 'cjs',
+  outfile: 'dist/output-guard.cjs',
+});
+
 const router = await build({
   ...common,
   entryPoints: ['src/runtime/router.ts'],
