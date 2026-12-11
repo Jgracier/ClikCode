@@ -261,6 +261,81 @@ describe('a scripted send', () => {
     expect(second.sent.filter((message) => (message as { type: string }).type === 'detach')).toHaveLength(1);
   }, 30_000);
 
+  /** A fake attached client that records what the send gives the worker. */
+  const recording = () => {
+    const sent: Array<{ type: string; sendId?: string; origin?: unknown }> = [];
+    const client: EventEmitter & { initialEvent?: unknown; send(message: unknown): void; close(): void } = Object.assign(new EventEmitter(), {
+      initialEvent: undefined as unknown,
+      send(message: unknown) { sent.push(message as never); },
+      close() { client.emit('close'); },
+    });
+    return { client, sent, submitted: () => sent.find((m) => m.type === 'submit') };
+  };
+  const tick = (ms = 30) => new Promise((resolveWait) => setTimeout(resolveWait, ms));
+
+  it('ends when its own turn and its follow window are over, though a later turn with the same words runs', async () => {
+    const session = await gatewaySession();
+    const { client, submitted } = recording();
+    vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValue(client as unknown as WorkerClient);
+    let ended = false;
+    const scripted = sendScriptedTurn(config(), session.id, 'check the release').then(() => { ended = true; });
+    await tick();
+    const sendId = submitted()!.sendId!;
+    expect(sendId).toBeTruthy();
+    client.emit('event', { type: 'waiting-start', message: 'working', prompt: 'check the release', turn: { sendId } });
+    client.emit('event', { type: 'waiting-stop' });
+    await scripted;
+    expect(ended).toBe(true);
+  }, 30_000);
+
+  it('does not take another turn with the same words as its own: no cancel on abort, and no end by it', async () => {
+    const session = await gatewaySession();
+    const { client, sent } = recording();
+    vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValue(client as unknown as WorkerClient);
+    const abort = new AbortController();
+    let failure: unknown;
+    const scripted = sendScriptedTurn(config(), session.id, 'check the release', abort.signal).catch((error: unknown) => { failure = error; });
+    await tick();
+    // Another sender's turn with the very same words (the worker names it by its own ids).
+    client.emit('event', { type: 'waiting-start', message: 'working', prompt: 'check the release', turn: { sendId: 'someone-else' } });
+    await tick();
+    abort.abort();
+    await tick();
+    expect(sent.some((m) => m.type === 'cancel'), 'a send only ever cancels its own turn').toBe(false);
+    // The send ends on its own abort, with the other turn left running.
+    await scripted;
+    expect(failure).toBeDefined();
+    expect(sent.some((m) => m.type === 'cancel')).toBe(false);
+  }, 30_000);
+
+  it('cancels its own turn on abort', async () => {
+    const session = await gatewaySession();
+    const { client, sent, submitted } = recording();
+    vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValue(client as unknown as WorkerClient);
+    const abort = new AbortController();
+    const scripted = sendScriptedTurn(config(), session.id, 'check the release', abort.signal).catch(() => undefined);
+    await tick();
+    client.emit('event', { type: 'waiting-start', message: 'working', prompt: 'check the release', turn: { sendId: submitted()!.sendId } });
+    abort.abort();
+    await tick();
+    expect(sent.some((m) => m.type === 'cancel')).toBe(true);
+    client.emit('event', { type: 'waiting-stop', stopped: true });
+    await scripted;
+  }, 30_000);
+
+  it('on a worker that does not name turns, takes the first turn with its words and not a later one', async () => {
+    const session = await gatewaySession();
+    const { client, sent } = recording();
+    vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValue(client as unknown as WorkerClient);
+    const abort = new AbortController();
+    const scripted = sendScriptedTurn(config(), session.id, 'check the release', abort.signal).catch(() => undefined);
+    await tick();
+    client.emit('event', { type: 'waiting-start', message: 'working', prompt: 'check the release' });
+    client.emit('event', { type: 'waiting-stop' });
+    await scripted;
+    expect(sent.some((m) => m.type === 'cancel')).toBe(false);
+  }, 30_000);
+
   it('still says so when the worker really is gone: it cannot be reached again', async () => {
     const session = await gatewaySession();
     const first = Object.assign(new EventEmitter(), { initialEvent: undefined, send() {}, close() { first.emit('close'); } });
