@@ -97,9 +97,7 @@ export interface TurnRuntime {
   stalledCall: ModelToolCall | undefined;
   stepRetries: number;
   retryWaitedSeconds: number;
-  /** Seconds this step has waited for the user's own model to start, and the Gateway's last reading of the
-   * start (turn-recovery.ts startMayContinue). */
-  modelStartWaitedSeconds: number;
+  /** The Gateway's last reading of the user's own model starting. */
   modelStart?: import('./turn-recovery.js').StartReading;
   contextScale: number;
   contextRefits: number;
@@ -250,7 +248,7 @@ export async function openTurn(input: AgentTurnInput): Promise<{ rt: TurnRuntime
     contextWindow: input.modelClient.contextHints?.contextWindow ?? input.contextWindow,
     readBudget: input.modelClient.contextHints?.readableTokens,
     servedModel: undefined, segments, needsSeparator: false, steps: 0, stall: new StallGuard(), repeats: new RepeatGuard(), repeatedCall: undefined, stalledCall: undefined,
-    stepRetries: 0, retryWaitedSeconds: 0, contextScale: 1, contextRefits: 0, budgetClient: input.modelClient, lastRequestEstimate: 0, modelStartWaitedSeconds: 0, modelStartingSince: undefined, modelStartChecked: false, livePlanSeen: readLivePlan(input), lengthContinues: 0, stopContinues: 0,
+    stepRetries: 0, retryWaitedSeconds: 0, contextScale: 1, contextRefits: 0, budgetClient: input.modelClient, lastRequestEstimate: 0, modelStartingSince: undefined, modelStartChecked: false, livePlanSeen: readLivePlan(input), lengthContinues: 0, stopContinues: 0,
     shownCalls: new Map(), continuesCutAnswer: false, lastContext: { contextProfile: profile.name },
     stepAcceptsImages: input.modelClient.acceptsImages === true,
   };

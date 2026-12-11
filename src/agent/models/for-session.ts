@@ -120,7 +120,7 @@ export function gatewayModelClient(input: {
   });
   // A step waiting on the user's own model asks the Gateway how its start is going (not for Automatic: it picks the model).
   const model = input.model;
-  if (model) client.startStatus = async () => (await import('../../gateway/own-models.js')).ownModelStatus(model, { timeoutMs: 4000 }).then((status) => status.start);
+  if (model) client.startStatus = async () => (await import('../../gateway/own-models.js')).ownModelStatus(model, { timeoutMs: 4000 });
   // The same client for other work (a sub-agent): only what its calls are tagged for differs.
   client.forFeature = (feature) => gatewayModelClient({ ...input, internal: { ...input.internal, feature } });
   return client;

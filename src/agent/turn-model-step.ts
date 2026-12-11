@@ -8,12 +8,12 @@ import { completedArguments } from './models/openai-client.js';
 import { thoughtLabel } from '../harness/protocol/activity-events.js';
 import { estimateContextTokens } from './context.js';
 import { ContextFitError, fitContext, learnScale, outputRoom, responseReserve, UNKNOWN_CONTEXT_WINDOW, type ContextView } from './context-view.js';
-import { classifyModelError, modelStartWaitSeconds, pause, retryDelaySeconds, startMayContinue, STEP_RETRY_BUDGET_SECONDS, stepRecovery } from './turn-recovery.js';
+import { classifyModelError, modelStartWaitSeconds, pause, retryDelaySeconds, STEP_RETRY_BUDGET_SECONDS, stepRecovery } from './turn-recovery.js';
 import { abortable, categoryForTool, withUniqueIds } from './turn-support.js';
 import { recordUsage } from './usage.js';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import type { TurnRuntime } from './turn-runtime.js';
-import type { OwnModelStart } from '../gateway/own-models.js';
+import type { OwnModelStart, OwnModelStatus } from '../gateway/own-models.js';
 import { FINDING_SERVER_PHASE, STARTING_MODEL_PHASE } from '../harness/protocol/turn-pace.js';
 import type { StartReading } from './turn-recovery.js';
 import { currentToolName } from './computer/tool-names.js';
@@ -52,7 +52,7 @@ export async function runModelStep(rt: TurnRuntime, modelClient: ModelClient, sy
     // Gateway's wake is a no-op for a model that is running, and starts one that sleeps.
     if (!rt.modelStartChecked && modelClient.startStatus) {
       rt.modelStartChecked = true;
-      const start = await abortable(modelClient.startStatus().catch(quiet('agent/turn-model-step')), signal);
+      const start = (await abortable(modelClient.startStatus().catch(quiet('agent/turn-model-step')), signal))?.start;
       if (start) {
         rt.modelStart = { start, at: Date.now() };
         rt.modelStartingSince ??= Date.now();
@@ -153,7 +153,7 @@ export async function runModelStep(rt: TurnRuntime, modelClient: ModelClient, sy
       // The Gateway's status says whether this is a model still coming up (then it is waited for as one,
       // below). Otherwise the model is up and busy, and nothing reports when that ends: the wait spends
       // the step retry budget like any failing step, so the loop ends in minutes with the real answer.
-      const start = await modelClient.startStatus?.().catch(quiet('agent/turn-model-step'));
+      const start = (await modelClient.startStatus?.().catch(quiet('agent/turn-model-step')))?.start;
       if (start) {
         rt.modelStart = { start, at: Date.now() };
         recovery = 'model-starting';
@@ -183,16 +183,13 @@ export async function runModelStep(rt: TurnRuntime, modelClient: ModelClient, sy
     if (recovery === 'model-starting') {
       const after = (error as { retryAfter?: unknown }).retryAfter;
       const wait = modelStartWaitSeconds(typeof after === 'number' ? after : undefined);
-      if (startMayContinue(rt.modelStart, rt.modelStartWaitedSeconds, wait)) {
-        rt.modelStartWaitedSeconds += wait;
-        rt.modelStartingSince ??= started;
-        rt.modelStart = await waitForModelStart({
-          waitS: wait, since: rt.modelStartingSince, signal, last: rt.modelStart,
-          onPhase: (phase) => input.onPhase?.(phase),
-          ...(modelClient.startStatus ? { poll: () => modelClient.startStatus!() } : {}),
-        });
-        return { kind: 'continue' };
-      }
+      rt.modelStartingSince ??= started;
+      rt.modelStart = await waitForModelStart({
+        waitS: wait, since: rt.modelStartingSince, signal, last: rt.modelStart,
+        onPhase: (phase) => input.onPhase?.(phase),
+        ...(modelClient.startStatus ? { poll: () => modelClient.startStatus!() } : {}),
+      });
+      return { kind: 'continue' };
     }
     if (recovery === 'retry') {
       const after = (error as { retryAfter?: unknown }).retryAfter;
@@ -247,7 +244,6 @@ export async function recordStep(
   rt.stepRetries = 0;
   rt.contextRefits = 0;
   rt.retryWaitedSeconds = 0;
-  rt.modelStartWaitedSeconds = 0;
   rt.modelStartingSince = undefined;
 
   // A client without a delta channel still has to reach the UI.
@@ -317,18 +313,24 @@ function elapsedWords(ms: number): string {
   return s % 60 && m < 10 ? `${m} min ${s % 60} s` : `${m} min`;
 }
 
+const gigabytes = (bytes: number): string => (bytes < 10e9 ? (bytes / 1e9).toFixed(1) : String(Math.round(bytes / 1e9)));
+
 /**
  * The status while the user's own model starts on its GPU: the spinner beside it is the turn's own. First it is looking for
- * a machine ("Finding an available server"), then loading the model onto the one it got ("Starting model", with what is
- * left of the usual start where it landed, when that is known). `sincePollMs` carries the countdown between two readings.
+ * a machine ("Finding an available server"), then starting the model on the one it got ("Starting model"): how much of it has
+ * been downloaded or that it is loading, as the machine reports it, else what is left of the usual start where it landed. `sincePollMs` carries the countdown between two readings.
  */
 export function startingModelPhase(elapsedMs: number, start?: OwnModelStart, sincePollMs = 0): string {
   const waited = elapsedMs < 1000 ? '' : ` · ${elapsedWords(elapsedMs)}`;
   if (start?.phase === 'finding-server') return `${FINDING_SERVER_PHASE}${waited}`;
   if (start?.phase === 'starting-model') {
-    if (start.remainingS === undefined) return `${STARTING_MODEL_PHASE} · ${elapsedWords(start.elapsedS * 1000 + sincePollMs)}`;
+    const took = elapsedWords(start.elapsedS * 1000 + sincePollMs);
+    // What its machine reports is worth more than a guess at the time left.
+    if (start.step === 'downloading') return `${STARTING_MODEL_PHASE} · downloading ${gigabytes(start.downloadedBytes ?? 0)}${start.downloadBytes ? ` of ${gigabytes(start.downloadBytes)}` : ''} GB · ${took}`;
+    if (start.step === 'loading') return `${STARTING_MODEL_PHASE} · loading onto the GPU · ${took}`;
+    if (start.remainingS === undefined) return `${STARTING_MODEL_PHASE} · ${took}`;
     const left = start.remainingS - Math.round(sincePollMs / 1000);
-    if (start.overdue) return `${STARTING_MODEL_PHASE} · taking longer than usual · ${elapsedWords(start.elapsedS * 1000 + sincePollMs)}`;
+    if (start.overdue) return `${STARTING_MODEL_PHASE} · taking longer than usual · ${took}`;
     return left > 0 ? `${STARTING_MODEL_PHASE} · about ${elapsedWords(left * 1000)} left` : `${STARTING_MODEL_PHASE} · almost ready`;
   }
   return `${STARTING_MODEL_PHASE}${waited}`;
@@ -336,11 +338,12 @@ export function startingModelPhase(elapsedMs: number, start?: OwnModelStart, sin
 
 /**
  * Wait `waitS` seconds for the model to come up, keeping the status line true meanwhile: asked how the start is going
- * straight away and every 5 s after, counted down in between. A reading that fails keeps the last one.
+ * straight away and every 5 s after, counted down in between. A reading that fails keeps the last one; one that says the
+ * start is over (up, or failed) ends the wait, and the step sent again gets the answer or the reason.
  */
 export async function waitForModelStart(input: {
   waitS: number; since: number; onPhase: (phase: string) => void; signal?: AbortSignal;
-  poll?: () => Promise<OwnModelStart | undefined>; now?: () => number;
+  poll?: () => Promise<OwnModelStatus | undefined>; now?: () => number;
   /** The reading from an earlier wait of this start, kept until a poll replaces it. */
   last?: StartReading;
 }): Promise<StartReading | undefined> {
@@ -350,7 +353,10 @@ export async function waitForModelStart(input: {
   // Counted in whole seconds, not against the clock: the wait is exactly what was asked, whatever the clock does.
   for (let waited = 0, tick = 0; waited < input.waitS; tick += 1) {
     if (tick % 5 === 0 && input.poll) {
-      try { start = await input.poll(); polledAt = now(); } catch { /* fail-open-ok: keep the last reading */ }
+      let read: OwnModelStatus | undefined;
+      try { read = await input.poll(); start = read?.start; polledAt = now(); } catch { /* fail-open-ok: keep the last reading */ }
+      // Not on the first look, which can still be behind the answer that began this wait.
+      if (tick > 0 && read && read.state !== 'starting') return undefined;
     }
     input.onPhase(startingModelPhase(now() - input.since, start, now() - polledAt));
     const slice = Math.min(1, input.waitS - waited);
