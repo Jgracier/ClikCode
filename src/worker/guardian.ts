@@ -7,14 +7,17 @@
  *
  * The role is a lease (session/store/locks.ts tryLease) in the workers
  * directory: the first worker to take it is the guardian, and when it exits
- * or stalls another takes it at its next look. */
+ * or stalls another takes it at its next look. A worker of the installed build
+ * takes it from one of an older build (outranksHolder): a worker in a long turn
+ * outlives an install by hours, and the machine was guarded by the old build
+ * for all of them. */
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { tryLease, type Lease } from '../session/store/locks.js';
 import { holdResourceNote } from '../turn/resource-notes.js';
 import { encodeFrame, type ClientCommand } from './protocol.js';
-import { liveWorkerRecords, workersDirectory } from './registry.js';
+import { currentWorkerBuild, listWorkerRecords, liveWorkerRecords, workersDirectory } from './registry.js';
 
 /** How often a worker that is not the guardian looks whether the role is
  * free, and the guardian checks it still holds it. */
@@ -22,6 +25,16 @@ const GUARDIAN_CHECK_MS = 10_000;
 
 function guardianLeasePath(): string {
   return join(workersDirectory(), 'guardian.lease');
+}
+
+/** This worker runs the installed build, and the holder runs another and
+ * started before it. The order of starting is what makes this one-way: two
+ * builds in use at once never take the role back and forth. */
+export async function outranksHolder(holderPid: number): Promise<boolean> {
+  const records = await listWorkerRecords();
+  const self = records.find((record) => record.pid === process.pid);
+  const holder = records.find((record) => record.pid === holderPid);
+  return Boolean(self?.build && holder && self.build === currentWorkerBuild() && holder.build !== self.build && holder.startedAt < self.startedAt);
 }
 
 interface GuardianOptions {
@@ -45,14 +58,14 @@ export function startGuardian(options: GuardianOptions): () => Promise<void> {
     try {
       if (lease) {
         if (await lease.held()) return;
-        // Judged stale (this process stalled) and taken: the other one guards now.
+        // Taken: this process stalled, or a worker of a newer build is there. The other one guards now.
         lifecycle('worker.guardian', { held: false });
         stopGuards?.();
         stopGuards = undefined;
         lease = undefined;
         return;
       }
-      const taken = await tryLease(lockPath);
+      const taken = await tryLease(lockPath, outranksHolder);
       if (!taken) return;
       if (stopped) { await taken.release(); return; }
       lease = taken;
