@@ -33,7 +33,7 @@ interface RunnerDependencies {
   userTurnRunning: () => boolean;
   /** Busy state changed: the worker re-evaluates its idle exit. */
   changed: () => void;
-  /** The same live turn state history reads: background runs count even when no task level is reported. */
+  /** A run began or ended, for the record the conversation lists read: it counts even when no task level is reported. */
   runningChanged?: (since?: string) => Promise<void> | void;
   /** A retry was parked on the session for after a usage reset (`resumeAt`): the worker's waiter looks at it. */
   resumeParked?: () => void;

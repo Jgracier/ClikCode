@@ -181,7 +181,7 @@ export class IdeBridge {
    * anything it is doing for the editor. Undefined when nothing does. */
   retireBlocker(): string | undefined {
     if (this.inFlight > 0) return 'a request is being answered';
-    if (this.link.running) return 'a turn is running';
+    if (this.link.busy) return 'a turn is running';
     if (this.prompter.openCount > 0 || this.signIns.size > 0) return 'a picker or sign-in is open';
     if (this.searchKey) return '/search is open';
     return undefined;
@@ -375,7 +375,7 @@ export class IdeBridge {
       const following = Boolean(followed) && move.type === 'export-chat' && (move.sessionId ?? this.sessionId) === followed;
       // Read-only once moved: its worker goes (session/move.ts markMoved), and is not followed here any more.
       if (move.type === 'mark-moved' && move.sessionId === this.link.worker?.sessionId) this.link.detach();
-      const data = await answerMoveRequest(this.config, move, this.sessionId, following ? { turnRunning: async () => this.link.running } : {});
+      const data = await answerMoveRequest(this.config, move, this.sessionId, following ? { turnRunning: async () => this.link.busy } : {});
       this.channel.send({ type: 'result', requestId, ok: true, ...(data === undefined ? {} : { data }) });
       if ((move.type === 'mark-moved' || move.type === 'reclaim-moved') && move.sessionId === this.sessionId) await this.emitSession().catch(quiet('ide/bridge'));
     } catch (error) {

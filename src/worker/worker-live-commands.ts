@@ -64,6 +64,8 @@ export function createLiveCommands(ctx: WorkerContext) {
         if (outcome !== 'removed') { answer(outcome); return; }
       } else {
         const state = await readState({ transcripts: [sessionId] });
+        // It may have started while that was read.
+        if (ctx.activeQueuedTurnId === command.id) { answer('running'); return; }
         const found = state.sessions.find((item) => item.id === sessionId);
         if (!found || !consumeSessionTurn(found, command.id, 'taken-back')) { answer('gone'); return; }
         await writeState(state);
@@ -212,20 +214,20 @@ export function createLiveCommands(ctx: WorkerContext) {
       lifecycle('worker.steer', { ...(command.id ? { sendId: command.id } : {}), mode: command.mode ?? 'default', disposition, ...(message ? { reason: message.slice(0, 120) } : {}) });
       if (command.id) sendEvent(socket, { type: 'submission', id: command.id, disposition, ...(message ? { message } : {}), ...(disposition === 'steered' ? observer.steerOrder(command.id) ?? {} : {}) });
     };
-    // The turn ended between the client's Enter and this arriving. This used
-    // to `return` -- and the message was simply gone. Nothing is running to
-    // steer into, so it is queued durably and the interactive loop sends it
-    // as the next turn, exactly as a queued message always is.
+    // No turn can take it: one is only starting or ending, it ended between the client's Enter and this arriving, or
+    // all that runs is the vendor's background work. It is queued durably, and started unless a turn is running.
     if (!ctx.activeLiveInput) {
       try {
         const state = await readState({ transcripts: [sessionId] });
         const session = state.sessions.find((item) => item.id === sessionId);
         if (!session) throw new Error('conversation not found');
         const submittedAt = new Date().toISOString();
-        enqueueSessionTurn(session, { id: command.id ?? randomUUID(), text: command.text.trim(), submittedAt }, submittedAt);
+        const queuedTurnId = command.id ?? randomUUID();
+        enqueueSessionTurn(session, { id: queuedTurnId, text: command.text.trim(), submittedAt }, submittedAt);
         await writeState(state);
         answer('queued');
         broadcastQueueChanged();
+        await ctx.queue.startTyped(socket, queuedTurnId).catch(ctx.queue.reportDrainFailure);
       } catch (error) {
         answer('error', error instanceof Error ? error.message : String(error));
       }

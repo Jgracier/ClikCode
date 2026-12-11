@@ -461,6 +461,13 @@ export async function runRemoteChat(
         // Esc on a waiting message takes that message back, and does not stop the turn; "Enter again" offers it to the running turn now.
         takeBack, () => bridge.post({ type: 'send-queued' }));
     };
+    /** A turn begins over the vendor's background work this window was following: that wait ends, and the turn is drawn as itself. */
+    const endVendorWait = (): void => {
+      if (!waitingInput || !liveTurn.running || !liveTurn.vendorWork) return;
+      waitingInput = false;
+      terminal.stopWaiting();
+      finishTurn?.();
+    };
     const handleEvent = (event: IdeEvent) => {
       switch (event.type) {
         // While a message drawn early waits for its turn, the chat is drawn as a turn's (run-turn.ts renders so too).
@@ -471,6 +478,7 @@ export async function runRemoteChat(
             if (event.submissionId ? id === event.submissionId : pending.text === event.prompt) pending.resolve({ type: 'submission', id, disposition: 'queued' });
           }
           for (const [id, text] of typed) if (event.submissionId ? id === event.submissionId : text === event.prompt) typed.delete(id);
+          endVendorWait();
           applyLiveEvent(liveTurn, { type: 'waiting-start', message: '', ...(event.prompt !== undefined ? { prompt: event.prompt } : {}) });
           // The message drawn on Enter: this turn carries it on (startWaiting takes over turnStarting's).
           early = undefined;
@@ -480,6 +488,7 @@ export async function runRemoteChat(
           return;
         case 'worker': {
           const worker = event.event;
+          if (worker.type === 'waiting-start') endVendorWait();
           // The turn as far as it has got, kept from the worker's events as the local follower keeps it (worker/joined-turn.ts).
           applyLiveEvent(liveTurn, worker);
           if (worker.type === 'snapshot') {

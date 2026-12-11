@@ -10,7 +10,7 @@ export async function chooseConversation(cx: ChooseContext, choice: IdeChoice): 
   switch (choice.kind) {
     case 'conversation': {
       const current = choice.sessionId === host.sessionId;
-      if (current && host.link.workerTurnRunning && choice.action === 'delete') {
+      if (current && host.link.busy && choice.action === 'delete') {
         throw new Error('A turn is running in this conversation: stop it first.');
       }
       queued(async () => {

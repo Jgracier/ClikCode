@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import type { HarnessSession } from '../session/model.js';
+import { enqueueSessionTurn } from '../turn/checkpoint.js';
 import { forceStoreSession, unforceStoreSession } from '../session/ephemeral.js';
 import { WorkerClient, retireStaleWorkers } from './client.js';
 import { readWorkerRecord, takeConversation, workerIsReachable, writeWorkerRecord } from './registry.js';
@@ -248,10 +249,10 @@ describe('session worker (real spawned process, real socket)', () => {
     spawnedClients.push(client);
     await client.initialSnapshot;
     const answer = nextEvent(client, 'submission');
+    const started = nextEvent(client, 'waiting-start');
     client.send({ type: 'steer', text: 'also check the tests', id: 'msg-1' });
     expect(await answer).toMatchObject({ type: 'submission', id: 'msg-1', disposition: 'queued' });
-    const stored = (await readState()).sessions.find((item) => item.id === session.id);
-    expect(stored?.queuedTurns?.map((item) => item.text)).toEqual(['also check the tests']);
+    expect(await started).toMatchObject({ prompt: 'also check the tests' });
   });
 
   it('takes a queued message back out of the queue for every window', async () => {
@@ -259,9 +260,10 @@ describe('session worker (real spawned process, real socket)', () => {
     const client = await WorkerClient.attach(session.id);
     spawnedClients.push(client);
     await client.initialSnapshot;
-    const queued = nextEvent(client, 'submission');
-    client.send({ type: 'steer', text: 'never mind this', id: 'msg-2' });
-    await queued;
+    const state = await readState({ transcripts: [session.id] });
+    const submittedAt = new Date().toISOString();
+    enqueueSessionTurn(state.sessions.find((item) => item.id === session.id)!, { id: 'msg-2', text: 'never mind this', submittedAt }, submittedAt);
+    await writeState(state);
     const changed = nextEvent(client, 'snapshot');
     const removed = nextEvent(client, 'unqueued');
     client.send({ type: 'unqueue', id: 'msg-2' });

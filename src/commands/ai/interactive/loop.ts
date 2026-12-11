@@ -291,7 +291,8 @@ export class ChatLoop {
       // the queued message waits behind it, so that turn is followed to its
       // end rather than the message sent into it only to be queued again.
       const next = queuedNext(latest);
-      const runningTurn = next?.kind === 'message' ? running : undefined;
+      // The vendor's background work is not such a turn: the message starts over it.
+      const runningTurn = next?.kind === 'message' && !running?.vendorWork ? running : undefined;
       if (runningTurn && terminal) {
         // Running out offers to carry on THAT turn (its prompt), and the
         // message queued behind it goes with the conversation -- offering

@@ -52,6 +52,23 @@ describe('the editor bridge and the queue', () => {
     expect(drains).toHaveBeenCalledTimes(1);
   });
 
+  it('does not take the vendor\'s background work for a turn: a message over it is sent as a turn of its own', async () => {
+    const { inner, drains, event, settle } = setup();
+    event({ type: 'waiting-start', message: 'background work', vendorWork: true });
+    expect(inner.workerTurnRunning).toBe(false);
+    event({ type: 'queue-changed' });
+    await settle();
+    expect(drains).toHaveBeenCalledTimes(1);
+    // Its end is not the end of a turn sent meanwhile.
+    const resolved = vi.fn();
+    inner.turnWaiter = { resolve: resolved, reject: () => undefined };
+    event({ type: 'waiting-stop', vendorWork: true });
+    expect(resolved).not.toHaveBeenCalled();
+    event({ type: 'waiting-start', message: 'thinking', prompt: 'go' });
+    event({ type: 'waiting-stop' });
+    expect(resolved).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves its own turn\'s drain to the turn\'s caller', async () => {
     const { inner, drains, event, settle } = setup();
     const resolved = vi.fn();

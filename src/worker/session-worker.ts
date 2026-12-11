@@ -170,7 +170,7 @@ export async function runSessionWorker(sessionId: string, options: { warm?: bool
   // turn, saveSuperseded() and userTurnEnded() in the turn's end, and
   // `vendorBackground.busy` in scheduleIdleExit.
   ctx.vendorBackground = createVendorBackgroundRunner({
-    sessionId, observer, userTurnRunning: () => ctx.turnRunning, runningChanged: (since) => ctx.onBackgroundTurnRunningChange?.(since), resumeParked: () => { void ctx.resumeWaiter.check(); }, changed: () => { ctx.idle.vendorUsed(); ctx.idle.scheduleIdleExit(); },
+    sessionId, observer, userTurnRunning: () => ctx.turnRunning, runningChanged: (since) => ctx.onVendorRunChange?.(since), resumeParked: () => { void ctx.resumeWaiter.check(); }, changed: () => { ctx.idle.vendorUsed(); ctx.idle.scheduleIdleExit(); },
   });
   ctx.outOfTurn = createOutOfTurnRelay(ctx);
   // What the vendor was saying on its own is saved, and its live view ended, before its own turn takes the windows.
@@ -297,10 +297,11 @@ export async function runSessionWorker(sessionId: string, options: { warm?: bool
   let awaiting: { title: string; since: string } | undefined;
   let background: WorkerRuntimeRecord['background'];
   let runningTurn: WorkerRuntimeRecord['runningTurn'];
-  let backgroundTurn: WorkerRuntimeRecord['runningTurn'];
+  /** The vendor's own background run: background work like the rest, even when it names none of what runs. */
+  let vendorRun: WorkerRuntimeRecord['background'];
   const rewriteRecord = (): Promise<void> => {
     ctx.recordWrite = ctx.recordWrite
-      .then(() => writeWorkerRecord({ ...record, ...(awaiting ? { awaitingApproval: awaiting } : {}), ...(background ? { background } : {}), ...((runningTurn ?? backgroundTurn) ? { runningTurn: runningTurn ?? backgroundTurn } : {}) }, { existing: true }))
+      .then(() => writeWorkerRecord({ ...record, ...(awaiting ? { awaitingApproval: awaiting } : {}), ...((background ?? vendorRun) ? { background: background ?? vendorRun } : {}), ...(runningTurn ? { runningTurn } : {}) }, { existing: true }))
       .catch(quiet('worker/session-worker'));
     return ctx.recordWrite;
   };
@@ -308,8 +309,8 @@ export async function runSessionWorker(sessionId: string, options: { warm?: bool
     runningTurn = since ? { since } : undefined;
     await rewriteRecord();
   };
-  ctx.onBackgroundTurnRunningChange = async (since) => {
-    backgroundTurn = since ? { since } : undefined;
+  ctx.onVendorRunChange = async (since) => {
+    vendorRun = since ? { since } : undefined;
     await rewriteRecord();
   };
   observer.onAwaitingApproval = (awaitingApproval) => { awaiting = awaitingApproval; return rewriteRecord(); };

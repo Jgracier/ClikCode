@@ -111,6 +111,7 @@ describe('a chat whose turn is over but whose background work runs', () => {
     let pending = await livePendingTurns([session], workers.isLive, workers.background, workers.runningTurn);
     expect(pending.get('waiting')).toMatchObject({ startedAt: '2026-10-17T10:00:00.000Z' });
     expect(pending.get('waiting')?.subagents).toHaveLength(2);
+    expect(pending.get('waiting')?.waitingOn).toBe('1 background command');
     expect(sessionActivity(session, workers.isLive, pending.get('waiting'), workers.isOpen, workers.runningTurn, workers.background)).toBe('working');
     await writeWorkerRecord(record);
     workers = await liveWorkers();

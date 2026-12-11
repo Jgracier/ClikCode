@@ -676,6 +676,7 @@ export class BroadcastObserver implements TurnObserver {
     void this.subagents.closeAll();
     this.waitingLabel = '';
     this.livePrompt = undefined;
+    const vendorWork = this.liveVendorWork;
     this.liveVendorWork = false;
     this.liveSteerable = false;
     this.liveActivities = [];
@@ -684,7 +685,7 @@ export class BroadcastObserver implements TurnObserver {
     this.dropPending();
     // Settled by now (worker-turn.ts hands back what it holds before the turn's end is told).
     this.steerSenders.clear();
-    this.broadcast({ type: 'waiting-stop', ...(stopped ? { stopped: true as const } : {}) });
+    this.broadcast({ type: 'waiting-stop', ...(stopped ? { stopped: true as const } : {}), ...(vendorWork ? { vendorWork: true as const } : {}) });
   }
 
   /** The turn is over: the conversation as it now stands, then waiting-stop.

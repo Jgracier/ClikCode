@@ -128,12 +128,19 @@ export async function livePendingTurns(
   return pending;
 }
 
+/** Work whose commands could not be read, by kind; its agents are listed as sub-agents. */
+function namedCounts(work: NonNullable<WorkerRuntimeRecord['background']>): string | undefined {
+  const count = (n: number | undefined, what: string): string[] => (n ? [`${n} background ${what}${n === 1 ? '' : 's'}`] : []);
+  return [...count(work.terminals, 'command'), ...count(work.workflows, 'workflow')].join(' · ') || undefined;
+}
+
 /** A chat waiting on background agents, workflows or terminals is still working: a list shows it as a turn in flight, its agents as its sub-agents. */
 function backgroundAsTurn(work: NonNullable<WorkerRuntimeRecord['background']>): PendingTurn {
+  const waitingOn = describeCommands(work.commands ?? []) ?? namedCounts(work);
   return {
     prompt: '', startedAt: work.since, updatedAt: new Date().toISOString(), outputStarted: true,
     // Said as it is: a command all that runs is waited on, not thought about.
-    ...(describeCommands(work.commands ?? []) ? { waitingOn: describeCommands(work.commands ?? [])! } : {}),
+    ...(waitingOn ? { waitingOn } : {}),
     subagents: Array.from({ length: work.agents ?? 0 }, (_, index) => ({ id: `background-${index}`, label: 'background agent', startedAt: work.since })),
   };
 }
