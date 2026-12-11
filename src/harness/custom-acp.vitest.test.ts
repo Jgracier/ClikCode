@@ -23,6 +23,18 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
+describe('a custom ACP agent in the background gate', () => {
+  it('is not called signed out for lack of sign-in files it was never able to declare', async () => {
+    const { customAcpHarness } = await import('@clikcode/router/ai-local-harness');
+    const { mayRunInBackground } = await import('./accounts/vendor-probe.js');
+    const harness = customAcpHarness({ command: 'my-agent', binary: 'my-agent', argv: ['--stdio'] });
+    expect(harness.authFiles ?? []).toEqual([]);
+    expect(harness.authEnv ?? []).toEqual([]);
+    // Without signInOptional this was false for every custom agent: model discovery never ran and its account read "needs a sign-in".
+    expect(await mayRunInBackground(harness, {})).toBe(true);
+  });
+});
+
 describe('custom ACP harness file', () => {
   it('ignores a damaged file and rows that are not harnesses', () => {
     expect(parseCustomAcpConfig('{')).toEqual([]);
