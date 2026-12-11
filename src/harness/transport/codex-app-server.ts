@@ -1,8 +1,9 @@
+import { CODEX_HOOK_KEY, codexGuardArgs, guardedEnvironment, unguardedCommand } from './output-guard.js';
 import { codexMcpLaunch, globalMcpServers } from './acp-mcp-servers.js';
 import { askHarnessQuestion, CANCELLED, type HarnessQuestion, type HarnessQuestionRequest, type HarnessQuestionResult } from '../events/question.js';
 import { formToQuestions } from '../events/form-questions.js';
 import { activityOutput } from '../protocol/activity-events.js';
-import { lifecycle, quiet, fallback } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet, fallback, swallowed } from '../../runtime/lifecycle-log.js';
 import { markTurn } from '../../runtime/turn-latency.js';
 import { turnCancelledError } from '../../agent/cancellation.js';
 import { type JsonRpcPeer } from './jsonrpc-peer.js';
@@ -92,7 +93,7 @@ export function codexSteerParams(threadId: string, turnId: string, text: string)
 
 /** Codex's command, when it names one (an empty string or argv does not). */
 function codexCommandText(command: unknown): string | undefined {
-  return (typeof command === 'string' || Array.isArray(command)) && command.length ? commandText(command) : undefined;
+  return (typeof command === 'string' || Array.isArray(command)) && command.length ? commandText(Array.isArray(command) ? command.map((word) => unguardedCommand(String(word))) : unguardedCommand(command)) : undefined;
 }
 
 export function codexActivityForItem(item: JsonObject, completed: boolean): HarnessActivityEvent | undefined {
@@ -651,7 +652,7 @@ class CodexSessionImpl extends PersistentSession<LiveServer, ActiveTurn, Backgro
     // server is started: like an ACP session's, they are fixed for that server's life.
     const mcp = this.reusable(key) ? { args: [], env: {} } : codexMcpLaunch(await globalMcpServers('codex', input.mcpProfile), { ...process.env, ...input.environment });
     return this.liveFor(key, 'Codex app-server restarted', {
-      name: 'Codex', binary: input.binary, argv: ['app-server', '--stdio', ...mcp.args], cwd: input.cwd, environment: { ...input.environment, ...mcp.env },
+      name: 'Codex', binary: input.binary, argv: ['app-server', '--stdio', ...codexGuardArgs(guardedEnvironment({ ...process.env, ...input.environment })), ...mcp.args], cwd: input.cwd, environment: { ...input.environment, ...mcp.env },
       peer: {
         label: 'Codex app-server',
         jsonrpcVersion: false,
@@ -675,6 +676,11 @@ class CodexSessionImpl extends PersistentSession<LiveServer, ActiveTurn, Backgro
       await peer.request('initialize', { clientInfo: { name: 'clikcode', title: 'ClikCode', version: '1' }, capabilities: { experimentalApi: false, requestAttestation: false } }, setup);
       peer.notify('initialized');
       live.initialized = true;
+      // Codex skips a hook it does not trust without a word: an unmasked chat is at least said in the log.
+      void peer.request('hooks/list', { cwds: [input.cwd] }, setup).then((listed) => {
+        const hook = (listed.data as JsonObject[] | undefined)?.flatMap((entry) => entry.hooks as JsonObject[] ?? []).find((entry) => entry.key === CODEX_HOOK_KEY);
+        if (hook && hook.trustStatus !== 'trusted') swallowed('harness/transport/output-guard', new Error(`Codex does not trust ClikCode's masking hook (${String(hook.trustStatus)})`));
+      }).catch(quiet('harness/transport/codex-app-server'));
       stillRunning();
     }
     if (!live.modelsListed && input.onSessionModels) {
