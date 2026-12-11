@@ -2214,6 +2214,10 @@ export function customAcpHarness(definition: AiCustomAcpHarnessInput): AiLocalHa
     tier: 'more', transport: 'acp', integration: 'structured', parser: 'text',
     memoryFile: definition.memoryFile ?? 'AGENTS.md', nativeSlashPassthrough: false,
     localAuth: ['vendor-cli'], binary: definition.binary.trim(),
+    // Nothing is known of where this agent keeps a sign-in, so ClikCode cannot tell signed out from signed in: the background gate
+    // (mayRunInBackground) never starts a vendor with no declared sign-in files, and answered "signed out" for every custom agent, so
+    // model discovery never ran and its account was marked as needing a sign-in. The agent says so itself when a turn needs one.
+    signInOptional: true,
     acp: { argv: [...definition.argv] },
   };
 }
