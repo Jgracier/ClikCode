@@ -89,7 +89,19 @@ function runHook(): void {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, updatedToolOutput: masked } }));
 }
 
+/** Codex's PreToolUse hook: the command, run by the masking shell. */
+function runRewrite(wrapper: string): void {
+  const input = JSON.parse(readFileSync(0, 'utf8')) as { tool_input?: { command?: unknown } };
+  const command = input.tool_input?.command;
+  if (typeof command !== 'string' || !command.trim()) return;
+  const quoted = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: {
+    hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { ...input.tool_input, command: `${quoted(wrapper)} --masked ${quoted(command)}` },
+  } }));
+}
+
 const [mode, shell, ...rest] = process.argv.slice(2);
 if (mode === 'shell' && shell) runShell(shell, rest);
 else if (mode === 'hook') runHook();
-else { process.stderr.write('usage: output-guard.cjs shell <shell> <args...> | hook\n'); process.exit(2); }
+else if (mode === 'rewrite' && shell) runRewrite(shell);
+else { process.stderr.write('usage: output-guard.cjs shell <shell> <args...> | hook | rewrite <wrapper>\n'); process.exit(2); }

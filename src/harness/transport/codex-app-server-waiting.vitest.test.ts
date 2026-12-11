@@ -94,7 +94,7 @@ describe('a Codex failover standby', () => {
       expect(await codex.runTurn(input([], { nativeSessionId: 'T', prompt: '', prepareOnly: true }))).toEqual({ text: '', nativeSessionId: 'T' });
       const result = await codex.runTurn(input([], { nativeSessionId: 'T' }));
       expect(result.text).toBe('WARM');
-      expect(methods.filter((method) => method !== 'initialized')).toEqual(['initialize', 'thread/resume', 'turn/start']);
+      expect(methods.filter((method) => method !== 'initialized' && method !== 'hooks/list')).toEqual(['initialize', 'thread/resume', 'turn/start']);
     } finally {
       await codex.close();
     }
