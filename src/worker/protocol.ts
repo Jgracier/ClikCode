@@ -222,7 +222,11 @@ export type WorkerEvent =
   /** `stopped`: the snapshot that closes a stopped turn (see waiting-stop). */
   /** `saved`: sent to a window that `readsSaved`. `session` then has no
    * `messages`; `saved.count` is how many the worker saw, so the window reads
-   * exactly that many from the transcript and nothing newer. */
+   * exactly that many from the transcript and nothing newer. When `saved.end`
+   * is less than `count` the log holds only the first `end` of them (the rest
+   * were folded in memory before their write landed): `session.messages` is
+   * then just the `count - end` that follow, and the window reads the first
+   * `end` and appends those. */
   | { type: 'snapshot'; session: HarnessSession; account?: string; live?: LiveTurn; background?: BackgroundWork; stopped?: true; saved?: { count: number; gen?: string; end?: number } }
   | { type: 'delta'; text: string; mode: 'append' | 'replace' }
   | { type: 'activity'; event: HarnessActivityEvent }

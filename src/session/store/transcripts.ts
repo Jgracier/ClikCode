@@ -385,6 +385,29 @@ export function transcriptPosition(messages: readonly TranscriptMessage[], id?: 
   return id === undefined ? undefined : placeInLog(id, messages);
 }
 
+/** The longest start of `messages` that is exactly the start of the log of `id` last read here, and where that stands: `end` messages of
+ * generation `gen`, for a history the log holds only the first part of. A turn's answer is folded into the history in memory before the write
+ * that stores it lands, so the history is longer than the log and `transcriptPosition` cannot place it; its beginning still can, and only
+ * the messages after it need to be sent (a window reads the first `end` itself). Undefined when none of it is the log's. Sound whatever it
+ * stops at: every message before `end` was compared with the log's, by identity or in full (at most PLACE_COMPARED_MESSAGES of the latter). */
+export function transcriptPrefix(messages: readonly TranscriptMessage[], id: string): { gen: string; end: number } | undefined {
+  const exact = transcriptPosition(messages, id);
+  if (exact) return exact;
+  const log = cachedChatLog(id);
+  if (!log || log.foreign || !log.hasMessages || !messages.length) return undefined;
+  const limit = Math.min(messages.length, log.messages.length);
+  let compared = 0;
+  let end = 0;
+  for (; end < limit; end += 1) {
+    const mine = messages[end];
+    const theirs = log.messages[end];
+    if (mine === theirs) continue;
+    compared += 1;
+    if (compared > PLACE_COMPARED_MESSAGES || !sameMessage(mine, theirs)) break;
+  }
+  return end > 0 ? { gen: log.gen, end } : undefined;
+}
+
 /** `messages` as the first messages of the log of `id` last read here, or
  * undefined when they are not exactly those. Mostly an identity check: a
  * history built on a read shares the log's frozen messages. */

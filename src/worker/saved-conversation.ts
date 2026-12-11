@@ -39,7 +39,10 @@ async function savedMessages(sessionId: string, saved: NonNullable<Snapshot['sav
 export async function withSavedConversation(event: Snapshot): Promise<Snapshot> {
   if (!event.saved) return event;
   const { saved, live: _live, ...rest } = event;
-  const messages = await savedMessages(event.session.id, saved);
+  const stored = await savedMessages(event.session.id, saved);
+  // The worker's own messages after the part the log holds (broadcast-observer.ts forWindow): appended to it.
+  const tail = event.session.messages;
+  const messages = stored && tail && saved.end !== undefined && saved.end < saved.count ? [...stored, ...cloneData(tail)] : stored;
   if (messages) return { ...rest, ...(event.live ? { live: event.live } : {}), session: { ...event.session, messages } };
   return { ...rest, session: { ...event.session, messages: cloneData((await readSessionTranscript(event.session.id)).messages ?? []) } };
 }

@@ -232,6 +232,48 @@ describe('a scripted send', () => {
     expect(printed.filter((line) => line.includes('"session"')), 'one answer printed').toHaveLength(1);
   }, 30_000);
 
+  it('follows its turn on a new connection when the worker lets its window go, instead of saying the worker exited', async () => {
+    const session = await gatewaySession();
+    const fake = () => Object.assign(new EventEmitter(), { initialEvent: undefined as unknown, sent: [] as unknown[], send(message: unknown) { this.sent.push(message); }, close() { this.emit('close'); } });
+    const first = fake();
+    const second = fake();
+    second.initialEvent = { type: 'snapshot', session: { id: session.id }, live: { prompt: 'long task', text: '', waitingLabel: '', activities: [], plan: [] } };
+    const attach = vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValueOnce(first as unknown as WorkerClient).mockResolvedValueOnce(second as unknown as WorkerClient);
+    const printed: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { printed.push(String(chunk)); return true; });
+    let failure: unknown;
+    const scripted = sendScriptedTurn(config(), session.id, 'long task').catch((error: unknown) => { failure = error; });
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    first.emit('event', { type: 'waiting-start', message: 'working', prompt: 'long task' });
+    // The worker destroys the window's socket: a close with no shutdown event and no reason.
+    first.emit('close');
+    await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+    expect(failure, 'not reported as the worker exiting').toBeUndefined();
+    expect(attach).toHaveBeenCalledTimes(2);
+    const saved = await readState();
+    saved.sessions.find((item) => item.id === session.id)!.messages = [{ role: 'user', content: 'long task' }, { role: 'assistant', content: 'done at last' }];
+    await writeState(saved);
+    second.emit('event', { type: 'waiting-stop' });
+    await scripted;
+    expect(failure).toBeUndefined();
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+    expect(printed.join('')).toContain('done at last');
+    expect(second.sent.filter((message) => (message as { type: string }).type === 'detach')).toHaveLength(1);
+  }, 30_000);
+
+  it('still says so when the worker really is gone: it cannot be reached again', async () => {
+    const session = await gatewaySession();
+    const first = Object.assign(new EventEmitter(), { initialEvent: undefined, send() {}, close() { first.emit('close'); } });
+    vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValueOnce(first as unknown as WorkerClient).mockResolvedValue(undefined);
+    let failure: unknown;
+    const scripted = sendScriptedTurn(config(), session.id, 'long task').catch((error: unknown) => { failure = error; });
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    first.emit('event', { type: 'waiting-start', message: 'working', prompt: 'long task' });
+    first.emit('close');
+    await scripted;
+    expect(String((failure as Error).message)).toContain('session worker exited mid-turn');
+  }, 30_000);
+
   it('answers with every assistant message after the last prompt', () => {
     expect(answerSinceLastPrompt([
       { role: 'user', content: 'a' }, { role: 'assistant', content: 'old' }, { role: 'user', content: 'b' },
