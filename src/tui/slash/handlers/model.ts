@@ -24,6 +24,7 @@ import { applyClikCodeAgentSessionPolicy, assertRealModel, chooseGatewayModel } 
 import { releaseHeldLocalModel } from '../../../commands/ai/local-model.js';
 import { gatewayModelDetail, gatewayModelForWord, gatewayModelLabel, gatewayModels, gatewayUncensoredConsent, isAutomaticModelWord } from '../../../gateway/models.js';
 import { ownModelStatus } from '../../../gateway/own-models.js';
+import { followOwnModelStart, stopFollowingOwnModelStart } from '../../../gateway/own-model-starts.js';
 import { GATEWAY_DEFAULT_EFFORT, GATEWAY_EFFORTS } from '../../../gateway/options.js';
 import { type HeadlessSlashHandler, saveSettings } from './shared.js';
 
@@ -200,12 +201,16 @@ export const modelHandlers = {
       // The model that answered last was answering the previous choice.
       if (session.reported?.model) delete session.reported.model;
       await saveSettings(state, session);
+      // The chat is on another model now: a start it was following is not its own any more.
+      stopFollowingOwnModelStart(session.id);
       // One of the user's own models, asleep: started now, so its GPU is starting while they type rather than
-      // from their first message (which waits for it, "Starting model", and goes as soon as it is up).
+      // from their first message (which waits for it, "Starting model", and goes as soon as it is up). The chat's status row
+      // follows the start from this moment, until the model is up or its start ends.
       if (chosen?.own && chosen.own.state !== 'running') {
         const woken = await ownModelStatus(chosen.id).catch(quiet('tui/slash/handlers/model'));
         if (woken?.state === 'failed') return emitHarnessOutput({ panel: 'settings-updated', text: `${chosen.id} could not start. ${woken.detail ?? 'Retry it from Hosted AI.'}` });
         if (woken?.state === 'starting') {
+          followOwnModelStart(session.id, chosen.id, woken.start);
           return emitHarnessOutput({ panel: 'settings-updated', text: `Starting ${chosen.id} on its GPU. Type away: your message waits and goes the moment it is ready.` });
         }
       }

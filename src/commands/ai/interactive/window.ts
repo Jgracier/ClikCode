@@ -6,6 +6,8 @@ import { isClikCodeAgent, isGatewayService } from '../../../session/route.js';
 import { gatewayConversationUsageLabel, gatewayCreditLabel } from '../../../gateway/credit-label.js';
 import { conversationCost } from '../../../tui/slash/usage-report.js';
 import { followModelDownloads, reconcileLocalModelLeases } from '../local-model.js';
+import { onOwnModelStart } from '../../../gateway/own-model-starts.js';
+import chalk from 'chalk';
 import { resumeWaitLabel } from '../../../turn/usage-exhausted.js';
 import Conf from 'conf';
 import { createInterface } from 'node:readline/promises';
@@ -136,7 +138,7 @@ export async function openWindow(config: Conf, startId: string): Promise<ChatWin
   if (terminal) { terminal.render(session, initialAccount); if (selectionNotice) terminal.activity(selectionNotice); }
   else emitHarnessOutput({ status: 'ready', session, account: initialAccount });
   const refreshUsage = createUsageRefresher(config, terminal);
-  const stopLockNotices = terminal ? followModelDownloads(terminal) : undefined;
+  const stopLockNotices = terminal ? stopsAll(followModelDownloads(terminal), followOwnModelStarts(terminal)) : undefined;
   refreshUsage(session, state);
   const { beginBuildReplace, releaseWindow } = startBuildWatch(terminal, ref, refreshUsage, stopLockNotices);
   // The connection to each other machine is made while the composer is up, so the first chat or list on one finds it open:
@@ -145,6 +147,23 @@ export async function openWindow(config: Conf, startId: string): Promise<ChatWin
   return { config, terminal, rl, ref, session, slashCommandsFor, warmCatalogFor, refreshUsage, beginBuildReplace, releaseWindow };
 }
 
+
+/** One stop for several followers. */
+function stopsAll(...stops: Array<() => void>): () => void {
+  return () => { for (const stop of stops) stop(); };
+}
+
+/** The user's own model starting in a chat, in that chat's status row (as a download is): what its machine reports, until it is up
+ *  or its start ends, which is said in that chat. A message waiting on it says it is ready itself, so the chat with a turn running
+ *  is not told twice. */
+function followOwnModelStarts(terminal: TerminalHarnessPrompter): () => void {
+  return onOwnModelStart((event) => {
+    if ('text' in event) { terminal.setTransfer(event.sessionId, event.text); return; }
+    terminal.setTransfer(event.sessionId);
+    if (!event.ended.text || (terminal.currentSession?.id === event.sessionId && terminal.turn)) return;
+    terminal.noteFor(event.sessionId, event.ended.ok ? chalk.green(event.ended.text) : chalk.red(event.ended.text));
+  });
+}
 
 /** Warm `/model` while the composer is up, so the first open is not a wait.
  * Re-warmed when the chat's provider or account changes (see the loop). */

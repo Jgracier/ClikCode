@@ -322,7 +322,7 @@ function withCutOffNotes(toolCalls: readonly ModelToolCall[], cutOff: boolean) {
 }
 
 /** "4 s", "1 min 20 s", "6 min": how long a wait has taken, as the status line says it. */
-function elapsedWords(ms: number): string {
+export function elapsedWords(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);
