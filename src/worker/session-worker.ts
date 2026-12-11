@@ -34,7 +34,9 @@ import { BroadcastObserver } from './broadcast-observer.js';
 import { createVendorBackgroundRunner } from './vendor-background.js';
 import { createResumeWaiter } from './resume-wait.js';
 import { installSystemdRunShim, separateFromForeground } from './own-scope.js';
+import { startCpuGuard } from './cpu-guard.js';
 import { startResourceGuard } from './resource-guard.js';
+import { cgroupProbe, processProbe } from './resource-probes.js';
 import { createCommandSweep } from './command-groups.js';
 import { useConversationTmp } from './conversation-tmp.js';
 import { startDiskWatch } from './disk-watch.js';
@@ -236,9 +238,9 @@ export async function runSessionWorker(sessionId: string, options: { warm?: bool
   // A loop of its own that never yields would keep this worker -- and what it
   // holds -- forever: a thread ends it (worker/stuck-watchdog.ts).
   startStuckWatchdog(sessionId);
-  // Memory: a nudge near the machine's limit, the largest command stopped
-  // past it, and this conversation's agent told either way -- into the turn
-  // running now, or with the next one (worker/resource-guard.ts). The same
+  // Memory and CPU: a nudge near the machine's limit, the command most to
+  // blame stopped past it, and its conversation's agent told either way -- into the turn
+  // running now, or with the next one (worker/resource-guard.ts, worker/cpu-guard.ts). The same
   // channel tells it when the disk is getting full (worker/disk-watch.ts).
   {
     const deliverNote = createResourceNoteDelivery(ctx);
@@ -247,20 +249,20 @@ export async function runSessionWorker(sessionId: string, options: { warm?: bool
     const commands = placement?.divided ? createCommandSweep(placement.scopeDir) : undefined;
     if (commands) setInterval(() => { try { commands.sweep(); } catch { /* fail-open-ok: next sweep */ } }, COMMAND_SWEEP_MS).unref();
     // The machine-wide guards run in one worker on the machine (worker/guardian.ts): the memory
-    // guard, which tells each conversation its own note, and the state sweep.
+    // and CPU guards, which tell each conversation its own note, and the state sweep.
     startGuardian({
       guard: () => {
-        const stopResources = startResourceGuard({
-          sessionId,
-          ...(placement?.divided ? { sliceDir: placement.sliceDir, remembered: { scopeDir: placement.scopeDir, labels: commands!.labels } } : {}),
-          deliver: (note, worker) => {
-            if (worker === process.pid) deliverNote(note);
-            else void sendResourceNote(worker, note).catch(quiet('worker/session-worker'));
-          },
-        });
+        // Without a divided scope (macOS, Windows, no systemd user manager) the process table is read instead.
+        const probe = placement?.divided ? cgroupProbe(placement.sliceDir, { scopeDir: placement.scopeDir, labels: commands!.labels }) : processProbe();
+        const deliver = (note: string, conversation: string): void => {
+          if (conversation === sessionId) deliverNote(note);
+          else void sendResourceNote(conversation, note).catch(quiet('worker/session-worker'));
+        };
+        const stopMemory = startResourceGuard({ sessionId, probe, deliver });
+        const stopCpu = startCpuGuard({ sessionId, probe, deliver });
         // What ClikCode leaves under its own state directory is removed when old (worker/state-sweep.ts).
         const stopSweep = startStateSweep();
-        return () => { stopResources(); stopSweep(); };
+        return () => { stopMemory(); stopCpu(); stopSweep(); };
       },
     });
     if (commands && placement?.scopeDir) startIoGuard({ sessionId, scopeDir: placement.scopeDir, labels: commands.labels, deliver: deliverNote });

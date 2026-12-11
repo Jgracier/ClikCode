@@ -1,6 +1,6 @@
 /** One worker on the machine runs the guards that watch the machine, not a
- * conversation: the memory guard (resource-guard.ts) and the state sweep
- * (state-sweep.ts). Every worker used to run its own copy, idle or not, for
+ * conversation: the memory guard (resource-guard.ts), the CPU guard
+ * (cpu-guard.ts) and the state sweep (state-sweep.ts). Every worker used to run its own copy, idle or not, for
  * as long as it lived -- a memory sample every 2 s per worker (on macOS a
  * `sysctl` spawned per tick), of which only one ever acted, and a scan of
  * every process's open files per sweep.
@@ -12,6 +12,7 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { tryLease, type Lease } from '../session/store/locks.js';
+import { holdResourceNote } from '../turn/resource-notes.js';
 import { encodeFrame, type ClientCommand } from './protocol.js';
 import { liveWorkerRecords, workersDirectory } from './registry.js';
 
@@ -74,12 +75,12 @@ export function startGuardian(options: GuardianOptions): () => Promise<void> {
   };
 }
 
-/** A note the guardian's memory guard has for another worker's conversation:
- * sent to that worker, which delivers it as its own (resource-note-delivery.ts).
- * A worker that is gone has no conversation to tell. */
-export async function sendResourceNote(workerPid: number, note: string): Promise<void> {
-  const record = (await liveWorkerRecords()).find((item) => item.pid === workerPid);
-  if (!record) return;
+/** A note the guardian's guards have for another conversation: sent to its
+ * worker, which delivers it as its own (resource-note-delivery.ts), or, with
+ * no worker, kept for the conversation's next turn. */
+export async function sendResourceNote(sessionId: string, note: string): Promise<void> {
+  const record = (await liveWorkerRecords()).find((item) => item.sessionId === sessionId);
+  if (!record) return holdResourceNote(sessionId, note);
   await new Promise<void>((resolveSent) => {
     const socket = connect(record.socketPath);
     const done = (): void => { clearTimeout(timer); socket.destroy(); resolveSent(); };

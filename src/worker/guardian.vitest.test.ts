@@ -57,7 +57,7 @@ describe('the guardian worker', () => {
       await new Promise<void>((resolveListening) => server.listen(socketPath, resolveListening));
       await writeWorkerRecord({ sessionId: 'other', pid: process.pid, socketPath, token: 'tok', installationId: 'i', startedAt: new Date().toISOString() });
       const taken = await takeConversation('other', 'worker');
-      await sendResourceNote(process.pid, 'memory is tight');
+      await sendResourceNote('other', 'memory is tight');
       expect(await received).toEqual([{ type: 'resource-note', token: 'tok', note: 'memory is tight' }]);
       if ('hold' in taken) await taken.hold.release();
     } finally {
