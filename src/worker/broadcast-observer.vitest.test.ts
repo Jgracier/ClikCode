@@ -265,8 +265,21 @@ describe('a request nobody has answered yet', () => {
     const client = fakeClient();
     observer.attach(client.socket);
     observer.startTurn('thinking', '[background shell bash_1 exited (code 0)] make');
-    expect(client.frames[0]).toEqual({ type: 'waiting-start', message: 'thinking', prompt: '[background shell bash_1 exited (code 0)] make' });
-    expect(observer.liveSnapshot()).toMatchObject({ prompt: '[background shell bash_1 exited (code 0)] make' });
+    expect(client.frames[0]).toEqual({ type: 'waiting-start', message: 'thinking', prompt: '[background shell bash_1 exited (code 0)] make', turn: {} });
+    expect(observer.liveSnapshot()).toMatchObject({ prompt: '[background shell bash_1 exited (code 0)] make', turn: {} });
+  });
+
+  it('names who sent the turn by the ids it was sent with, in waiting-start and in the live snapshot, and not for vendor work', () => {
+    const observer = new BroadcastObserver();
+    const client = fakeClient();
+    observer.attach(client.socket);
+    observer.startTurn('working', 'check the release', false, { sendId: 'send-1', queuedTurnId: 'queued-1' });
+    expect(client.frames[0]).toMatchObject({ type: 'waiting-start', turn: { sendId: 'send-1', queuedTurnId: 'queued-1' } });
+    expect(observer.liveSnapshot()).toMatchObject({ turn: { sendId: 'send-1', queuedTurnId: 'queued-1' } });
+    observer.stopWaiting();
+    expect(observer.liveSnapshot()?.turn).toBeUndefined();
+    observer.startTurn('writing', undefined, true);
+    expect(client.frames.at(-1)).not.toHaveProperty('turn');
   });
 });
 

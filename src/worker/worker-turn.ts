@@ -296,7 +296,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     // user's. Its journal, written next, carries it with the notice drawn in its place.
     const compacting = isCompactRequest(command.text);
     // A compaction (`/compact`, sent by a window or by compactIfDue) is not echoed as the user's words.
-    observer.startTurn(compacting ? COMPACTING : 'working', compacting ? undefined : command.text);
+    observer.startTurn(compacting ? COMPACTING : 'working', compacting ? undefined : command.text, false, { ...(command.sendId ? { sendId: command.sendId } : {}), ...(command.queuedTurnId ? { queuedTurnId: command.queuedTurnId } : {}) });
     try {
       // A background turn's record still being saved: this turn's checkpoint
       // would read the conversation without it and then write it back whole.

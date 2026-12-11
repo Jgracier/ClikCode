@@ -32,7 +32,7 @@ import { ownedSignIn, ownedSignInKey, signInStateEvent } from './owned-sign-in.j
 import { loginEnding, type LoginEnding, type ServiceLogin } from '../service/logins.js';
 import { SubagentFeed } from './subagent-feed.js';
 import type { SubAgentRow } from '../harness/subagent-read.js';
-import { encodeFrame, isTranscriptActivity, type LiveActivity, type LiveThought, type LiveTurn, type WorkerEvent } from './protocol.js';
+import { encodeFrame, isTranscriptActivity, type LiveActivity, type LiveThought, type LiveTurn, type TurnSender, type WorkerEvent } from './protocol.js';
 import { routeReturnedDrafts, type ReturnedDraft } from './returned-drafts.js';
 
 /** Characters of the thought a joining window is sent: its newest words. */
@@ -158,6 +158,7 @@ export class BroadcastObserver implements TurnObserver {
   private outputStarted = false;
   /** What the running turn was started with (see WorkerEvent's waiting-start). */
   private livePrompt: string | undefined;
+  private liveTurn: TurnSender | undefined;
   /** The running turn is the vendor's own background work (waiting-start `vendorWork`). */
   private liveVendorWork = false;
   private liveSteerable = false;
@@ -330,6 +331,7 @@ export class BroadcastObserver implements TurnObserver {
   private liveView(): LiveTurn {
     return {
       text: this.liveText, waitingLabel: this.waitingLabel, ...(this.livePrompt !== undefined ? { prompt: this.livePrompt } : {}),
+      ...(this.liveTurn ? { turn: this.liveTurn } : {}),
       ...(this.liveVendorWork ? { vendorWork: true as const } : {}),
       ...(this.liveSteerable ? { steerable: true as const } : {}),
       activities: [...this.liveActivities], plan: [...this.livePlan],
@@ -662,7 +664,7 @@ export class BroadcastObserver implements TurnObserver {
   }
 
   /** startWaiting, naming the prompt the turn runs, for clients following it. */
-  startTurn(message: string, prompt?: string, vendorWork = false): void {
+  startTurn(message: string, prompt?: string, vendorWork = false, sender?: TurnSender): void {
     this.generation++;
     this.liveVendorWork = vendorWork;
     this.liveSteerable = false;
@@ -670,11 +672,12 @@ export class BroadcastObserver implements TurnObserver {
     this.liveText = '';
     this.waitingLabel = message;
     this.livePrompt = prompt;
+    this.liveTurn = vendorWork ? undefined : (sender ?? {});
     this.liveActivities = [];
     this.livePlan = [];
     this.resetLiveMarks();
     this.outputStarted = false;
-    this.broadcast({ type: 'waiting-start', message, ...(prompt !== undefined ? { prompt } : {}), ...(vendorWork ? { vendorWork: true as const } : {}) });
+    this.broadcast({ type: 'waiting-start', message, ...(prompt !== undefined ? { prompt } : {}), ...(this.liveTurn ? { turn: this.liveTurn } : {}), ...(vendorWork ? { vendorWork: true as const } : {}) });
   }
 
   stopWaiting(): void {
@@ -700,6 +703,7 @@ export class BroadcastObserver implements TurnObserver {
     void this.subagents.closeAll();
     this.waitingLabel = '';
     this.livePrompt = undefined;
+    this.liveTurn = undefined;
     const vendorWork = this.liveVendorWork;
     this.liveVendorWork = false;
     this.liveSteerable = false;

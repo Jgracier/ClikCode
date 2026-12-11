@@ -172,10 +172,15 @@ export function isTranscriptActivity(event: HarnessActivityEvent): boolean {
  * to draw it whole. `prompt` is what it was started with, so a client that
  * did not start it can show it as the pending message. `activities` and
  * `plan` are additive: a worker older than them sends text only. */
+/** The ids a client sent a turn with: its `sendId`, or the `queuedTurnId` of the queued message it ran. A worker that names them sends `{}` for a turn nobody gave an id to. */
+export type TurnSender = { sendId?: string; queuedTurnId?: string };
+
 export type LiveTurn = {
   text: string; waitingLabel: string; prompt?: string;
   /** The live turn is the vendor's own background work (see waiting-start). */
   vendorWork?: true;
+  /** Who sent the turn (see waiting-start `turn`). */
+  turn?: TurnSender;
   /** The turn can take a message into itself (it has a steering port): Enter again on a waiting message can put it in. */
   steerable?: true;
   activities?: LiveActivity[]; plan?: PlanEntry[];
@@ -261,6 +266,8 @@ export type WorkerEvent =
    * for a finished background shell -- follows it from here to waiting-stop
    * and shows the prompt as the pending message. */
   | { type: 'waiting-start'; message: string; prompt?: string;
+      /** Who sent the turn, by the ids it was sent with: a client tells its own turn from another with the same words by these, never by the text. Absent from a worker that does not name them (a client then falls back on the text) and from vendor background work. */
+      turn?: TurnSender;
       /** The turn is the vendor's own background work, not one ClikCode started. */
       vendorWork?: true }
   /** The turn is over. `stopped`: it was stopped (Esc or Ctrl+C in any

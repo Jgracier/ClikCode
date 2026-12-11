@@ -15,7 +15,7 @@ import type Conf from 'conf';
 import { stdout as output } from 'node:process';
 import { WorkerClient } from './client.js';
 import { takeConversation } from './registry.js';
-import { cancelOrigin, type WorkerEvent } from './protocol.js';
+import { cancelOrigin, type TurnSender, type WorkerEvent } from './protocol.js';
 import { runSessionTurn } from '../turn/session-turn.js';
 import { consumeSessionTurn, sessionTranscriptMessages } from '../turn/checkpoint.js';
 import { disposeSessionState, sessionState } from '../agent/session-state.js';
@@ -29,6 +29,7 @@ import { emitHarnessOutput } from '../harness/output.js';
 import { renderActivityLine } from '../harness/protocol/activity-line.js';
 import { turnCancelledError } from '../agent/cancellation.js';
 import { sleep } from '../runtime/sleep.js';
+import { randomUUID } from 'node:crypto';
 import { COMPACTED, COMPACTING, isCompactRequest } from '../turn/compaction.js';
 
 /** How long after its turn ends a send waits for the vendor's background turn
@@ -87,6 +88,15 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
   /** Whether a turn this message waits behind is running (the vendor's background work is not one), and whether it is this one. */
   let running = initial?.type === 'snapshot' && Boolean(initial.live) && !initial.live?.vendorWork;
   let ours = false;
+  /** The id this message goes to the worker with: the worker names it on the turn it starts for it (waiting-start `turn`). */
+  const sendId = randomUUID();
+  /** Whether a turn is this message's: by the ids it was sent with when the worker names them, by its words only for a worker that does not (and then only the first, never one that came after ours ran). */
+  const isOurs = (turn: TurnSender | undefined, prompt: string | undefined, compactingLine = false): boolean => {
+    if (turn) return turn.sendId === sendId || (queuedTurnId !== undefined && turn.queuedTurnId === queuedTurnId);
+    if (answered || claimedByText) return false;
+    return prompt?.trim() === text || compactingLine;
+  };
+  let claimedByText = false;
   let queuedTurnId: string | undefined;
   let failure: Error | undefined;
   let stopping = false;
@@ -124,7 +134,7 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
         finish(() => rejectTurn(new Error('The queued message was removed before it ran.')));
         return;
       }
-      if (queue[0]?.id === queuedTurnId && !running && !ours) client.send({ type: 'submit', text, echo: true, queuedTurnId });
+      if (queue[0]?.id === queuedTurnId && !running && !ours) client.send({ type: 'submit', text, echo: true, queuedTurnId, sendId });
     };
     let ending = false;
     const done = async (): Promise<void> => {
@@ -159,11 +169,11 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
             return;
           }
           // A compaction is not named to the windows (worker-turn.ts): its line is.
-          if (event.prompt?.trim() === text || (compacting && event.message === COMPACTING)) ours = true;
+          if (isOurs(event.turn, event.prompt, compacting && event.message === COMPACTING)) { ours = true; if (!event.turn) claimedByText = true; }
           return;
         case 'snapshot':
           if (event.live) running = !event.live.vendorWork;
-          if (event.live?.prompt?.trim() === text) ours = true;
+          if (event.live && isOurs(event.live.turn, event.live.prompt)) { ours = true; if (!event.live.turn) claimedByText = true; }
           return;
         case 'activity':
           if (ours && !isJsonDefaultMode()) for (const line of renderActivityLine(event.event)) output.write(`${line}\n`);
@@ -260,7 +270,7 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
       if (snapshot?.type !== 'snapshot') return;
       if (snapshot.live) {
         running = !snapshot.live.vendorWork;
-        if (snapshot.live.prompt?.trim() === text) ours = true;
+        if (isOurs(snapshot.live.turn, snapshot.live.prompt)) { ours = true; if (!snapshot.live.turn) claimedByText = true; }
         return;
       }
       // Nothing is running: the turn ended while this was away.
@@ -269,7 +279,7 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
     };
     client.on('close', onClose);
     signal?.addEventListener('abort', onAbort, { once: true });
-    client.send({ type: 'submit', text, echo: true });
+    client.send({ type: 'submit', text, echo: true, sendId });
   });
 }
 
