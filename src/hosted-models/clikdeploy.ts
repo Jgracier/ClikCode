@@ -1,5 +1,5 @@
 /** Hosted AI on ClikDeploy: its planner picks the runtime and GPU for a Hugging Face model and bills per hour. */
-import { deployPrivateModel, quotePrivateModel, quoteSummary, searchDeployableModels, type DeployableModel, type PrivateModelQuote } from '../gateway/private-models.js';
+import { deployPrivateModel, offeredModelSourceSignIn, quotePrivateModel, quoteSummary, searchDeployableModels, type DeployableModel, type PrivateModelQuote } from '../gateway/private-models.js';
 import type { HostedAdapter, HostedPlan, HostedRow, HostedSelection } from './types.js';
 
 function parameters(count: number | undefined): string {
@@ -19,6 +19,8 @@ const models = new Map<string, DeployableModel>();
 
 export const clikdeploy: HostedAdapter = {
   target: 'clikdeploy',
+
+  signIn: offeredModelSourceSignIn,
 
   async list(query) {
     const found = await searchDeployableModels(query.trim());
@@ -42,7 +44,7 @@ export const clikdeploy: HostedAdapter = {
       quote = await quotePrivateModel(row.id, signal);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(model.gated ? `${message} Connect Hugging Face in ClikDeploy, then try again.` : message);
+      throw new Error(model.gated ? `${message} Sign in to Hugging Face from the Hosted AI list, then try again.` : message);
     }
     quoted.set(row.id, { quote, model });
     const summary = quoteSummary(model, quote);

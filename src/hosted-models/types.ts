@@ -66,6 +66,18 @@ export interface HostedAdapter {
   plan(row: HostedRow, signal?: AbortSignal): Promise<HostedPlan>;
   /** Starts it (downloads are left to the first turn, after the plan was accepted). */
   start(row: HostedRow): Promise<HostedSelection>;
+  /** The sign-in that would add the user's private models, when there is one left to do. */
+  signIn?(): Promise<HostedSignIn | undefined>;
+}
+
+/** A model source's browser sign-in (OAuth) that ClikDeploy offers and the account has not done yet: after it, the private and
+ * restricted models that account can read are searched and started like any other. */
+export interface HostedSignIn {
+  sourceId: string;
+  /** The ClikDeploy connector that runs the sign-in. */
+  connectorId: string;
+  /** "Hugging Face". */
+  name: string;
 }
 
 /** The merged list, and the targets that could not answer (offline, signed out). */
@@ -74,6 +86,8 @@ export interface HostedList {
   unavailable: Array<{ target: HostedTarget; message: string }>;
   /** More models are still being looked for in the background (a refresh of what Hugging Face has): ask again shortly. */
   refreshing?: true;
+  /** Private and restricted models need this sign-in first. Absent once it is done. */
+  signIn?: HostedSignIn;
 }
 
 /** The slash command that selects a started model. */

@@ -55,6 +55,6 @@ describe('the ClikDeploy plan for a model', () => {
 
   it('tells a gated model how to get access, in the message of the plan', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => respond(400, "Model 'a/b' is gated on huggingface — connect your account to deploy it.")));
-    await expect(clikdeploy.plan({ target: 'clikdeploy', id: 'a/b', label: 'b', detail: '', gated: true })).rejects.toThrow(/Connect Hugging Face in ClikDeploy/);
+    await expect(clikdeploy.plan({ target: 'clikdeploy', id: 'a/b', label: 'b', detail: '', gated: true })).rejects.toThrow(/Sign in to Hugging Face from the Hosted AI list/);
   });
 });

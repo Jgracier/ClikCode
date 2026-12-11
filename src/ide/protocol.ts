@@ -16,7 +16,7 @@
  * so a worker that learns a new event needs no change here -- and an editor
  * that does not know one ignores it.
  */
-import type { HostedRow } from '../hosted-models/types.js';
+import type { HostedRow, HostedSignIn } from '../hosted-models/types.js';
 import type { PeerMachine } from '../remote/peer.js';
 import type { ConversationSection, TurnFacts } from '../session/conversation-state.js';
 import type { HarnessSession } from '../session/model.js';
@@ -334,7 +334,9 @@ export type IdeChoice =
   | { kind: 'gateway-credit' }
   /** Hosted AI (revision 9): start this model where its row says -- download it for this computer, or deploy it on
    * ClikDeploy -- and move the chat onto it. The editor asks `hosted-plan` first and shows the size or price. */
-  | { kind: 'hosted'; row: HostedRow };
+  | { kind: 'hosted'; row: HostedRow }
+  /** The sign-in a `hosted` answer offered (`signIn`), run on the chat's sign-in screen. */
+  | { kind: 'hosted-sign-in'; signIn: HostedSignIn };
 
 /** The context gauge as numbers (tui/render/context-gauge.ts contextGaugeInfo). `limit`/`pct` absent when no limit is known. */
 export interface IdeContext { used: number; limit?: number; pct?: number; model?: string }
