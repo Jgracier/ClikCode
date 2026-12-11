@@ -80,12 +80,25 @@ export async function runModelStep(rt: TurnRuntime, modelClient: ModelClient, sy
     rt.lastRequestEstimate = view.estimatedTokens;
     // Said once per step that left something out, with the numbers: a refused or trimmed view is otherwise only knowable from a transcript.
     if (view.omittedGroups > 0) lifecycle('turn.context', { window: rt.contextWindow, ...(rt.readBudget ? { read: rt.readBudget } : {}), tokens: view.estimatedTokens, omitted: view.omittedGroups, scale: rt.contextScale });
-    step = await abortable(modelClient.step({
+    // The Gateway holds a streamed call to the user's own model open while it starts (keepalives only), so the wait goes
+    // on inside the request: the same reading that follows a refused call's wait follows the start until the first frame.
+    const startReadings = rt.modelStart && modelClient.startStatus ? new AbortController() : undefined;
+    if (startReadings) {
+      void waitForModelStart({
+        waitS: Infinity, since: rt.modelStartingSince ?? Date.now(), signal: startReadings.signal, last: rt.modelStart, lastIsFresh: true,
+        onPhase: (phase) => { if (!startReadings.signal.aborted) input.onPhase?.(phase); },
+        poll: () => modelClient.startStatus!(),
+      }).then((reading) => { if (!startReadings.signal.aborted) rt.modelStart = reading; })
+        .catch(() => { /* fallback-ok: ended by the model's first frame or the step's end */ });
+    }
+    const firstFrame = () => startReadings?.abort();
+    try { step = await abortable(modelClient.step({
       system, items: view.items, signal, tools: view.tools,
       maxOutputTokens: outputRoom(rt.contextWindow ?? UNKNOWN_CONTEXT_WINDOW, view.estimatedTokens),
       ...(finalOnly ? { toolChoice: 'none' as const } : {}),
       onTextDelta: (text) => {
         if (!text || signal?.aborted) return;
+        firstFrame();
         if (!streamedThisStep && rt.needsSeparator && !rt.continuesCutAnswer) input.onResponseDelta?.('\n\n', 'append');
         streamedThisStep += text;
         input.onResponseDelta?.(text, 'append');
@@ -116,6 +129,9 @@ export async function runModelStep(rt: TurnRuntime, modelClient: ModelClient, sy
       // The model the Gateway serves, on the screen from its first frame
       // rather than after the step.
       onServedModel: (model, window) => {
+        firstFrame();
+        // Serving: a later step of this turn has no start to follow.
+        rt.modelStart = undefined;
         // The user's own model, waited for while its GPU started, is answering: said once, in the conversation.
         if (rt.modelStartingSince !== undefined) {
           input.onActivity?.({ kind: 'tool-done', label: `Model ready · started in ${elapsedWords(Date.now() - rt.modelStartingSince)}`, id: `model-ready-${rt.modelStartingSince}` });
@@ -126,7 +142,7 @@ export async function runModelStep(rt: TurnRuntime, modelClient: ModelClient, sy
         rt.lastContext = { ...rt.lastContext, servedModel: model, ...(window ? { contextWindow: window } : {}) };
         input.onUsage?.({ ...rt.ledger.total, ...rt.lastContext });
       },
-    }), signal);
+    }), signal); } finally { firstFrame(); }
   } catch (error) {
     if (error instanceof ContextFitError) lifecycle('turn.context', { window: rt.contextWindow, needed: error.inputTokens, refused: true, scale: rt.contextScale });
     if (isTurnCancelled(error) || signal?.aborted) throw turnCancelledError();
@@ -346,13 +362,15 @@ export async function waitForModelStart(input: {
   poll?: () => Promise<OwnModelStatus | undefined>; now?: () => number;
   /** The reading from an earlier wait of this start, kept until a poll replaces it. */
   last?: StartReading;
+  /** `last` was read just now: the first poll waits its turn instead of asking again at once. */
+  lastIsFresh?: boolean;
 }): Promise<StartReading | undefined> {
   const now = input.now ?? Date.now;
   let start: OwnModelStart | undefined = input.last?.start;
   let polledAt = input.last?.at ?? now();
   // Counted in whole seconds, not against the clock: the wait is exactly what was asked, whatever the clock does.
   for (let waited = 0, tick = 0; waited < input.waitS; tick += 1) {
-    if (tick % 5 === 0 && input.poll) {
+    if (tick % 5 === 0 && input.poll && !(tick === 0 && input.lastIsFresh)) {
       let read: OwnModelStatus | undefined;
       try { read = await input.poll(); start = read?.start; polledAt = now(); } catch { /* fail-open-ok: keep the last reading */ }
       // Not on the first look, which can still be behind the answer that began this wait.

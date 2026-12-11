@@ -897,6 +897,24 @@ describe('runAgentLoop', () => {
       expect(h.events.filter((event) => event.label.startsWith('Model ready'))).toHaveLength(1);
     });
 
+    it("follows the start while the Gateway holds the call open, and stops at the model's first frame", async () => {
+      const phases: string[] = [];
+      let gb = 0;
+      const asked = vi.fn(async () => ({ state: 'starting' as const, start: { phase: 'starting-model' as const, elapsedS: 0, step: 'downloading' as const, downloadedBytes: (gb += 1) * 1e9, downloadBytes: 3e9 } }));
+      // The Gateway answers only once the model is up: 12 s of keepalives, then its first frame.
+      const h = harness([{ servedModel: 'qwen', text: 'Paris', before: () => new Promise<void>((resolve) => setTimeout(resolve, 12_000)) }], { onPhase: (phase) => phases.push(phase) });
+      Object.assign(h.client, { startStatus: asked });
+      expect(await driven(runAgentLoop(h.input))).toMatchObject({ stopReason: 'completed', text: 'Paris' });
+      const readings = [...new Set(phases.filter((phase) => phase.includes('downloading')).map((phase) => phase.split(' · ')[1]))];
+      // Each reading is the machine's, as it moves: not the first one held for the whole wait.
+      expect(readings.length).toBeGreaterThanOrEqual(3);
+      expect(readings[0]).toBe('downloading 1.0 of 3.0 GB');
+      const polls = asked.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(asked.mock.calls.length).toBe(polls);
+      expect(phases.slice(phases.indexOf('generating response')).some((phase) => phase.startsWith('Starting model'))).toBe(false);
+    });
+
     it('a message sent while the model starts waits in the queue and goes once it is ready', async () => {
       let steer: ((text: string) => Promise<boolean>) | undefined;
       const starting = { error: gatewayError('MODEL_STARTING', { retryAfter: 5 }) };
