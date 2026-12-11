@@ -118,20 +118,27 @@ export function createTurnRunner(ctx: WorkerContext) {
     observer.returnDrafts(heldBack, target && !target.destroyed ? { to: target, draft: { ...(command.sendId ? { id: command.sendId } : {}), text: command.text } } : undefined);
   };
 
-  /** A turn that failed: journaled as failed, told to the windows, and its queue entry taken out. */
-  const settleFailedTurn = async (command: SubmitCommand, error: unknown, resumed: boolean): Promise<void> => {
+  /** A turn that failed: journaled as failed, told to the windows, and its queue entry taken out.
+   * `checkpoint`: the turn's own journal. The failure is settled in it (its copy is the one that writes last), and only
+   * through a fresh read when the turn never opened one. */
+  const settleFailedTurn = async (command: SubmitCommand, error: unknown, resumed: boolean, checkpoint: DurableTurnCheckpoint | undefined): Promise<void> => {
     const message = error instanceof Error ? error.message : String(error);
     const heldBack = await takeUnsentHeldSteers(sessionId).catch(fallback('worker/worker-turn', []));
     observer.returnDrafts(heldBack);
-    await markFailedTurn(sessionId, command.text).catch((saveError: unknown) => {
-      lifecycle('worker.turn.failed-journal-error', { message: saveError instanceof Error ? saveError.message : String(saveError) });
-    });
-    // The cause, in full, in the turn, saved with it. Running out of usage is said by
-    // whoever carries on from it (the window's own next step).
+    // The cause, in full, in the turn, saved with it: said before the turn is settled, so the journal's last write holds both.
+    // Running out of usage is said by whoever carries on from it (the window's own next step).
     const said = !isUsageExhaustedMessage(message);
     // A compaction that failed is one plain line.
     if (said && isCompactRequest(command.text)) observer.activity(message === NOTHING_TO_COMPACT ? message : compactFailedLine(failureText(message)));
     else if (said) observer.activity(chalk.red(`Error: ${failureText(message)}`));
+    const journalError = (saveError: unknown) => {
+      lifecycle('worker.turn.failed-journal-error', { message: saveError instanceof Error ? saveError.message : String(saveError) });
+    };
+    const failed = checkpoint ? await checkpoint.fail(command.text).catch((saveError: unknown) => { journalError(saveError); return false; }) : false;
+    if (!failed) {
+      await checkpoint?.close().catch(quiet('worker/worker-turn'));
+      await markFailedTurn(sessionId, command.text).catch(journalError);
+    }
     observer.broadcast({ type: 'turn-error', message, ...(said ? { said: true as const } : {}), ...notSignedInFields(error) });
     // The one retry after the reset ran out too: it is not parked again.
     if (resumed && isUsageExhaustedMessage(message)) diagnostic('worker.resume-still-exhausted', message);
@@ -331,9 +338,12 @@ export function createTurnRunner(ctx: WorkerContext) {
       turnOutcome = cancelled ? 'cancelled' : `error: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`;
       try {
         // A write already under way lands before the stop is settled; a hung one is not waited on.
+        // A Stop that was not a hard one left the journal open: what it still holds is written, then it is closed, before the
+        // stopped turn is settled from a fresh read -- else its next write would put the turn back as running.
+        if (cancelled) closing ??= checkpoint?.settle().catch(quiet('worker/worker-turn'));
         if (closing) await Promise.race([closing, new Promise<void>((resolveWait) => { setTimeout(resolveWait, CLOSE_WAIT_MS).unref(); })]);
         if (cancelled) await settleCancelledTurn(command);
-        else await settleFailedTurn(command, error, resumed);
+        else await settleFailedTurn(command, error, resumed, checkpoint);
       } catch (settleError) {
         // Settling is bookkeeping; the turn's end must still be told.
         observer.broadcast({ type: 'turn-error', message: settleError instanceof Error ? settleError.message : String(settleError) });

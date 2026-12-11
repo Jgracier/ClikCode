@@ -286,6 +286,31 @@ export class DurableTurnCheckpoint {
     await this.writes;
   }
 
+  /** The turn failed: settled in this journal's own copy of the conversation, written in full, and the journal closed.
+   * Settled through another copy (a fresh read, as markFailedTurn does), this journal still held the turn as running,
+   * and its next write -- the error's own notice, moments later -- put it back: the chat read as working for good and
+   * a Stop found nothing to stop. False, having changed nothing, when this journal is not that turn's any more. */
+  async fail(prompt: string): Promise<boolean> {
+    if (this.closed || !failPendingTurn(this.session, prompt, new Date().toISOString())) return false;
+    try {
+      await this.persistNow();
+    } finally {
+      await this.close();
+    }
+    return true;
+  }
+
+  /** What this journal still holds is written, then it is closed: what settles the turn from here reads and writes
+   * the conversation itself, and nothing of this turn may write it after. */
+  async settle(): Promise<void> {
+    if (this.closed) return;
+    try {
+      await this.flush();
+    } finally {
+      await this.close();
+    }
+  }
+
   async persistNow(): Promise<void> {
     if (this.closed) throw new Error('turn is over');
     this.dirty = true;
