@@ -8,7 +8,10 @@
  * within a second of starting, with every process it had started by then;
  * whatever it starts afterwards is born there. Memory allocated before the
  * move stays charged to the old group, so resource-probes.ts reads process
- * PSS as well. Shells that exec or finish before the sweep are not grouped
+ * PSS as well. A job a command detached (`setsid`, `nohup ... &`) whose shell
+ * was gone before the sweep has left the shell's tree; it is known by what the
+ * vendor marks its shell tool's processes with, and gets a group of its own.
+ * Shells that exec or finish before the sweep otherwise are not grouped
  * and are never automatic stop candidates. Its group goes once empty.
  * Measured instead of guessed because guessing failed: 2026-10-13, a
  * guard summing per-process RSS over /proc trees stopped 70 agents' `sleep`s
@@ -21,6 +24,11 @@ export const COMMAND_GROUP = /^cmd-\d+$/;
 const SHELLS = new Set(['bash', 'sh', 'dash', 'zsh', 'fish', 'ksh', 'mksh', 'busybox', 'cmd', 'powershell', 'pwsh']);
 /** A shell that only starts an MCP server (`sh -c npx some-mcp`): agent machinery, not a command. */
 const MCP = /(?:^|[\s/@_-])mcp(?:$|[\s/._-])|-mcp\b|\bmcp-/i;
+
+/** Set by a vendor on what its shell tool runs, and not on its MCP servers: Claude Code, Codex. */
+const SHELL_TOOL_MARKS = ['CLAUDE_CODE_CHILD_SESSION', 'CODEX_THREAD_ID'];
+/** ClikCode's own long-lived processes, whoever started them. */
+const OWN_SERVICE = /\b(?:session-worker|computer-host|local-model-supervisor)\b/;
 
 export interface ProcInfo { pid: number; ppid: number; exe: string; command: string }
 export type ProcReader = (pid: number) => ProcInfo | undefined;
@@ -35,6 +43,10 @@ export const readProc: ProcReader = (pid) => {
     return { pid, ppid, exe, command };
   } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return undefined; }
 };
+
+export function readProcessEnv(pid: number): string | undefined {
+  try { return readFileSync(`/proc/${pid}/environ`, 'utf8'); } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return undefined; }
+}
 
 export function groupPids(dir: string): number[] {
   try { return readFileSync(join(dir, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean).map(Number); } catch { /* fallback-ok: a process or group gone mid-read reads as absent; the guard stops nothing it cannot read */ return []; }
@@ -60,8 +72,6 @@ export function divideScope(scopeDir: string, pid: number = process.pid): boolea
  * not a shell (the agent's own process started it), with every process below it. */
 export function findCommands(entries: readonly ProcInfo[]): { root: ProcInfo; pids: number[] }[] {
   const byPid = new Map(entries.map((entry) => [entry.pid, entry]));
-  const children = new Map<number, ProcInfo[]>();
-  for (const entry of entries) children.set(entry.ppid, [...(children.get(entry.ppid) ?? []), entry]);
   const commands: { root: ProcInfo; pids: number[] }[] = [];
   for (const entry of entries) {
     const parent = byPid.get(entry.ppid);
@@ -75,12 +85,33 @@ export function findCommands(entries: readonly ProcInfo[]): { root: ProcInfo; pi
       ancestor = byPid.get(ancestor.ppid);
     }
     if (fromMcp) continue;
-    const pids: number[] = [];
-    const stack = [entry];
-    while (stack.length) { const next = stack.pop()!; pids.push(next.pid); stack.push(...(children.get(next.pid) ?? [])); }
-    commands.push({ root: entry, pids });
+    commands.push({ root: entry, pids: treeOf(entry, entries) });
   }
   return commands;
+}
+
+/** Jobs a command detached and left: in the agent's group, their parent not (it ended, and systemd took them over), and
+ * marked by the vendor as its shell tool's. MEASURED 2026-12-10: `setsid nohup python3 - &` left its shell in under the
+ * sweep's second, so it stayed in the agent's group, where nothing is ever read as a command; one such ran two days
+ * and used about 50 CPU hours unseen. */
+export function findDetached(entries: readonly ProcInfo[], readEnv: (pid: number) => string | undefined = readProcessEnv, own: NodeJS.ProcessEnv = process.env): { root: ProcInfo; pids: number[] }[] {
+  // A worker itself started from a vendor's shell hands the mark to everything it starts: there it tells nothing.
+  const marks = SHELL_TOOL_MARKS.filter((name) => own[name] === undefined);
+  const pids = new Set(entries.map((entry) => entry.pid));
+  const detached: { root: ProcInfo; pids: number[] }[] = [];
+  for (const entry of entries) {
+    if (pids.has(entry.ppid) || OWN_SERVICE.test(entry.command) || MCP.test(entry.command)) continue;
+    const env = readEnv(entry.pid)?.split('\0');
+    if (!env?.some((value) => marks.some((mark) => value.startsWith(`${mark}=`)))) continue;
+    detached.push({ root: entry, pids: treeOf(entry, entries) });
+  }
+  return detached;
+}
+
+function treeOf(root: ProcInfo, entries: readonly ProcInfo[]): number[] {
+  const tree = [root.pid];
+  for (let i = 0; i < tree.length; i += 1) for (const entry of entries) if (entry.ppid === tree[i]) tree.push(entry.pid);
+  return tree;
 }
 
 /** What the agent ran, as it wrote it: the shell's script without the
@@ -120,7 +151,7 @@ export function createCommandSweep(scopeDir: string, read: ProcReader = readProc
     labels,
     sweep() {
       const entries = groupPids(join(scopeDir, AGENT_GROUP)).map(read).filter((entry): entry is ProcInfo => !!entry);
-      for (const command of findCommands(entries)) {
+      for (const command of [...findCommands(entries), ...findDetached(entries)]) {
         const name = `cmd-${command.root.pid}`;
         try { mkdirSync(join(scopeDir, name), { recursive: true }); } catch { /* fallback-ok: the group cannot be made: this command stays in the agent group, retried next sweep */ continue; }
         for (const pid of command.pids) {

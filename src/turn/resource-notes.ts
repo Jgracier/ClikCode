@@ -22,11 +22,13 @@ function readNotes(sessionId: string): string[] {
 function warningKey(note: string): string | undefined {
   if (note.includes('Disk I/O is stalling the machine')) return 'io';
   if (note.includes('Memory is getting tight:')) return 'memory';
+  if (note.includes('The CPU is overloaded:')) return 'cpu';
+  if (note.includes('Left running after the command that started')) return 'leftover';
   if (note.includes('Disk is getting tight:') || note.includes('Disk is almost full:')) return 'disk-space';
   if (note.includes('[spoken]')) return 'voice';
   return undefined;
 }
-/** The worker owns the conversation; only it writes a pending notice. */
+/** Written by the conversation's worker, or, while it has none, by the guardian (worker/guardian.ts). */
 export async function holdResourceNote(sessionId: string, note: string): Promise<void> {
   const key = warningKey(note);
   const pending = readNotes(sessionId).filter((held) => !key || warningKey(held) !== key);

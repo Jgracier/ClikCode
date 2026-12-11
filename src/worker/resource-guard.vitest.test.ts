@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bestLabel } from './command-groups.js';
 import { agentBudget, decideAction, desktopReserve, nudgeNote, startResourceGuard, stopNote } from './resource-guard.js';
-import { parsePs, parseVmStat, parseWindowsProcesses, processProbe, tableInventory, workerPidFromEnv, type TableEntry, type Unit } from './resource-probes.js';
+import { parsePs, parseVmStat, parseWindowsProcesses, processProbe, tableInventory, workerPidFromEnv, type MemoryUnit, type TableEntry } from './resource-probes.js';
 
 const GIB = 2 ** 30;
-const entry = (pid: number, ppid: number, size: number, exe: string, command: string): TableEntry => ({ pid, ppid, bytes: size * GIB, exe, command });
+const entry = (pid: number, ppid: number, size: number, exe: string, command: string): TableEntry => ({ pid, ppid, bytes: size * GIB, cpu: 0, exe, command });
 const processes = [
   entry(100, 1, 0.2, 'node', 'node /x/dist/index.js session-worker aaaa'),
   entry(101, 100, 0.3, 'claude', '/opt/claude'),
@@ -38,7 +38,7 @@ describe('resource guard', () => {
     const action = decideAction(over, inventory);
     expect(action.kind).toBe('stop');
     if (action.kind === 'stop') {
-      expect(action.worker).toBe(100);
+      expect(action.unit.conversation).toEqual({ id: 'aaaa', open: true });
       expect(action.unit.freeable / GIB).toBeCloseTo(3.01);
       expect(action.unit.target).toMatchObject({ root: 102, pids: [102, 103, 104] });
       expect(stopNote(over, 2, action.unit)).toContain('do not rerun');
@@ -52,16 +52,19 @@ describe('resource guard', () => {
   });
 
   it('parses macOS and Windows process lists and only stops a freshly revalidated tree', async () => {
-    const mac = parsePs(' 100 1 300000 node node /x/dist/index.js session-worker aaaa\n 101 100 200000 claude claude\n 102 101 20000 bash bash -c vitest\n 103 102 2000000 node node vitest');
+    const mac = parsePs(' 100 1 300000 0:01.50 node node /x/dist/index.js session-worker aaaa\n 101 100 200000 1:00:00 claude claude\n 102 101 20000 0:00.01 bash bash -c vitest\n 103 102 2000000 1-02:03:04 node node vitest');
     expect(tableInventory(mac).units[0]?.target).toMatchObject({ root: 102, pids: [102, 103] });
+    expect(mac.map((item) => item.cpu / 1e9)).toEqual([1.5, 3600, 0.01, 93_784]);
+    expect(tableInventory(mac).units[0]).toMatchObject({ conversation: { id: 'aaaa', open: true }, outlived: false });
     const win = parseWindowsProcesses(JSON.stringify([
       { ProcessId: 100, ParentProcessId: 1, WorkingSetSize: 300000000, Name: 'node.exe', CommandLine: 'node C:\\x\\dist\\index.js session-worker aaaa', CreationDate: '2026-10-13T14:00:00' },
       { ProcessId: 101, ParentProcessId: 100, WorkingSetSize: 200000000, Name: 'claude.exe', CommandLine: 'claude', CreationDate: '2026-10-13T14:00:01' },
       { ProcessId: 102, ParentProcessId: 101, WorkingSetSize: 20000000, Name: 'cmd.exe', CommandLine: 'cmd /c vitest', CreationDate: '2026-10-13T14:00:02' },
-      { ProcessId: 103, ParentProcessId: 102, WorkingSetSize: 2000000000, Name: 'node.exe', CommandLine: 'node vitest', CreationDate: '2026-10-13T14:00:03' },
+      { ProcessId: 103, ParentProcessId: 102, WorkingSetSize: 2000000000, Name: 'node.exe', CommandLine: 'node vitest', CpuTime: 50_000_000, CreationDate: '2026-10-13T14:00:03' },
     ]));
     expect(win[2]?.startedAt).toBe('2026-10-13T14:00:02');
     expect(win[2]?.command).toBe('cmd /c vitest');
+    expect(win[3]?.cpu).toBe(5e9);
     expect(parseWindowsProcesses('{bad')).toEqual([]);
     expect(parseWindowsProcesses(JSON.stringify({ ProcessId: 9, ParentProcessId: 1, WorkingSetSize: 1, Name: 'cmd.exe', CommandLine: 'cmd', CreationDate: '/Date(1760000000000)/' }))[0]?.startedAt).toBe('2025-10-09T08:53:20.000Z');
     expect(tableInventory(win).units[0]?.target).toMatchObject({ root: 102, pids: [102, 103] });
@@ -85,9 +88,9 @@ describe('resource guard', () => {
     const macInventory = await macProbe.inventory();
     const macUnit = macInventory.units[0]!;
     // Machine-wide use is no evidence against one command: it nudges only, until the machine says critical.
-    expect(decideAction(macBudget, macInventory)).toMatchObject({ kind: 'nudge', worker: 100 });
+    expect(decideAction(macBudget, macInventory)).toMatchObject({ kind: 'nudge', unit: { conversation: { id: 'aaaa' } } });
     const criticalBudget = agentBudget({ ...(await macProbe.sample())!, critical: true });
-    expect(decideAction(criticalBudget, macInventory)).toMatchObject({ kind: 'stop', worker: 100 });
+    expect(decideAction(criticalBudget, macInventory)).toMatchObject({ kind: 'stop', unit: { conversation: { id: 'aaaa' } } });
     expect(await macProbe.stop(macUnit.target)).toBe(true);
     expect(stopped).toBe(2);
   });
@@ -95,9 +98,9 @@ describe('resource guard', () => {
   it('stops a tagged scope the guard can see, and reads only the shim tag', () => {
     expect(workerPidFromEnv('HOME=/\0CLIKCODE_WORKER_PID=42\0PATH=/bin')).toBe(42);
     expect(workerPidFromEnv('CLIKCODE_WORKER_PID=nope')).toBeUndefined();
-    const scope: Unit = { kind: 'command', target: { cgroup: '/run' }, label: 'vitest run', freeable: 8 * GIB };
+    const scope: MemoryUnit = { target: { cgroup: '/run' }, label: 'vitest run', outlived: false, keep: false, freeable: 8 * GIB };
     const over = { used: 40 * GIB, limit: 30 * GIB, ratio: 40 / 30 };
-    expect(decideAction(over, { units: [scope], workers: [100, 200] })).toMatchObject({ kind: 'stop', worker: 100, unit: scope });
+    expect(decideAction(over, { units: [scope], conversations: 2 })).toMatchObject({ kind: 'stop', unit: scope });
   });
 
   it('names the program the agent started, including after its shell wrapper is gone', () => {
@@ -126,6 +129,7 @@ describe('resource guard', () => {
       probe: {
         sample: () => ({ total: 57 * GIB, available: 1 * GIB, used: 56 * GIB, critical: true }),
         inventory: () => tableInventory(processes),
+        cpu: () => [],
         stop: (target) => { stops.push(target); return true; },
       },
     });

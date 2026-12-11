@@ -1,10 +1,10 @@
-/** React to measured memory pressure. A probe owns the platform-specific
+/** React to measured memory pressure (cpu-guard.ts does the same for CPU). A probe owns the platform-specific
  * accounting and stop operation; this controller only chooses and informs. */
 import { mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkSync, lifecycle, swallowed, type Check } from '../runtime/lifecycle-log.js';
 import { stateDirectory } from '../session/store/paths.js';
-import { cgroupProbe, processProbe, type Inventory, type MemorySample, type Probe, type Unit } from './resource-probes.js';
+import type { Inventory, MemorySample, MemoryUnit, Probe } from './resource-probes.js';
 
 const GIB = 2 ** 30;
 const TICK_MS = 2_000;
@@ -30,32 +30,30 @@ export function agentBudget(sample: MemorySample): AgentBudget {
   return { used: sample.used, limit, ratio: sample.critical ? Math.max(ratio, 1) : ratio, ...(sample.machineWide && !sample.critical ? { guess: true } : {}) };
 }
 
-function worthStopping(unit: Unit, budget: AgentBudget): boolean {
+function worthStopping(unit: MemoryUnit, budget: AgentBudget): boolean {
   return unit.freeable >= Math.max(GIB, budget.limit * 0.03);
 }
-type GuardAction = { kind: 'none' } | { kind: 'nudge'; worker: number; unit: Unit } | { kind: 'stop'; worker: number; unit: Unit };
+type GuardAction = { kind: 'none' } | { kind: 'nudge' | 'stop'; unit: MemoryUnit };
 /** Only a measured unit large enough to relieve pressure is stopped, and only on evidence: agents' own memory
  * (a cgroup) or the machine saying it is critical. An agent is told only of a command of its own large
  * enough to matter: one with none has nothing to act on (the disk-stall note of that kind was noise). */
 export function decideAction(budget: AgentBudget, inventory: Inventory): GuardAction {
-  if (budget.ratio < NUDGE_AT || !inventory.workers.length) return { kind: 'none' };
+  if (budget.ratio < NUDGE_AT) return { kind: 'none' };
   const bySize = [...inventory.units].sort((a, b) => b.freeable - a.freeable);
-  const commands = bySize.filter((unit) => unit.kind === 'command');
-  const owned = commands.filter((unit) => unit.owner !== undefined);
   if (budget.ratio >= 1 && !budget.guess) {
-    const command = commands.find((unit) => worthStopping(unit, budget));
-    if (command) return { kind: 'stop', worker: command.owner ?? Math.min(...inventory.workers), unit: command };
+    const command = bySize.find((unit) => worthStopping(unit, budget));
+    if (command) return { kind: 'stop', unit: command };
   }
-  const largest = owned[0];
+  const largest = bySize.find((unit) => unit.conversation?.open);
   // A command too small to stop is not named. Naming an 8 MB sleep sent the
   // agent after the wrong thing (2026-10-13).
-  return largest && worthStopping(largest, budget) ? { kind: 'nudge', worker: largest.owner!, unit: largest } : { kind: 'none' };
+  return largest && worthStopping(largest, budget) ? { kind: 'nudge', unit: largest } : { kind: 'none' };
 }
 const gb = (bytes: number): string => `${(bytes / GIB).toFixed(1)} GB`;
-export function nudgeNote(budget: AgentBudget, conversations: number, unit: Unit): string {
+export function nudgeNote(budget: AgentBudget, conversations: number, unit: MemoryUnit): string {
   return `Memory is getting tight: agents are using ${gb(budget.used)} of ${gb(budget.limit)} available to them across ${conversations} conversation${conversations === 1 ? '' : 's'}. Your \`${unit.label}\` holds about ${gb(unit.freeable)}. Continue the task with less memory: run targeted tests, use fewer parallel workers, or finish and close this command before starting another large one. Choose the smallest change that fits your work.`;
 }
-export function stopNote(budget: AgentBudget, conversations: number, unit: Unit, platform: NodeJS.Platform = process.platform): string {
+export function stopNote(budget: AgentBudget, conversations: number, unit: MemoryUnit, platform: NodeJS.Platform = process.platform): string {
   const how = platform === 'win32' ? 'terminated by ClikCode (taskkill)' : 'killed by ClikCode (SIGKILL)';
   return `ClikCode stopped \`${unit.label}\` and its child processes because it held about ${gb(unit.freeable)} while agents used ${gb(budget.used)} of ${gb(budget.limit)} across ${conversations} conversations. It was ${how} for resource pressure, not a test failure. Continue the task with targeted tests, fewer workers, or smaller runs; do not rerun the same command unchanged.`;
 }
@@ -81,21 +79,14 @@ function ramTmpNote(): string {
 
 interface ResourceGuardOptions {
   sessionId: string;
-  sliceDir?: string;
-  /** This worker's command names, kept after the shell process exits. */
-  remembered?: { scopeDir: string; labels: ReadonlyMap<string, string> };
-  /** To the conversation of the worker with this pid (one guard acts for every worker: guardian.ts). */
-  deliver: (note: string, worker: number) => void;
-  probe?: Probe;
+  /** To a conversation (one guard acts for every worker: guardian.ts). */
+  deliver: (note: string, conversation: string) => void;
+  probe: Probe;
 }
-/** When a Linux scope isn't delegated, or on macOS/Windows, use the process
- * probe. It is approximate and has no orphan cleanup; its stop implementation
- * revalidates the root before signalling. */
 export function startResourceGuard(options: ResourceGuardOptions): () => void {
-  const { sessionId, deliver } = options;
-  const probe = options.probe ?? (options.sliceDir ? cgroupProbe(options.sliceDir, options.remembered) : processProbe());
+  const { sessionId, deliver, probe } = options;
   let nudged = false;
-  let pending: { unit: Unit; before: number; at: number } | undefined;
+  let pending: { unit: MemoryUnit; before: number; at: number } | undefined;
   const tick = async (): Promise<void> => {
     const sample = await probe.sample();
     if (!sample) return;
@@ -119,18 +110,19 @@ export function startResourceGuard(options: ResourceGuardOptions): () => void {
     const inventory = await probe.inventory();
     const action = decideAction(budget, inventory);
     if (action.kind === 'none') return;
-    const conversations = inventory.workers.length;
+    const { conversations } = inventory;
+    const told = action.unit.conversation;
     // Not knowing when the last stop was (an unreadable marker) is not "long ago": a nudge, not a kill.
     if (action.kind === 'stop' && lastStop.known && !ineffective()) {
       if (!await probe.stop(action.unit.target)) return;
       try { mkdirSync(stateDirectory(), { recursive: true }); writeFileSync(marker(), String(Date.now())); } catch (error) { swallowed('worker/resource-guard', error); }
       pending = { unit: action.unit, before: budget.used, at: Date.now() };
-      lifecycle('resource.stop', { session: sessionId, kind: action.unit.kind, label: action.unit.label, held: action.unit.freeable, used: budget.used, limit: budget.limit });
-      if (action.unit.owner !== undefined) deliver(stopNote(budget, conversations, action.unit) + ramTmpNote(), action.unit.owner);
-    } else if (!nudged) {
+      lifecycle('resource.stop', { session: sessionId, of: told?.id, outlived: action.unit.outlived, label: action.unit.label, held: action.unit.freeable, used: budget.used, limit: budget.limit });
+      if (told) deliver(stopNote(budget, conversations, action.unit) + ramTmpNote(), told.id);
+    } else if (!nudged && told?.open) {
       nudged = true;
       lifecycle('resource.nudge', { session: sessionId, label: action.unit.label, held: action.unit.freeable, used: budget.used, limit: budget.limit });
-      deliver(nudgeNote(budget, conversations, action.unit) + ramTmpNote(), action.worker);
+      deliver(nudgeNote(budget, conversations, action.unit) + ramTmpNote(), told.id);
     }
   };
   let running = false;

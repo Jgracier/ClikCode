@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cgroupFreeable, sliceInventory, workerPidFromEnv } from './resource-probes.js';
-import { AGENT_GROUP } from './command-groups.js';
+import { cgroupFreeable, sliceUnits, workerPidFromEnv } from './resource-probes.js';
+import { AGENT_GROUP, findDetached } from './command-groups.js';
 import { WORKER_PID_ENV } from './own-scope.js';
 import type { ProcInfo } from './command-groups.js';
 
@@ -40,13 +40,37 @@ describe('what agents run, read from the slice', () => {
   it('finds the worker, each command group it owns, and a scope tagged with its pid -- nothing else', () => {
     const dir = slice();
     const env = (pid: number): string | undefined => (pid === 41943300 ? `PATH=/bin\0${WORKER_PID_ENV}=41943100\0` : pid === 41943400 ? 'PATH=/bin\0' : undefined);
-    const inventory = sliceInventory(dir, (pid) => procs[pid], undefined, env);
-    expect(inventory.workers).toEqual([41943100]);
-    const groups = inventory.units.map((unit) => ({ target: 'cgroup' in unit.target ? unit.target.cgroup.replace(dir, '') : '', owner: unit.owner, freeable: unit.freeable }));
-    expect(groups).toEqual([
-      { target: '/clikcode-worker-abc-41943100.scope/cmd-41943200', owner: 41943100, freeable: 4 * 1024 * 1024 },
-      { target: '/run-u7.scope', owner: 41943100, freeable: 2 * 1024 * 1024 },
+    const { units, conversations } = sliceUnits(dir, (pid) => procs[pid], undefined, env);
+    expect(conversations).toBe(1);
+    const conversation = { id: 'abc', open: true };
+    expect(units).toEqual([
+      { target: { cgroup: join(dir, 'clikcode-worker-abc-41943100.scope/cmd-41943200') }, conversation, label: 'node vitest', outlived: false, keep: false },
+      { target: { cgroup: join(dir, 'run-u7.scope') }, conversation, label: 'docker build .', outlived: false, keep: false },
     ]);
+    expect(units.map((unit) => cgroupFreeable(unit.target.cgroup))).toEqual([4 * 1024 * 1024, 2 * 1024 * 1024]);
+  });
+
+  it('finds what outlived the command that started it, and what outlived its worker', () => {
+    const dir = slice();
+    const unit = (read: (pid: number) => ProcInfo | undefined) => sliceUnits(dir, read, undefined, () => undefined).units[0];
+    // The shell ended; its vitest runs on.
+    expect(unit((pid) => (pid === 41943200 ? undefined : procs[pid]))).toMatchObject({ label: 'node vitest', outlived: true, conversation: { id: 'abc', open: true } });
+    // The shell was detached: systemd is its parent now.
+    expect(unit((pid) => (pid === 41943200 ? { ...procs[pid]!, ppid: 1 } : procs[pid]))).toMatchObject({ outlived: true });
+    // The worker ended: nobody can wait for its command, and the conversation is not open to be told now.
+    expect(unit((pid) => (pid === 41943100 ? undefined : procs[pid]))).toMatchObject({ outlived: true, conversation: { id: 'abc', open: false } });
+    expect(unit((pid) => (pid === 41943201 ? { ...procs[pid]!, command: 'node vitest clikcode:keep' } : procs[pid]))).toMatchObject({ keep: true });
+  });
+
+  it('tells a job a command detached from what the agent itself runs', () => {
+    const job: ProcInfo = { pid: 7, ppid: 1, exe: 'python3', command: 'python3 -' };
+    const child: ProcInfo = { pid: 8, ppid: 7, exe: 'sleep', command: 'sleep 1' };
+    const chrome: ProcInfo = { pid: 9, ppid: 1, exe: 'chrome', command: 'chrome' };
+    const env = (pid: number): string => (pid === 9 ? 'CLAUDECODE=1' : 'CLAUDECODE=1\0CLAUDE_CODE_CHILD_SESSION=1');
+    const entries = [procs[41943100]!, { ...procs[41943200]! }, job, child, chrome];
+    expect(findDetached(entries, env, {})).toEqual([{ root: job, pids: [7, 8] }]);
+    // This worker was itself started from a vendor's shell: the mark is on everything, and says nothing.
+    expect(findDetached(entries, env, { CLAUDE_CODE_CHILD_SESSION: '1' })).toEqual([]);
   });
 
   it('frees what a group charges here: anonymous memory and swap', () => {
