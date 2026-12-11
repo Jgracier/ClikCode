@@ -234,7 +234,7 @@ describe('a scripted send', () => {
 
   it('follows its turn on a new connection when the worker lets its window go, instead of saying the worker exited', async () => {
     const session = await gatewaySession();
-    const fake = () => Object.assign(new EventEmitter(), { initialEvent: undefined as unknown, sent: [] as unknown[], send(message: unknown) { this.sent.push(message); }, close() { this.emit('close'); } });
+    const fake = () => { const sent: unknown[] = []; const emitter: EventEmitter & { initialEvent?: unknown; sent: unknown[]; send(message: unknown): void; close(): void } = Object.assign(new EventEmitter(), { initialEvent: undefined as unknown, sent, send(message: unknown) { sent.push(message); }, close() { emitter.emit('close'); } }); return emitter; };
     const first = fake();
     const second = fake();
     second.initialEvent = { type: 'snapshot', session: { id: session.id }, live: { prompt: 'long task', text: '', waitingLabel: '', activities: [], plan: [] } };
