@@ -12,6 +12,7 @@ import { failureText } from '../../protocol/stderr-line.js';
 import { LineBuffer } from '../../protocol/json-lines.js';
 import { interactiveLoginPrompt } from '../../../turn/failover.js';
 import { vendorProcessEnvironment } from '../../../turn/compaction.js';
+import { guardedEnvironment } from '../output-guard.js';
 
 interface NativeHarnessTurnOutput {
   stdout: string;
@@ -160,7 +161,7 @@ export async function captureNativeHarnessTurn(
   return new Promise((resolve, reject) => {
     const child = spawn(spec.binary, [...args], {
       stdio: [options.stdinText === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      env: vendorProcessEnvironment(envOverrides),
+      env: guardedEnvironment(vendorProcessEnvironment(envOverrides)),
       detached: process.platform !== 'win32',
       ...(options.cwd ? { cwd: options.cwd } : {}),
     });

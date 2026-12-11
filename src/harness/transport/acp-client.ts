@@ -37,6 +37,7 @@ import { markTurn } from '../../runtime/turn-latency.js';
 import { OTHER_ORG_THINKING_TITLE } from '../protocol/claude-thinking-notice.js';
 import { classifyEvidence } from '../../turn/account-evidence.js';
 import { ACP_AUTH_REQUIRED_CODE } from '../../turn/failover.js';
+import { outputGuardHooks } from './output-guard.js';
 import { COMPACTED, COMPACTING, claudeCompactSettings, compactFailedLine } from '../../turn/compaction.js';
 
 type Json = Record<string, any>;
@@ -80,6 +81,11 @@ export function shellFailure(status: string, summary: string): string | undefine
  * lifecycle of a background Agent (`heldAgentFrame`). `options.settings`: flag settings for
  * the session's Claude Code (claude-agent-acp's own options pass-through). An agent
  * that does not know the key ignores it. */
+const claudeSettings = (): Json => {
+  const compact = claudeCompactSettings() as { hooks: Json };
+  // A PostToolUse hook: secrets in a file that was read or a tool's answer are masked (output-guard.ts).
+  return { ...compact, hooks: { ...compact.hooks, ...outputGuardHooks() } };
+};
 const ACP_SESSION_META = {
   claudeCode: { emitRawSDKMessages: [
     { type: 'system', subtype: 'background_tasks_changed' },
@@ -93,7 +99,7 @@ const ACP_SESSION_META = {
     { type: 'result' },
   ],
   // A PreCompact hook: Claude Code's summary keeps the state of the work, not its story (turn/compaction.ts COMPACT_INSTRUCTIONS).
-  options: { settings: claudeCompactSettings() } },
+  options: { settings: claudeSettings() } },
 } as const;
 
 /** The same for a lean chat (agent/mcp/chat-clikdeploy-key.ts: the canvas bar's own conversation). Claude Code's built-in tools and

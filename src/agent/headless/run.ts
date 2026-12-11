@@ -6,6 +6,7 @@
 import { createInterface } from 'node:readline';
 import { ClaudeOutput } from './claude-output.js';
 import { check, lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { guardedEnvironment } from '../../harness/transport/output-guard.js';
 import { scrubSecrets } from '../computer/secret-scrubber.js';
 import { ACTIVITY_ENV, MAX_CALLS_ENV, readActivity } from './activity.js';
 import { helperRoutes } from './models.js';
@@ -142,7 +143,7 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
         env.MCP_CONNECT_TIMEOUT_MS = '30000';
       }
       if (options.signal?.aborted) return { text: '', calls: 0, timedOut: false, error: 'The agent run was stopped.', ...extra() };
-      const child = spawn(useCodex ? 'codex' : 'claude', args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+      const child = spawn(useCodex ? 'codex' : 'claude', args, { cwd: dir, env: guardedEnvironment(env), stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
       let text = '', diagnostics = '';
       const output = useCodex ? undefined : new ClaudeOutput(Object.keys(servers));
       const unavailable = new AbortController();

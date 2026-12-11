@@ -17,6 +17,18 @@ export const SECRET_SHAPES: readonly RegExp[] = [
   /\bhf_[A-Za-z0-9]{20,}/g,
   /\bnpm_[A-Za-z0-9]{30,}/g,
   /\bglpat-[A-Za-z0-9_-]{16,}/g,
+  // Google OAuth client secrets and access tokens, SendGrid, webhook signing secrets, Shopify, DigitalOcean, Telegram, Tailscale, Groq, xAI.
+  /\bGOCSPX-[0-9A-Za-z_-]{20,}/g,
+  /\bya29\.[0-9A-Za-z_-]{20,}/g,
+  /\bSG\.[0-9A-Za-z_-]{20,}\.[0-9A-Za-z_-]{30,}/g,
+  /\bwhsec_[0-9A-Za-z+/=]{20,}/g,
+  /\bshp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}\b/g,
+  /\bdop_v1_[0-9a-f]{64}\b/g,
+  /\b[0-9]{8,10}:AA[0-9A-Za-z_-]{33}/g,
+  /\btskey-[a-z]+-[0-9A-Za-z-]{16,}/g,
+  /\b(?:gsk|xai)[_-][0-9A-Za-z]{30,}/g,
+  // ClikDeploy's own keys.
+  /\b(?:cd|mk)_(?:live|test)_[0-9A-Za-z_-]{16,}/g,
   // A JWT: three base64url parts, the first an encoded `{"`.
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 ];

@@ -7,7 +7,7 @@ import chalk from 'chalk';
 import { isJsonDefaultMode } from '../cli/output-mode.js';
 import { diagnostic } from '../runtime/lifecycle-log.js';
 import type { HarnessActivityEvent } from '../harness/prompter.js';
-import { normalizeActivityEvent } from '../harness/protocol/activity-normalize.js';
+import { recordedActivityEvent } from '../harness/protocol/activity-normalize.js';
 import { renderActivityLine } from '../harness/protocol/activity-line.js';
 import { stopReasonNotice, type TurnStopReason, type TurnUsage } from '../harness/protocol/turn-usage.js';
 import type { HarnessState } from '../session/model.js';
@@ -108,7 +108,7 @@ export function turnSink(checkpoint: Pick<DurableTurnCheckpoint, 'response' | 'a
       prompter?.response(text, mode);
     },
     activity(raw: HarnessActivityEvent): void {
-      const event = normalizeActivityEvent(raw);
+      const event = recordedActivityEvent(raw);
       markTurn('first-event');
       checkpoint.activity(event);
       showActivity(prompter, event);

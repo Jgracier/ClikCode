@@ -4,6 +4,7 @@
  * never touch the real home directory. */
 import fs from 'node:fs';
 import path from 'node:path';
+import { maskSecretText } from '../runtime/secret-mask.js';
 
 export interface PathScope {
   cwd: string;
@@ -168,33 +169,9 @@ export function scrubEnvironment(env: Readonly<Record<string, string | undefined
 }
 
 // ── secret masking ───────────────────────────────────────────────────────────
-// Same two-pass approach as packages/core/src/log-redaction.ts (value shapes
-// first, then secret-shaped assignments — the order is load-bearing there for
-// PEM bodies). The CLI cannot import core, and the assignment pass reuses the
-// env-scrub name rule above rather than defining a second keyword vocabulary.
 
-const MASK = '[REDACTED]';
-const URL_CREDENTIAL_RE = /(\b[a-z][a-z0-9+.-]*:\/\/)([^:@/\s]+):([^@/\s]+)@/gi;
-const VALUE_SHAPES: readonly RegExp[] = [
-  /-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----[\s\S]*?-----END(?: [A-Z0-9]+)* PRIVATE KEY-----/g,
-  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
-  /\bxox[abdeoprs]-[A-Za-z0-9-]{10,}\b/g,
-  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}\b/g,
-  /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{24,}\b/g,
-  /\bAIza[0-9A-Za-z_-]{30,}\b/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
-  /\b(Bearer)\s+[A-Za-z0-9._~+/-]{20,}=*/g,
-];
-const ASSIGNMENT_RE = /("?\b[A-Za-z0-9_.-]*(?:[-_.]KEY|[-_.]?TOKEN|[-_.]?SECRET|PASSWORD|PASSWD)[A-Za-z0-9_.-]*"?\s*[:=]\s*)("[^"]*"|'[^']*'|[^,\s}]+)/gi;
-
-export function redactSecrets(text: string): string {
-  let out = String(text ?? '');
-  if (out.includes('@')) out = out.replace(URL_CREDENTIAL_RE, (_match, scheme: string, user: string) => `${scheme}${user}:${MASK}@`);
-  for (const shape of VALUE_SHAPES) out = out.replace(shape, (match, bearer?: unknown) => typeof bearer === 'string' && match.startsWith('Bearer') ? `Bearer ${MASK}` : MASK);
-  return out.replace(ASSIGNMENT_RE, (_match, head: string) => `${head}${MASK}`);
-}
+/** A tool's output with the credentials in it masked (runtime/secret-mask.ts). */
+export const redactSecrets = (text: string): string => maskSecretText(String(text ?? ''), '[REDACTED]');
 
 // ── output caps ──────────────────────────────────────────────────────────────
 
