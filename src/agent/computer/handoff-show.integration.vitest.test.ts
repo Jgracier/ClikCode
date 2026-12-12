@@ -45,7 +45,7 @@ it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('shows the tab in a deskt
     userBrowser = await chromium.launch({ channel: 'chrome', headless: true });
     const view = await (await userBrowser.newContext({ viewport: { width: 760, height: 560 } })).newPage();
     await view.goto(address);
-    const live = <T>(code: string): Promise<T> => view.evaluate(`(${code})(window.__handoff)`) as Promise<T>;
+    const live = <T>(code: string): Promise<T> => view.evaluate(`(${code})(window.__handoff)`, undefined, undefined, false) as Promise<T>;
     expect(await wait(() => live<number>('h => h.frames'), frames => frames >= 2)).toBeGreaterThanOrEqual(2);
     expect(await view.locator('#done').count()).toBe(0);
     expect(await live<string>('h => h.mode')).toBe('mouse');

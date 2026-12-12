@@ -68,7 +68,7 @@ it.skipIf(!enabled)('does not keep a download that a key capture reads', async (
   }, async ({ base, stateDir }) => {
     const page = await openComputerPage(stateDir);
     await page.goto(`${base}/`);
-    const result = await captureSecret({ stateDir, page, name: 'gcp/service-account-json', check: async () => ({ verdict: 'untested', detail: 'not tested' }),
+    const result = await captureSecret({ stateDir, page, name: 'gcp/service-account-json', meta: { url: new URL(page.url()).origin }, check: async () => ({ verdict: 'untested', detail: 'not tested' }),
       trigger: () => page.getByRole('button', { name: 'Create key' }).click(), ask: async () => { throw new Error('should not ask'); } });
     expect(result).toMatchObject({ found: true });
     expect(await listDownloads(stateDir, 'chat-1')).toEqual([]);
