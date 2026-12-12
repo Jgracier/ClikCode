@@ -5,14 +5,14 @@ import { join } from 'node:path';
 import Conf from 'conf';
 import type { ToolContext } from '../tool-contract.js';
 
-const calls = vi.hoisted(() => ({ specs: [] as Array<{ headers: Record<string, string> }>, requests: [] as Array<{ method: string; params: Record<string, unknown>; headers: Record<string, string> }> }));
+const calls = vi.hoisted(() => ({ specs: [] as Array<{ headers: Record<string, string> }>, requests: [] as Array<{ method: string; params: Record<string, unknown>; headers: Record<string, string> }>, respond: undefined as undefined | ((method: string) => unknown) }));
 vi.mock('../../gateway/credentials.js', () => ({ getApiUrl: () => 'https://clikdeploy.test', getApiKeyForUrl: () => 'account-key' }));
 vi.mock('../mcp/transport.js', () => ({ openTransport: (spec: { headers: Record<string, string> }) => {
   calls.specs.push(spec);
   return {
     request: async (method: string, params: Record<string, unknown>) => {
       calls.requests.push({ method, params, headers: { ...spec.headers } });
-      return method === 'initialize' ? { protocolVersion: '2025-06-18' } : { content: [{ type: 'text', text: '{"ok":true}' }] };
+      return calls.respond?.(method) ?? (method === 'initialize' ? { protocolVersion: '2025-06-18' } : { content: [{ type: 'text', text: '{"ok":true}' }] });
     },
     setProtocolVersion: () => undefined, notify: () => undefined, close: async () => undefined,
   };
@@ -62,6 +62,34 @@ describe('ClikDeploy private step-up', () => {
     expect(calls.requests[1]!.params).toEqual({ name: 'call_tool', arguments: { name: 'admin_users_manage', arguments: { action: 'access_grant', email: 'a@example.com', confirm: true } } });
     expect(JSON.stringify(calls.requests.map(call => call.params))).not.toContain('private-password');
     expect(result.output).not.toContain('private-password');
+  });
+
+  it('unlocks when the platform holds the unlock and sends no receipt', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ data: { credential: 'key:k1', expiresInMs: 3_600_000 } }), { status: 200 }));
+    const result = await clikDeployStepUpTool.run({ action: 'unlock' }, { requestPrivateSecret: async () => '123456' } as unknown as ToolContext);
+    expect(result.isError).toBeUndefined();
+    expect(result.output).toContain('an hour');
+  });
+
+  it('asks for the code only when the platform says the key needs it, then runs the call again', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ data: {} }), { status: 200 }));
+    let refused = false;
+    calls.respond = (method) => {
+      if (method !== 'tools/call') return undefined;
+      if (refused) return { content: [{ type: 'text', text: '{"ok":true}' }] };
+      refused = true;
+      return { content: [{ type: 'text', text: '{"error":true,"code":"ADMIN_MFA_REQUIRED","message":"code"}' }], isError: true };
+    };
+    const asked: string[] = [];
+    const result = await clikDeployStepUpTool.run({ action: 'call', tool: 'admin_platform_set_secret', arguments: { key: 'AWS_FARGATE_SUBNETS', value: 'subnet-1' } }, {
+      requestPrivateSecret: async (name: string) => { asked.push(name); return '654321'; },
+    } as unknown as ToolContext);
+    calls.respond = undefined;
+    expect(result.isError).toBeUndefined();
+    expect(asked).toEqual(['ClikDeploy authenticator']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(calls.requests.filter(call => call.method === 'tools/call')).toHaveLength(2);
+    expect(result.output).not.toContain('654321');
   });
 
   it('refuses credentials in model arguments', async () => {

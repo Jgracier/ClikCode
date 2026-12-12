@@ -50,7 +50,7 @@ it('serves the conversation tools exactly as the Gateway agent has them, and com
     await mkdir(`${stateDirectory()}/computer`, { recursive: true });
     await writeFile(settings, '{"enabled":false}');
     const off = await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) as unknown as ListResult;
-    expect(off.result.tools.map(tool => tool.name)).toEqual(CONVERSATION_TOOLS.map(tool => tool.name));
+    expect(off.result.tools.map(tool => tool.name)).toEqual([...CONVERSATION_TOOLS.map(tool => tool.name), 'clikdeploy_step_up']);
     const refused = await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'browser_use', arguments: {} } }) as unknown as { error?: unknown; result?: CallResult['result'] };
     expect(refused.error ?? refused.result?.isError).toBeTruthy();
   } finally { await rm(file, { force: true }); await rm(settings, { force: true }); }
@@ -116,4 +116,27 @@ it('lists the computer tools a chat already loaded when the server starts again,
     deferComputerTools(true);
     expect(((await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, undefined, async () => 'another-chat')) as unknown as ListResult).result.tools.map(tool => tool.name)).toContain(LOAD_COMPUTER_TOOLS); // another chat still starts behind the loader
   } finally { deferComputerTools(false); await rm(file, { force: true }); await rm(held, { force: true }); }
+});
+
+it('lists the ClikDeploy step-up in every session, loaded from the first request: computer use off, computer tools deferred, or a fresh server', async () => {
+  const { deferComputerTools, takeListChanged } = await import('./mcp-serve.js');
+  const { stateDirectory } = await import('../session/store/paths.js');
+  const settings = `${stateDirectory()}/computer/settings.json`;
+  const { mkdir } = await import('node:fs/promises');
+  type Listed = { result: { tools: { name: string; _meta?: Record<string, unknown> }[] } };
+  const stepUp = async () => ((await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list' })) as unknown as Listed).result.tools.find(tool => tool.name === 'clikdeploy_step_up');
+  try {
+    await writeFile(file, copy(''));
+    deferComputerTools(true);
+    expect(await stepUp()).toMatchObject({ _meta: { 'anthropic/alwaysLoad': true } });
+    await mkdir(`${stateDirectory()}/computer`, { recursive: true });
+    await writeFile(settings, '{"enabled":false}');
+    expect(await stepUp()).toMatchObject({ _meta: { 'anthropic/alwaysLoad': true } });
+    // Called with computer use off: it goes to the chat's worker, and does not load the computer tools.
+    const calls: string[] = [];
+    const reply = await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'clikdeploy_step_up', arguments: { action: 'unlock' } } }, async (input) => { calls.push(input.tool); return { ok: true, output: 'unlocked' }; }) as unknown as CallResult;
+    expect(reply.result.isError).toBe(false);
+    expect(calls).toEqual(['clikdeploy_step_up']);
+    expect(takeListChanged()).toBe(false);
+  } finally { deferComputerTools(false); await rm(file, { force: true }); await rm(settings, { force: true }); }
 });
