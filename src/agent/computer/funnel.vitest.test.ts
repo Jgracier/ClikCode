@@ -68,3 +68,12 @@ it('a desk that could not be published records why, and is addressed on the tail
   expect(desk!.address.startsWith('http://')).toBe(true);
   await desk!.stop();
 });
+
+it('a viewer that another window took over stops reconnecting and says so; a tap it cannot send is said, not dropped', async () => {
+  const { handoffPage, VIEWER_TAKEN_OVER } = await import('./handoff-page.js');
+  const page = handoffPage();
+  expect(VIEWER_TAKEN_OVER).toBe(4001);
+  expect(page).toContain(`closed.code === ${VIEWER_TAKEN_OVER}`);
+  expect(page).toContain('open in another window or device');
+  expect(page).toContain('did not reach the page');
+});
