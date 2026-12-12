@@ -132,14 +132,14 @@ export async function computerDesk(): Promise<void> {
   const waiting = (await desk.listDeskItems(dir)).filter(item => item.status === 'waiting');
   const { listNotices, noticesText } = await import('../agent/computer/notices.js');
   const notices = await listNotices(dir);
-  if (isJsonDefaultMode()) return emitResult({ computer: { desk: { serving: Boolean(info), ...(info ? { address: desk.deskAddress(info) } : {}), waiting: waiting.map(item => ({ id: item.id, label: item.label, kind: item.kind, ...(item.host ? { host: item.host } : {}), minutes: Math.round((Date.now() - item.createdAt) / 60_000) })), notices } } });
+  if (isJsonDefaultMode()) return emitResult({ computer: { desk: { serving: Boolean(info), ...(info ? { address: desk.deskAddress(info), public: Boolean(info.public), ...(info.publicWhy ? { notPublicBecause: info.publicWhy } : {}) } : {}), waiting: waiting.map(item => ({ id: item.id, label: item.label, kind: item.kind, ...(item.host ? { host: item.host } : {}), minutes: Math.round((Date.now() - item.createdAt) / 60_000) })), notices } } });
   const noticeLines = noticesText(notices, Date.now(), 'Dismiss one: clikcode notify --clear --key <key>');
   if (noticeLines.length) process.stdout.write(`${noticeLines.join('\n')}\n\n`);
   if (!info) {
     process.stdout.write('The handoff desk is not being served. It starts with ClikCode\'s browser, on a computer that is on a Tailscale network: use the browser once (any browser_use call), then run this again.\n');
     return;
   }
-  process.stdout.write(`Handoff desk (open on a phone or computer on your Tailscale network; the address does not change): ${desk.deskAddress(info)}\n`);
+  process.stdout.write(`Handoff desk (opens ${desk.deskReach(info)}; the address does not change until its week is up): ${desk.deskAddress(info)}\n`);
   if (!waiting.length) { process.stdout.write('Nothing is waiting on you.\n'); return; }
   process.stdout.write(`${waiting.length} waiting:\n`);
   for (const item of waiting) process.stdout.write(`  ${item.label} [${item.kind}]${item.host ? ` at ${item.host}` : ''}, ${Math.round((Date.now() - item.createdAt) / 60_000)} min: ${desk.deskItemAddress(info, item.id)}\n`);

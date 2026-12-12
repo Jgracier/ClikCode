@@ -35,7 +35,15 @@ export interface DeskItem {
   resumeSent?: boolean;
 }
 /** `host` is the address to share (the tailnet one when there is one); `hosts` every address it listens on, all on `port`. */
-export interface DeskInfo { pid: number; host: string; port: number; token: string; hosts?: string[] }
+export interface DeskInfo {
+  pid: number; host: string; port: number; token: string; hosts?: string[];
+  /** This desk's lane (browser-lane.ts): a link made here opens on this host only, and the other lanes' hosts send it back here. */
+  lane?: string;
+  /** Where the desk is published on the internet (`https://name[:port]`, Tailscale Funnel; funnel.ts), when it is. */
+  public?: string;
+  /** Why it is not published, when it is not: said with the link, so a link that opens only on the tailnet never claims more. */
+  publicWhy?: string;
+}
 
 /** A waiting item keeps its tab open this long; then the desk closes the item and the tab sweep may take the tab. Two hours: an
  * unanswered page costs a renderer (hundreds of MB) the whole time, and the automated loop leaves many; the vendor is retried later. */
@@ -88,14 +96,18 @@ export async function readDeskInfo(stateDir: string, alive: (pid: number) => boo
     return alive(info.pid) ? info : undefined;
   } catch (error) { return swallowed('agent/computer/handoff-desk-store', error); }
 }
-export const deskAddress = (info: DeskInfo): string => `http://${info.host}:${info.port}/${info.token}/`;
+export const deskAddress = (info: DeskInfo): string => (info.public ? `${info.public}/${info.token}/` : `http://${info.host}:${info.port}/${info.token}/`);
+/** Where a link made from this desk opens, in words, for whoever hands it to the user. */
+export const deskReach = (info: DeskInfo): string => info.public
+  ? 'from any device, over HTTPS through your Tailscale Funnel; the link is the only key to it'
+  : `only on devices on your Tailscale network${info.publicWhy ? ` (not public: ${info.publicWhy})` : ''}`;
 export const deskItemAddress = (info: DeskInfo, id: string): string => `${deskAddress(info)}t/${id}/`;
 /** The desk as this computer's own browser reaches it: loopback when the desk listens there, else the shared address. */
 export const deskLocalAddress = (info: DeskInfo): string => (info.hosts?.includes('127.0.0.1') ? `http://127.0.0.1:${info.port}/${info.token}/` : deskAddress(info));
 /** The desk as the person in this session reaches it. In ClikDeploy's remote terminal that is this computer's loopback: ClikDeploy Mobile
  * forwards a loopback link through this computer's agent, so no tailnet is needed. Anywhere else, the shared (tailnet) address. */
 export const deskSharedAddress = (info: DeskInfo, env: NodeJS.ProcessEnv = process.env): string =>
-  (env.CLIKDEPLOY_REMOTE_TERMINAL === '1' ? deskLocalAddress(info) : deskAddress(info));
+  (env.CLIKDEPLOY_REMOTE_TERMINAL === '1' && !info.public ? deskLocalAddress(info) : deskAddress(info));
 /** One agent tab's live view on the desk (watching: the tab keeps its size, there is no Done). */
 export const deskTabAddress = (base: string, targetId: string): string => `${base}b/${encodeURIComponent(targetId)}/`;
 

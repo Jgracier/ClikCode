@@ -2161,10 +2161,13 @@ export function waitAtMost<T>(work: Promise<T>, ms: number, signal?: AbortSignal
 /** In ClikDeploy's remote terminal: the user is in ClikDeploy Mobile (or its web terminal), which opens a loopback link through this
  * computer's agent. */
 const viaClikDeploy = (): boolean => process.env.CLIKDEPLOY_REMOTE_TERMINAL === '1';
-/** Where a handoff link opens, said the same way on both paths. Read when a link is made: the session's environment decides. */
-const handoffReach = (): string => viaClikDeploy()
-  ? "for the user: tapped in ClikDeploy, it opens through this computer's agent, no Tailscale needed"
-  : "on the user's Tailscale network: it opens on their phone or any device on the tailnet, this computer included";
+/** Where a handoff link opens, said the same way on both paths. Read when a link is made: the desk's own state decides (a desk published
+ * on Funnel opens anywhere; one that is not says it opens only on the tailnet, and why). */
+const handoffReach = (info?: { public?: string; publicWhy?: string }): string => info?.public
+  ? 'for the user: it opens from any device over HTTPS, through their Tailscale Funnel; the link is the only key to it'
+  : viaClikDeploy()
+    ? "for the user: tapped in ClikDeploy, it opens through this computer's agent, no Tailscale needed"
+    : `on the user's Tailscale network only: it opens on a device that is on the tailnet${info?.publicWhy ? `; it is not public because ${info.publicWhy}` : ''}`;
 
 /** What the agent does with a handoff link, whichever way it was made. */
 const HANDOFF_NEXT = 'Give the user the link: they do the step only they can do (a CAPTCHA, MFA, a code) in it and press Done. Then call handoff again to wait until they are done. Until then leave this tab to them; your other tabs still work. If the user only wants to watch you work, that is show, not handoff.';
@@ -2195,7 +2198,7 @@ async function deskHandoff(args: WebArgs, ctx: ToolContext, handoffKey: string):
     if (!put) return undefined;
     deskWaits.set(handoffKey, put.item.id);
     const address = `${store.deskSharedAddress(info)}t/${put.item.id}/`;
-    return { output: `Handoff link (a live view of this tab ${handoffReach()}): ${address}${await openHandoffHere(address)}\nIt stays valid until the user presses Done, reloads included, and the tab is kept open for them for up to twelve hours even if this chat ends. Everything waiting on them is listed at ${store.deskSharedAddress(info)} (one address that never changes). ${HANDOFF_NEXT}` };
+    return { output: `Handoff link (a live view of this tab ${handoffReach(info)}): ${address}${await openHandoffHere(address)}\nIt stays valid until the user presses Done, reloads included, and the tab is kept open for them for up to twelve hours even if this chat ends. Everything waiting on them is listed at ${store.deskSharedAddress(info)} (one address that never changes). ${HANDOFF_NEXT}` };
   }
   const id = item.id;
   const polled = await waitForDeskItem(item, () => store.readDeskItem(ctx.stateDir, id), ctx.signal);

@@ -9,6 +9,8 @@ import { headlessSetting, HOME_EGRESS } from './settings.js';
 import { restoreTabs, startBrowserJanitor, takeRecycle } from './browser-janitor.js';
 import { startHandoffDesk } from './handoff-desk.js';
 import { findTailnetAddress } from './tailnet-handoff.js';
+import { funnelPortFor, publishDesk } from './funnel.js';
+import { allLanes } from './browser-lane.js';
 import { HostVideoRecordings } from './video-recordings.js';
 import { startEgressService } from './egress-host.js';
 import { egressServer, egressTimeZone, tunnelManager } from './egress.js';
@@ -324,7 +326,8 @@ export async function runComputerHost(stateDir: string): Promise<void> {
     // The handoff desk lives here because this process outlives every worker: one address for every agent tab and what waits
     // on the user, on this computer always and on the tailnet (a phone) when there is one.
     const tailnet = await findTailnetAddress().catch(quiet('agent/computer/browser-host'));
-    const desk = await startHandoffDesk({ stateDir, hosts: tailnet ? [tailnet, '127.0.0.1'] : ['127.0.0.1'], context, contexts: () => profiles.contexts() }).catch(quiet('agent/computer/browser-host'));
+    const desk = await startHandoffDesk({ stateDir, hosts: tailnet ? [tailnet, '127.0.0.1'] : ['127.0.0.1'], context, contexts: () => profiles.contexts(),
+      publish: async (port, lane) => publishDesk(port, funnelPortFor((await allLanes(stateDir)).indexOf(lane))) }).catch(quiet('agent/computer/browser-host'));
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
     const closed = new Promise<void>(resolve => (context as unknown as { once(event: 'close', callback: () => void): void }).once('close', resolve));
