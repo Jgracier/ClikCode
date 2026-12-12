@@ -253,12 +253,18 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
     };
     const onGone = (reason?: string): void => {
       if (answered && !ours) { void done().catch((error: unknown) => finish(() => rejectTurn(error))); return; }
-      if (ours) { finish(() => rejectTurn(new Error(`session worker exited mid-turn${reason ? `: ${reason}` : ': its connection closed with no reason given (see "clikcode logs")'}`))); return; }
       // Not started: taken back out of the queue, and sent again wherever it
       // can run now.
       void (async () => {
         const session = (await readState({ transcripts: [sessionId] })).sessions.find((item) => item.id === sessionId);
-        if (recordedTurn(session)) { await done(); return; }
+        const pending = session?.pendingTurn;
+        if (recordedTurn(session) && !(pending?.turnId && turnIds.has(pending.turnId))) { await done(); return; }
+        if (ours) {
+          finish(() => rejectTurn(new Error(reason
+            ? `The session worker reported shutdown during this turn: ${reason}. The message was not sent again.`
+            : 'The connection closed and the session worker could not be reached. This message already started and was not sent again (see "clikcode logs").')));
+          return;
+        }
         if (session?.pendingTurn?.messageId === sendId || (queuedTurnId !== undefined && session?.pendingTurn?.messageId === queuedTurnId)) {
           finish(() => rejectTurn(new Error('The worker is unreachable; this message already started and was not sent again.')));
           return;

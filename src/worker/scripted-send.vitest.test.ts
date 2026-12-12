@@ -398,7 +398,8 @@ describe('a scripted send', () => {
     first.emit('event', { type: 'waiting-start', message: 'working', prompt: 'long task' });
     first.emit('close');
     await scripted;
-    expect(String((failure as Error).message)).toContain('session worker exited mid-turn');
+    expect(String((failure as Error).message)).toContain('worker could not be reached');
+    expect(String((failure as Error).message)).not.toContain('worker exited');
   }, 30_000);
 
   it('answers with every assistant message after the last prompt', () => {
@@ -408,4 +409,27 @@ describe('a scripted send', () => {
     ])).toBe('one\n\ntwo');
     expect(answerSinceLastPrompt([{ role: 'user', content: 'b' }])).toBe('');
   });
+});
+
+
+it('returns its durable answer when the worker shuts down after saving but before waiting-stop', async () => {
+  const session = await gatewaySession();
+  const sent: Array<{ type: string; sendId?: string }> = [];
+  const client = Object.assign(new EventEmitter(), { initialEvent: undefined, send(message: { type: string; sendId?: string }) { sent.push(message); }, close() {} });
+  vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValue(client as unknown as WorkerClient);
+  const printed: string[] = [];
+  vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { printed.push(String(chunk)); return true; });
+  const running = sendScriptedTurn(config(), session.id, 'own shutdown request');
+  await vi.waitFor(() => expect(sent.some((message) => message.type === 'submit')).toBe(true));
+  const sendId = sent.find((message) => message.type === 'submit')!.sendId!;
+  client.emit('event', { type: 'waiting-start', message: 'working', turn: { turnId: 'saved-own', sendId } });
+  const state = await readState({ transcripts: [session.id] });
+  state.sessions.find((s) => s.id === session.id)!.messages = [
+    { role: 'user', id: sendId, turnId: 'saved-own', content: 'own shutdown request' },
+    { role: 'assistant', turnId: 'saved-own', content: 'durable answer' },
+  ];
+  await writeState(state);
+  client.emit('event', { type: 'shutdown', reason: 'new build' });
+  await running;
+  expect((JSON.parse(printed.join('')) as { text: string }).text).toBe('durable answer');
 });
