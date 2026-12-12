@@ -1,5 +1,6 @@
 /** Keys typed while a turn runs: scroll, approval and question answers, stop and take-back, sign-in answers and the waiting composer. */
 import { isKeyShaped } from '../../gateway/login/vendor-sign-in.js';
+import { completedCommandLine } from '../command-palette.js';
 import { backslashNewline } from '../composer-edit.js';
 import { approvalKey } from './approvals.js';
 import { draftKey } from './composer.js';
@@ -166,13 +167,15 @@ function waitingKey(this: TerminalHarnessPrompter, turn: NonNullable<TerminalHar
       return;
     }
     if (!turn.submit) return;
-    // A command name being typed, the menu up: Enter runs the row chosen with Up and Down (or the first), as at rest.
-    const menu = !draft.text.includes(' ') ? this.waitingPalette(turn) : [];
+    // The menu up: Enter runs the row chosen with Up and Down (or the first), as at rest. One rule for what the menu holds
+    // (waitingPalette), so an argument's row is run completed -- `/model op` is `/model opus` -- not dropped for its space.
+    const menu = this.waitingPalette(turn);
     const chosen = menu[Math.min(this.waitingPaletteSelected, menu.length - 1)];
-    if (chosen && !chosen.completes) {
+    if (chosen) {
+      const line = chosen.completes ? completedCommandLine(draft.text, this.paletteCommands, menu.indexOf(chosen)) : chosen.value;
       draft.clear();
       this.waitingPaletteSelected = 0;
-      this.submitWaiting(chosen.value);
+      this.submitWaiting(line);
       return;
     }
     // Enter again, nothing typed, on a message already waiting: it goes
