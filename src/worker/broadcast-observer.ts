@@ -354,8 +354,10 @@ export class BroadcastObserver implements TurnObserver {
    * snapshot holds and what the window is sent after it. */
   snapshotFor(socket: Socket, read: HarnessSession, account?: string): void {
     const { session, live } = this.turnView(read);
+    const pending = [...this.pendingApprovals.values(), ...this.pendingQuestions.values()].map((request) => request.event)
+      .filter((event): event is Extract<WorkerEvent, { type: 'approval-request' | 'question-request' }> => event.type === 'approval-request' || event.type === 'question-request');
     sendEvent(socket, { type: 'snapshot', session, ...(account ? { account } : {}), ...(live ? { live } : {}),
-      ...(this.backgroundLevel ? { background: this.backgroundLevel } : {}) });
+      ...(this.backgroundLevel ? { background: this.backgroundLevel } : {}), ...(pending.length ? { pending } : {}) });
   }
 
   /** `decided`: the user chose (a window's answer), as against the vendor
