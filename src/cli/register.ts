@@ -328,6 +328,8 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
   gateway.command('agreement').description('Read the current uncensored-model agreement; accept only the exact version you reviewed')
     .option('--accept-version <version>', 'Record explicit acceptance of this agreement version')
     .action(async (options: { acceptVersion?: string }) => (await import('../commands/gateway-agreement.js')).gatewayAgreement(config, options));
+  gateway.command('choices [slot] [model]').description('What your account speaks and hears with, and what the Gateway offers now with prices; give a slot and a model (or "default") to change it. The web bar and the phone use the same setting')
+    .action(async (slot: string | undefined, model: string | undefined) => (await import('../commands/gateway-choices.js')).gatewayChoices(config, slot, model));
   gateway.command('status').description('Show the gateway connection state').action(() => later(statusCommands, 'aiGatewayStatus')(config));
   gateway.command('credit').description('Add AI credit to your ClikDeploy Gateway account (opens a Stripe checkout)')
     .option('--amount <usd>', 'Whole dollars, 5-500 (default: your account\'s top-up amount)')
