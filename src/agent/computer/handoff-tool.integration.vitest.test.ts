@@ -56,7 +56,7 @@ document.getElementById('answer').addEventListener('input', e => parent.postMess
     const context = await phoneBrowser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
     const phone = await context.newPage();
     await phone.goto(link);
-    const frames = (): Promise<number> => phone.evaluate(() => (window as unknown as { __handoff: { frames: number } }).__handoff.frames);
+    const frames = (): Promise<number> => phone.evaluate(() => (window as unknown as { __handoff: { frames: number } }).__handoff.frames, undefined, undefined, false);
     expect(await wait(frames, count => count >= 1)).toBeGreaterThanOrEqual(1);
     const stage = await phone.evaluate(() => { const r = document.getElementById('c')!.getBoundingClientRect(); return { left: r.left, top: r.top }; });
     const frameOf = page.frames().find(frame => frame !== page.mainFrame())!;
