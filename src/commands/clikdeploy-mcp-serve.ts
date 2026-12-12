@@ -17,7 +17,7 @@ import { createInterface } from 'node:readline';
 import { openTransport, type McpTransport } from '../agent/mcp/transport.js';
 import { clikDeployConnection, clikDeployConnectionCandidates, CLIKDEPLOY_CHAT_ENV, type ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
 import { holdTools, readHeldTools, withUsed } from '../agent/mcp/held-tools.js';
-import { CLIKDEPLOY_CORE_TOOLS, PERMISSION_MODE_HEADER } from '../gateway/mcp.js';
+import { CLIKDEPLOY_CORE_META, PERMISSION_MODE_HEADER } from '../gateway/mcp.js';
 import { untilInputEnds } from '../cli/stop-signal.js';
 import { quiet } from '../runtime/lifecycle-log.js';
 
@@ -156,7 +156,7 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
       // used on most turns. Any other chat has the everyday core, behind the harness's own tool search when it has one.
       const core = connection.lean
         ? tools.map((tool) => ({ ...tool, _meta: { ...tool._meta, [ALWAYS_LOAD]: true } }))
-        : tools.filter((tool) => CLIKDEPLOY_CORE_TOOLS.includes(String(tool.name)));
+        : tools.filter((tool) => tool._meta?.[CLIKDEPLOY_CORE_META] === true);
       // This answer is the chat's: what the platform serves it now replaces what it was given (a tool the person switched off goes).
       await holdTools(chat, (current) => ({ ...current, clikdeploy: { keyed: Boolean(connection.chat), tools: core, used: current.clikdeploy?.used ?? [] } })).catch(quiet(AREA));
       return withStable(core);

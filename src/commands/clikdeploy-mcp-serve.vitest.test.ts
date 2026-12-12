@@ -31,9 +31,9 @@ beforeEach(async () => {
       if (message.id === undefined) { response.writeHead(202).end(); return; }
       const result = message.method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake' } }
         : message.method === 'tools/list' ? { tools: [
-          { name: 'list_apps', description: 'apps', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
-          { name: 'search_tools', description: 'search', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } },
-          { name: 'call_tool', description: 'call', inputSchema: { type: 'object' } },
+          { name: 'list_apps', description: 'apps', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true }, _meta: { 'clikdeploy/core': true } },
+          { name: 'search_tools', description: 'search', inputSchema: { type: 'object', properties: { query: { type: 'string' } } }, _meta: { 'clikdeploy/core': true } },
+          { name: 'call_tool', description: 'call', inputSchema: { type: 'object' }, _meta: { 'clikdeploy/core': true } },
           { name: 'some_pinned_extra', description: 'not core', inputSchema: { type: 'object' } },
         ] }
         : { content: [{ type: 'text', text: `ran ${message.params.name}` }] };
@@ -51,7 +51,7 @@ const call = async (proxy: ReturnType<typeof createClikDeployProxy>, name: strin
   (await proxy({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }))!.result as Json;
 
 describe('the ClikDeploy proxy', () => {
-  it('lists the core and search tools under stable clikdeploy_ names, with their annotations', async () => {
+  it('lists the tools the platform marks core under stable clikdeploy_ names, with their annotations', async () => {
     const tools = await list(createClikDeployProxy({ connection: () => connection(), permissionMode: async () => undefined }));
     expect(tools.map((tool) => tool.name)).toEqual(['clikdeploy_list_apps', 'clikdeploy_search_tools', 'clikdeploy_call_tool']);
     expect(tools[0]!.annotations).toEqual({ readOnlyHint: true });

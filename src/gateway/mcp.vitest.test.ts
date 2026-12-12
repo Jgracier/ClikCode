@@ -4,18 +4,19 @@ vi.mock('../agent/models/for-session.js', () => ({
   gatewayConnection: () => ({ baseUrl: 'https://clikdeploy.com/', apiKey: 'cd_live_key' }),
 }));
 
-const { clikDeployMcpServer, CLIKDEPLOY_CORE_TOOLS, CLIKDEPLOY_MCP_TURN_WAIT_MS, routeMcpServers } = await import('./mcp.js');
+const { clikDeployMcpServer, CLIKDEPLOY_CORE_META, CLIKDEPLOY_MCP_TURN_WAIT_MS, routeMcpServers } = await import('./mcp.js');
 
 describe('ClikDeploy’s own MCP server', () => {
-  it('comes with a Gateway conversation: search mode, the Gateway key, a CLI-like core, a short turn wait', () => {
+  it('comes with a Gateway conversation: search mode, the Gateway key, the core the platform marks, a short turn wait', () => {
     const [server] = routeMcpServers({ route: 'gateway' } as never, {} as never);
     expect(server).toEqual({
       name: 'clikdeploy', transport: 'http', url: 'https://clikdeploy.com/mcp?toolmode=search',
-      headers: { authorization: 'Bearer cd_live_key' }, core: CLIKDEPLOY_CORE_TOOLS, turnWaitMs: CLIKDEPLOY_MCP_TURN_WAIT_MS,
+      headers: { authorization: 'Bearer cd_live_key' }, coreMeta: CLIKDEPLOY_CORE_META, turnWaitMs: CLIKDEPLOY_MCP_TURN_WAIT_MS,
     });
     // A coding turn never waits the 30 s connect timeout on it.
     expect(CLIKDEPLOY_MCP_TURN_WAIT_MS).toBeLessThanOrEqual(5000);
-    expect(CLIKDEPLOY_CORE_TOOLS).toEqual(expect.arrayContaining(['list_apps', 'get_app_logs', 'deploy_app', 'search_tools', 'call_tool']));
+    // The platform's key (clikdeploy tool-search/pinned.ts CLI_CORE_META): the core is what it marks, not a list kept here.
+    expect(CLIKDEPLOY_CORE_META).toBe('clikdeploy/core');
   });
 
   it('comes with no other route', () => {
@@ -50,5 +51,17 @@ describe('ClikDeploy’s own MCP server', () => {
     const [ask] = routeMcpServers({ route: 'gateway' } as never, {} as never, 'ask');
     const [bypass] = routeMcpServers({ route: 'gateway' } as never, {} as never, 'bypass');
     expect(JSON.stringify(ask)).not.toBe(JSON.stringify(bypass));
+  });
+});
+
+describe('which of a server\'s tools are core', () => {
+  it('is what the server marks, by the key its spec names, or what the spec names', async () => {
+    const { isCoreTool } = await import('../agent/mcp/manager.js');
+    const marked = { name: 'list_apps', _meta: { 'clikdeploy/core': true } };
+    expect(isCoreTool({ coreMeta: CLIKDEPLOY_CORE_META }, marked)).toBe(true);
+    expect(isCoreTool({ coreMeta: CLIKDEPLOY_CORE_META }, { name: 'list_apps' })).toBe(false);
+    expect(isCoreTool({ coreMeta: CLIKDEPLOY_CORE_META }, { name: 'x', _meta: { 'clikdeploy/core': 'yes' } })).toBe(false);
+    expect(isCoreTool({}, marked)).toBe(false);
+    expect(isCoreTool({ core: ['list_apps'] }, { name: 'list_apps' })).toBe(true);
   });
 });
