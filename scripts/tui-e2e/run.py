@@ -171,6 +171,17 @@ def signed_in_fake(binary, auth_path, auth_text):
     return setup
 
 
+def built_commit(entry):
+    """The clean CI bundle may keep its version in a shared chunk, not cli.js."""
+    commits = set()
+    for name in os.listdir(os.path.dirname(entry)):
+        if not name.endswith('.js'): continue
+        with open(os.path.join(os.path.dirname(entry), name)) as file:
+            commits.update(re.findall(r'CLIKCODE_COMMIT = [\'\"]([0-9a-f]{40})[\'\"]', file.read()))
+    if len(commits) != 1: raise ValueError(f'expected one bundled build identity, got {len(commits)}')
+    return commits.pop()
+
+
 def remote_installed(updates, pnpm_delay=0, current=False):
     """`setup` for ClikCode Remote keeping a machine current: the fakes of
     remote_fake, a repository whose main has moved on, and `devbox` already
@@ -235,8 +246,7 @@ def remote_fake(commit=None, host_options=None):
         tool = lambda *args: json.loads(subprocess.check_output(['node', os.path.join(fakes, 'fake-remote.mjs'), *args], env={**os.environ, 'PATH': os.environ['PATH']}))
         made = tool('world', world_root)
         # The remote runs this build's commit, so it does not read "needs update" -- unless `commit` says another.
-        cli = open(os.path.join(os.path.dirname(context['entry']), 'cli.js')).read()
-        found = re.search(r'CLIKCODE_COMMIT = "([0-9a-f]{40})"', cli)
+        own_commit = built_commit(context['entry'])
         now = datetime.datetime.now(datetime.timezone.utc)
         iso = lambda minutes: (now - datetime.timedelta(minutes=minutes)).strftime('%Y-%m-%dT%H:%M:%S.000Z')
         chat = lambda id, title, minutes, preview: {'id': id, 'title': title, 'updatedAt': iso(minutes), 'messages': 4, 'preview': preview, 'section': 'active', 'current': False}
@@ -246,7 +256,7 @@ def remote_fake(commit=None, host_options=None):
         tool('host', world_root, 'devbox.tail-fake.ts.net', json.dumps({
             'chats': [stale, chat('c2', 'Write the migration tests', 30, 'cover the rollback')],
             'later': {'afterMs': 6000, 'chats': [{**chat('c1', 'Fix the login page', 0, 'now it submits twice'), 'workspace': context['home']}, chat('c2', 'Write the migration tests', 30, 'cover the rollback')]},
-            **({'commit': commit} if commit else {'commit': found.group(1)} if found else {}),
+            'commit': commit or own_commit,
             **(host_options or {}),
         }))
         status = os.path.join(world_root, 'tailscale.json')
@@ -680,7 +690,7 @@ SCENARIOS = {
                   ('wait_for', 'The dev server is started.', 5), ('settle', 14),
                   ('keys', '\x1b[D'), ('settle', 2), ('snap', 'board-after')],
         'watch': [],
-        'snap_contains': {'board-while': ['Working', 'working'], 'board-after': ['Recent']},
+        'snap_contains': {'board-while': ['Working', '1 background command'], 'board-after': ['Recent']},
         'snap_lacks': {'board-after': ['Working']},
     },
     # A turn is working and the composer is empty: Right opens the command menu, as it does between turns.
@@ -690,7 +700,7 @@ SCENARIOS = {
         'steps': [('type', 'do the long thing'), ('wait_for', 'sleep 30', 40), ('settle', 1.5),
                   ('keys', '\x1b[C'), ('settle', 1.5), ('snap', 'menu'), ('keys', '\x7f'), ('settle', 1), ('snap', 'closed')],
         'watch': [],
-        'snap_contains': {'menu': ['/model', '/sessions']},
+        'snap_contains': {'menu': ['/model', '/effort']},
         'snap_lacks': {'closed': ['/model']},
     },
     # Said with no turn open (a background agent finishing): the words stream onto the screen as
@@ -976,9 +986,9 @@ SCENARIOS = {
         ],
         'watch': [],
         'snap_contains': {
-            'early': ['hello there', 'First answer here.', 'where are you now', 'thinking'],
-            'early2': ['Answered on devbox.', 'and again', 'thinking'],
-            'early3': ['Second answer on devbox.', 'third time', 'thinking'],
+            'early': ['hello there', 'First answer here.', 'where are you now', 'Working'],
+            'early2': ['Answered on devbox.', 'and again', 'Working'],
+            'early3': ['Second answer on devbox.', 'third time', 'Working'],
             'end': ['where are you now', 'Answered on devbox.', 'and again', 'Second answer on devbox.', 'third time', 'Third answer on devbox.'],
         },
         'snap_lacks': {'early': ['Answered on devbox.'], 'early2': ['Second answer on devbox.'], 'early3': ['Third answer on devbox.']},
@@ -1058,7 +1068,7 @@ SCENARIOS = {
             ('type', 'hello there'), ('wait_for', 'First answer here.', 30), ('settle', 1),
             ('type', '/machine'), ('wait_for', 'Move this chat to', 30), ('wait_for', 'devbox', 10), ('settle', 1),
             ('keys', '\x1b[B'), ('keys', '\r'), ('wait_for', 'devbox  •', 60), ('settle', 3),
-            ('type', 'where are you now'), ('wait_for', 'thinking', 10), ('wait_for_gone', 'thinking', 40), ('settle', 2), ('snap', 'back'),
+            ('type', 'where are you now'), ('wait_for', 'worker', 10), ('settle', 2), ('snap', 'back'),
         ],
         'watch': [],
         'snap_contains': {'back': ['› where are you now', 'worker']},
@@ -1216,6 +1226,7 @@ SCENARIOS = {
     # A structured-CLI harness on the generic JSON reader (Command Code moved to ACP, so OpenClaw stands in).
     'generic-json-two-blocks': {
         'harness': 'openclaw', 'family': 'generic',
+        'setup': signed_in_fake('openclaw', '.openclaw/openclaw.json', '{}'),
         'turns': [TWO_BLOCKS],
         'steps': [('type', 'please check the commit'), ('wait_for', 'The final commit is live.', 30), ('settle', 4)],
         'watch': ['please check the commit', 'Checking the workspace first.', 'The final commit is live.'],
@@ -1656,6 +1667,7 @@ SCENARIOS = {
     # Back from a sub-menu lands on the row it was opened from, with no
     # spinner or empty composer flashed on the way into the list.
     'settings-back-lands-on-row': {
+        'setup': signed_in_fake('grok', '.grok/auth.json', '{}'),
         'turns': [TWO_BLOCKS],
         'steps': [('keys', '/settings'), ('settle', 1), ('keys', '\r'), ('wait_for', 'Account', 10), ('settle', 0.5),
                   ('keys', '\x1b[B'), ('settle', 0.3), ('keys', '\x1b[B'), ('settle', 0.5), ('keys', '\r'),
@@ -1950,11 +1962,11 @@ SCENARIOS = {
                   {'blocks': ['Queued turn answered.']}],
         'steps': [
             ('type', 'start the build'), ('wait_for', 'sleep 30', 30),
-            ('type', 'also run the linter'), ('wait_for', 'sending at the next pause', 10),
+            ('type', 'also run the linter'), ('wait_for', 'going in at the next pause', 10),
             ('wait_for', 'Steered in: also run the linter.', 40), ('settle', 3),
         ],
         'watch': ['start the build', 'Steered in: also run the linter.'],
-        'ever': ['sending at the next pause', '↳ steered'],
+        'ever': ['going in at the next pause', '↳ steered'],
         # Held for the pause already: Enter again would do nothing, so it is
         # not offered.
         'never': ['Request interrupted', 'Queued turn answered.', 'stopping', 'enter again', 'sent into the turn', 'Steer received:', 'Delivered to the model:'],
@@ -1990,7 +2002,7 @@ SCENARIOS = {
             ('type', 'start the build'), ('wait_for', 'sleep 30', 30),
             ('type', 'also run the linter'), ('wait_for', 'esc edit', 10), ('settle', 0.5),
             ('keys', '\x1b'), ('wait_for', '› also run the linter', 10), ('settle', 0.5), ('snap', 'taken-back'),
-            ('keys', '\r'), ('wait_for', 'sending at the next pause', 10), ('snap', 'resent'),
+            ('keys', '\r'), ('wait_for', 'going in at the next pause', 10), ('snap', 'resent'),
             ('wait_for', 'The build passed.', 40), ('settle', 3),
         ],
         'watch': ['start the build', 'The build passed.'],
@@ -2022,7 +2034,7 @@ SCENARIOS = {
                   {'blocks': ['Queued turn answered.']}],
         'steps': [
             ('type', 'start the build'), ('wait_for', 'sleep 30', 30),
-            ('type', 'first extra thing'), ('wait_for', 'sending at the next pause', 10),
+            ('type', 'first extra thing'), ('wait_for', 'going in at the next pause', 10),
             ('type', 'second extra thing'), ('settle', 1),
             ('wait_for', 'The build passed.', 40), ('settle', 4),
         ],
@@ -2078,7 +2090,7 @@ SCENARIOS = {
         ],
         'watch': ['start the build', 'also run the linter'],
         'dup_ok': ['↳ queued for next turn'],
-        'never': ['sent into the turn', 'sending at the next pause', 'Request interrupted', 'stopping'],
+        'never': ['sent into the turn', 'going in at the next pause', 'Request interrupted', 'stopping'],
         'final_in_order': ['› start the build', 'The build passed.', '› also run the linter', 'Queued turn answered.'],
     },
     # A message sent into a turn that ends in the same moment: one row, one run.
@@ -2187,7 +2199,7 @@ SCENARIOS = {
         'watch': ['start the build', 'also run the linter', 'Queued turn answered.'],
         # 70 columns hold one of the two keys: Esc's, which always works.
         'ever': ['queued for next turn · esc edit'],
-        'never': ['Steered in: also run the linter.', 'sending at the next pause', 'sent into the turn', 'stopping'],
+        'never': ['Steered in: also run the linter.', 'going in at the next pause', 'sent into the turn', 'stopping'],
     },
     # The terminal around the UI: focus reports asked for and the shell's
     # title saved on the way in; progress while the turn runs; a notification
@@ -2201,8 +2213,8 @@ SCENARIOS = {
             ('wait_for', 'The final commit is live.', 30), ('settle', 2),
         ],
         'watch': ['please check the commit', 'The final commit is live.'],
-        'raw_in_order': ['\x1b[?1004h', '\x1b[22;0t', '\x1b]9;4;3;\x07', 'the turn has finished\x07\x07',
-                         '\x1b]9;4;0;\x07', '\x1b[?1004l', '\x1b[23;0t'],
+        'raw_never': ['the turn has finished'],
+        'raw_in_order': ['\x1b[?1004h', '\x1b[22;0t', '\x1b]9;4;3;\x07', '\x1b]9;4;0;\x07', '\x1b[?1004l', '\x1b[23;0t'],
     },
     # A finished turn's tool calls are part of it: reopened -- from the board,
     # or by a fresh process -- every call is drawn again where it happened,
@@ -2525,7 +2537,7 @@ SCENARIOS = {
                              {'op': 'sleep', 'ms': 4000}, {'op': 'text', 'text': 'Gauge turn done.', 'ms': 5}]}],
         'steps': [('type', 'hi'), ('wait_for', 'Gauge reading taken.', 30), ('settle', 1.5), ('snap', 'mid'),
                   ('wait_for', 'Gauge turn done.', 30), ('settle', 2), ('snap', 'after')],
-        'watch': [], 'snap_contains': {'mid': ['41k/100k'], 'after': ['41k/100k']},
+        'watch': [], 'snap_contains': {'mid': ['41k/1M'], 'after': ['41k/1M']},
     },
     # /usage with a vendor that reports no token counts: no bare zeros
     # ("0", "0 in · 0 out", "This chat · 1 turn · 0").
@@ -2558,6 +2570,7 @@ SCENARIOS = {
     # its own, a line in the conversation says so and stays (it was on screen
     # for a moment and never saved).
     'failover-switch-is-said-and-kept': {
+        'env': {'FAKE_LOGIN_NO_IDENTITY': '1'},
         'turns': [{'blocks': ['First answer on the first account.']},
                   {'refuse': 'The monthly usage limit has been reached. Try again in 2 hours.', 'blocks': ['unused']},
                   {'blocks': ['Answered on the other account.']}],
@@ -2574,6 +2587,7 @@ SCENARIOS = {
     # limit", then says the sentence itself): with no key pressed, the account is marked out, and the agent
     # is started again on the other account with its own task. Nothing waits on the spent account.
     'agent-cut-off-by-limit-moves-on': {
+        'env': {'FAKE_LOGIN_NO_IDENTITY': '1'},
         'turns': [{'blocks': ['First answer on the first account.']},
                   {'emits': [{'op': 'agent-bg', 'id': 't1', 'task': 'a1', 'description': 'Open B5 games', 'prompt': 'Check the games endpoints'}],
                    'blocks': ['Started the games agent.'],
@@ -2712,6 +2726,7 @@ SCENARIOS = {
     # in place (they moved two columns right), and its hint names Enter and
     # Tab, which both act there.
     'settings-inline-row-steady': {
+        'setup': signed_in_fake('grok', '.grok/auth.json', '{}'),
         'turns': [TWO_BLOCKS],
         'steps': [('keys', '/settings'), ('settle', 1), ('keys', '\r'), ('wait_for', 'Account', 10), ('settle', 0.5),
                   ('keys', '\x1b[B'), ('settle', 0.5), ('snap', 'plain'),
@@ -3337,7 +3352,10 @@ def run(name, spec, entry, keep):
             index_file = os.path.join(state, 'index.json')
             index = json.load(open(index_file))
             newest = max(index['sessions'], key=lambda item: item.get('updatedAt', ''))
-            messages = json.load(open(os.path.join(state, 'sessions', f"{newest['id']}.json"))).get('messages', [])
+            record_file = os.path.join(state, 'sessions', f"{newest['id']}.json")
+            record = json.load(open(record_file))
+            log_file = os.path.join(state, 'sessions', f"{newest['id']}.jsonl")
+            messages = [message for line in open(log_file) for message in json.loads(line).get('add', [])] if os.path.exists(log_file) else record.get('messages', [])
             turns = []
             for message in messages:
                 if message['role'] == 'user': turns.append([message['content'], ''])
@@ -3345,9 +3363,12 @@ def run(name, spec, entry, keep):
             digest = hashlib.sha256()
             for user, assistant in turns[:step[1]]: digest.update(user.encode()); digest.update(b'\0'); digest.update(assistant.strip().encode()); digest.update(b'\x01')
             newest['summary'] = {'text': step[2], 'through': step[1], 'hash': digest.hexdigest()[:32], 'source': 'clikcode', 'at': '2026-10-10T00:00:00.000Z'}
+            record['summary'] = newest['summary']
+            json.dump(record, open(record_file, 'w'))
             json.dump(index, open(index_file, 'w'))
         elif step[0] == 'touch_entry':
-            os.utime(entry, None)
+            # Build identity is content-based; touching a file is no update.
+            with open(entry, 'a') as file: file.write(f'\n// fixture build {time.time_ns()}\n')
         elif step[0] == 'remote_rebuild':
             # A newer ClikCode build installed on a fake machine (fake-remote-clikcode.mjs ~/.fake-remote/build).
             open(os.path.join(env['FAKE_SSH_ROOT'], 'hosts', step[1], 'home', '.fake-remote', 'build'), 'w').write(str(time.time()))
