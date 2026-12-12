@@ -15,11 +15,14 @@ it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('uses an isolated Chrome 
   try {
     const page = await openComputerPage(stateDir);
     expect(await page.evaluate(() => navigator.webdriver)).toBe(false);
-    await page.goto('data:text/html,<label>Password <input type=password></label>');
+    await page.goto('data:text/html,<label>Password <input type=password autocomplete=current-password></label>');
     await page.locator('input').fill('hunter2-typed');
     const result = await observeComputerPage(page, true);
     expect(result.output).toContain('Password');
     expect(JSON.stringify(result)).not.toContain('hunter2-typed');
+    // Masked glyphs are safe in a screenshot; revealing the value is what
+    // must block desktop observation before any driver is contacted.
+    await page.locator('input').evaluate(node => node.setAttribute('type', 'text'));
     await setComputerEnabled(stateDir, true);
     const desktop = await computerDesktopTool.run({ action: 'observe' }, { stateDir } as ToolContext);
     expect(desktop.isError).toBe(true);

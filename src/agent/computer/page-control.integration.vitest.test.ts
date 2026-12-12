@@ -113,7 +113,10 @@ describe.skipIf(!smoke)('page control in real Chrome', () => {
     expect(await title()).toBe('Start');
     const other = await run({ action: 'open', url: `${base}/second`, tab: 'other-chat' });
     expect(other.isError).toBeUndefined();
-    expect((await run({ action: 'tabs' })).output).not.toContain('Second');
+    // The registry also reports other workers' tabs. Those are not selectable
+    // through this chat's own indexed list or title lookup.
+    expect((await run({ action: 'tabs' })).output.split('\n\n')[0]).not.toContain('Second');
+    expect((await run({ action: 'switch', text: 'Second' })).isError).toBe(true);
     await run({ action: 'close', tab: 'other-chat' });
     view = (await run({ action: 'observe' })).output;
   }, 60_000);
