@@ -9,7 +9,7 @@ const SHORT = ['k3y', '9x2Qa7', 'LmN4'].join('');
 const PLAIN = ['wordhosting', 'account', 'secretvalue'].join('');
 
 it.skipIf(SMOKE)('hides a key shown in a plain, read-only or labelled text box on an account page', async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: false });
+  const browser = await chromium.launch({ channel: 'chrome', headless: process.env.CLIKCODE_BROWSER_HEADLESS === '1' });
   try {
     const page = await browser.newPage();
     await page.setContent(`<h1>Account</h1>

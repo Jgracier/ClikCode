@@ -34,7 +34,7 @@ it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('uses an isolated Chrome 
 it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('explains when another Chrome process holds the profile', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'clikcode-computer-external-'));
   const external = await chromium.launchPersistentContext(join(stateDir, 'computer', 'chrome'), {
-    channel: 'chrome', headless: false,
+    channel: 'chrome', headless: process.env.CLIKCODE_BROWSER_HEADLESS === '1',
   });
   try {
     await expect(openComputerPage(stateDir)).rejects.toThrow('open outside ClikCode');
