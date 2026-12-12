@@ -28,6 +28,7 @@ export interface LoginView {
   verificationUrl?: string;
   userCode?: string;
   prompt?: string;
+  inputId?: string;
   /** Added: the question is one of these (answer with its number or its text). */
   choices?: string[];
   /** Added: the answer is a secret (a key): send it, it is never shown back. */
@@ -73,6 +74,7 @@ export interface LoginDriver {
 }
 
 interface Pending {
+  id: string;
   prompt: string;
   secret: boolean;
   alongside: boolean;
@@ -92,6 +94,7 @@ export class ServiceLogin {
   private link?: LoginLink;
   private readonly pending: Pending[] = [];
   private readonly given: string[] = [];
+  private readonly acceptedInputs = new Set<string>();
   private accountId?: string;
   private error?: string;
   private reason?: string;
@@ -116,8 +119,8 @@ export class ServiceLogin {
     return {
       loginId: this.loginId, provider: this.provider, state,
       ...(this.link && !this.finishedAt ? { verificationUrl: this.link.url, ...(this.link.code ? { userCode: this.link.code } : {}) } : {}),
-      ...(asking ? { prompt: describe(asking), ...(asking.choices ? { choices: [...asking.choices] } : {}), ...(asking.secret ? { secret: true } : {}) } : {}),
-      ...(beside ? { prompt: describe(beside), acceptsInput: true } : {}),
+      ...(asking ? { prompt: describe(asking), inputId: asking.id, ...(asking.choices ? { choices: [...asking.choices] } : {}), ...(asking.secret ? { secret: true } : {}) } : {}),
+      ...(beside ? { prompt: describe(beside), inputId: beside.id, acceptsInput: true } : {}),
       ...(this.accountId ? { accountId: this.accountId } : {}),
       ...(this.error ? { error: this.error } : {}),
       ...(this.finishedAt ? loginEnding({ state: this.state, cancelled: this.cancelled, ...(this.reason ? { reason: this.reason } : {}) }) : {}),
@@ -143,22 +146,27 @@ export class ServiceLogin {
   }
 
   /** The answer to the question the vendor is waiting on. Throws when it waits on none. */
-  input(value: string): LoginView {
+  input(value: string, inputId?: string): LoginView {
+    if (inputId && this.acceptedInputs.has(inputId)) return this.view();
     if (this.finishedAt) throw new LoginError('login-finished', 'This sign-in has already ended.');
     const target = this.question();
     if (!target) throw new LoginError('not-awaiting-input', 'The sign-in is not waiting for anything to be typed.');
-    this.pending.splice(this.pending.indexOf(target), 1);
+    if (inputId && target.id !== inputId) throw new LoginError('stale-input', 'This sign-in question has changed.');
     const text = String(value);
     if (text.trim()) this.given.push(text.trim());
     if (target.choices) {
       const at = choiceIndex(target.choices, text);
       if (at === undefined) {
-        this.pending.push(target);
-        this.changed();
         throw new LoginError('invalid-choice', `Answer with one of: ${target.choices.map((choice, index) => `${index + 1}`).join(', ')}.`);
       }
+      this.pending.splice(this.pending.indexOf(target), 1);
+      this.acceptedInputs.add(target.id);
       target.answer(String(at));
-    } else target.answer(text);
+    } else {
+      this.pending.splice(this.pending.indexOf(target), 1);
+      this.acceptedInputs.add(target.id);
+      target.answer(text);
+    }
     this.changed();
     return this.view();
   }
@@ -230,7 +238,7 @@ export class ServiceLogin {
         this.pending.splice(this.pending.indexOf(item), 1);
         item.answer('');
       }
-      this.pending.push({ prompt, secret, alongside, ...(choices ? { choices } : {}), answer: resolve });
+      this.pending.push({ id: randomUUID(), prompt, secret, alongside, ...(choices ? { choices } : {}), answer: resolve });
       this.changed();
     });
     return {

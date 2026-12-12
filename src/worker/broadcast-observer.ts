@@ -714,7 +714,7 @@ export class BroadcastObserver implements TurnObserver {
     this.dropPending();
     // Settled by now (worker-turn.ts hands back what it holds before the turn's end is told).
     this.steerSenders.clear();
-    this.broadcast({ type: 'waiting-stop', ...(turn ? { turn } : {}), ...(stopped ? { stopped: true as const } : {}), ...(vendorWork ? { vendorWork: true as const } : {}) });
+    this.broadcast({ type: 'waiting-stop', ...(turn && Object.keys(turn).length ? { turn } : {}), ...(stopped ? { stopped: true as const } : {}), ...(vendorWork ? { vendorWork: true as const } : {}) });
   }
 
   /** The turn is over: the conversation as it now stands, then waiting-stop.
@@ -795,8 +795,11 @@ export class BroadcastObserver implements TurnObserver {
   }
 
   /** What a window typed into a worker-run sign-in. */
-  inputSignIn(id: string, text: string): void {
-    try { this.pendingSignIns.get(id)?.owned?.login.input(text); } catch { /* fail-open-ok: not waiting on it, or a choice that is not one: the state it sends next says so */ }
+  inputSignIn(id: string, text: string, inputId?: string): boolean {
+    const login = this.pendingSignIns.get(id)?.owned?.login;
+    if (!login) return false;
+    try { login.input(text, inputId); return true; }
+    catch (error) { lifecycle('worker.sign-in.input-rejected', { id, inputId, reason: error && typeof error === 'object' && 'code' in error ? String(error.code) : 'invalid-input' }); return false; }
   }
 
   /** The user cancelled a worker-run sign-in. */

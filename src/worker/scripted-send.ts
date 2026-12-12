@@ -308,7 +308,7 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
       if (snapshot.live) {
         running = !snapshot.live.vendorWork;
         const wasOurs = ours;
-        ours = isOurs(snapshot.live.turn, snapshot.live.prompt);
+        ours = isOurs(snapshot.live.turn, snapshot.live.prompt) || (wasOurs && !answered && !snapshot.live.turn && snapshot.live.prompt?.trim() === text);
         if (ours) claim(snapshot.live.turn);
         else if (wasOurs || answered) void done().catch((error: unknown) => finish(() => rejectTurn(error)));
         return;

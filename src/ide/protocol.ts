@@ -105,7 +105,7 @@ export type IdeRequest =
   /** Stop the link sign-in a `sign-in-link` event is showing. */
   | { type: 'sign-in-cancel'; id: string }
   /** What was typed into the key row a `sign-in-link` offered (its `ask`). */
-  | { type: 'sign-in-answer'; id: string; text: string }
+  | { type: 'sign-in-answer'; id: string; text: string; inputId?: string }
   /** Data for the editor's own screens. Only `slash-commands` before
    * revision 2 (a bridge from then answers every query with the command list,
    * so an editor checks `ready.revision` before asking for anything else). */
@@ -387,7 +387,8 @@ export type IdeEvent =
    * instead, offered as a row on the card (answered by `sign-in-answer`) --
    * the terminal's hint line under the link, never a sheet over it. With `done`, a worker-run sign-in's `outcome` (from its final
    * state) and, when `failed`, `reason`: a typed reason such as `signed-in-but-not-stored:keychain-unavailable`, never secrets. */
-  | { type: 'sign-in-link'; id: string; name: string; url?: string; code?: string; done?: boolean; ask?: { prompt: string; secret?: boolean };
+  | { type: 'sign-in-input-accepted'; id: string; inputId: string }
+  | { type: 'sign-in-link'; id: string; name: string; url?: string; code?: string; done?: boolean; ask?: { prompt: string; secret?: boolean; inputId?: string };
       outcome?: 'signed-in' | 'failed' | 'cancelled'; reason?: string }
   /** A provider switch (`choose` kind `provider`) ended: the target's status as chosen (`ready`, `not-installed`, `not-signed-in`),
    * `compat` when `claude` runs through the macOS legacy shim, `signedIn` after the switch, and `outcome`. A signed-out target

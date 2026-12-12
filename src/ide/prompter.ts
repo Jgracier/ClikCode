@@ -40,7 +40,7 @@ export class IdePrompter implements HarnessPrompter {
   private readonly signIns = new Map<string, AbortController>();
 
   /** The key row a sign-in's card offers, by sign-in id: what is typed there. */
-  private readonly signInAnswers = new Map<string, (text: string) => void>();
+  private readonly signInAnswers = new Map<string, (text: string, inputId?: string) => void>();
 
   /** The bridge's queued job a sign-in opens inside: it lets the queue go
    * (see IdeBridge.enqueue). */
@@ -69,7 +69,7 @@ export class IdePrompter implements HarnessPrompter {
     this.queueHolder.getStore()?.();
     this.channel.send({ type: 'busy', label: `signing in to ${name}…` });
     // The card as last sent: the link and code, and a key row while one is offered.
-    let card: { url?: string; code?: string; ask?: { prompt: string; secret?: boolean } } = {};
+    let card: { url?: string; code?: string; ask?: { prompt: string; secret?: boolean; inputId?: string } } = {};
     const sendCard = (): void => this.channel.send({ type: 'sign-in-link', id, name, ...card });
     sendCard();
     const stop = (): void => {
@@ -86,14 +86,17 @@ export class IdePrompter implements HarnessPrompter {
         // question use the same card. A second sheet hid that card and left
         // two competing places to paste the key.
         if (alongside || secret) {
-          card = { ...card, ask: { prompt, ...(secret ? { secret: true } : {}) } };
+          const inputId = randomUUID();
+          card = { ...card, ask: { prompt, inputId, ...(secret ? { secret: true } : {}) } };
           sendCard();
           return new Promise<string>((resolve) => {
-            this.signInAnswers.set(id, (text) => {
+            this.signInAnswers.set(id, (text, answeredInput) => {
+              if (answeredInput && answeredInput !== inputId) return;
               this.signInAnswers.delete(id);
               const { ask: _answered, ...rest } = card;
               card = rest;
               sendCard();
+              this.channel.send({ type: 'sign-in-input-accepted', id, inputId });
               resolve(text);
             });
           });
@@ -111,11 +114,11 @@ export class IdePrompter implements HarnessPrompter {
   }
 
   /** The cards of sign-ins the worker runs (`sign-in-state`), by id: shown here, run there. */
-  private readonly workerSignIns = new Map<string, { name: string; cancel: () => void; answer: (text: string) => void }>();
+  private readonly workerSignIns = new Map<string, { name: string; cancel: () => void; answer: (text: string, inputId?: string) => void }>();
 
   /** The card of a sign-in the worker runs, as it now stands: the link and code, the key row while it asks, gone when it ended.
    * Its Cancel and typed text go back through `hooks` -- this screen only draws it, so closing it ends nothing. */
-  workerSignIn(state: { id: string; name: string; state: string; verificationUrl?: string; userCode?: string; prompt?: string; secret?: boolean; acceptsInput?: boolean; outcome?: LoginOutcome; reason?: string }, hooks: { cancel: () => void; answer: (text: string) => void }): void {
+  workerSignIn(state: { id: string; name: string; state: string; verificationUrl?: string; userCode?: string; prompt?: string; inputId?: string; secret?: boolean; acceptsInput?: boolean; outcome?: LoginOutcome; reason?: string }, hooks: { cancel: () => void; answer: (text: string, inputId?: string) => void }): void {
     const { id, name } = state;
     if (state.state === 'connected' || state.state === 'failed' || state.state === 'timeout') {
       // How it ended is the final state's own (`outcome`); an older worker's has none, and loginEnding reads it from the
@@ -132,12 +135,12 @@ export class IdePrompter implements HarnessPrompter {
       this.signIns.set(id, controller);
       this.channel.send({ type: 'busy', label: `signing in to ${name}…` });
     }
-    this.signInAnswers.set(id, (text) => this.workerSignIns.get(id)?.answer(text));
+    this.signInAnswers.set(id, (text, inputId) => this.workerSignIns.get(id)?.answer(text, inputId));
     this.channel.send({
       type: 'sign-in-link', id, name,
       ...(state.verificationUrl ? { url: state.verificationUrl } : {}),
       ...(state.userCode ? { code: state.userCode } : {}),
-      ...(state.prompt ? { ask: { prompt: state.prompt, ...(state.secret ? { secret: true } : {}) } } : {}),
+      ...(state.prompt ? { ask: { prompt: state.prompt, ...(state.inputId ? { inputId: state.inputId } : {}), ...(state.secret ? { secret: true } : {}) } } : {}),
     });
   }
 
@@ -158,8 +161,8 @@ export class IdePrompter implements HarnessPrompter {
   }
 
   /** A key typed into the card's key row. */
-  answerSignIn(id: string, text: string): void {
-    this.signInAnswers.get(id)?.(text);
+  answerSignIn(id: string, text: string, inputId?: string): void {
+    this.signInAnswers.get(id)?.(text, inputId);
   }
 
   /** An answer from the editor. Unknown ids are ignored: a request the

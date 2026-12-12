@@ -34,3 +34,33 @@ describe('a login whose change listener throws', () => {
     expect(swallowed).toHaveBeenCalledWith('service/logins', expect.objectContaining({ message: 'listener broke' }));
   });
 });
+
+
+describe('sign-in answers have question identity', () => {
+  it('replays the receipt without answering a later question', async () => {
+    const login = new ServiceLogin('fixture');
+    const given: string[] = [];
+    const run = login.run({
+      resolve: () => undefined, needsInstall: async () => false, install: async () => undefined,
+      signIn: async (_command, _options, screen) => {
+        given.push(await screen.ask('first', true));
+        given.push(await screen.ask('second', true));
+        return { id: 'fixture' };
+      },
+    }, 'fixture', {});
+    await Promise.resolve();
+    const first = login.view().inputId!;
+    expect(first).toBeTruthy();
+    login.input('one', first);
+    await Promise.resolve();
+    const second = login.view().inputId!;
+    expect(second).not.toBe(first);
+    login.input('one', first);
+    expect(login.view().inputId).toBe(second);
+    expect(given).toEqual(['one']);
+    expect(() => login.input('stale', 'unknown')).toThrow('question has changed');
+    login.input('two', second);
+    await run;
+    expect(given).toEqual(['one', 'two']);
+  });
+});

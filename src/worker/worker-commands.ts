@@ -236,7 +236,10 @@ export function createCommandHandler(ctx: WorkerContext) {
     }
     if (command.type === 'computer-tool') { runComputerTool(socket, command, connection); return; }
     if (command.type === 'sign-in-response') { observer.answerSignIn(command.id, socket, command); return; }
-    if (command.type === 'sign-in-input') { observer.inputSignIn(command.id, command.text); return; }
+    if (command.type === 'sign-in-input') {
+      if (observer.inputSignIn(command.id, command.text, command.inputId) && command.inputId) sendEvent(socket, { type: 'sign-in-input-accepted', id: command.id, inputId: command.inputId });
+      return;
+    }
     if (command.type === 'sign-in-cancel') { observer.cancelOwnedSignIn(command.id); return; }
     if (command.type === 'sign-in-claim') { observer.claimSignIn(command.id, socket); return; }
     if (command.type === 'sign-in-release') { observer.releaseSignIn(command.id, socket); return; }

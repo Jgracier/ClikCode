@@ -316,7 +316,7 @@ export class IdeBridge {
         this.prompter.cancelSignIn(request.id);
         return;
       case 'sign-in-answer':
-        this.prompter.answerSignIn(request.id, request.text);
+        this.prompter.answerSignIn(request.id, request.text, request.inputId);
         return;
       case 'sign-in-result': {
         const pending = this.signIns.get(request.id);

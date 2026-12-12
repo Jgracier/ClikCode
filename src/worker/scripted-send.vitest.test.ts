@@ -345,8 +345,8 @@ describe('a scripted send', () => {
     client.emit('event', { type: 'waiting-stop', turn: { turnId: 'own', sendId } });
     client.emit('event', { type: 'waiting-start', message: 'working', turn: { turnId: 'foreign', sendId: 'other' } });
     await scripted;
-    expect(printed.join('')).toContain('OWN ANSWER');
-    expect(printed.join('')).not.toContain('FOREIGN ANSWER');
+    const result = JSON.parse(printed.join('')) as { text: string };
+    expect(result.text).toBe('OWN ANSWER');
   });
 
   it('settles a rejection before waiting-start, by the submit id', async () => {

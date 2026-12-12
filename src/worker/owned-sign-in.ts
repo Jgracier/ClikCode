@@ -44,6 +44,7 @@ export function signInStateEvent(id: string, name: string, view: LoginView): Wor
     type: 'sign-in-state', id, name, state: view.state,
     ...(view.verificationUrl ? { verificationUrl: view.verificationUrl } : {}),
     ...(view.userCode ? { userCode: view.userCode } : {}),
+    ...(view.inputId ? { inputId: view.inputId } : {}),
     ...(view.prompt ? { prompt: view.prompt } : {}),
     ...(view.choices ? { choices: view.choices } : {}),
     ...(view.secret ? { secret: true } : {}),

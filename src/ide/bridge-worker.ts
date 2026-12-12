@@ -118,10 +118,13 @@ export class WorkerLink {
         // happened to attach this worker.
         this.signIns.run(event, this.host.prompter, (response) => client.send(response), (work) => this.host.prompter.holding(undefined, work));
         return;
+      case 'sign-in-input-accepted':
+        this.host.channel.send(event);
+        return;
       case 'sign-in-state':
         // A sign-in the worker runs: shown as the card; its Cancel and key row go back to the worker.
         this.host.prompter.workerSignIn(event, {
-          answer: (text) => client.send({ type: 'sign-in-input', id: event.id, text }),
+          answer: (text, inputId) => client.send({ type: 'sign-in-input', id: event.id, text, ...(inputId ? { inputId } : event.inputId ? { inputId: event.inputId } : {}) }),
           cancel: () => client.send({ type: 'sign-in-cancel', id: event.id }),
         });
         return;
