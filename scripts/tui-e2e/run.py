@@ -700,7 +700,7 @@ SCENARIOS = {
         'steps': [('type', 'do the long thing'), ('wait_for', 'sleep 30', 40), ('settle', 1.5),
                   ('keys', '\x1b[C'), ('settle', 1.5), ('snap', 'menu'), ('keys', '\x7f'), ('settle', 1), ('snap', 'closed')],
         'watch': [],
-        'snap_contains': {'menu': ['/model', '/effort']},
+        'snap_contains': {'menu': ['/model', '/provider']},
         'snap_lacks': {'closed': ['/model']},
     },
     # Said with no turn open (a background agent finishing): the words stream onto the screen as
