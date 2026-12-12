@@ -133,7 +133,7 @@ export function createLiveCommands(ctx: WorkerContext) {
   const handleCancel = async (socket: Socket, command: Extract<ClientCommand, { type: 'cancel' }>): Promise<void> => {
     // Enforce ownership in the worker, where it cannot race the next turn starting.
     const target = command.target;
-    const active = observer.turnSender;
+    const active = observer.activeTurnIdentity;
     if (target && !(active && (
       target.turnId !== undefined ? target.turnId === active.turnId
         : target.sendId !== undefined ? target.sendId === active.sendId
