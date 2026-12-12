@@ -2628,6 +2628,7 @@ SCENARIOS = {
     # A second account with no email to go by is "Grok Build 2", not "Grok
     # Build 1" beside "Grok Build".
     'second-account-numbered-2': {
+        'env': {'FAKE_LOGIN_NO_IDENTITY': '1'},
         'turns': [TWO_BLOCKS],
         'steps': [('type', 'hello'), ('wait_for', 'The final commit is live.', 40), ('settle', 1),
                   ('keys', '/account'), ('settle', 1), ('keys', '\r'), ('wait_for', 'Grok Build accounts', 10), ('settle', 2),
