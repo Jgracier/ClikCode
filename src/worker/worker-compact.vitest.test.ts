@@ -82,7 +82,8 @@ describe('compacting by itself', () => {
     await new Promise((resolveWait) => setTimeout(resolveWait, 50));
     expect(turns.texts).toEqual(['do the thing', '/compact']);
     const starts = events.filter((event) => event.type === 'waiting-start');
-    expect(starts[1]).toEqual({ type: 'waiting-start', message: 'Compacting…', turn: {} });
+    expect(starts[1]).toEqual({ type: 'waiting-start', message: 'Compacting…', turn: { turnId: expect.any(String) } });
+    expect(starts[1]!.turn.turnId).not.toBe(starts[0]!.turn.turnId);
     expect(ctx.turnRunning).toBe(false);
   });
 

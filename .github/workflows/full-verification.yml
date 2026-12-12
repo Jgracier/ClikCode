@@ -31,6 +31,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install search test dependency
+        if: matrix.check == 'unit'
+        run: command -v rg || (sudo apt-get update && sudo apt-get install -y ripgrep)
       - run: pnpm run build
         id: build
       - name: Type check
