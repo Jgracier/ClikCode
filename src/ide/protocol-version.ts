@@ -52,6 +52,8 @@
  *  15  the `subagent-rows` feature (open's `features`): what each running sub-agent has said and done is pushed as it grows, as `worker`
  *      events `subagent-rows` (the rows from `from` on replace what the editor holds for `parentId`; `running: false` is the last),
  *      read where the harness keeps them (worker/subagent-feed.ts). An older bridge ignores the feature: `subagent` (revision 8) reads one on request
+ *  16  `ui-closed` and `sign-in-input-accepted`: acknowledgement of a particular prompt or sign-in question;
+ *      `sign-in-answer.inputId` binds a retried answer to that question instead of the next one
  *
  * ClikCode and the extension are published separately (the CLI first, in the
  * same ClikDeploy run), so a bump reaches npm before the extension that
@@ -59,7 +61,7 @@
  */
 export const IDE_PROTOCOL = {
   version: 1,
-  revision: 15,
+  revision: 16,
   oldestSupported: 1,
   oldestRevision: 11,
 } as const;
