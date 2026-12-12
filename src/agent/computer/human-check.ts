@@ -749,8 +749,18 @@ async function answerLoop(page: Page, deps: SolveDeps & { budget: Budget }, hand
       confirm = round.confirm;
     } else {
       // A challenge with no layout this solver reads (a new kind, or one still loading): the voting models are
-      // shown the whole challenge and asked where a visitor would click -- clicks only, never a drag. Three such looks, then it is left.
-      if (++unread > 3) return ended('still-there', 'a challenge whose layout could not be read');
+      // shown the whole challenge and asked where a visitor would click -- clicks only, never a drag. It is left after
+      // three such looks, but a fresh challenge costs one press, so a widget that offers one gets it (up to three).
+      if (++unread > 3) {
+        if (!await findCheckbox(page) || repressed >= 3) return ended('still-there', 'a challenge whose layout could not be read');
+        repressed++;
+        const pressed = await pressOnce(page, { waitMs: 8_000, sleep });
+        saw(pressed.widget);
+        if (pressed.outcome === 'cleared') return ended('cleared');
+        unread = 0;
+        await sleep(1_500);
+        continue;
+      }
       await sleep(2_000);
       if (await readLayout(found.frame, found.box)) continue;
       const picture = await frameShot(found.frame);
