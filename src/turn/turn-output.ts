@@ -13,7 +13,7 @@ import { stopReasonNotice, type TurnStopReason, type TurnUsage } from '../harnes
 import type { HarnessState } from '../session/model.js';
 import type { DurableTurnCheckpoint } from './turn-journal.js';
 import type { TurnObserver } from './observer.js';
-import { markTurn } from '../runtime/turn-latency.js';
+import { markTurn, currentTurnId } from '../runtime/turn-latency.js';
 import { withoutRecapLine } from '../harness/protocol/recap-line.js';
 
 type Invocation = HarnessState['invocations'][number];
@@ -31,6 +31,7 @@ export function recordInvocation(state: HarnessState, turn: {
 }): Invocation {
   const { usage } = turn;
   const invocation: Invocation = {
+    ...(currentTurnId() ? { turnId: currentTurnId() } : {}),
     id: randomUUID(), sessionId: turn.sessionId, accountId: turn.accountId, provider: turn.provider,
     ...(turn.kind ? { kind: turn.kind } : {}),
     ...(turn.model ? { model: turn.model } : {}),

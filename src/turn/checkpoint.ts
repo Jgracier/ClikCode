@@ -1,6 +1,7 @@
 /** Durable, provider-neutral representation of a turn that has started but
  * has not reached a successful provider completion yet. */
 
+import { currentTurnId, currentMessageId } from '../runtime/turn-latency.js';
 import { lifecycle } from '../runtime/lifecycle-log.js';
 import { withoutRecapLine } from '../harness/protocol/recap-line.js';
 import { resetUserWait, userWaitedMs } from './user-wait.js';
@@ -141,7 +142,7 @@ export function sessionTranscriptMessages(session: HarnessSession): Message[] {
   // A continuation's prompt in a journal an older build wrote was ClikCode's,
   // not the user's: its answer follows the interrupted one directly.
   if (pending.prompt !== LEGACY_INTERRUPTED_TURN_REQUEST) {
-    messages.push({ role: 'user', content: pending.prompt, ...(pending.attachments?.length ? { attachments: [...pending.attachments] } : {}), ...(pending.automatic ? { automatic: pending.automatic } : {}) });
+    messages.push({ ...(pending.turnId ? { turnId: pending.turnId, id: pending.messageId ?? pending.turnId } : {}), role: 'user', content: pending.prompt, ...(pending.attachments?.length ? { attachments: [...pending.attachments] } : {}), ...(pending.automatic ? { automatic: pending.automatic } : {}) });
   }
   const response = pending.response ?? '';
   // Each call goes with the part of the answer it happened in: a steer
@@ -165,7 +166,7 @@ export function sessionTranscriptMessages(session: HarnessSession): Message[] {
     if (!content && !own.length && !ownMarks.length) return undefined;
     // The journal is this session's own turn, so this session produced it.
     return {
-      role: 'assistant', content, ...(own.length ? { activities: own } : {}), ...(ownMarks.length ? { marks: ownMarks } : {}),
+      ...(pending.turnId ? { turnId: pending.turnId } : {}), role: 'assistant', content, ...(own.length ? { activities: own } : {}), ...(ownMarks.length ? { marks: ownMarks } : {}),
       origin: messageOrigin(session),
     };
   };
@@ -180,7 +181,7 @@ export function sessionTranscriptMessages(session: HarnessSession): Message[] {
     };
     const before = assistant(from, at);
     if (before) messages.push(before);
-    messages.push({ role: 'user', content: steer.text, ...(steer.id ? { id: steer.id } : {}), ...(steer.seq === undefined ? {} : { seq: steer.seq }) });
+    messages.push({ ...(pending.turnId ? { turnId: pending.turnId } : {}), role: 'user', content: steer.text, ...(steer.id ? { id: steer.id } : {}), ...(steer.seq === undefined ? {} : { seq: steer.seq }) });
     from = at;
   }
   const remaining = assistant(from, undefined);
@@ -222,6 +223,8 @@ export function beginPendingTurn(session: HarnessSession, prompt: string, now: s
   // The same request, and it never produced output. A retry is that one
   // line, not a second copy of it in the transcript.
   if (pending && pending.prompt.trim() === prompt.trim() && !pending.outputStarted) {
+    if (currentTurnId()) pending.turnId = currentTurnId();
+    if (currentMessageId()) pending.messageId = currentMessageId();
     delete pending.failedAt;
     pending.updatedAt = now;
     session.updatedAt = now;
@@ -230,6 +233,8 @@ export function beginPendingTurn(session: HarnessSession, prompt: string, now: s
   if (pending) session.messages = sessionTranscriptMessages(session);
   resetUserWait(session.id);
   session.pendingTurn = {
+    ...(currentTurnId() ? { turnId: currentTurnId() } : {}),
+    ...(currentMessageId() ? { messageId: currentMessageId() } : {}),
     prompt, ...(session.attachments?.length ? { attachments: [...session.attachments] } : {}),
     ...(automatic ? { automatic } : {}),
     startedAt: now, updatedAt: now, outputStarted: false,

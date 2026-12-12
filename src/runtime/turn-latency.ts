@@ -22,6 +22,7 @@ type TurnMarkName = (typeof TURN_MARKS)[number];
 
 interface TurnClock {
   readonly turnId: string;
+  readonly messageId?: string;
   readonly startedAt: number;
   harness?: string;
   readonly seen: Set<TurnMarkName>;
@@ -31,13 +32,17 @@ let current: TurnClock | undefined;
 
 /** Starts measuring a turn in this process: `startedAt` is the submit's
  * wall-clock time (the window's, handed over with the turn). */
-export function beginTurnClock(turn: { turnId: string; startedAt?: number; harness?: string }): void {
-  current = { turnId: turn.turnId, startedAt: turn.startedAt ?? Date.now(), ...(turn.harness ? { harness: turn.harness } : {}), seen: new Set() };
+export function beginTurnClock(turn: { turnId: string; messageId?: string; startedAt?: number; harness?: string }): void {
+  current = { turnId: turn.turnId, ...(turn.messageId ? { messageId: turn.messageId } : {}), startedAt: turn.startedAt ?? Date.now(), ...(turn.harness ? { harness: turn.harness } : {}), seen: new Set() };
 }
 
 /** Stops measuring (only the turn that began it: a later turn's clock stays). */
 export function endTurnClock(turnId?: string): void {
   if (turnId === undefined || current?.turnId === turnId) current = undefined;
+}
+
+export function currentMessageId(): string | undefined {
+  return current?.messageId;
 }
 
 export function currentTurnId(): string | undefined {

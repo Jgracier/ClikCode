@@ -1,3 +1,4 @@
+import { currentTurnId } from '../../runtime/turn-latency.js';
 /** The lifecycle the persistent JSON-RPC transports (ACP, Codex app-server)
  * share: one child kept alive across turns, one active turn at a time raced
  * against its failure, a polite cancel that settles before the child is
@@ -155,6 +156,7 @@ export abstract class PersistentSession<L extends PersistentLive, T extends Pers
   protected live?: L;
   protected turn?: T;
   protected background?: B;
+  protected parentTurnId?: string;
   protected settling?: Promise<void>;
   protected isClosed = false;
   private readonly spawn: PersistentSpawn;
@@ -571,6 +573,7 @@ export abstract class PersistentSession<L extends PersistentLive, T extends Pers
   }): Promise<R> {
     // From here on the user's turn receives what the vendor says.
     this.finishBackground('superseded');
+    this.parentTurnId = currentTurnId();
     this.turn = turn;
     const onAbort = (): void => this.cancelTurn(turn, signal?.reason);
     signal?.addEventListener('abort', onAbort, { once: true });

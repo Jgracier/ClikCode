@@ -307,7 +307,7 @@ export class IdeBridge {
         this.link.worker?.client.send({ type: 'question-response', id: request.id, result: request.result });
         return;
       case 'ui-response':
-        this.prompter.answer(request.id, request.result);
+        if (this.prompter.answer(request.id, request.result)) this.channel.send({ type: 'ui-closed', id: request.id });
         return;
       case 'ui-search':
         this.prompter.search(request.id, request.query);

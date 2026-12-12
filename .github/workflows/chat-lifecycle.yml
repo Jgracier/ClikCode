@@ -1,0 +1,44 @@
+name: Chat lifecycle
+on:
+  push:
+    branches: [main, 'fix/chat-lifecycle-audit']
+  pull_request:
+    paths:
+      - 'src/worker/**'
+      - 'src/ide/**'
+      - 'src/turn/**'
+      - 'src/commands/ai/**'
+      - 'src/harness/transport/**'
+      - '.github/workflows/chat-lifecycle.yml'
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run type-check
+      - run: pnpm run build
+      - name: Real worker and lifecycle regressions
+        env:
+          CLIKCODE_TEST_SKIP_BUILD: '1'
+        run: >-
+          pnpm exec vitest run --maxWorkers=2
+          src/worker/scripted-send.vitest.test.ts
+          src/worker/worker-cancel.vitest.test.ts
+          src/worker/broadcast-observer.vitest.test.ts
+          src/worker/vendor-background.vitest.test.ts
+          src/commands/ai/provider-switch.vitest.test.ts
+          src/turn/checkpoint.vitest.test.ts
+          src/ide/bridge-retire.vitest.test.ts

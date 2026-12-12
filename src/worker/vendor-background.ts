@@ -80,8 +80,10 @@ export function backgroundTurnRecord(outcome: BackgroundTurnOutcome, finished: r
   return `Background work finished: ${unique.slice(0, 8).join('; ')}${unique.length > 8 ? `; and ${unique.length - 8} more` : ''}.`;
 }
 
-function appendBackgroundRecord(session: HarnessSession, record: string, now: string): void {
-  session.messages = [...(session.messages ?? []), { role: 'assistant', content: record }];
+type BackgroundRecord = { text: string; turnId?: string };
+
+function appendBackgroundRecord(session: HarnessSession, record: BackgroundRecord, now: string): void {
+  session.messages = [...(session.messages ?? []), { role: 'assistant', content: record.text, ...(record.turnId ? { turnId: record.turnId } : {}) }];
   session.updatedAt = now;
 }
 
@@ -91,11 +93,11 @@ export function createVendorBackgroundRunner(deps: RunnerDependencies): VendorBa
   /** Records of background turns a user turn superseded: that turn's
    * checkpoint rewrites the whole transcript as it goes, so one appended
    * beside it was erased. They are saved once it is done (saveSuperseded). */
-  const superseded: string[] = [];
+  const superseded: BackgroundRecord[] = [];
   /** Every background save, in order; a user turn waits for it (settled). */
   let saving: Promise<unknown> = Promise.resolve();
 
-  const persist = (records: readonly string[], change?: (session: HarnessSession, now: string) => void): Promise<HarnessSession | undefined> => {
+  const persist = (records: readonly BackgroundRecord[], change?: (session: HarnessSession, now: string) => void): Promise<HarnessSession | undefined> => {
     const write = saving.then(async () => {
       const state = await readState({ transcripts: [deps.sessionId] });
       const session = state.sessions.find((item) => item.id === deps.sessionId);
@@ -135,7 +137,7 @@ export function createVendorBackgroundRunner(deps: RunnerDependencies): VendorBa
     // not the user turn's before or after it.
     const recorder = new TurnRecorder(BACKGROUND_TURN_LABEL, 'reported');
     recorder.start();
-    observer.startTurn(BACKGROUND_TURN_LABEL, undefined, true);
+    observer.startTurn(BACKGROUND_TURN_LABEL, undefined, true, turn.parentTurnId ? { turnId: turn.parentTurnId } : undefined);
     // The waiting line is this turn's until another turn starts over it.
     const generation = observer.turnGeneration;
     const owned = (): boolean => observer.turnGeneration === generation && !deps.userTurnRunning();
@@ -174,7 +176,7 @@ export function createVendorBackgroundRunner(deps: RunnerDependencies): VendorBa
       // Only background work that left something in the conversation is a
       // turn there to undo.
       if (record) await recorder.finish(stateDirectory(), deps.sessionId).catch(quiet('worker/vendor-background'));
-      const records = [...(prose ? [prose] : []), ...(refusalRow ? [refusalRow] : [])];
+      const records = [...(prose ? [prose] : []), ...(refusalRow ? [refusalRow] : [])].map((text) => ({ text, ...(turn.parentTurnId ? { turnId: turn.parentTurnId } : {}) }));
       const park = refused?.resetsAt ? (session: HarnessSession, now: string): void => {
         // One parked turn at a time: a wait already on the session is kept, and sends for both.
         session.resumeAt ??= { at: refused.resetsAt!, prompt: NOTIFICATION_RETRY_PROMPT, setAt: now };

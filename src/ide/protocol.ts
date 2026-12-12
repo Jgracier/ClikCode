@@ -376,6 +376,7 @@ export type IdeEvent =
   | { type: 'output'; payload: Record<string, unknown>; formatted?: { title: string; body: string } }
   | { type: 'restore-draft'; text: string }
   | { type: 'ui-request'; id: string; request: IdeUiRequest }
+  | { type: 'ui-closed'; id: string }
   | { type: 'ui-update'; id: string; items: readonly IdePickItem[] }
   /** Run `clikcode ide-terminal <spec>` in a terminal; answer sign-in-result
    * when it exits. */

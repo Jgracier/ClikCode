@@ -672,7 +672,7 @@ export class BroadcastObserver implements TurnObserver {
     this.liveText = '';
     this.waitingLabel = message;
     this.livePrompt = prompt;
-    this.liveTurn = vendorWork ? undefined : (sender ?? {});
+    this.liveTurn = sender ?? (vendorWork ? undefined : {});
     this.liveActivities = [];
     this.livePlan = [];
     this.resetLiveMarks();
@@ -703,6 +703,7 @@ export class BroadcastObserver implements TurnObserver {
     void this.subagents.closeAll();
     this.waitingLabel = '';
     this.livePrompt = undefined;
+    const turn = this.liveTurn;
     this.liveTurn = undefined;
     const vendorWork = this.liveVendorWork;
     this.liveVendorWork = false;
@@ -713,7 +714,7 @@ export class BroadcastObserver implements TurnObserver {
     this.dropPending();
     // Settled by now (worker-turn.ts hands back what it holds before the turn's end is told).
     this.steerSenders.clear();
-    this.broadcast({ type: 'waiting-stop', ...(stopped ? { stopped: true as const } : {}), ...(vendorWork ? { vendorWork: true as const } : {}) });
+    this.broadcast({ type: 'waiting-stop', ...(turn ? { turn } : {}), ...(stopped ? { stopped: true as const } : {}), ...(vendorWork ? { vendorWork: true as const } : {}) });
   }
 
   /** The turn is over: the conversation as it now stands, then waiting-stop.
@@ -737,6 +738,8 @@ export class BroadcastObserver implements TurnObserver {
   get turnHasAnswer(): boolean {
     return Boolean(this.liveText.trim()) || this.liveActivities.length > 0;
   }
+
+  get turnSender(): TurnSender | undefined { return this.liveTurn; }
 
   get liveResponseText(): string {
     return this.liveText;

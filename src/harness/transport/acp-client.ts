@@ -936,7 +936,7 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
   /** Open a background turn for the agent's out-of-turn updates. */
   private openBackground(reason: 'vendor-turn' | 'background-work' = 'vendor-turn'): BackgroundRun | undefined {
     return this.openBackgroundRun(() => {
-      const channel = new BackgroundTurnChannel('acp', reason);
+      const channel = new BackgroundTurnChannel('acp', reason, this.parentTurnId);
       return { channel, observer: channel.observer, cumulativeChunks: this.lastCumulativeChunks, text: '', messageText: '', sawActivity: false, thoughts: 0, base: { ...this.sessionTotals } };
     });
   }

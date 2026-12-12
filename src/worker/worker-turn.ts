@@ -247,7 +247,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     lifecycle('worker.turn.start', { turnId, queued: Boolean(command.queuedTurnId), clients: observer.attachedCount, ...(command.sendId ? { sendId: command.sendId } : {}), ...(command.queuedTurnId ? { queuedTurnId: command.queuedTurnId } : {}) });
     // The join: the id the window gave the message, and the turn it became.
     lifecycle('turn.accepted', { turnId, ...(command.sendId ? { sendId: command.sendId } : { source: command.queuedTurnId ? 'queue' : 'worker' }) });
-    beginTurnClock({ turnId, ...(command.submittedAt !== undefined ? { startedAt: command.submittedAt } : {}) });
+    beginTurnClock({ turnId, messageId: command.sendId ?? command.queuedTurnId, ...(command.submittedAt !== undefined ? { startedAt: command.submittedAt } : {}) });
     if (command.submittedAt === undefined) markTurn('submit');
     markTurn('accepted', { queued: Boolean(command.queuedTurnId) });
     const resumed = ctx.resumingTurn;
@@ -303,7 +303,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     // user's. Its journal, written next, carries it with the notice drawn in its place.
     const compacting = isCompactRequest(command.text);
     // A compaction (`/compact`, sent by a window or by compactIfDue) is not echoed as the user's words.
-    observer.startTurn(compacting ? COMPACTING : 'working', compacting ? undefined : command.text, false, { ...(command.sendId ? { sendId: command.sendId } : {}), ...(command.queuedTurnId ? { queuedTurnId: command.queuedTurnId } : {}) });
+    observer.startTurn(compacting ? COMPACTING : 'working', compacting ? undefined : command.text, false, { turnId, ...(command.sendId ? { sendId: command.sendId } : {}), ...(command.queuedTurnId ? { queuedTurnId: command.queuedTurnId } : {}) });
     try {
       // A background turn's record still being saved: this turn's checkpoint
       // would read the conversation without it and then write it back whole.

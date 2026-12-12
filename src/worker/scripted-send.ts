@@ -21,6 +21,7 @@ import { consumeSessionTurn, sessionTranscriptMessages } from '../turn/checkpoin
 import { disposeSessionState, sessionState } from '../agent/session-state.js';
 import { existingSessionAgents } from '../agent/background-agents.js';
 import { stateDirectory } from '../session/store/paths.js';
+import type { HarnessSession } from '../session/model.js';
 import { textTranscript } from '../turn/turn-activities.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
@@ -82,19 +83,33 @@ export async function sendScriptedTurn(config: Conf, sessionId: string, prompt: 
 function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: string, signal?: AbortSignal): Promise<boolean> {
   /** The connection the turn is followed on: the one it was sent on, or the one that took its place after the worker let that window go. */
   let client = firstClient;
-  const startedAt = new Date().toISOString();
   const compacting = isCompactRequest(text);
   const initial = client.initialEvent;
   /** Whether a turn this message waits behind is running (the vendor's background work is not one), and whether it is this one. */
   let running = initial?.type === 'snapshot' && Boolean(initial.live) && !initial.live?.vendorWork;
   let ours = false;
+  let owner: TurnSender | undefined;
+  let completedSession: HarnessSession | undefined;
+  const turnIds = new Set<string>();
   /** The id this message goes to the worker with: the worker names it on the turn it starts for it (waiting-start `turn`). */
   const sendId = randomUUID();
   /** Whether a turn is this message's: by the ids it was sent with when the worker names them, by its words only for a worker that does not (and then only the first, never one that came after ours ran). */
   const isOurs = (turn: TurnSender | undefined, prompt: string | undefined, compactingLine = false): boolean => {
-    if (turn) return turn.sendId === sendId || (queuedTurnId !== undefined && turn.queuedTurnId === queuedTurnId);
+    if (turn) return (turn.turnId !== undefined && turnIds.has(turn.turnId)) || turn.sendId === sendId || (queuedTurnId !== undefined && turn.queuedTurnId === queuedTurnId);
     if (answered || claimedByText) return false;
     return prompt?.trim() === text || compactingLine;
+  };
+  const claim = (turn: TurnSender | undefined): void => {
+    owner = turn;
+    if (turn?.turnId) turnIds.add(turn.turnId);
+    ours = true;
+    if (!turn) claimedByText = true;
+  };
+  const recordedTurn = (session: HarnessSession | undefined): boolean => {
+    const prompt = session?.messages?.find((item) => item.role === 'user' && (item.id === sendId || (queuedTurnId !== undefined && item.id === queuedTurnId)));
+    if (!prompt?.turnId) return false;
+    turnIds.add(prompt.turnId);
+    return true;
   };
   let claimedByText = false;
   let queuedTurnId: string | undefined;
@@ -144,12 +159,15 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
       if (failure) { finish(() => rejectTurn(failure)); return; }
       if (stopping) { finish(() => rejectTurn(turnCancelledError())); return; }
       const state = await readState({ transcripts: [sessionId] });
-      const session = state.sessions.find((item) => item.id === sessionId);
-      const answer = session ? answerSinceLastPrompt(textTranscript(sessionTranscriptMessages(session))) : '';
-      const invocation = state.invocations.filter((item) => item.sessionId === sessionId && item.at >= startedAt).at(-1);
+      const session = (turnIds.size ? undefined : completedSession) ?? state.sessions.find((item) => item.id === sessionId);
+      const messages = session ? sessionTranscriptMessages(session) : [];
+      const ownMessages = turnIds.size ? messages.filter((item) => item.turnId && turnIds.has(item.turnId)) : undefined;
+      const answer = ownMessages ? ownMessages.filter((item) => item.role === 'assistant').map((item) => item.content).join('\n\n') : answerSinceLastPrompt(textTranscript(messages));
+      const invocation = state.invocations.filter((item) => item.sessionId === sessionId && item.turnId && turnIds.has(item.turnId)).at(-1);
+      const usage = ownMessages?.filter((item) => item.turnEnd?.usage).at(-1)?.turnEnd?.usage;
       emitHarnessOutput({
         session, text: compacting ? COMPACTED : answer,
-        ...(invocation ? { invocation } : {}), ...(session?.lastUsage ? { usage: session.lastUsage } : {}),
+        ...(invocation ? { invocation } : {}), ...(usage ? { usage } : {}),
       });
       finish(() => resolveTurn(true));
     };
@@ -164,16 +182,21 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
             clearTimeout(following);
             following = undefined;
             // The vendor answering what our turn left owed; anything else ends ours here.
-            if (event.vendorWork) { ours = true; return; }
+            if (event.vendorWork && event.turn?.turnId && turnIds.has(event.turn.turnId)) { claim(event.turn); return; }
             void done().catch((error: unknown) => finish(() => rejectTurn(error)));
             return;
           }
           // A compaction is not named to the windows (worker-turn.ts): its line is.
-          if (isOurs(event.turn, event.prompt, compacting && event.message === COMPACTING)) { ours = true; if (!event.turn) claimedByText = true; }
+          if (isOurs(event.turn, event.prompt, compacting && event.message === COMPACTING)) claim(event.turn);
+          else ours = false;
           return;
         case 'snapshot':
           if (event.live) running = !event.live.vendorWork;
-          if (event.live && isOurs(event.live.turn, event.live.prompt)) { ours = true; if (!event.live.turn) claimedByText = true; }
+          if (ours && !event.live && event.session.messages) completedSession = event.session;
+          if (event.live) {
+            ours = isOurs(event.live.turn, event.live.prompt);
+            if (ours) claim(event.live.turn);
+          }
           return;
         case 'activity':
           if (ours && !isJsonDefaultMode()) for (const line of renderActivityLine(event.event)) output.write(`${line}\n`);
@@ -183,6 +206,7 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
           return;
         case 'waiting-stop':
           running = false;
+          if (event.turn && !isOurs(event.turn, undefined) && !event.vendorWork) { void sendWhenDue().catch((error: unknown) => finish(() => rejectTurn(error))); return; }
           if (ours) {
             if (failure || stopping) { void done().catch((error: unknown) => finish(() => rejectTurn(error))); return; }
             ours = false;
@@ -218,7 +242,8 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
           return;
         case 'submit-rejected':
           // The worker was being replaced and did not start the turn; nothing follows.
-          if (event.retry && ours) finish(() => rejectTurn(new Error('the conversation\'s worker was being replaced, so the message was not sent; send it again')));
+          if (event.sendId !== undefined ? event.sendId !== sendId : event.queuedTurnId !== undefined ? event.queuedTurnId !== queuedTurnId : ours || answered) return;
+          finish(() => event.retry ? resolveTurn(false) : rejectTurn(new Error(event.message)));
           return;
         case 'shutdown':
           onGone(event.reason);
@@ -231,11 +256,22 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
       if (ours) { finish(() => rejectTurn(new Error(`session worker exited mid-turn${reason ? `: ${reason}` : ': its connection closed with no reason given (see "clikcode logs")'}`))); return; }
       // Not started: taken back out of the queue, and sent again wherever it
       // can run now.
-      void dequeue().then(() => finish(() => resolveTurn(false)), (error: unknown) => finish(() => rejectTurn(error)));
+      void (async () => {
+        const session = (await readState({ transcripts: [sessionId] })).sessions.find((item) => item.id === sessionId);
+        if (recordedTurn(session)) { await done(); return; }
+        if (session?.pendingTurn?.messageId === sendId || (queuedTurnId !== undefined && session?.pendingTurn?.messageId === queuedTurnId)) {
+          finish(() => rejectTurn(new Error('The worker is unreachable; this message already started and was not sent again.')));
+          return;
+        }
+        await dequeue();
+        finish(() => resolveTurn(false));
+      })().catch((error: unknown) => finish(() => rejectTurn(error)));
     };
     const onAbort = (): void => {
       stopping = true;
-      if (ours) { client.send({ type: 'cancel', restoreDraft: false, origin: cancelOrigin('scripted', 'abort-signal') }); return; }
+      if (ours && owner?.turnId) client.send({ type: 'cancel', restoreDraft: false, target: owner, origin: cancelOrigin('scripted', 'abort-signal') });
+      // Waiting for a cancellation must never attach this send to a later turn.
+      if (ours) { finish(() => rejectTurn(turnCancelledError())); return; }
       void dequeue().then(() => finish(() => rejectTurn(turnCancelledError())), (error: unknown) => finish(() => rejectTurn(error)));
     };
     client.on('event', onEvent);
@@ -268,9 +304,13 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
       next.on('close', onClose);
       const snapshot = next.initialEvent;
       if (snapshot?.type !== 'snapshot') return;
+      if (recordedTurn(snapshot.session)) answered = true;
       if (snapshot.live) {
         running = !snapshot.live.vendorWork;
-        if (isOurs(snapshot.live.turn, snapshot.live.prompt)) { ours = true; if (!snapshot.live.turn) claimedByText = true; }
+        const wasOurs = ours;
+        ours = isOurs(snapshot.live.turn, snapshot.live.prompt);
+        if (ours) claim(snapshot.live.turn);
+        else if (wasOurs || answered) void done().catch((error: unknown) => finish(() => rejectTurn(error)));
         return;
       }
       // Nothing is running: the turn ended while this was away.
@@ -279,6 +319,7 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
     };
     client.on('close', onClose);
     signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) { onAbort(); return; }
     client.send({ type: 'submit', text, echo: true, sendId });
   });
 }

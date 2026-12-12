@@ -594,7 +594,7 @@ class CodexSessionImpl extends PersistentSession<LiveServer, ActiveTurn, Backgro
   /** Open a background turn for the vendor's out-of-turn work. */
   private openBackground(reason: 'vendor-turn' | 'background-work', vendorTurnId?: string, items?: Map<string, JsonObject>): BackgroundRun | undefined {
     return this.openBackgroundRun(() => {
-      const channel = new BackgroundTurnChannel('codex-app-server', reason);
+      const channel = new BackgroundTurnChannel('codex-app-server', reason, this.parentTurnId);
       return {
         channel, observer: channel.observer, lastAgentMessage: '', streamedMessage: '', sawActivity: false,
         items: new Map([...(items ?? [])].filter(([id]) => this.work.has(`item:${id}`))), output: new Map(), thoughts: new Map(),

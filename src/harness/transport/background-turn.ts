@@ -32,6 +32,7 @@ export interface BackgroundTurnOutcome {
 }
 
 export interface VendorBackgroundTurn {
+  readonly parentTurnId?: string;
   readonly transport: 'codex-app-server' | 'acp' | 'structured-cli';
   /** `vendor-turn`: the vendor began a turn nobody here asked for.
    * `background-work`: a finished turn left work running (a shell, a
@@ -67,7 +68,7 @@ export class BackgroundTurnChannel implements VendorBackgroundTurn {
   private readonly unansweredQuestions = new Set<() => void>();
   private resolveFinished!: (outcome: BackgroundTurnOutcome) => void;
 
-  constructor(readonly transport: 'codex-app-server' | 'acp' | 'structured-cli', public reason: 'vendor-turn' | 'background-work') {
+  constructor(readonly transport: 'codex-app-server' | 'acp' | 'structured-cli', public reason: 'vendor-turn' | 'background-work', readonly parentTurnId?: string) {
     this.finished = new Promise((resolve) => { this.resolveFinished = resolve; });
     const forward = (call: Call): void => {
       if (this.settled) return;

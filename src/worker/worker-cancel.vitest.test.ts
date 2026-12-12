@@ -97,7 +97,7 @@ describe('a Stop before the turn has started', () => {
     await waitForTurnEnd(types);
     expect(types()).toContain('stopping');
     expect(alice.events.some((event) => event.type === 'restore-draft' && event.text === 'hello')).toBe(true);
-    expect(alice.events.filter((event) => event.type === 'waiting-stop')).toEqual([{ type: 'waiting-stop', stopped: true }]);
+    expect(alice.events.filter((event) => event.type === 'waiting-stop')).toEqual([{ type: 'waiting-stop', stopped: true, turn: { queuedTurnId: 'q1', turnId: expect.any(String) } }]);
     expect(ctx.turnRunning).toBe(false);
     expect(ctx.pendingCancel).toBeUndefined();
   });
@@ -369,5 +369,21 @@ describe('a Stop while only vendor background work runs', () => {
     await send({ type: 'cancel', restoreDraft: false });
     expect(logged.at(-1)).toEqual(['worker.cancel', expect.objectContaining({ killed: 'no commands' })]);
     expect(alice.events.map((event) => JSON.stringify(event)).join('')).not.toContain('Stopped ');
+  });
+});
+
+
+describe('targeted scripted cancellation', () => {
+  it('cannot cancel a different turn, including when the send id matches but the turn id does not', async () => {
+    const { ctx, send, alice, types } = build();
+    let release!: () => void;
+    turn.run = () => new Promise<void>((resolve) => { release = resolve; });
+    await send({ type: 'submit', text: 'x', echo: true, turnId: 'current', sendId: 'sender' });
+    await settle();
+    await send({ type: 'cancel', restoreDraft: false, target: { turnId: 'previous', sendId: 'sender' } });
+    expect(ctx.activeController?.signal.aborted).toBe(false);
+    expect(alice.events.at(-1)).toEqual({ type: 'stop-done', nothing: true });
+    release();
+    await waitForTurnEnd(types);
   });
 });
