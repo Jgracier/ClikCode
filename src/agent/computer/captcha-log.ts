@@ -135,19 +135,24 @@ export async function weakKinds(stateDir: string, now = Date.now()): Promise<Set
 
 /** A site that has just refused three answers in a row is left alone for half an hour: every further failed try
  * there lowers how much the site (and its captcha vendor) trusts this browser. Says whether to hold off. */
-export async function shouldHoldOff(stateDir: string, host: string, now = Date.now()): Promise<boolean> {
-  return (await holdOffReason(stateDir, host, now)) !== undefined;
+export async function shouldHoldOff(stateDir: string, host: string, now = Date.now(), egress?: string): Promise<boolean> {
+  return (await holdOffReason(stateDir, host, now, egress)) !== undefined;
 }
 
 /** Why a site is left alone right now: `sixteen-only` (its last run ended on the typed sixteen-square verdict: the same key serves the same grid
  * to a fresh profile or a second try, measured 1 of 23 cleared in a separate profile, 65 s each, so the retry is not run), or `refused`
  * (three answers in a row refused). Undefined when the site is not held off. */
-export async function holdOffReason(stateDir: string, host: string, now = Date.now()): Promise<'sixteen-only' | 'refused' | undefined> {
+export async function holdOffReason(stateDir: string, host: string, now = Date.now(), egress?: string): Promise<'sixteen-only' | 'refused' | undefined> {
   if (!host) return undefined;
   // A run that was itself held off is not a refusal: counting it would keep a site held off for good.
   const recent = (await recordsSince(stateDir, now - 30 * 60_000)).filter(record => record.host === host && record.outcome !== 'none' && !record.steps.includes('held-off') && !record.steps.includes('site-fault'));
+  // The sixteen-square verdict is about the site's key (it serves the same grid to a fresh profile), not the connection.
   if (recent.at(-1)?.routes?.some(route => route.route === 'grid' && route.reason === 'sixteen-only')) return 'sixteen-only';
-  return recent.length >= 3 && recent.slice(-3).every(record => record.outcome === 'still-there') ? 'refused' : undefined;
+  // A refusal streak belongs to the connection that got it: three refusals through this computer's own address say nothing about a
+  // tunnel's, and trying the same site through another way out is the point of having one.
+  const wanted = egress && egress !== 'home' ? egress : 'home';
+  const through = recent.filter(record => (record.egress ?? 'home') === wanted);
+  return through.length >= 3 && through.slice(-3).every(record => record.outcome === 'still-there') ? 'refused' : undefined;
 }
 
 /** How long the reCAPTCHA spoken clip is left alone after Google refused it ("Try again later"). */
@@ -164,9 +169,12 @@ export async function recaptchaRefusedRecently(stateDir: string, now = Date.now(
 
 /** Sites being left alone right now (three refusals in a row in the last half hour). */
 export async function heldOffHosts(stateDir: string, now = Date.now()): Promise<string[]> {
-  const hosts = new Set((await recordsSince(stateDir, now - 30 * 60_000)).map(record => record.host).filter(Boolean));
+  const pairs = new Set((await recordsSince(stateDir, now - 30 * 60_000)).filter(record => record.host).map(record => `${record.host}\u0000${record.egress ?? 'home'}`));
   const held: string[] = [];
-  for (const host of hosts) if (await shouldHoldOff(stateDir, host, now)) held.push(host);
+  for (const pair of pairs) {
+    const [host, way] = pair.split('\u0000') as [string, string];
+    if (await shouldHoldOff(stateDir, host, now, way)) held.push(way === 'home' ? host : `${host} (${way})`);
+  }
   return held.sort();
 }
 

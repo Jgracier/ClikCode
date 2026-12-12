@@ -71,6 +71,18 @@ describe('the captcha log', () => {
     expect(await shouldHoldOff(dir, 'a.example', now)).toBe(false);
   });
 
+  it('holds off one connection, not the site: the same site through another way out is tried', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-captcha-log-'));
+    const now = Date.parse('2026-11-14T12:00:00Z');
+    const run = (egress: string | undefined, minutesAgo: number) => recordCaptcha(dir, { at: new Date(now - minutesAgo * 60_000).toISOString(), host: 'a.example', family: 'recaptcha', outcome: 'still-there', seconds: 40, steps: ['pictures'], ...(egress ? { egress } : {}) });
+    await run(undefined, 20); await run(undefined, 10); await run(undefined, 5);
+    expect(await shouldHoldOff(dir, 'a.example', now)).toBe(true);
+    expect(await shouldHoldOff(dir, 'a.example', now, 'tunnel-1')).toBe(false);
+    for (const minutesAgo of [20, 10, 5]) await run('tunnel-1', minutesAgo);
+    expect(await shouldHoldOff(dir, 'a.example', now, 'tunnel-1')).toBe(true);
+    expect(await heldOffHosts(dir, now)).toEqual(['a.example', 'a.example (tunnel-1)']);
+  });
+
   it('leaves a site alone at once after a run that ended on the typed sixteen-square verdict, so the same form is not tried again in a fresh profile', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-captcha-log-'));
     const now = Date.parse('2026-12-09T12:00:00Z');
