@@ -1,4 +1,5 @@
 /** Page-level browser actions in ClikCode's own Chrome profile. */
+import { handBrowserSession } from '../computer/browser-session.js';
 import { approach, holdMs } from '../computer/human-input.js';
 import { pickLink, describeLink, type LinkPick } from '../computer/email-links.js';
 import { check, checkFailed, fallback, knownAs, lifecycle, quiet, type Check } from '../../runtime/lifecycle-log.js';
@@ -70,7 +71,7 @@ type Step = { do: 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'u
 type WebArgs = {
   /** help: an action name, or "guide". */
   topic?: string;
-  action: 'open' | 'close' | 'observe' | 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'upload' | 'steps' | 'login' | 'handoff' | 'show' | 'capture_secret' | 'send_secret' | 'send_login' | 'secrets' | 'accounts' | 'profile' | 'card' | 'open_email_link' | 'read_email_code' | 'read_sms_code' | 'email_connect' | 'oauth_connect' | 'notes' | 'recipe' | 'queue' | 'network' | 'network_record' | 'record' | 'read_value' | 'forget_login' | 'add_login' | 'cloud' | 'isolate' | 'human_check' | 'auth_code' | 'help' | 'hover' | 'drag' | PageAction | FilesEnvAction;
+  action: 'open' | 'close' | 'observe' | 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'upload' | 'steps' | 'login' | 'handoff' | 'show' | 'capture_secret' | 'capture_session' | 'send_secret' | 'send_login' | 'secrets' | 'accounts' | 'profile' | 'card' | 'open_email_link' | 'read_email_code' | 'read_sms_code' | 'email_connect' | 'oauth_connect' | 'notes' | 'recipe' | 'queue' | 'network' | 'network_record' | 'record' | 'read_value' | 'forget_login' | 'add_login' | 'cloud' | 'isolate' | 'human_check' | 'auth_code' | 'help' | 'hover' | 'drag' | PageAction | FilesEnvAction;
   tab?: string; at?: 'start' | 'end'; url?: string; host?: string; note?: string; recipe_op?: 'save' | 'get' | 'run' | 'list'; login_route?: string; key_page?: string; capture_hint?: string; target?: string; mfa_account?: string; text?: string; key?: string; direction?: ScrollDirection; steps?: Step[] | string; full?: boolean; find?: string; gone?: boolean; seconds?: number; accept_dialog?: boolean;
   new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; site?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; resume?: string; secret_name?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; op?: 'start' | 'stop' | 'status'; out?: string; sign_out?: boolean; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
 } & PageArgs & FilesEnvArgs;
@@ -475,6 +476,7 @@ export const computerWebTool = defineTool<WebArgs>({
       case 'cloud': return args.clear ? 'Back to the local browser' : 'Move tab to cloud browser';
       case 'isolate': return args.clear ? 'Back to the main profile' : `Isolate tab in profile ${args.label?.trim() || 'signup'}`;
       case 'capture_secret': return `Capture key${args.secret_name ? ` as ${args.secret_name}` : ''}`;
+      case 'capture_session': return `Hand the browser session to ${args.target ?? 'a connector'}`;
       case 'close': return 'Close browser';
       default: return filesEnvLabel(args) ?? `Web ${args.action}`;
     }
@@ -1954,6 +1956,12 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
         catch { /* fallback-ok: display: no value */ return undefined; } // the sign-in worked whether or not the page can be read
       })();
       return { output: `${loginOutcomeMessage(outcome)}${landed ? `\n\n${landed.output}` : ''}`, ...(failed ? { isError: true } : {}) };
+    }
+    case 'capture_session': {
+      const integration = args.target?.trim();
+      if (!integration) throw new Error('capture_session needs target: the ClikDeploy connector id (rocket-money).');
+      const handed = await handBrowserSession(page, integration, ctx.signal);
+      return { output: scrubSecrets(handed.message), ...(handed.ok ? {} : { isError: true }) };
     }
     case 'capture_secret': {
       // Before anything is clicked: a key must not be created for a plan that cannot deliver it.

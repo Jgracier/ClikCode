@@ -155,6 +155,12 @@ export async function siteCookies(page: Page, options: { url?: string; clear?: b
 }
 
 type SiteCookie = { name: string; domain: string; path: string; expires: number; httpOnly: boolean; secure: boolean; sameSite?: string };
+/** The cookies the browser sends to `href`, values included, from the page's own context (an egress page's too). For a hand-over
+ * the agent never sees (browser-session.ts); never printed. */
+export async function cookiesWithValues(page: Page, href: string): Promise<Array<SiteCookie & { value: string }>> {
+  const own = await egressCookies(page, href);
+  return (own ? own.cookies : await page.context().cookies(href)) as Array<SiteCookie & { value: string }>;
+}
 /** An egress page's cookies are in its own context, which Playwright here files under the shared profile's: they are read and removed
  * through the page's own CDP session, which Chrome scopes to the page's context. Undefined for a home page. */
 async function egressCookies(page: Page, href: string): Promise<{ cookies: SiteCookie[]; remove(cookie: SiteCookie): Promise<void> } | undefined> {
