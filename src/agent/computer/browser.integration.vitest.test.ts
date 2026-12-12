@@ -94,7 +94,7 @@ it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('takes a key file the sit
     await page.goto(`http://127.0.0.1:${address.port}/`);
     let downloaded: string | null | undefined;
     page.on('download', download => { void download.path().then(path => { downloaded = path; }); });
-    const result = await captureSecret({ stateDir, page, name: 'gcp/service-account-json', check: async () => ({ verdict: 'untested', detail: 'not tested in this test' }),
+    const result = await captureSecret({ stateDir, page, name: 'gcp/service-account-json', meta: { url: new URL(page.url()).origin }, check: async () => ({ verdict: 'untested', detail: 'not tested in this test' }),
       trigger: () => page.getByRole('button', { name: 'Create key' }).click(), ask: async () => { throw new Error('the person should not have been asked'); } });
     expect(result).toMatchObject({ length: FILE.length, found: true });
     expect(await readNamedSecret(stateDir, 'gcp/service-account-json')).toBe(FILE);

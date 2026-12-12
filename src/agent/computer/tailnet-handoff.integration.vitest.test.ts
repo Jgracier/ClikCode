@@ -71,7 +71,7 @@ it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('shows the tab live on a 
     // A computer's browser (a mouse, no touch screen) opens in mouse mode, and the button offers the other one.
     const computerView = await (await phoneBrowser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
     await computerView.goto(link);
-    expect(await wait(() => computerView.evaluate(() => (window as unknown as { __handoff: { mode: string } }).__handoff.mode), mode => mode === 'mouse')).toBe('mouse');
+    expect(await wait(() => computerView.evaluate(() => (window as unknown as { __handoff: { mode: string } }).__handoff.mode, undefined, undefined, false), mode => mode === 'mouse')).toBe('mouse');
     expect(await computerView.locator('#mode').innerText()).toBe('Touch');
     expect(await computerView.locator('#kb').count()).toBe(0);
     await computerView.close();
@@ -82,11 +82,11 @@ it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('shows the tab live on a 
     phone.on('pageerror', error => notes.push(`pageerror: ${String(error)}`));
     phone.on('websocket', socket => { notes.push(`websocket ${socket.url()}`); socket.on('close', () => notes.push('websocket closed')); });
     await phone.goto(link);
-    const handoff = <T,>(read: string): Promise<T> => phone.evaluate(`(${read})(window.__handoff)`) as Promise<T>;
+    const handoff = <T,>(read: string): Promise<T> => phone.evaluate(`(${read})(window.__handoff)`, undefined, undefined, false) as Promise<T>;
 
     // Frames arrive and keep arriving as the page changes, drawn on the canvas.
     const first = await wait(() => handoff<number>('h => h.frames'), frames => frames > 5);
-    if (first <= 5) console.log(`no frames; phone page said: ${JSON.stringify(notes)} state ${JSON.stringify(await phone.evaluate(() => (window as unknown as { __handoff: unknown }).__handoff))}`);
+    if (first <= 5) console.log(`no frames; phone page said: ${JSON.stringify(notes)} state ${JSON.stringify(await phone.evaluate(() => (window as unknown as { __handoff: unknown }).__handoff, undefined, undefined, false))}`);
     expect(first).toBeGreaterThan(5);
     const before = await handoff<number>('h => h.frames');
     expect(await wait(() => handoff<number>('h => h.frames'), frames => frames > before + 5)).toBeGreaterThan(before + 5);
