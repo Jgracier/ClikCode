@@ -10,6 +10,25 @@ const { nextInlineChoice, runOptionPicker } = await import('./option-picker.js')
 const two = [{ value: 'auto' }, { value: 'never' }];
 const three = [{ value: 'ask' }, { value: 'bypass' }, { value: 'auto' }];
 
+it('sizes a discovered list from its current rows without moving the selected machine', async () => {
+  const paint = vi.fn();
+  let rows = [{ label: 'This machine', value: 'local', group: 'Here' }];
+  let landed!: () => void;
+  const refresh = new Promise<void>((resolve) => { landed = resolve; });
+  const picked = runOptionPicker({ paint, clearFrame: () => {}, setSelecting: () => {}, select: async () => undefined }, 'Machines', rows, undefined, {
+    refreshedOptions: () => rows, refresh,
+  });
+  expect(paint.mock.lastCall?.[5]).toMatchObject({ capacity: 4 });
+  rows = [...rows, ...['devbox', 'imac', 'macbook'].map((value) => ({ label: value, value, group: 'Tailnet' }))];
+  landed();
+  await refresh;
+  expect(paint.mock.lastCall?.[1]).toHaveLength(4);
+  expect(paint.mock.lastCall?.[5]).toMatchObject({ capacity: 8 });
+  expect(paint.mock.lastCall?.[2]).toBe(0);
+  pressKey('\r');
+  await expect(picked).resolves.toBe('local');
+});
+
 describe('switching a setting in place', () => {
   it('flips between two', () => {
     expect(nextInlineChoice(two, 'auto').value).toBe('never');
