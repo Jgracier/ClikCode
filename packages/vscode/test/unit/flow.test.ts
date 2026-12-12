@@ -316,9 +316,10 @@ describe('esc: an answer is text or a tool', () => {
 
 describe('a queued row says where it waits and what Enter does', () => {
   it('names the hold and enter again', () => {
-    expect(queuedRowLabel({}, false)).toBe('queued');
-    expect(queuedRowLabel({ held: true }, false)).toBe('going in at the next pause');
-    expect(queuedRowLabel({}, true)).toBe('queued · enter again send into the chat');
+    expect(queuedRowLabel({}, false, false)).toBe('queued');
+    expect(queuedRowLabel({ held: true }, false, true)).toBe('going in at the next pause');
+    expect(queuedRowLabel({}, true, true)).toBe('queued · enter again send into the chat');
+    expect(queuedRowLabel({ held: true }, true, false)).toBe('queued');
   });
 
   it('follows the worker on whether the running turn can take a message', () => {

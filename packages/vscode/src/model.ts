@@ -192,8 +192,8 @@ export function turnHasAnswer(model: Pick<ChatModel, 'live'>): boolean {
 
 /** A queued row's words: where it waits, or that it is already going into the turn, and -- while
  * Enter would do it -- that Enter again offers it to the turn. */
-export function queuedRowLabel(item: { held?: boolean }, enterAgain: boolean): string {
-  return [item.held ? STEER_WORDS.held : 'queued', ...(enterAgain ? [STEER_WORDS.sendNow] : [])].join(' · ');
+export function queuedRowLabel(item: { held?: boolean }, enterAgain: boolean, steerable: boolean): string {
+  return [item.held && steerable ? STEER_WORDS.held : 'queued', ...(enterAgain && steerable ? [STEER_WORDS.sendNow] : [])].join(' · ');
 }
 
 export function typedDuringTurn(model: ChatModel, id: string, text: string): ChatModel {
