@@ -47,13 +47,15 @@ export async function showRecordedPointer(page: Page): Promise<() => Promise<voi
   let identifier: string | undefined;
   const remove = async () => {
     if (identifier) await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(quiet('agent/computer/recorded-pointer'));
-    await Promise.all(page.frames().map(frame => frame.evaluate(`(${pointerOverlay})(false)`).catch(quiet('agent/computer/recorded-pointer'))));
+    // CDP's new-document script runs in the page's main world. Use that same
+    // world here: the isolated world's window cannot find its cleanup callback.
+    await Promise.all(page.frames().map(frame => frame.evaluate(`(${pointerOverlay})(false)`, undefined, undefined, false).catch(quiet('agent/computer/recorded-pointer'))));
     await session.detach().catch(quiet('agent/computer/recorded-pointer'));
   };
   try {
     await session.send('Page.enable');
     ({ identifier } = await session.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${pointerOverlay})(true)` }));
-    await Promise.all(page.frames().map(frame => frame.evaluate(`(${pointerOverlay})(true)`)));
+    await Promise.all(page.frames().map(frame => frame.evaluate(`(${pointerOverlay})(true)`, undefined, undefined, false)));
     return remove;
   } catch (error) {
     await remove();
