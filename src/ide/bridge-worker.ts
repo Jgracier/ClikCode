@@ -97,6 +97,8 @@ export class WorkerLink {
     if (event.type === 'submit-rejected' && event.retry) { this.failTurn(new WorkerRetiring(event.message)); return; }
     if (this.turnWaiter && ((event.type === 'waiting-start' && !event.vendorWork) || event.type === 'submit-queued' || event.type === 'turn-error')) this.turnWaiter.taken = true;
     this.host.channel.send({ type: 'worker', sessionId, event, ...(event.type === 'note' ? { level: noticeLevel(event.message) } : {}) });
+    // The worker's answer to a steer is what completes that send, after the answer itself (bridge-turns.ts send).
+    if (event.type === 'submission' && event.id) this.host.channel.send({ type: 'send-complete', id: event.id });
     switch (event.type) {
       case 'waiting-start':
         this.vendorWorkRunning = event.vendorWork === true;

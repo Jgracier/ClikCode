@@ -18,7 +18,7 @@ import { askPrivateLogin } from '../agent/computer/private-login-prompt.js';
 import { runSharedComputerTool } from './computer-tool.js';
 import { homedir } from 'node:os';
 import { sendEvent, windowReadsSaved } from './broadcast-observer.js';
-import { MOVED_REASON, type ClientCommand } from './protocol.js';
+import { MOVED_REASON, SHUTTING_DOWN_REASON, type ClientCommand } from './protocol.js';
 import { createAgentsCommand } from './worker-agents.js';
 import { createLiveCommands } from './worker-live-commands.js';
 import { createResourceNoteDelivery } from './resource-note-delivery.js';
@@ -51,6 +51,13 @@ export function createCommandHandler(ctx: WorkerContext) {
   const handleAttach = async (socket: Socket, command: Extract<ClientCommand, { type: 'attach' }>, connection: ConnectionState): Promise<void> => {
     if (command.token !== token) {
       sendEvent(socket, { type: 'attach-rejected', reason: 'stale or invalid token' });
+      socket.end();
+      return;
+    }
+    // A worker winding down (it may take most of a minute) is no worker to attach to: the window would get a snapshot, then a
+    // cut connection and a turn ended with an error. It attaches again to the worker that replaces this one (client.ts).
+    if (ctx.shuttingDown) {
+      sendEvent(socket, { type: 'attach-rejected', reason: SHUTTING_DOWN_REASON });
       socket.end();
       return;
     }

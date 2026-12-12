@@ -151,6 +151,9 @@ export type ClientCommand =
    * note for this conversation's agent, delivered as the worker's own guard's was. */
   | { type: 'resource-note'; token: string; note: string };
 
+/** The `attach-rejected` reason of a worker that is winding down: its window must not stay attached to it, and attaches again to its replacement. */
+export const SHUTTING_DOWN_REASON = 'worker is shutting down';
+
 /** The `shutdown` reason of a worker whose chat moved to another machine
  * (worker/client.ts retireMovedWorker): a window that hears it does not
  * start another worker for the read-only copy. */

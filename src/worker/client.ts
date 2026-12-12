@@ -18,7 +18,7 @@ import type { Readable } from 'node:stream';
 import { failureText } from '../harness/protocol/stderr-line.js';
 import { pidIsAlive } from '../session/store/locks.js';
 import { ensureSessionOnDisk } from '../session/blank.js';
-import { encodeFrame, FrameDecoder, type ClientCommand, type WorkerEvent } from './protocol.js';
+import { encodeFrame, FrameDecoder, SHUTTING_DOWN_REASON, type ClientCommand, type WorkerEvent } from './protocol.js';
 import { withSavedConversation } from './saved-conversation.js';
 import { sleep } from '../runtime/sleep.js';
 
@@ -407,6 +407,14 @@ class WorkerSilent extends Error {
   }
 }
 
+/** The worker refused the attach because it is winding down (it is replaced, or idle): the window waits for it to go and attaches to its replacement. */
+class WorkerShuttingDown extends Error {
+  constructor(readonly record: WorkerRuntimeRecord) {
+    super('the conversation\'s worker is shutting down');
+    this.name = 'WorkerShuttingDown';
+  }
+}
+
 /** The connection ended before the worker said anything. */
 class ClosedBeforeAnswer extends Error {
   constructor() {
@@ -516,6 +524,7 @@ export class WorkerClient extends EventEmitter {
       try {
         return await WorkerClient.connectTo(running, options);
       } catch (first) {
+        if (first instanceof WorkerShuttingDown) return WorkerClient.afterShutdown(sessionId, first.record, options);
         if (!(first instanceof WorkerSilent)) throw first;
       }
       // Silent once may be a busy moment; silent twice is a worker that will not answer, and a
@@ -524,6 +533,7 @@ export class WorkerClient extends EventEmitter {
       try {
         return await WorkerClient.connectTo(running, options);
       } catch (second) {
+        if (second instanceof WorkerShuttingDown) return WorkerClient.afterShutdown(sessionId, second.record, options);
         if (!(second instanceof WorkerSilent)) throw second;
       }
       await replaceUnresponsiveWorker(running);
@@ -541,7 +551,16 @@ export class WorkerClient extends EventEmitter {
    * window at its prompt uses this to follow turns it did not start. */
   static async attachExisting(sessionId: string, options: AttachOptions = {}): Promise<WorkerClient | undefined> {
     const record = await usableWorker(sessionId);
-    return record ? WorkerClient.connectTo(record, options) : undefined;
+    if (!record) return undefined;
+    // A worker winding down is not one that is running: nothing to follow, and nothing is started here.
+    return WorkerClient.connectTo(record, options).catch((error: unknown) => { if (error instanceof WorkerShuttingDown) return undefined; throw error; });
+  }
+
+  /** The worker this window was about to attach to is winding down: waits until it lets go of its socket, then attaches to the worker that replaces it. */
+  private static async afterShutdown(sessionId: string, record: WorkerRuntimeRecord, options: AttachOptions): Promise<WorkerClient> {
+    if (!await socketReleased(record)) throw new Error('the conversation\'s worker is still shutting down; try again in a moment');
+    await ensureSessionOnDisk(sessionId);
+    return WorkerClient.connectTo(await spawnSessionWorker(sessionId), options);
   }
 
   /** One reconnect, and only for a connection lost before the worker answered
@@ -571,7 +590,7 @@ export class WorkerClient extends EventEmitter {
       client.initialSnapshot,
       new Promise<never>((_, reject) => { setTimeout(() => reject(new WorkerSilent()), ATTACH_ANSWER_MS).unref(); }),
     ]).catch((error: unknown) => { client.close(); throw error; });
-    if (initial.type === 'attach-rejected') { client.close(); throw new Error(`worker rejected this connection: ${initial.reason}`); }
+    if (initial.type === 'attach-rejected') { client.close(); throw initial.reason === SHUTTING_DOWN_REASON ? new WorkerShuttingDown(record) : new Error(`worker rejected this connection: ${initial.reason}`); }
     return client;
   }
 
