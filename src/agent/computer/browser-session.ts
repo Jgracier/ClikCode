@@ -5,6 +5,7 @@
 
 import type { Page } from 'playwright-core';
 import { runCli } from './run-cli.js';
+import { swallowed } from '../../runtime/lifecycle-log.js';
 import { connectionState } from './secret-destinations.js';
 import { cookiesWithValues } from './page-environment.js';
 
@@ -13,7 +14,7 @@ type BrowserSpec = { auth?: { session?: { browser?: boolean; loginUrl?: string; 
 function firstJson(text: string): unknown {
   const at = text.indexOf('{');
   if (at < 0) return undefined;
-  try { return JSON.parse(text.slice(at)) as unknown; } catch { return undefined; }
+  try { return JSON.parse(text.slice(at)) as unknown; } catch (error) { swallowed('agent/computer/browser-session', error); return undefined; }
 }
 
 /** The stored spec of a connector (connector_spec_get), read through any `data` wrapping. */
