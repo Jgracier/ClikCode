@@ -1,11 +1,15 @@
 /** The live view when it is for watching (the show action): the tab is left as the agent has it. No browser: Chrome's side is a recorder. */
 import type { Page } from 'playwright-core';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LiveView } from './handoff-live.js';
+import { readTabState } from './tab-control.js';
+import { LiveView, type ViewControl } from './handoff-live.js';
 import { handoffPage } from './handoff-page.js';
 import type { LiteSocket } from './ws-lite.js';
 
-function rig(options: { watch?: boolean } = {}) {
+function rig(options: { watch?: boolean; control?: ViewControl } = {}) {
   const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
   const sent: Array<Record<string, unknown>> = [];
   const handlers = new Map<string, (event: unknown) => void>();
@@ -111,5 +115,29 @@ describe('the page of a live view', () => {
     expect(html).not.toContain('id="mode"');
     expect(html).toContain('id="control"');
     expect(html).not.toMatch(/(?:src|href)="https?:/);
+  });
+});
+
+describe('who may take a watched tab', () => {
+  it('a watch-only link cannot take the tab or reach the page; a control link can', async () => {
+    const stateDir = mkdtempSync(path.join(tmpdir(), 'clikcode-take-'));
+    try {
+      const watcher = rig({ watch: true, control: { stateDir, targetId: 'AAAA0001', viewer: 'phone ticket w', mayTake: false } });
+      await watcher.view.start();
+      await watcher.say({ t: 'take' });
+      await watcher.say({ t: 'mouse', k: 'd', b: 0, x: 10, y: 10 });
+      expect(watcher.methods()).not.toContain('Input.dispatchMouseEvent');
+      expect((await readTabState(stateDir, 'AAAA0001'))?.control).toBeUndefined();
+      expect(watcher.sent).toContainEqual(expect.objectContaining({ t: 'control', holding: false, canTake: false }));
+      await watcher.view.stop();
+
+      const owner = rig({ watch: true, control: { stateDir, targetId: 'AAAA0001', viewer: 'desktop ticket c', mayTake: true } });
+      await owner.view.start();
+      await owner.say({ t: 'take' });
+      expect((await readTabState(stateDir, 'AAAA0001'))?.control?.viewer).toContain('desktop ticket c');
+      await owner.say({ t: 'mouse', k: 'd', b: 0, x: 10, y: 10 });
+      expect(owner.methods()).toContain('Input.dispatchMouseEvent');
+      await owner.view.stop();
+    } finally { rmSync(stateDir, { recursive: true, force: true }); }
   });
 });

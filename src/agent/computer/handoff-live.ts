@@ -188,6 +188,8 @@ export interface ViewControl {
   /** Who is looking, in words, for the log (a device and a ticket id, never the ticket). */
   viewer: string;
   implicit?: boolean;
+  /** This viewer may take the tab (its ticket is a control ticket, or the transport is the user's own). Absent: watch only; `take` is refused and logged. */
+  mayTake?: boolean;
 }
 /** The messages that act on the page: held back from a viewer that does not hold the tab. */
 const INPUT_MESSAGES = new Set(['mouse', 'touch', 'key', 'press', 'text', 'fill', 'set', 'clip']);
@@ -361,12 +363,17 @@ export class LiveView {
     const says = JSON.stringify([this.holding, holds && !this.holding, state?.help?.note ?? '']);
     if (says === this.told) return;
     this.told = says;
-    this.send({ t: 'control', holding: this.holding, other: holds && !this.holding, ...(state?.help ? { help: state.help.note ?? state.help.label } : {}) });
+    this.send({ t: 'control', holding: this.holding, other: holds && !this.holding, canTake: control.mayTake === true, ...(state?.help ? { help: state.help.note ?? state.help.label } : {}) });
   }
 
   private async handle(message: Message): Promise<void> {
     const cdp = this.cdp!;
     const control = this.control;
+    if (control && control.mayTake !== true && (message.t === 'take' || (control.implicit && INPUT_MESSAGES.has(String(message.t))))) {
+      lifecycle('view.control.refused', { tab: control.targetId, viewer: control.viewer, why: 'watch-only link' });
+      this.note.skipped = 'watch-only link: it cannot take the tab';
+      return;
+    }
     if (control && message.t === 'take') {
       if (!this.holding) { await takeControl(control.stateDir, control.targetId, `${control.viewer} #${this.mine}`, this.page.url(), Date.now(), control.lane); await this.tendControl(); }
       return;

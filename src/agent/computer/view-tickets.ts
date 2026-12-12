@@ -15,6 +15,9 @@ const SHAPE = /^[A-Za-z0-9_-]{32,64}$/;
 
 /** `tab`: the live view of the tab with this id. `all`: the list of every tab and a view of any (the user's interactive terminal only). */
 export type TicketScope = { kind: 'tab'; targetId: string } | { kind: 'all' };
+/** `watch`: the live view only. `control`: may also take the tab (click and type while the agent waits). Control is minted only for the user's own
+ * terminal or desktop browser, never for a link an agent hands out in a chat, which is where links travel and leak. */
+export type TicketGrant = 'watch' | 'control';
 
 export interface Ticket {
   /** A hash prefix: names the ticket in logs and files, and cannot be turned back into it. */
@@ -25,7 +28,12 @@ export interface Ticket {
   expiresAt: number;
   /** Who asked for it, in words (the agent's chat, the user's terminal): for the log. */
   by: string;
+  /** What it allows beyond watching. Absent (a record from before grants): watch only. */
+  grant?: TicketGrant;
 }
+
+/** Whether this ticket may take the tab: only a control ticket. Anything else, an older record included, watches. */
+export const mayTake = (ticket: Pick<Ticket, 'grant'>): boolean => ticket.grant === 'control';
 
 const dir = (stateDir: string, lane?: string): string => path.join(laneDir(stateDir, lane), 'desk', 'tickets');
 const hashOf = (ticket: string): string => createHash('sha256').update(ticket).digest('hex');
@@ -36,14 +44,14 @@ const bindFile = (stateDir: string, id: string, lane?: string): string => path.j
 const BINDING_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 
 /** A new ticket for `scope`. Returns the ticket itself, which is not kept anywhere: whoever asked has the only copy. */
-export async function mintTicket(stateDir: string, scope: TicketScope, by: string, now: number = Date.now(), lane?: string): Promise<{ ticket: string; id: string; expiresAt: number }> {
+export async function mintTicket(stateDir: string, scope: TicketScope, by: string, now: number = Date.now(), lane?: string, grant: TicketGrant = 'watch'): Promise<{ ticket: string; id: string; expiresAt: number }> {
   const ticket = randomBytes(24).toString('base64url');
   const hash = hashOf(ticket);
   const id = hash.slice(0, 12);
-  const record: Ticket = { id, hash, scope, createdAt: now, expiresAt: now + TICKET_MS, by: by.slice(0, 80) };
+  const record: Ticket = { id, hash, scope, createdAt: now, expiresAt: now + TICKET_MS, by: by.slice(0, 80), grant };
   await fs.mkdir(dir(stateDir, lane), { recursive: true, mode: 0o700 });
   await atomicWriteFile(file(stateDir, id, lane), JSON.stringify(record), { mode: 0o600, durable: false });
-  lifecycle('view.ticket.minted', { ticket: id, scope: scope.kind, ...(scope.kind === 'tab' ? { tab: scope.targetId } : {}), by: record.by, minutes: Math.round(TICKET_MS / 60_000) });
+  lifecycle('view.ticket.minted', { ticket: id, scope: scope.kind, ...(scope.kind === 'tab' ? { tab: scope.targetId } : {}), by: record.by, grant, minutes: Math.round(TICKET_MS / 60_000) });
   return { ticket, id, expiresAt: record.expiresAt };
 }
 
