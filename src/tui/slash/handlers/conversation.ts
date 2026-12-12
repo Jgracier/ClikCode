@@ -21,6 +21,7 @@ import { copyToClipboard, decodeAttachmentPath, expandHomePath, queueAttachment 
 import { conversationIdFor } from '../../../session/conversation-rows.js';
 import { slashControls, slashHelpText, terminalKeysHelp, type SlashHandlerKey } from '../registry.js';
 import { sessionTranscriptMessages } from '../../../turn/checkpoint.js';
+import { shownSummary } from '../../../session/conversation-summary.js';
 import { textTranscript } from '../../../turn/turn-activities.js';
 import { newConversation } from '../../../commands/ai/conversations.js';
 import { aiSessionClose, aiSessionLeave } from '../../../commands/ai/sessions.js';
@@ -74,7 +75,7 @@ export const conversationHandlers = {
     }
     return id;
   },
-  history: async ({ session }) => emitHarnessOutput({ panel: 'history', messages: textTranscript(sessionTranscriptMessages(session)) }),
+  history: async ({ session }) => emitHarnessOutput({ panel: 'history', messages: textTranscript(sessionTranscriptMessages(session)), summary: shownSummary(session) }),
   hindsight: async ({ session }) => {
     const records = await readTurnChanges(stateDirectory(), session.id);
     const originFallback = runsOn({ provider: session.provider ?? null, model: session.model ?? null, ...(session.nativeHarness ? { harness: session.nativeHarness } : {}) });

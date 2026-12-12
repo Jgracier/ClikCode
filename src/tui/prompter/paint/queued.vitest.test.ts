@@ -12,6 +12,18 @@ const session = (queued: Array<{ id: string; text: string; submittedAt?: string 
   ({ queuedTurns: queued.map((item) => ({ submittedAt: '2026-01-01T00:00:00Z', ...item })) }) as unknown as HarnessSession;
 
 describe('queued rows are drawn once', () => {
+  it('only promises next-pause delivery when this turn can actually accept it', () => {
+    const p = fake();
+    const stored = session([{ id: 'later', text: 'also check this' }]);
+    stored.queuedTurns![0]!.steer = true;
+    const pending = { prompt: 'running', startedAt: '2026-01-01T00:00:00Z' } as NonNullable<HarnessSession['pendingTurn']>;
+    expect(queuedMessagesOf(p, stored, pending).queuedMessages[0]?.queueState).toBe('queued');
+    p.steerable = true;
+    expect(queuedMessagesOf(p, stored, pending).queuedMessages[0]?.queueState).toBe('pause');
+    p.steerable = false;
+    expect(queuedMessagesOf(p, stored, pending).queuedMessages[0]?.queueState).toBe('queued');
+  });
+
   it('drops a stored row that is also a steer, by id', () => {
     const pending = { steers: [{ id: 'q1', text: 'yes', submittedAt: '' }] } as unknown as HarnessSession['pendingTurn'];
     expect(queuedMessagesOf(fake(), session([{ id: 'q1', text: 'yes' }, { id: 'q2', text: 'yes' }]), pending).queuedMessages).toHaveLength(1);
