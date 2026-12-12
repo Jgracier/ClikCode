@@ -69,6 +69,13 @@ export function clikDeployConnection(env: NodeJS.ProcessEnv = process.env): Clik
   return { url, key, config, codeConfig: code };
 }
 
+/** The connection THIS chat's ClikDeploy tools use (CLIKCODE_SESSION_ID, set by its worker): the key it was handed, else the
+ * machine's sign-in. What the step-up unlocks, so the code opens exactly the key the chat's tools call with. */
+export function chatClikDeployConnection(env: NodeJS.ProcessEnv = process.env): ClikDeployConnection {
+  const chat = env.CLIKCODE_SESSION_ID;
+  return clikDeployConnection(chat ? { ...env, [CLIKDEPLOY_CHAT_ENV]: chat } : env);
+}
+
 /** The stdio server that gives a harness session ClikDeploy's tools; undefined while neither
  * this chat (CLIKCODE_SESSION_ID, set by its worker) was handed a key nor the machine is signed in.
  * The spec always names the chat: its key can come after the session was opened (a chat shown on the

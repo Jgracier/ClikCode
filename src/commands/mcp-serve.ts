@@ -55,6 +55,16 @@ async function rememberComputerTools(chat: () => Promise<string | undefined>): P
 
 const firstSentence = (text: string): string => text.split(/\n|\. /)[0]!.slice(0, 90);
 
+/** Claude Code's per-tool `_meta` key: a tool carrying it is in the first request, not behind its tool search. */
+const ALWAYS_LOAD = 'anthropic/alwaysLoad';
+/** The ClikDeploy step-up: listed in every session whatever computer use is, never behind the computer loader or a tool search, so
+ * a chat a ClikDeploy admin call refused for its code can always ask for it privately (it ran with the computer tools and went with
+ * them: off, deferred, or a restarted server that had not loaded them). It still runs in the chat's worker, for the private prompt. */
+async function alwaysTools(): Promise<readonly ToolDefinition[]> {
+  // Its own module, not the worker's: listing must not load the computer implementation.
+  return [(await import('../agent/tools/clikdeploy-step-up.js')).clikDeployStepUpTool as unknown as ToolDefinition];
+}
+
 async function tools(): Promise<unknown[]> {
   const computer = await computerTools();
   const listed = computerListed || !computer.length ? computer.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters })) : [{
@@ -62,7 +72,8 @@ async function tools(): Promise<unknown[]> {
     description: `Load the computer tools before using one; they are listed after this call. ${computer.map(tool => `${tool.name}: ${firstSentence(tool.description)}`).join('; ')}.`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   }];
-  return [...CONVERSATION_TOOLS.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })), ...listed];
+  const always = (await alwaysTools()).map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters, _meta: { [ALWAYS_LOAD]: true } }));
+  return [...CONVERSATION_TOOLS.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })), ...always, ...listed];
 }
 
 /** The worker connection, loaded with the first call: a session that never calls a tool does not pay for it. */
@@ -118,10 +129,13 @@ export async function handleMcpRequest(message: Rpc, call = callInWorker, chat =
           return reply({ content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true });
         }
       }
+      const always = (await alwaysTools()).some(tool => tool.name === name);
       // A computer tool is known whether computer use is on or not: off, the worker refuses it in plain words.
-      if (!(await toolSet()).some(tool => tool.name === name)) return { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `Unknown tool "${name}".` } };
-      listComputerTools(); // called by name without loading: list it from now on
-      await rememberComputerTools(chat);
+      if (!always && !(await toolSet()).some(tool => tool.name === name)) return { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `Unknown tool "${name}".` } };
+      if (!always) {
+        listComputerTools(); // called by name without loading: list it from now on
+        await rememberComputerTools(chat);
+      }
       try {
         const result = await call({ tool: name, args });
         // A rejected call after a rebuild is most likely the caller's cached tool list: say so, and say what to do.
