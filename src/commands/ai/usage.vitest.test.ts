@@ -40,6 +40,7 @@ it('prints the rollups /usage all shows, not every recorded call or an average l
 it('keeps a provider and its totals visible after its raw calls have folded into history', async () => {
   const now = Date.now();
   const state = await readState();
+  state.invocations = [];
   state.invocations.push({
     id: 'old-call', accountId: 'removed-account', provider: 'anthropic',
     at: new Date(now - 40 * 86_400_000).toISOString(), inputTokens: 100, outputTokens: 50,
