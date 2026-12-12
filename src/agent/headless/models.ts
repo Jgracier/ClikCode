@@ -38,8 +38,8 @@ export function budgetModels(harness: AiLocalHarnessDefinition, account: AiHarne
     });
 }
 
-export async function helperRoutes(state: Pick<HarnessState, 'sessions' | 'accounts'>, options: { sessionId?: string; attempted?: ReadonlyMap<string, number>; model?: string; count?: number; purpose?: 'vision' | 'tools' } = {}) {
-  const first = agentRoute(state, { sessionId: options.sessionId, attempted: options.attempted, model: '' });
+export async function helperRoutes(state: Pick<HarnessState, 'sessions' | 'accounts'>, options: { sessionId?: string; accountId?: string; attempted?: ReadonlyMap<string, number>; model?: string; count?: number; purpose?: 'vision' | 'tools' } = {}) {
+  const first = agentRoute(state, { sessionId: options.sessionId, ...(options.accountId ? { accountId: options.accountId } : {}), attempted: options.attempted, model: '' });
   if ('error' in first) throw new Error(first.error);
   const harness = localHarnessForCommand(first.harness);
   if (!harness) throw new Error(`No harness definition for ${first.harness}.`);

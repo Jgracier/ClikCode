@@ -29,6 +29,19 @@ describe('the route a headless agent runs on', () => {
     const gatewayChat = { id: 'bound', route: 'gateway', provider: 'gateway', model: 'glm-5', updatedAt: 'z' } as never;
     expect(agentRoute({ accounts, sessions: [chat('other', 'codex', 'codex-b'), gatewayChat] }, { sessionId: 'bound' })).toEqual({ error: expect.stringContaining('never run on a signed-in native harness') });
   });
+  it('an agent bound to an account runs on it with no chat, whatever chats exist or which model they are on', () => {
+    const gatewayChat = { id: 'g', route: 'gateway', provider: 'gateway', model: 'glm-5', updatedAt: 'z' } as never;
+    const route = agentRoute({ accounts, sessions: [gatewayChat] }, { accountId: 'codex-b' });
+    expect(route).toMatchObject({ harness: 'codex', account: { id: 'codex-b' } });
+    expect(route).not.toHaveProperty('sessionId');
+    expect(agentRoute({ accounts, sessions: [] }, { accountId: 'claude-a', sessionId: 'ignored' })).toMatchObject({ harness: 'claude', account: { id: 'claude-a' } });
+  });
+  it('an account-bound agent says which account is unusable and moves only within its own vendor', () => {
+    expect(agentRoute({ accounts, sessions: [] }, { accountId: 'nope' })).toEqual({ error: expect.stringContaining('is not on this computer') });
+    const spent = [account('a', 'openai', 'CODEX_HOME', 'exhausted'), account('b', 'openai', 'CODEX_HOME'), account('c', 'anthropic', 'CLAUDE_CONFIG_DIR')];
+    expect(agentRoute({ accounts: spent, sessions: [] }, { accountId: 'a' })).toMatchObject({ account: { id: 'b' }, movedFrom: expect.any(String) });
+    expect(agentRoute({ accounts: [spent[0]!, spent[2]!], sessions: [] }, { accountId: 'a' })).toEqual({ error: expect.stringContaining('has no usage left') });
+  });
   it('moves to another account of the same vendor on quota exhaustion', () => {
     const accounts = [account('a', 'openai', 'CODEX_HOME', 'exhausted'), account('b', 'openai', 'CODEX_HOME')];
     expect(agentRoute({ accounts, sessions: [chat('now', 'codex', 'a')] }, { model: 'small' })).toMatchObject({ account: { id: 'b' }, model: 'small' });

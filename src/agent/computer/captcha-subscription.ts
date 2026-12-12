@@ -16,8 +16,8 @@ type Request = Parameters<Step>[0];
 type Route = Exclude<ReturnType<typeof agentRoute>, { error: string }>;
 
 /** Independent model routes from the initiating harness's current catalog. */
-export async function captchaRoutes(state: Pick<HarnessState, 'sessions' | 'accounts'>, sessionId?: string): Promise<Route[]> {
-  return helperRoutes(state, { sessionId, count: 2, purpose: 'vision' });
+export async function captchaRoutes(state: Pick<HarnessState, 'sessions' | 'accounts'>, sessionId?: string, accountId?: string): Promise<Route[]> {
+  return helperRoutes(state, { sessionId, ...(accountId ? { accountId } : {}), count: 2, purpose: 'vision' });
 }
 
 let running = 0;
@@ -128,7 +128,7 @@ async function answerBatch(route: Route, pending: Pending[]): Promise<void> {
 
 export async function subscriptionVoters(): Promise<Voter[]> {
   const { readState } = await import('../../session/state/read.js');
-  const routes = await captchaRoutes(await readState({ transcripts: [] }), process.env.CLIKCODE_SESSION_ID ?? process.env.CLIKCODE_CONNECTOR_SESSION_ID);
+  const routes = await captchaRoutes(await readState({ transcripts: [] }), process.env.CLIKCODE_SESSION_ID ?? process.env.CLIKCODE_CONNECTOR_SESSION_ID, process.env.CLIKCODE_AGENT_ACCOUNT);
   return routes.map(nativePictureVoter);
 }
 

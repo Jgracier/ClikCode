@@ -25,6 +25,7 @@ export interface HeadlessAgentOptions {
   /** Other MCP servers, by name; all their tools are allowed. */ servers?: Record<string, McpServerEntry>;
   maxCalls: number; maxMs: number; stallMs: number;
   /** Bind the route to this chat (else the most recent local chat). */ sessionId?: string;
+  /** Bind the route to this subscription account, no chat: wins over sessionId. A background agent (the connector loop) runs so. */ accountId?: string;
   /** An explicitly selected model, validated against the account catalog. */ model?: string;
   /** Stops the run (Ctrl-C): the agent and its tool servers are stopped as on a timeout, the temporary directory removed. */ signal?: AbortSignal;
   stateDir: string;
@@ -66,10 +67,10 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
   const extra = (): Partial<HeadlessAgentResult> => (voters ? { captchaVoters: voters } : {});
   for (;;) {
     let route;
-    try { [route] = await helperRoutes(await readState({ transcripts: [] }), { sessionId, attempted, model: options.model, purpose: options.computer || Object.keys(options.servers ?? {}).length ? 'tools' : undefined }); }
+    try { [route] = await helperRoutes(await readState({ transcripts: [] }), { sessionId, ...(options.accountId ? { accountId: options.accountId } : {}), attempted, model: options.model, purpose: options.computer || Object.keys(options.servers ?? {}).length ? 'tools' : undefined }); }
     catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error), ...extra() }; }
     if (!route) return { text: '', calls: 0, timedOut: false, error: 'No helper route available.', ...extra() };
-    sessionId = route.sessionId;
+    sessionId = route.sessionId ?? sessionId;
     const { account, model } = route;
     attempted.set(account.id, Date.now());
     lifecycle('headless.agent.route', { harness: route.harness, accountId: account.id, model, session: sessionId, ...(route.movedFrom ? { movedFrom: route.movedFrom } : {}) });
@@ -80,7 +81,7 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
     try {
       // The agent's browser tools run in this process's browser lane (browser-lane.ts), not in whatever environment the harness CLI hands its servers.
       const { browserLane, LANE_ENV } = await import('../computer/browser-lane.js');
-      const shared = { CLIKCODE_SESSION_ID: sessionId, [ACTIVITY_ENV]: activity, [MAX_CALLS_ENV]: String(options.maxCalls), [LANE_ENV]: browserLane() };
+      const shared = { ...(sessionId ? { CLIKCODE_SESSION_ID: sessionId } : {}), [ACTIVITY_ENV]: activity, [MAX_CALLS_ENV]: String(options.maxCalls), [LANE_ENV]: browserLane() };
       const servers: Record<string, McpServerEntry> = {};
       if (options.computer) {
         const c = options.computer;
