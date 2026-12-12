@@ -2121,8 +2121,12 @@ async function liveViewAction(args: Pick<WebArgs, 'tab' | 'clear' | 'label' | 't
   if (!made) {
     throw new Error('There is no live view to give: ClikCode\'s browser host is not serving it (an older host still running, no Tailscale on this computer, or this tab is in the cloud browser). Use the browser once with this version, or `clikcode computer view` at the user\'s terminal; for a cloud tab the user uses `clikcode computer browser-use view`.');
   }
-  const { deskReach } = await import('../computer/handoff-desk-store.js');
-  const here = await openHandoffHere(made.link);
+  const { deskReach, deskLocalBase, ticketLink } = await import('../computer/handoff-desk-store.js');
+  // The desktop copy is a ticket of its own: a link binds to the first browser that opens it, so the one in the chat stays free for the user's phone.
+  const here = await openHandoffHere(async () => {
+    const { mintTicket } = await import('../computer/view-tickets.js');
+    return ticketLink(deskLocalBase(made.info), (await mintTicket(ctx.stateDir, { kind: 'tab', targetId: made.targetId }, 'the user\'s desktop (opened for them)')).ticket);
+  });
   const ask = asking ? `You asked for them${label ? ` (${label})` : ''}: they will see it listed as asking, with the link. Do NOT wait for them: carry on with other work, or end your turn. ` : '';
   return { output: `${solverNote}Live view of this tab (${deskReach(made.info)}; expires in 30 minutes and is extended while it is open): ${made.link}${here}\nThe user watches it, and presses Take over to click and type. ${ask}While they hold the tab your next call on it waits, and when they give it back that call goes on and starts by telling you what changed. Close it with ${asking ? 'handoff' : 'show'} and clear: true.` };
 }
@@ -2130,14 +2134,14 @@ async function liveViewAction(args: Pick<WebArgs, 'tab' | 'clear' | 'label' | 't
 /** When the user may be at this computer (a desktop session, not ssh), the live view is opened on the desktop too, in their own browser, so the tab is
  * in front of them as well as a link away. Bounded by the opener's own settle time;
  * CLIKCODE_HANDOFF_DESKTOP=0 turns it off. Returns the sentence to add for the agent, or nothing. */
-export async function openHandoffHere(url: string, deps: { env?: NodeJS.ProcessEnv; open?: (url: string, session: Record<string, string>) => Promise<boolean> } = {}): Promise<string> {
+export async function openHandoffHere(url: string | (() => Promise<string>), deps: { env?: NodeJS.ProcessEnv; open?: (url: string, session: Record<string, string>) => Promise<boolean> } = {}): Promise<string> {
   const env = deps.env ?? process.env;
   if (env.CLIKCODE_HANDOFF_DESKTOP === '0') return '';
   const { desktopSession, remoteSession } = await import('../computer/browser-launch.js');
   const session = remoteSession(env) ? undefined : desktopSession({ env });
   if (!session) return '';
   const open = deps.open ?? (await import('../computer/desktop-open.js')).openOnDesktop;
-  const opened = await open(url, session).catch(fallback('agent/tools/computer-web', false));
+  const opened = await open(typeof url === 'string' ? url : await url(), session).catch(fallback('agent/tools/computer-web', false));
   lifecycle('browser.handoff.desktop', { opened });
   return opened ? '\nIt is also open on this computer\'s desktop now, in the user\'s own browser: they can watch and take over there.' : '';
 }
