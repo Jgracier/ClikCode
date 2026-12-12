@@ -7,9 +7,9 @@ describe('the activity log', () => {
   it('places an agent completion identically live and after reading its saved turn', () => {
     const start = { kind: 'tool-start' as const, id: 'agent', label: 'Agent investigate', agent: true, seq: 2 };
     const done = { ...start, kind: 'tool-done' as const };
-    let live = upsertActivityEvent([], 0, 10, start, 0, 2);
+    let live = upsertActivityEvent([], 0, 10, start, 2, 0);
     let saved = recordTurnActivity([], start, 10);
-    live = upsertActivityEvent(live, 0, 80, done, 1, 2);
+    live = upsertActivityEvent(live, 0, 80, done, 2, 1);
     saved = recordTurnActivity(saved, done, 80);
     expect(live[0]).toMatchObject({ responseOffset: 80, sequence: 2 });
     expect(readTurnActivities(JSON.parse(JSON.stringify(saved)))[0]).toMatchObject({ responseOffset: 80, event: { seq: 2 } });

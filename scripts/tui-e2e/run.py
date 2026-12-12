@@ -1608,8 +1608,9 @@ SCENARIOS = {
         'watch': [], 'ever': ['● waiting for you to sign in to Grok Build'],
         'never_pattern': [r'[\u2800-\u28ff]{2}  waiting for you to sign in', r'waiting for you to sign in to Grok Build · \d+s'],
     },
-    # A slow wait's band, once shown, stays long enough to read: a command
-    # just past SLOW_WAIT_MS used to flash its band for a frame or two.
+    # A genuinely slow operation shows a readable band while it runs. It
+    # ends with the work; slow-wait.vitest.test.ts rejects artificial delay
+    # for work that finishes just after SLOW_WAIT_MS.
     'slow-wait-band-stays-readable': {
         'turns': [TWO_BLOCKS],
         'steps': [('type', '!sleep 0.8'), ('settle', 3)],
