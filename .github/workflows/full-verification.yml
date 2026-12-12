@@ -119,4 +119,10 @@ jobs:
             /tmp/clikcode-e2e-*/frames*.txt
             /tmp/clikcode-e2e-*/final*.txt
             /tmp/clikcode-e2e-*/state/logs/lifecycle.log
+            /tmp/clikcode-e2e-*/state/sessions/*.json
+            /tmp/clikcode-e2e-*/state/sessions/*.jsonl
+            /tmp/clikcode-e2e-*/gateway.jsonl
+            /tmp/clikcode-e2e-*/remote/hosts/*/home/.clikcode/logs/lifecycle.log
+            /tmp/clikcode-e2e-*/remote/hosts/*/home/.clikcode/sessions/*.jsonl
+          include-hidden-files: true
           if-no-files-found: ignore
