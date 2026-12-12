@@ -1,0 +1,62 @@
+name: Full verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        check: [unit, router, browser, package, display]
+    name: ${{ matrix.check }}
+    env:
+      NODE_ENV: test
+      CLIKCODE_TEST_SKIP_BUILD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - name: Type check
+        if: matrix.check == 'unit'
+        run: pnpm run type-check
+      - name: Full unit and worker suite
+        if: ${{ !cancelled() && matrix.check == 'unit' && success() }}
+        run: pnpm exec vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile=unit-results.json
+      - name: Router suite
+        if: matrix.check == 'router'
+        run: pnpm --filter @clikcode/router exec vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile=router-results.json
+      - name: Real browser suite
+        if: matrix.check == 'browser'
+        run: |
+          google-chrome --version
+          xvfb-run --auto-servernum pnpm run test:browser --maxWorkers=2
+      - name: Installed package smoke
+        if: matrix.check == 'package'
+        run: pnpm run test:pack
+      - name: Install display test dependency
+        if: matrix.check == 'display'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/display-venv"
+          "$RUNNER_TEMP/display-venv/bin/pip" install pyte
+      - name: Real terminal display suite
+        if: matrix.check == 'display'
+        run: '"$RUNNER_TEMP/display-venv/bin/python" scripts/tui-e2e/run.py --repeat 3'
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (matrix.check == 'unit' || matrix.check == 'router') }}
+        with:
+          name: ${{ matrix.check }}-results
+          path: |
+            unit-results.json
+            packages/clikrouter/router-results.json
+          if-no-files-found: warn
