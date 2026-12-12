@@ -78,11 +78,14 @@ type HostStatus = { pid: number; state: 'starting' | 'installing' | 'running' | 
 export const installMarkerFile = (stateDir: string): string => path.join(stateDir, 'computer', 'chromium-install.json');
 export const hostStatusFile = (stateDir: string, lane?: string): string => path.join(laneDir(stateDir, lane), 'host-status.json');
 
-export async function writeHostStatus(stateDir: string, status: HostStatus): Promise<void> {
+export async function writeHostStatus(stateDir: string, status: HostStatus, options: { required?: boolean } = {}): Promise<void> {
   const file = hostStatusFile(stateDir);
   try {
     await atomicWriteFile(file, JSON.stringify(status), { durable: false });
-  } catch (error) { /* the status is a courtesy; starting the browser does not depend on it */ swallowed('agent/computer/browser-launch', error); }
+  } catch (error) {
+    if (options.required) throw error;
+    swallowed('agent/computer/browser-launch', error);
+  }
 }
 
 export async function readHostStatus(stateDir: string): Promise<HostStatus | undefined> {

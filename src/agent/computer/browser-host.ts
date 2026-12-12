@@ -269,7 +269,6 @@ export async function runComputerHost(stateDir: string): Promise<void> {
   });
   const videos = new HostVideoRecordings(stateDir, context);
   const egress = await startEgressService(stateDir, profile, tunnels, (name, through) => profiles.open(name, through), asked => videos.handle(asked)).catch(quiet('agent/computer/browser-host'));
-  await writeHostStatus(stateDir, { pid: process.pid, state: 'running' });
   const record = JSON.stringify({ pid: process.pid, display: hostDisplay({ headless, virtualDisplay }), ...(egress ? { egressSocket: egress.socket } : {}) });
   try {
     await fs.writeFile(hostFile, record, { mode: 0o600 });
@@ -328,7 +327,9 @@ export async function runComputerHost(stateDir: string): Promise<void> {
     const desk = await startHandoffDesk({ stateDir, hosts: tailnet ? [tailnet, '127.0.0.1'] : ['127.0.0.1'], context, contexts: () => profiles.contexts() }).catch(quiet('agent/computer/browser-host'));
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
-    await new Promise<void>(resolve => (context as unknown as { once(event: 'close', callback: () => void): void }).once('close', resolve));
+    const closed = new Promise<void>(resolve => (context as unknown as { once(event: 'close', callback: () => void): void }).once('close', resolve));
+    await writeHostStatus(stateDir, { pid: process.pid, state: 'running' }, { required: true });
+    await closed;
     stopJanitor();
     await desk?.stop().catch(quiet('agent/computer/browser-host'));
     await egress?.stop().catch(quiet('agent/computer/browser-host'));

@@ -30,6 +30,10 @@ const running = sharedState('browser-running', () => new Map<string, Promise<Con
 
 async function connect(stateDir: string, signal?: AbortSignal): Promise<Connected | undefined> {
   signal?.throwIfAborted();
+  // The port exists during the headless user-agent probe too. That Chrome is
+  // deliberately replaced; only the fully initialized host can accept clients.
+  const status = await liveHostStatus(stateDir);
+  if (status && status.state !== 'running') return undefined;
   const file = path.join(computerProfile(stateDir), 'DevToolsActivePort');
   let port: number;
   try { port = Number((await fs.readFile(file, 'utf8')).split('\n')[0]); }
