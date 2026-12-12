@@ -143,11 +143,15 @@ interface DeskDeps {
 }
 
 const GONE_TEXT = 'This link is not valid any more (it expired, or the agent closed it). Ask for a new one.';
-/** Who is looking, for the log: a short device description and where the request came from. Never a ticket, never input. */
-function viewerOf(request: IncomingMessage): { device: string; from: string } {
+const LOOPBACK = /^(?:127\.|::1$|::ffff:127\.)/;
+/** Who is looking, for the log: a short device description and where the request came from. Never a ticket, never input.
+ * `from` is the socket's peer. Only a peer on loopback is a proxy of this computer's own (Tailscale Funnel/serve), and only the last
+ * X-Forwarded-For entry is the one that proxy wrote; every earlier entry, and the header from any other peer, is what the client said. */
+export function viewerOf(request: Pick<IncomingMessage, 'headers'> & { socket: { remoteAddress?: string | undefined } }): { device: string; from: string } {
   const agent = String(request.headers['user-agent'] ?? '').replace(/[^\x20-\x7e]/g, '').slice(0, 90);
-  const via = String(request.headers['x-forwarded-for'] ?? '').split(',')[0]!.trim().slice(0, 45);
-  return { device: agent || 'unknown device', from: via || request.socket.remoteAddress || 'unknown' };
+  const peer = request.socket.remoteAddress ?? '';
+  const via = LOOPBACK.test(peer) ? String(request.headers['x-forwarded-for'] ?? '').split(',').at(-1)!.trim().slice(0, 45) : '';
+  return { device: agent || 'unknown device', from: via || peer || 'unknown' };
 }
 
 /** Serve the live views until `stop()`. Resolves once it listens; undefined when no port could be taken. */

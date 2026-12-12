@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { deskBase, deskLocalBase, deskSharedBase, readDeskInfo, ticketLink, writeDeskInfo } from './handoff-desk-store.js';
-import { deskListPage, deskNotices, deskTabs, startHandoffDesk } from './handoff-desk.js';
+import { deskListPage, deskNotices, deskTabs, startHandoffDesk, viewerOf } from './handoff-desk.js';
 import { mintTicket, revokeTicketsFor } from './view-tickets.js';
 import { askForHelp } from './tab-control.js';
 import { planTabClosures, type TabRecord } from './tab-registry.js';
@@ -78,4 +78,12 @@ it('serves by ticket only: a tab ticket sees its tab, an all ticket sees the lis
     await revokeTicketsFor(dir, 'AAAA0001');
     expect((await fetch(`${base}/${one.ticket}/`)).status).toBeGreaterThanOrEqual(404);
   } finally { await desk?.stop(); }
+});
+
+it('logs where a viewer came from by the socket, trusting only the forwarded hop our own loopback proxy added', () => {
+  const at = (remoteAddress: string, xff?: string) => viewerOf({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { remoteAddress } }).from;
+  expect(at('100.64.0.9', '203.0.113.7')).toBe('100.64.0.9'); // a tailnet peer cannot name another address
+  expect(at('127.0.0.1', '203.0.113.7, 198.51.100.4')).toBe('198.51.100.4'); // Funnel's hop, not the client's own claim
+  expect(at('::ffff:127.0.0.1', '198.51.100.4')).toBe('198.51.100.4');
+  expect(at('127.0.0.1')).toBe('127.0.0.1');
 });
