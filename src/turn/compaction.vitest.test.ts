@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import {
-  CODEX_COMPACT_PROMPT, COMPACTED, COMPACTING, COMPACT_INSTRUCTIONS, DEFAULT_COMPACT_AT_TOKENS, claudeCompactSettings, compactAt, compactDescription, compactFailedLine, compactionMechanism, contextTokens,
-  claudeCompactWindow, compactionHeadroom, effectiveThreshold, noteContextStep, type CompactionRecord, handoffTokens, nextCompactionRecord, CLAUDE_MIN_TRIGGER, isCompactRequest, noteCompactAt, noteContextAfterCompaction, noteVendorFloor, vendorTrigger, parseCompactAt, shouldCompact,
+  CODEX_COMPACT_PROMPT, COMPACTED, COMPACTING, COMPACT_INSTRUCTIONS, DEFAULT_COMPACT_AT_TOKENS, claudeCompactSettings, compactDescription, compactFailedLine, compactionMechanism, contextTokens,
+  claudeCompactWindow, compactionHeadroom, effectiveThreshold, noteContextStep, type CompactionRecord, nextCompactionRecord, CLAUDE_MIN_TRIGGER, isCompactRequest, noteCompactAt, noteContextAfterCompaction, noteVendorFloor, vendorTrigger, parseCompactAt, shouldCompact,
   turnsSinceCompaction, vendorThresholdPlan,
 } from './compaction.js';
 
@@ -23,12 +23,9 @@ describe('the threshold', () => {
     expect(parseCompactAt('')).toBeUndefined();
   });
 
-  it('is the user\'s, kept in the global settings, or 125k', () => {
-    expect(DEFAULT_COMPACT_AT_TOKENS).toBe(125_000);
-    expect(compactAt(undefined)).toBe(125_000);
-    expect(compactAt({ compactAt: 300_000 })).toBe(300_000);
-    expect(compactAt({ compactAt: 5 })).toBe(125_000);
-    expect(compactAt({ compactAt: 'big' })).toBe(125_000);
+  it('has no compaction setting until one is set: the /compact description says off', () => {
+    noteCompactAt(undefined);
+    expect(compactDescription()).toContain('(now off)');
   });
 
   it('is named in the /compact description', () => {
@@ -58,14 +55,6 @@ describe('the context size', () => {
     expect(contextTokens({ contextPercent: 50, contextWindow: 200_000 })).toBe(100_000);
     expect(contextTokens({})).toBeUndefined();
     expect(contextTokens(undefined)).toBeUndefined();
-  });
-});
-
-describe('a handoff', () => {
-  it('carries at most min(threshold, half the receiving window)', () => {
-    expect(handoffTokens(150_000, 1_000_000)).toBe(150_000);
-    expect(handoffTokens(150_000, 200_000)).toBe(100_000);
-    expect(handoffTokens(150_000)).toBe(150_000);
   });
 });
 

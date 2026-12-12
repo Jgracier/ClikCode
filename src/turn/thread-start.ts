@@ -110,7 +110,7 @@ const NATIVE_WINDOW_SHARE = 0.5;
 /** The budget when nothing has reported the model's window. */
 const NATIVE_DEFAULT_BYTES = 400 * 1024;
 
-/** `capTokens`: the most a handoff may carry (turn/compaction.ts handoffTokens: the compaction
+/** `capTokens`: the most a handoff may carry (turn/vendor-thread-takeup.ts: the compaction
  * threshold), so a conversation never arrives past the size it would be compacted at. */
 export function nativeThreadBudget(contextWindow?: number, capTokens?: number): number {
   const byWindow = contextWindow && contextWindow > 0 ? Math.floor(contextWindow * NATIVE_WINDOW_SHARE * BYTES_PER_TOKEN) : NATIVE_DEFAULT_BYTES;
