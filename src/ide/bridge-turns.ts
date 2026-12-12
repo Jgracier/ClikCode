@@ -108,7 +108,8 @@ export class BridgeTurns {
         this.host.link.worker.client.send({ type: 'steer', text: line, ...(id ? { id } : {}), ...(mode ? { mode } : {}) });
         // After the send, so the line says it went (a throw above lands in the catch, not here).
         lifecycle('ide.send', { ...(id ? { sendId: id } : {}), route: mode === 'queue' ? 'queue' : 'steer' });
-        complete();
+        // Not complete yet: the worker's `submission` says whether it was steered in, queued, or refused, and the send is complete when
+        // that arrives (bridge-worker.ts onWorkerEvent). Said here, a queued or refused message was reported as taken.
         return;
       }
     } catch (error) {
