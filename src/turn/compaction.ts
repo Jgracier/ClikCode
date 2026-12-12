@@ -2,7 +2,7 @@
  *
  * One threshold per harness and model (globalSettings.compactAt: `auto`, opt-in, tuned per
  * model by turn/context-tune.ts; a number for every model; or `off`; `/compact auto|off|<tokens>`
- * sets it). The same number caps what a handoff to another provider may carry (handoffTokens).
+ * sets it). What a handoff to another provider may carry is capped by turn/vendor-thread-takeup.ts.
  *
  * Automatic: the vendor's own agent loop is the one place that sees the context before every
  * model call, so wherever a vendor has an auto-compaction threshold (catalog `compactThreshold`)
@@ -120,13 +120,6 @@ export function compactSetting(settings: { compactAt?: unknown } | undefined): '
   return typeof set === 'number' && Number.isFinite(set) && set >= MIN_COMPACT_AT_TOKENS ? set : 'off';
 }
 
-/** A fixed threshold the user set, else the default -- where no harness and model are at hand
- * (turn/context-tune.ts contextThreshold has the tuned one). */
-export function compactAt(settings: { compactAt?: unknown } | undefined): number {
-  const set = compactSetting(settings);
-  return typeof set === 'number' ? set : DEFAULT_COMPACT_AT_TOKENS;
-}
-
 /** `150k`, `1.5m`. */
 export function tokenLabel(tokens: number): string {
   return tokens >= 1_000_000 ? `${Math.round(tokens / 100_000) / 10}m` : `${Math.round(tokens / 1000)}k`;
@@ -136,7 +129,7 @@ export function tokenLabel(tokens: number): string {
  * what is drawn synchronously: the /compact entry's description. */
 let knownCompactAt: 'auto' | 'off' | number | undefined;
 export function noteCompactAt(settings: { compactAt?: unknown } | undefined): void { knownCompactAt = compactSetting(settings); }
-export const currentCompactAt = (): 'auto' | 'off' | number => knownCompactAt ?? 'auto';
+export const currentCompactAt = (): 'auto' | 'off' | number => knownCompactAt ?? 'off';
 export const compactSettingLabel = (setting: 'auto' | 'off' | number): string => typeof setting === 'number' ? tokenLabel(setting) : setting;
 export function compactDescription(): string {
   return `compact this conversation now; /compact auto|off|<tokens> sets when it compacts by itself (now ${compactSettingLabel(currentCompactAt())})`;
@@ -149,13 +142,6 @@ export function contextTokens(usage: { contextUsed?: number; contextPercent?: nu
   if (usage?.contextUsed !== undefined && usage.contextUsed > 0) return usage.contextUsed;
   if (usage?.contextPercent !== undefined && usage.contextWindow) return Math.round(usage.contextPercent / 100 * usage.contextWindow);
   return undefined;
-}
-
-/** A conversation going to another provider carries at most this many tokens of itself: the
- * threshold, and never more than half the receiving model's window (the rest is the vendor's
- * system prompt, tools and the work). */
-export function handoffTokens(threshold: number, contextWindow?: number): number {
-  return contextWindow && contextWindow > 0 ? Math.min(threshold, Math.floor(contextWindow / 2)) : threshold;
 }
 
 /** How `/compact` compacts the conversation now. */

@@ -62,7 +62,7 @@ export function transferBudget(input: { contextWindow?: number; argvLimit?: numb
   const byWindow = input.contextWindow && input.contextWindow > 0
     ? Math.floor(input.contextWindow * TRANSFER_WINDOW_SHARE * BYTES_PER_TOKEN)
     : TRANSFER_UNKNOWN_WINDOW_BYTES;
-  // Never more than the compaction threshold (turn/compaction.ts handoffTokens).
+  // Never more than the compaction threshold (turn/vendor-thread-takeup.ts).
   const fromWindow = input.capTokens && input.capTokens > 0 ? Math.min(byWindow, input.capTokens * BYTES_PER_TOKEN) : byWindow;
   const sized = Math.min(TRANSFER_MAX_BYTES, Math.max(TRANSFER_MIN_BYTES, fromWindow));
   return input.argvLimit ? Math.min(sized, Math.max(8 * 1024, input.argvLimit - ARGV_HEADROOM_BYTES)) : sized;
