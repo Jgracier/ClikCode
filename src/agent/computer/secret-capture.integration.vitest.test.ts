@@ -64,7 +64,7 @@ beforeAll(async () => {
   });
   await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
   base = `https://127.0.0.1:${(server.address() as { port: number }).port}`;
-  browser = await chromium.launch({ channel: 'chrome', headless: false });
+  browser = await chromium.launch({ channel: 'chrome', headless: process.env.CLIKCODE_BROWSER_HEADLESS === '1' });
 }, 60_000);
 
 afterAll(async () => { await browser?.close(); server?.close(); if (work) await rm(work, { recursive: true, force: true }); });

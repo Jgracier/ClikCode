@@ -46,7 +46,7 @@ jobs:
         if: matrix.check == 'browser'
         run: |
           google-chrome --version
-          xvfb-run --auto-servernum pnpm run test:browser --maxWorkers=2
+          pnpm run test:browser --maxWorkers=2 --reporter=default --reporter=json --outputFile=browser-results.json
       - name: Installed package smoke
         if: matrix.check == 'package'
         run: pnpm run test:pack
@@ -69,11 +69,12 @@ jobs:
           CLIKCODE_IT_VENDOR: 'on'
         run: xvfb-run --auto-servernum pnpm --dir packages/vscode run test:integration
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && (matrix.check == 'unit' || matrix.check == 'router' || matrix.check == 'vscode-unit') }}
+        if: ${{ !cancelled() && (matrix.check == 'unit' || matrix.check == 'router' || matrix.check == 'browser' || matrix.check == 'vscode-unit') }}
         with:
           name: ${{ matrix.check }}-results
           path: |
             unit-results.json
+            browser-results.json
             packages/clikrouter/router-results.json
             packages/vscode/vscode-results.json
           if-no-files-found: warn
