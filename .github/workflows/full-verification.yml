@@ -1,6 +1,11 @@
 name: Full verification
 on:
   workflow_dispatch:
+    inputs:
+      checks:
+        description: 'Checks to run as a JSON array'
+        type: string
+        default: '["unit","router","browser","package","display","vscode-unit","vscode-integration"]'
 permissions:
   contents: read
 jobs:
@@ -11,7 +16,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        check: [unit, router, browser, package, display]
+        check: ${{ fromJSON(inputs.checks) }}
     name: ${{ matrix.check }}
     env:
       NODE_ENV: test
@@ -27,11 +32,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+        id: build
       - name: Type check
         if: matrix.check == 'unit'
         run: pnpm run type-check
       - name: Full unit and worker suite
-        if: ${{ !cancelled() && matrix.check == 'unit' && success() }}
+        if: ${{ !cancelled() && matrix.check == 'unit' && steps.build.outcome == 'success' }}
         run: pnpm exec vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile=unit-results.json
       - name: Router suite
         if: matrix.check == 'router'
@@ -52,11 +58,22 @@ jobs:
       - name: Real terminal display suite
         if: matrix.check == 'display'
         run: '"$RUNNER_TEMP/display-venv/bin/python" scripts/tui-e2e/run.py --repeat 3'
+      - name: VS Code type check and unit suite
+        if: matrix.check == 'vscode-unit'
+        run: |
+          pnpm --dir packages/vscode run type-check
+          pnpm --dir packages/vscode exec vitest run --config vitest.config.mts --maxWorkers=2 --reporter=default --reporter=json --outputFile=vscode-results.json
+      - name: Real VS Code integration suite
+        if: matrix.check == 'vscode-integration'
+        env:
+          CLIKCODE_IT_VENDOR: 'on'
+        run: xvfb-run --auto-servernum pnpm --dir packages/vscode run test:integration
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && (matrix.check == 'unit' || matrix.check == 'router') }}
+        if: ${{ !cancelled() && (matrix.check == 'unit' || matrix.check == 'router' || matrix.check == 'vscode-unit') }}
         with:
           name: ${{ matrix.check }}-results
           path: |
             unit-results.json
             packages/clikrouter/router-results.json
+            packages/vscode/vscode-results.json
           if-no-files-found: warn
