@@ -739,7 +739,7 @@ export class BroadcastObserver implements TurnObserver {
     return Boolean(this.liveText.trim()) || this.liveActivities.length > 0;
   }
 
-  get turnSender(): TurnSender | undefined { return this.liveTurn; }
+  get activeTurnIdentity(): TurnSender | undefined { return this.liveTurn; }
 
   get liveResponseText(): string {
     return this.liveText;
