@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { bindTicket, checkTicket, extendTicket, listTickets, mintTicket, revokeTicketsFor, sweepTickets, ticketBinding, TICKET_MAX_MS, TICKET_MS } from './view-tickets.js';
+import { bindTicket, checkTicket, mayTake, extendTicket, listTickets, mintTicket, revokeTicketsFor, sweepTickets, ticketBinding, TICKET_MAX_MS, TICKET_MS } from './view-tickets.js';
 
 let dir = '';
 beforeEach(() => { dir = mkdtempSync(path.join(tmpdir(), 'clikcode-tickets-')); });
@@ -14,7 +14,7 @@ it('a ticket opens one tab, and only the hash of it is kept', async () => {
   expect('ticket' in checked && checked.ticket.scope).toEqual({ kind: 'tab', targetId: 'AAAA0001' });
   const folder = path.join(dir, 'computer', 'desk', 'tickets');
   for (const name of readdirSync(folder)) expect(readFileSync(path.join(folder, name), 'utf8')).not.toContain(made.ticket);
-  expect(await checkTicket(dir, `${made.ticket.slice(0, -1)}x`, 2_000)).toEqual({ refused: 'unknown' });
+  expect(await checkTicket(dir, `${made.ticket.slice(0, -1)}${made.ticket.endsWith('x') ? 'y' : 'x'}`, 2_000)).toEqual({ refused: 'unknown' });
   expect(await checkTicket(dir, 'short', 2_000)).toEqual({ refused: 'unknown' });
 });
 
@@ -56,4 +56,13 @@ it('binds a ticket once: the first browser gets a secret, only its hash is kept,
   expect(await ticketBinding(dir, checked.ticket, `${secret.slice(0, -1)}${secret.endsWith('A') ? 'B' : 'A'}`)).toBe('elsewhere');
   await revokeTicketsFor(dir, 'AAAA0001');
   expect(readdirSync(folder)).toEqual([]);
+});
+
+it('a ticket watches unless it was minted to take the tab; a record from before grants watches', async () => {
+  const watch = await mintTicket(dir, { kind: 'tab', targetId: 'AAAA0001' }, 'the agent', 0);
+  const control = await mintTicket(dir, { kind: 'tab', targetId: 'AAAA0001' }, 'the user\'s terminal', 0, undefined, 'control');
+  const read = async (t: string) => { const c = await checkTicket(dir, t, 1); if (!('ticket' in c)) throw new Error('should be live'); return c.ticket; };
+  expect(mayTake(await read(watch.ticket))).toBe(false);
+  expect(mayTake(await read(control.ticket))).toBe(true);
+  expect(mayTake({})).toBe(false);
 });

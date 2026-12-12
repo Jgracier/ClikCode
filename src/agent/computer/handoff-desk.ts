@@ -1,7 +1,7 @@
 /** The live view of every tab of ClikCode's browser, served by the browser host for as long as the browser runs, on this computer (127.0.0.1),
  * on the user's Tailscale network when there is one, and on Funnel when that is on. There is no address without a ticket (view-tickets.ts):
  * a ticket opens the live view of one tab (or, from the user's own terminal, a list of every tab). The view is view-only until the user
- * takes the tab (tab-control.ts); the agent pauses while they hold it. Every ticket refused, watch and take-over is logged: who, when,
+ * takes the tab (tab-control.ts), which only a control ticket may (minted for the user's own terminal or desktop, never for a link an agent hands out); the agent pauses while they hold it. Every ticket refused, watch and take-over is logged: who, when,
  * from what. Never the ticket and never what was typed. Nothing here answers a challenge: it only brings the user to the tab. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -11,7 +11,7 @@ import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { LiveView } from './handoff-live.js';
 import { handoffPage, VIEWER_TAKEN_OVER } from './handoff-page.js';
 import { clearDeskInfo, readDeskInfo, writeDeskInfo, type DeskInfo } from './handoff-desk-store.js';
-import { bindingCookie, bindTicket, checkTicket, extendTicket, sweepTickets, ticketBinding, TICKET_MAX_MS, type Ticket } from './view-tickets.js';
+import { bindingCookie, bindTicket, checkTicket, extendTicket, mayTake, sweepTickets, ticketBinding, TICKET_MAX_MS, type Ticket } from './view-tickets.js';
 import { listTabStates, reclaimIfAbandoned, tidyTabStates, type TabState } from './tab-control.js';
 import { allLanes, browserLane } from './browser-lane.js';
 import type { Published } from './funnel.js';
@@ -284,9 +284,9 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly base:
       await takeOver(ticket.id);
       const who = viewerOf(request);
       const startedAt = now();
-      const view = new LiveView(page, accepted, () => undefined, () => { void extendTicket(stateDir, ticket, now(), lane); }, { watch: true, control: { stateDir, targetId: tab.id, lane, viewer: `${who.device.slice(0, 40)} ticket ${ticket.id}` } });
+      const view = new LiveView(page, accepted, () => undefined, () => { void extendTicket(stateDir, ticket, now(), lane); }, { watch: true, control: { stateDir, targetId: tab.id, lane, viewer: `${who.device.slice(0, 40)} ticket ${ticket.id}`, mayTake: mayTake(ticket) } });
       views.set(ticket.id, { socket: accepted, view });
-      lifecycle('view.watch.start', { lane, ticket: ticket.id, tab: tab.id, by: ticket.by, ...who });
+      lifecycle('view.watch.start', { lane, ticket: ticket.id, tab: tab.id, by: ticket.by, grant: mayTake(ticket) ? 'control' : 'watch', ...who });
       accepted.onClose(() => { if (views.get(ticket.id)?.socket === accepted) views.delete(ticket.id); lifecycle('view.watch.end', { lane, ticket: ticket.id, tab: tab.id, seconds: Math.round((now() - startedAt) / 1000) }); });
       // A closed tab leaves a still picture: the viewer's page reads the close and says so.
       page.once('close', () => accepted.close(1001));

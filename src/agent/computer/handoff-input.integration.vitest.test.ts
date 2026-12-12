@@ -98,7 +98,7 @@ afterAll(async () => {
 
 const events = (): Promise<Array<Record<string, unknown>>> => target.evaluate('window.__ev.splice(0)', undefined, undefined, false) as Promise<Array<Record<string, unknown>>>;
 const openViewer = async (setup: Setup): Promise<{ viewer: Page; ticket: string; live: (code: string) => Promise<unknown>; close: () => Promise<void> }> => {
-  const { ticket } = await mintTicket(dir, { kind: 'tab', targetId }, 'test');
+  const { ticket } = await mintTicket(dir, { kind: 'tab', targetId }, 'test', undefined, undefined, 'control');
   const context = await browser.newContext({ viewport: setup.viewport, deviceScaleFactor: setup.dpr ?? 1, hasTouch: setup.touch === true });
   const viewer = await context.newPage();
   await viewer.goto(`${base}/${ticket}/`);

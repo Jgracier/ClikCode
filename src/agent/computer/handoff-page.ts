@@ -55,14 +55,16 @@ const showHolding = () => {
   const n = $('note'), b = $('control');
   if (!n || !b) return;
   n.style.color = T.holding ? '#3fb950' : '#8b949e';
-  n.textContent = T.holding ? 'You have the tab. The agent is paused.' : T.other ? 'Another window has this tab.' : (T.help ? 'The agent asks: ' + T.help : 'Watching. The agent has the tab.');
+  n.textContent = T.holding ? 'You have the tab. The agent is paused.' : T.other ? 'Another window has this tab.' : (T.help ? 'The agent asks: ' + T.help : T.canTake === false ? 'Watching (this link cannot take the tab).' : 'Watching. The agent has the tab.');
   b.textContent = T.holding ? 'Give back' : 'Take over';
   b.disabled = Boolean(T.other);
+  // A watch-only link (one an agent handed out) cannot take the tab: the button is not offered, and the words say where control is.
+  b.hidden = T.canTake === false && !T.holding;
 };
 let seq = 0;
 const input = (o) => {
   // Watching, nothing the person does reaches the page until they take the tab: said, not dropped quietly.
-  if (!T.holding) { say(T.other ? 'Another window has this tab. Take over there to use it here.' : 'View only: press Take over to click and type. The agent pauses while you do.'); return false; }
+  if (!T.holding) { say(T.other ? 'Another window has this tab. Take over there to use it here.' : T.canTake === false ? 'Watch-only link. To click and type, open this tab from your own computer: clikcode computer browsers open (or /browsers).' : 'View only: press Take over to click and type. The agent pauses while you do.'); return false; }
   if (!sentAt) sentAt = performance.now();
   // Numbered, so the computer can tell input that never arrived from input that was never sent: a number that jumps is logged there.
   o.q = ++seq;
@@ -165,7 +167,7 @@ const connect = async () => {
     let msg; try { msg = JSON.parse(event.data); } catch (error) { return; }
     if (msg.t === 'page') $('host').textContent = msg.host || '';
     else if (msg.t === 'size') { if (msg.w > 0 && msg.h > 0) { tab = { w: msg.w, h: msg.h }; refit(); } }
-    else if (msg.t === 'control') { T.holding = Boolean(msg.holding); T.other = Boolean(msg.other); T.help = msg.help || ''; showHolding(); syncOverlays(); }
+    else if (msg.t === 'control') { T.holding = Boolean(msg.holding); T.other = Boolean(msg.other); T.canTake = msg.canTake !== false; T.help = msg.help || ''; showHolding(); syncOverlays(); }
     else if (msg.t === 'fields') { fields = Array.isArray(msg.f) ? msg.f : []; T.fields = fields.length; syncOverlays(); }
   };
 };

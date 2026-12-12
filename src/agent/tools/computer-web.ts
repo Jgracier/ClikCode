@@ -2125,10 +2125,10 @@ async function liveViewAction(args: Pick<WebArgs, 'tab' | 'clear' | 'label' | 't
   // The desktop copy is a ticket of its own: a link binds to the first browser that opens it, so the one in the chat stays free for the user's phone.
   const here = await openHandoffHere(async () => {
     const { mintTicket } = await import('../computer/view-tickets.js');
-    return ticketLink(deskLocalBase(made.info), (await mintTicket(ctx.stateDir, { kind: 'tab', targetId: made.targetId }, 'the user\'s desktop (opened for them)')).ticket);
+    return ticketLink(deskLocalBase(made.info), (await mintTicket(ctx.stateDir, { kind: 'tab', targetId: made.targetId }, 'the user\'s desktop (opened for them)', undefined, undefined, 'control')).ticket);
   });
   const ask = asking ? `You asked for them${label ? ` (${label})` : ''}: they will see it listed as asking, with the link. Do NOT wait for them: carry on with other work, or end your turn. ` : '';
-  return { output: `${solverNote}Live view of this tab (${deskReach(made.info)}; expires in 30 minutes and is extended while it is open): ${made.link}${here}\nThe user watches it, and presses Take over to click and type. ${ask}While they hold the tab your next call on it waits, and when they give it back that call goes on and starts by telling you what changed. Close it with ${asking ? 'handoff' : 'show'} and clear: true.` };
+  return { output: `${solverNote}Live view of this tab (${deskReach(made.info)}; expires in 30 minutes and is extended while it is open): ${made.link}${here}\nThis link is watch-only (it may travel, so it cannot click or type). To click and type, the user presses Take over in the copy opened on their desktop${here ? '' : ', or runs `clikcode computer browsers open <n>` (or /browsers) at their own terminal'}. ${ask}While they hold the tab your next call on it waits, and when they give it back that call goes on and starts by telling you what changed. Close it with ${asking ? 'handoff' : 'show'} and clear: true.` };
 }
 
 /** When the user may be at this computer (a desktop session, not ssh), the live view is opened on the desktop too, in their own browser, so the tab is
@@ -2143,7 +2143,7 @@ export async function openHandoffHere(url: string | (() => Promise<string>), dep
   const open = deps.open ?? (await import('../computer/desktop-open.js')).openOnDesktop;
   const opened = await open(typeof url === 'string' ? url : await url(), session).catch(fallback('agent/tools/computer-web', false));
   lifecycle('browser.handoff.desktop', { opened });
-  return opened ? '\nIt is also open on this computer\'s desktop now, in the user\'s own browser: they can watch and take over there.' : '';
+  return opened ? '\nIt is also open on this computer\'s desktop now, in the user\'s own browser: they can watch and take over there (that copy is theirs alone).' : '';
 }
 
 /** A native dialog or separate popup window is outside the page, so a click
