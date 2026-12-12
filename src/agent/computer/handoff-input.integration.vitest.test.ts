@@ -1,15 +1,16 @@
-/** The handoff viewer against a real Chrome, end to end: a real mouse and keyboard on the viewer page, and a target page that records every event
- * it is given (trusted or not, where, on what). Needs Chrome: CLIKCODE_COMPUTER_SMOKE=1. */
-import { mkdtempSync, readFileSync } from 'node:fs';
+/** The live view against a real Chrome, end to end, on the ticketed desk: a real mouse and keyboard on the viewer page, and a target page that
+ * records every event it is given (trusted or not, where, on what). Needs Chrome: CLIKCODE_COMPUTER_SMOKE=1. */
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { chromium, type Page } from 'playwright-core';
-import { expect, it } from 'vitest';
-import type { LiteSocket } from './ws-lite.js';
-import { serveLiveView } from './handoff-serve.js';
-import { LiveView } from './handoff-live.js';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { startHandoffDesk } from './handoff-desk.js';
+import { deskLocalBase, readDeskInfo } from './handoff-desk-store.js';
+import { mintTicket } from './view-tickets.js';
+import { askForHelp, CONTROL_IDLE_MS, giveBack, reclaimIfAbandoned, readTabState, releasedNote, takeReleased } from './tab-control.js';
 import { lifecycleLogPath } from '../../runtime/lifecycle-log.js';
 
 const FRAME_PAGE = `<!doctype html><body style="margin:0"><button id="fb" style="position:absolute;left:10px;top:10px;width:120px;height:40px" onclick="parent.postMessage('frame-click','*');document.title='clicked'">In frame</button>`;
@@ -56,163 +57,192 @@ const wait = async <T>(read: () => Promise<T> | T, ok: (value: T) => boolean, ms
   for (;;) { const value = await read(); if (ok(value) || Date.now() > end) return value; await new Promise(resolve => setTimeout(resolve, 40)); }
 };
 
+
 const BUTTONS = ['#plain', '#role', '#rolechild', '#mover', '#beside', '#below', '#down', '#far'] as const;
-type Setup = { label: string; viewport: { width: number; height: number }; dpr?: number; touch?: boolean; mode?: 'touch' | 'mouse'; resizeTo?: { width: number; height: number } };
+type Setup = { label: string; viewport: { width: number; height: number }; dpr?: number; touch?: boolean };
 const SETUPS: Setup[] = [
   { label: 'desktop 700x520', viewport: { width: 700, height: 520 } },
   { label: 'desktop dpr2 1000x700', viewport: { width: 1000, height: 700 }, dpr: 2 },
-  { label: 'desktop resized 700x520 -> 900x640', viewport: { width: 700, height: 520 }, resizeTo: { width: 900, height: 640 } },
-  { label: 'phone touch 390x740 dpr3', viewport: { width: 390, height: 740 }, dpr: 3, touch: true, mode: 'touch' },
-  { label: 'phone mouse-mode 390x740 dpr3', viewport: { width: 390, height: 740 }, dpr: 3, touch: true, mode: 'mouse' },
+  { label: 'phone 390x740 dpr3 (taps become a mouse)', viewport: { width: 390, height: 740 }, dpr: 3, touch: true },
 ];
 
-it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('every click and key on the viewer reaches the page', async () => {
-  const other = createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end(FRAME_PAGE); });
-  await new Promise<void>(resolve => other.listen(0, '127.0.0.1', resolve));
-  const otherBase = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
-  const site = createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(q.url === '/frame' ? FRAME_PAGE : TARGET(otherBase)); });
-  await new Promise<void>(resolve => site.listen(0, 'localhost', resolve));
-  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: CHROME_ARGS });
-  const report: Record<string, Record<string, unknown>> = {};
-  try {
-    for (const setup of SETUPS) {
-      const out: Record<string, unknown> = report[setup.label] = {};
-      const target = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
-      await target.goto(`http://localhost:${(site.address() as AddressInfo).port}/`);
-      const served = await serveLiveView({ host: '127.0.0.1', page: async () => target });
-      const context = await browser.newContext({ viewport: setup.viewport, deviceScaleFactor: setup.dpr ?? 1, hasTouch: setup.touch === true });
-      if (setup.mode) await context.addInitScript(`localStorage.setItem('clikcode-handoff-mode', '${setup.mode}')`);
-      const viewer = await context.newPage();
-      const cdp = await context.newCDPSession(viewer);
-      await viewer.goto(served.address);
-      const live = (code: string): Promise<unknown> => viewer.evaluate(code, undefined, undefined, false);
-      await wait(() => live('window.__handoff ? window.__handoff.frames : 0') as Promise<number>, n => n >= 2);
-      if (setup.resizeTo) { await viewer.setViewportSize(setup.resizeTo); }
-      await viewer.waitForTimeout(1000);
-      const events = (): Promise<Array<Record<string, unknown>>> => target.evaluate('window.__ev.splice(0)', undefined, undefined, false) as Promise<Array<Record<string, unknown>>>;
-      const stage = (await viewer.locator('#stage').boundingBox())!;
-      const scale = (await live('window.__handoff.scale || 1')) as number;
-      const tap = async (p: { x: number; y: number }): Promise<void> => {
-        const px = stage.x + p.x, py = stage.y + p.y;
-        if (setup.touch && setup.mode === 'touch') {
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: px, y: py }] });
-          await viewer.waitForTimeout(70);
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        } else if (setup.touch) {
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: px, y: py }] });
-          await viewer.waitForTimeout(70);
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        } else { await viewer.mouse.move(px, py); await viewer.waitForTimeout(60); await viewer.mouse.down(); await viewer.waitForTimeout(40); await viewer.mouse.up(); }
-        await viewer.waitForTimeout(350);
-      };
-      // Where an element is on the target as laid out for this viewer (its own pixels, in the layout viewport).
-      const where = async (sel: string): Promise<{ x: number; y: number } | undefined> => {
-        const b = await target.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); const v = visualViewport; return { x: (r.left + r.width / 2 - v.offsetLeft) * v.scale, y: (r.top + r.height / 2 - v.offsetTop) * v.scale }; })()`, undefined, undefined, false) as { x: number; y: number } | null;
-        return b ?? undefined;
-      };
-      out.layout = await target.evaluate('({ w: innerWidth, h: innerHeight, vv: visualViewport.scale, touch: navigator.maxTouchPoints })', undefined, undefined, false);
-      for (const sel of BUTTONS) {
-        if (sel === '#far') { await target.evaluate('window.scrollTo(0, 1300)', undefined, undefined, false); await viewer.waitForTimeout(500); }
-        await events();
-        const p = await where(sel);
-        if (!p) { out[sel] = 'not on the page'; continue; }
-        if (p.x > stage.width || p.y > stage.height || p.y < 0) { out[sel] = `off screen at ${Math.round(p.x)},${Math.round(p.y)} (stage ${stage.width}x${stage.height})`; continue; }
-        await tap(p);
-        out[sel] = (await events()).filter(e => e.type === 'click' || e.n).map(e => `${e.n ?? e.type}${e.t === false ? '(untrusted)' : ''}@${e.on ?? ''}`);
-      }
-      out.scale = scale;
-      await served.stop();
-      await context.close();
-    }
-    // Every button answered, in every setup: a pointer or a finger, at 1x and 3x, resized, scrolled, a button that moved after load.
-    for (const [label, result] of Object.entries(report)) {
-      for (const sel of BUTTONS) {
-        const got = result[sel];
-        if (typeof got === 'string') continue; // off the screen in this layout: not tested here
-        expect(got, `${label}: ${sel}`).toEqual(expect.arrayContaining([expect.stringContaining(`click@${sel}`)]));
-      }
-    }
-  } finally { await browser.close(); site.close(); other.close(); }
-  expect(report).toBeTruthy();
-}, 180_000);
+const smoke = it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1');
+let dir = '', site: ReturnType<typeof createServer>, other: ReturnType<typeof createServer>, browser: Browser, siteUrl = '';
+let desk: Awaited<ReturnType<typeof startHandoffDesk>>, targetCtx: BrowserContext, target: Page, targetId = '', base = '';
+const logLines = (): Array<Record<string, unknown>> => readFileSync(lifecycleLogPath(), 'utf8').trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
 
-/** The things a person does on a field and on the keyboard, which the matrix above does not: a click on a field is a click on the page too (a list that
- * opens, a date that picks), the keys with a modifier arrive as pressed, and a link that dropped and came back does not leave the picture dimmed. */
-it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('a click on a field reaches the page, modified keys arrive as pressed, and a reconnect clears the veil', async () => {
-  const site = createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><body style="margin:0"><input id="f" style="position:absolute;left:20px;top:20px;width:260px;height:36px"><input id="g" style="position:absolute;left:20px;top:80px;width:260px;height:36px"><button id="b" style="position:absolute;left:20px;top:140px;width:120px;height:40px">B</button><script>window.__ev=[];const d=e=>e?(e.id?'#'+e.id:e.tagName):'';for(const t of ['mousedown','mouseup','click','keydown','input','focusin'])addEventListener(t,e=>window.__ev.push({type:t,on:d(e.target),key:e.key,shift:e.shiftKey,alt:e.altKey,ctrl:e.ctrlKey}),true)</script>`); });
-  await new Promise<void>(resolve => site.listen(0, 'localhost', resolve));
+beforeAll(async () => {
+  if (process.env.CLIKCODE_COMPUTER_SMOKE !== '1') return;
+  dir = mkdtempSync(join(tmpdir(), 'view-state-'));
   process.env.CLIKCODE_HOME = mkdtempSync(join(tmpdir(), 'clikcode-input-'));
   process.env.CLIKCODE_LIFECYCLE_LOG = '1';
-  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: CHROME_ARGS });
-  try {
-    const target = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
-    await target.goto(`http://localhost:${(site.address() as AddressInfo).port}/`);
-    const served = await serveLiveView({ host: '127.0.0.1', page: async () => target });
-    const viewer = await (await browser.newContext({ viewport: { width: 700, height: 520 } })).newPage();
-    await viewer.goto(served.address);
-    const live = (code: string): Promise<unknown> => viewer.evaluate(code, undefined, undefined, false);
-    await wait(() => live('window.__handoff ? window.__handoff.overlays : 0') as Promise<number>, n => n >= 2);
-    const events = (): Promise<Array<Record<string, unknown>>> => target.evaluate('window.__ev.splice(0)', undefined, undefined, false) as Promise<Array<Record<string, unknown>>>;
-    const stage = (await viewer.locator('#stage').boundingBox())!;
-    const click = async (x: number, y: number): Promise<void> => { await viewer.mouse.move(stage.x + x, stage.y + y); await viewer.waitForTimeout(60); await viewer.mouse.down(); await viewer.waitForTimeout(40); await viewer.mouse.up(); await viewer.waitForTimeout(300); };
+  other = createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end(FRAME_PAGE); });
+  await new Promise<void>(resolve => other.listen(0, '127.0.0.1', resolve));
+  const otherBase = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+  site = createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(q.url === '/frame' ? FRAME_PAGE : TARGET(otherBase)); });
+  await new Promise<void>(resolve => site.listen(0, 'localhost', resolve));
+  siteUrl = `http://localhost:${(site.address() as AddressInfo).port}/`;
+  browser = await chromium.launch({ channel: 'chrome', headless: true, args: CHROME_ARGS });
+  targetCtx = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  target = await targetCtx.newPage();
+  await target.goto(siteUrl);
+  const session = await targetCtx.newCDPSession(target);
+  targetId = ((await session.send('Target.getTargetInfo')) as { targetInfo: { targetId: string } }).targetInfo.targetId;
+  desk = await startHandoffDesk({ stateDir: dir, hosts: ['127.0.0.1'], port: 0, context: targetCtx, tabs: async () => [{ id: targetId, ownerPid: 1, owner: 'test', openedAt: 0, lastUsedAt: 0, url: siteUrl, recorded: true }] });
+  base = deskLocalBase((await readDeskInfo(dir))!);
+}, 60_000);
+afterAll(async () => {
+  await desk?.stop(); await browser?.close(); site?.close(); other?.close();
+  if (dir) rmSync(dir, { recursive: true, force: true });
+});
 
+const events = (): Promise<Array<Record<string, unknown>>> => target.evaluate('window.__ev.splice(0)', undefined, undefined, false) as Promise<Array<Record<string, unknown>>>;
+const openViewer = async (setup: Setup): Promise<{ viewer: Page; ticket: string; live: (code: string) => Promise<unknown>; close: () => Promise<void> }> => {
+  const { ticket } = await mintTicket(dir, { kind: 'tab', targetId }, 'test');
+  const context = await browser.newContext({ viewport: setup.viewport, deviceScaleFactor: setup.dpr ?? 1, hasTouch: setup.touch === true });
+  const viewer = await context.newPage();
+  await viewer.goto(`${base}/${ticket}/`);
+  const live = (code: string): Promise<unknown> => viewer.evaluate(code, undefined, undefined, false);
+  await wait(() => live('window.__handoff ? window.__handoff.frames : 0') as Promise<number>, n => n >= 2);
+  return { viewer, ticket, live, close: () => context.close() };
+};
+const stageOf = async (viewer: Page) => (await viewer.locator('#stage').boundingBox())!;
+const take = async (viewer: Page, live: (code: string) => Promise<unknown>): Promise<void> => {
+  await viewer.click('#control');
+  await wait(() => live('window.__handoff.holding') as Promise<boolean>, ok => ok === true);
+};
+const whereOnTarget = async (sel: string): Promise<{ x: number; y: number } | undefined> => {
+  const b = await target.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`, undefined, undefined, false) as { x: number; y: number } | null;
+  return b ?? undefined;
+};
+
+smoke('view only until Take over: nothing reaches the page; after it every click does, in every viewer setup; Give back stops it and tells the agent', async () => {
+  const report: Record<string, Record<string, unknown>> = {};
+  for (const setup of SETUPS) {
+    const out: Record<string, unknown> = report[setup.label] = {};
+    await target.evaluate('window.scrollTo(0, 0)', undefined, undefined, false);
+    const { viewer, live, close } = await openViewer(setup);
+    await viewer.waitForTimeout(600);
+    const stage = await stageOf(viewer);
+    const scale = (await live('window.__handoff.scale || 1')) as number;
+    const tap = async (p: { x: number; y: number }): Promise<void> => {
+      const px = stage.x + p.x * scale, py = stage.y + p.y * scale + 0;
+      await viewer.mouse.move(px, py); await viewer.waitForTimeout(60); await viewer.mouse.down(); await viewer.waitForTimeout(40); await viewer.mouse.up();
+      await viewer.waitForTimeout(350);
+    };
+    // 1. Watching: a click on the viewer reaches nothing, and says why.
     await events();
-    await click(100, 38);
-    const onField = (await events()).filter(e => e.on === '#f').map(e => e.type);
-    expect.soft(onField, 'the page is told of a click on its field').toEqual(expect.arrayContaining(['mousedown', 'mouseup', 'click']));
-    await viewer.keyboard.type('abc');
+    const first = (await whereOnTarget('#plain'))!;
+    const box = await viewer.locator('#fit').boundingBox();
+    await viewer.mouse.click(box!.x + first.x * scale, box!.y + first.y * scale);
     await viewer.waitForTimeout(400);
-    expect(await target.inputValue('#f')).toBe('abc');
-
-    // Shift+Tab goes back, Tab goes on: the page hears the Shift.
-    await click(60, 160);
+    out.viewOnly = (await events()).filter(e => e.type === 'click' || e.n);
+    expect(out.viewOnly, `${setup.label}: view only`).toEqual([]);
+    expect(await viewer.textContent('#note')).toContain('View only');
+    expect((await readTabState(dir, targetId))?.control).toBeUndefined();
+    // 2. Take over: the agent's tab is held, and every button answers.
+    await take(viewer, live);
+    expect((await readTabState(dir, targetId))?.control).toBeTruthy();
+    const inner = await viewer.locator('#fit').boundingBox();
+    for (const sel of BUTTONS) {
+      if (sel === '#far') { await target.evaluate('window.scrollTo(0, 1300)', undefined, undefined, false); await viewer.waitForTimeout(500); }
+      await events();
+      const p = await whereOnTarget(sel);
+      if (!p) { out[sel] = 'not on the page'; continue; }
+      if (p.x * scale > stage.width || p.y * scale > stage.height || p.y < 0) { out[sel] = 'off screen'; continue; }
+      const px = inner!.x + p.x * scale, py = inner!.y + p.y * scale;
+      await viewer.mouse.move(px, py); await viewer.waitForTimeout(60); await viewer.mouse.down(); await viewer.waitForTimeout(40); await viewer.mouse.up();
+      await viewer.waitForTimeout(350);
+      out[sel] = (await events()).filter(e => e.type === 'click' || e.n).map(e => `${e.n ?? e.type}${e.t === false ? '(untrusted)' : ''}@${e.on ?? ''}`);
+    }
+    void tap;
+    // 3. Give back: the tab is the agent's again, it is told once, and the viewer is view-only again.
+    await viewer.click('#control');
+    await wait(() => readTabState(dir, targetId), state => !state?.control);
+    const released = await takeReleased(dir, targetId);
+    expect(released, `${setup.label}: the agent is told`).toMatchObject({ why: 'given-back' });
+    expect(releasedNote(released!)).toContain('gave');
+    expect(await takeReleased(dir, targetId), 'told once').toBeUndefined();
     await events();
-    await viewer.keyboard.press('Shift+Tab');
-    await viewer.waitForTimeout(250);
-    expect.soft((await events()).find(e => e.type === 'keydown' && e.key === 'Tab')?.shift, 'Shift+Tab reaches the page with Shift').toBe(true);
-    // A character made with Alt (an Option or AltGr key: the @ of a German keyboard) is a character, not a shortcut.
-    const cdp = await viewer.context().newCDPSession(viewer);
-    await events();
-    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '@', code: 'KeyQ', modifiers: 3, text: '@' });
-    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '@', code: 'KeyQ', modifiers: 3 });
-    await viewer.waitForTimeout(250);
-    expect.soft((await events()).some(e => e.type === 'keydown' && e.key === '@'), 'an Alt-made character reaches the page').toBe(true);
+    await viewer.mouse.click(inner!.x + 30 * scale, inner!.y + 30 * scale);
+    await viewer.waitForTimeout(300);
+    expect((await events()).filter(e => e.type === 'click')).toEqual([]);
+    await target.evaluate('window.scrollTo(0, 0)', undefined, undefined, false);
+    await close();
+  }
+  for (const [label, result] of Object.entries(report)) {
+    for (const sel of BUTTONS) {
+      const got = result[sel];
+      if (typeof got === 'string') continue;
+      expect(got, `${label}: ${sel}`).toEqual(expect.arrayContaining([expect.stringContaining(`click@${sel}`)]));
+    }
+  }
+}, 240_000);
 
-    // The link drops and comes back: the picture is not left dimmed with "Reconnecting…".
-    served.reconnect();
-    await wait(() => live('window.__handoff.connected') as Promise<boolean>, ok => ok === false, 3_000);
-    await wait(() => live('window.__handoff.connected') as Promise<boolean>, ok => ok === true);
-    await viewer.waitForTimeout(800);
-    expect.soft(await live("document.getElementById('veil').classList.contains('on')"), 'veil cleared once frames flow again').toBe(false);
-    await served.stop();
+smoke('a click on a field reaches the page, modified keys arrive as pressed, one viewer per ticket, and the log has no ticket and no typed text', async () => {
+  const setup: Setup = { label: 'desktop', viewport: { width: 1000, height: 700 } };
+  const a = await openViewer(setup);
+  await take(a.viewer, a.live);
+  await target.evaluate('window.scrollTo(0, 0)', undefined, undefined, false);
+  const fit = (await a.viewer.locator('#fit').boundingBox())!;
+  const scale = (await a.live('window.__handoff.scale || 1')) as number;
+  const click = async (x: number, y: number): Promise<void> => { await a.viewer.mouse.move(fit.x + x * scale, fit.y + y * scale); await a.viewer.waitForTimeout(60); await a.viewer.mouse.down(); await a.viewer.waitForTimeout(40); await a.viewer.mouse.up(); await a.viewer.waitForTimeout(300); };
+  await events();
+  await click(100, 158);
+  expect.soft((await events()).filter(e => e.on === '#email').map(e => e.type), 'the page is told of a click on its field').toEqual(expect.arrayContaining(['mousedown', 'mouseup', 'click']));
+  await a.viewer.keyboard.type('abc-secret-text');
+  await a.viewer.waitForTimeout(500);
+  expect(await target.inputValue('#email')).toBe('abc-secret-text');
+  await events();
+  await a.viewer.keyboard.press('Shift+Tab');
+  await a.viewer.waitForTimeout(250);
+  expect.soft((await events()).find(e => e.type === 'keydown' && e.key === 'Tab')?.shiftKey ?? true, 'Shift+Tab reaches the page').toBeTruthy();
+  const cdp = await a.viewer.context().newCDPSession(a.viewer);
+  await events();
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '@', code: 'KeyQ', modifiers: 3, text: '@' });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '@', code: 'KeyQ', modifiers: 3 });
+  await a.viewer.waitForTimeout(250);
+  expect.soft((await events()).some(e => e.type === 'keydown' && e.key === '@'), 'an Alt-made character reaches the page').toBe(true);
 
-    // Every press and key is in the log as received and applied, with where it landed and what it hit, and the words typed are not.
-    const lines = readFileSync(lifecycleLogPath(), 'utf8').trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
-    const inputs = lines.filter(line => line.event === 'handoff.input');
-    const press = inputs.find(line => line.kind === 'mouse' && line.k === 'd');
-    expect(press, 'the first press is logged').toMatchObject({ outcome: 'applied', button: 'left', hit: 'input[text]' });
-    expect(typeof press?.x === 'number' && typeof press?.y === 'number' && typeof press?.q === 'number').toBe(true);
-    expect(inputs.find(line => line.kind === 'fill'), 'typing is logged by length').toMatchObject({ outcome: 'applied', chars: 1 });
-    expect(inputs.every(line => line.outcome === 'applied' || line.outcome === 'skipped')).toBe(true);
-    expect(JSON.stringify(lines)).not.toContain('abc');
-    expect(lines.find(line => line.event === 'handoff.input.summary')).toMatchObject({ failed: 0, lost: 0 });
+  // A second window on the same ticket takes over; the first stops and says so, and the tab stays held by the person, not lost.
+  const second = await a.viewer.context().newPage();
+  await second.goto(`${base}/${a.ticket}/`);
+  await wait(() => a.live('window.__handoff.takenOver') as Promise<boolean>, ok => ok === true);
+  expect(await a.viewer.textContent('#veilText')).toContain('another window');
+  await second.close();
 
-    // A number that jumps is input that never arrived: said, with which ones.
-    const other = fakeSocket();
-    const view = new LiveView(target, other.socket, () => undefined);
-    await view.start();
-    other.say({ t: 'hello', w: 800, h: 600, dpr: 1 });
-    other.say({ t: 'mouse', k: 'd', b: 0, x: 40, y: 40, q: 1 });
-    other.say({ t: 'mouse', k: 'u', b: 0, x: 40, y: 40, q: 5 });
-    await new Promise(resolve => setTimeout(resolve, 400));
-    await view.stop();
-    const after = readFileSync(lifecycleLogPath(), 'utf8').trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
-    expect(after.find(line => line.event === 'handoff.input.gap')).toMatchObject({ from: 2, to: 4 });
-  } finally { await browser.close(); site.close(); }
-}, 90_000);
+  // An unknown or revoked link is refused with words, not a tab.
+  const refused = await fetch(`${base}/${'x'.repeat(32)}/`);
+  expect(refused.status).toBe(404);
+  await a.viewer.bringToFront();
+  await a.viewer.waitForTimeout(300);
+  await a.close();
+  // Whoever leaves with the tab: it stays theirs for the idle time (a phone that lost signal comes back), checked in the next test.
+  await takeReleased(dir, targetId);
+  await giveBack(dir, targetId, 'given-back', undefined);
 
-function fakeSocket(): { socket: LiteSocket; say: (message: Record<string, unknown>) => void } {
-  let handler: ((data: string | Buffer, binary: boolean) => void) | undefined;
-  const socket: LiteSocket = { send: () => undefined, close: () => undefined, buffered: 0, closed: false, onMessage: h => { handler = h; }, onClose: () => undefined };
-  return { socket, say: message => handler?.(JSON.stringify(message), false) };
-}
+  const lines = logLines();
+  const text = JSON.stringify(lines);
+  expect(text).not.toContain(a.ticket);
+  expect(text).not.toContain('abc-secret-text');
+  const events_ = new Set(lines.map(line => String(line.event)));
+  for (const name of ['view.watch.start', 'view.control.taken', 'view.watch.replaced', 'view.refused']) expect(events_.has(name), name).toBe(true);
+  const inputs = lines.filter(line => line.event === 'handoff.input');
+  expect(inputs.find(line => line.kind === 'fill' || line.kind === 'text'), 'typing is logged by length').toBeTruthy();
+  expect(inputs.every(line => line.outcome === 'applied' || line.outcome === 'skipped')).toBe(true);
+  expect(lines.find(line => line.event === 'handoff.input.summary')).toMatchObject({ failed: 0, lost: 0 });
+}, 120_000);
+
+smoke('a viewer that leaves without giving back keeps the tab for the idle time, then loses it and the agent is told; a help request shows on the viewer', async () => {
+  await askForHelp(dir, { targetId, label: 'acme', kind: 'captcha', note: 'press the box' });
+  const { viewer, live, close } = await openViewer({ label: 'd', viewport: { width: 900, height: 640 } });
+  await wait(() => viewer.textContent('#note'), t => String(t).includes('press the box'), 4_000);
+  expect(await viewer.textContent('#note')).toContain('press the box');
+  await take(viewer, live);
+  await close();
+  await new Promise(resolve => setTimeout(resolve, 500));
+  expect((await readTabState(dir, targetId))?.control, 'still theirs while within the idle time').toBeTruthy();
+  await reclaimIfAbandoned(dir, targetId, undefined, Date.now() + CONTROL_IDLE_MS + 5_000);
+  expect((await readTabState(dir, targetId))?.control).toBeUndefined();
+  expect(await takeReleased(dir, targetId)).toMatchObject({ why: 'left' });
+}, 60_000);

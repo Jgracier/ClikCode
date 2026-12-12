@@ -1,22 +1,17 @@
-/** The page the phone opens: the live view of the browser tab, with the phone's own controls laid over the page's fields, and the phone's own
- * buttons for it. Plain HTML and JavaScript in one response (no library, no second request, nothing from a third party). */
+/** The page behind a view link: the live view of one browser tab, at the tab's own size scaled to fit, view-only until the person presses
+ * Take over, with the phone's own controls laid over the page's fields while they hold it. Plain HTML and JavaScript in one response (no library, no second request, nothing from a third party). */
 
-/** `back`: where the phone goes once the user taps Done (the desk's list of what else is waiting). A path of this server, never free text.
- * `watch`: the page for someone watching the agent work (the show action): the picture is the tab at its own size, scaled down to fit the
- * window, there is no Done, and the pointer is always a mouse. */
-/** The close code a viewer gets when another window or device opens the same link and takes over (handoff-desk.ts, handoff-serve.ts).
+/** The close code a viewer gets when another window or device opens the same link and takes over (handoff-desk.ts).
  * MEASURED 2026-12-12: closed with an ordinary code, the first viewer reconnected at once and took the link back, so two windows on one
  * link (the desktop copy the handoff opens, and a phone) evicted each other every second and neither could click: the connection was up
  * for a fraction of each second and the page ignored Next and Enter. With this code the loser stops, says why, and takes over only when asked. */
 export const VIEWER_TAKEN_OVER = 4001;
 
-export function handoffPage(options: { back?: string; watch?: boolean } = {}): string {
-  const back = options.back && /^\/[A-Za-z0-9_\-/]{1,200}$/.test(options.back) ? options.back : '';
-  const watch = options.watch === true;
+export function handoffPage(): string {
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="referrer" content="no-referrer"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#161b22">
-<title>${watch ? 'Watching ClikCode' : 'Finish in ClikCode'}</title>
+<title>Watching ClikCode</title>
 <style>
 html,body{margin:0;height:100%;background:#0d1117;color:#f2f5f8;font:15px system-ui,-apple-system,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 #app{position:fixed;left:0;right:0;top:0;height:100%;display:flex;flex-direction:column}
@@ -25,7 +20,6 @@ html,body{margin:0;height:100%;background:#0d1117;color:#f2f5f8;font:15px system
 #host{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:#c9d1d9}
 #ms{font-size:12px;color:#8b949e;font-variant-numeric:tabular-nums}
 button{font:inherit;min-height:34px;border-radius:8px;border:1px solid #484f58;background:#21262d;color:#f0f6fc;padding:0 12px}
-#done{background:#238636;border-color:#2ea043;font-weight:600}
 #stage{flex:1;min-height:0;position:relative;background:#000;overflow:hidden}
 #fit{position:absolute;inset:0;transform-origin:0 0}
 #c{position:absolute;left:0;top:0;touch-action:none;outline:none;background:#000}
@@ -37,28 +31,17 @@ button{font:inherit;min-height:34px;border-radius:8px;border:1px solid #484f58;b
 @media (max-width:430px){#ms{display:none}}
 </style>
 <div id="app">
-<div id="bar"><span id="dot"></span><span id="host">Connecting…</span><span id="ms"></span>${watch ? '<span id="note" style="font-size:12px;color:#8b949e">Live: ClikCode is working here; your clicks and typing reach the page too</span>' : '<button id="mode" aria-label="Switch between touch and mouse">Mouse</button><button id="done">Done</button>'}</div>
+<div id="bar"><span id="dot"></span><span id="host">Connecting…</span><span id="ms"></span><span id="note" style="font-size:12px;color:#8b949e">Watching</span><button id="control" aria-label="Take over this tab from the agent">Take over</button></div>
 <div id="stage"><div id="fit"><canvas id="c" tabindex="0"></canvas><div id="overlays"></div></div><div id="veil" class="on"><span id="veilText">Connecting…</span></div></div>
 </div>
 <script>
 (() => {
 const $ = (id) => document.getElementById(id);
 const base = location.pathname.replace(/\\/$/, '');
-const BACK = ${JSON.stringify(back)};
-const WATCH = ${JSON.stringify(watch)};
 const canvas = $('c'), ctx = canvas.getContext('2d', { alpha: false });
 const stage = $('stage'), app = $('app'), overlays = $('overlays'), box = $('fit');
-const T = window.__handoff = { frames: 0, latency: 0, connected: false, ended: false, mode: 'touch', fields: 0, overlays: 0, sent: 0, dropped: 0 };
+const T = window.__handoff = { frames: 0, latency: 0, connected: false, ended: false, fields: 0, overlays: 0, sent: 0, dropped: 0, holding: false };
 let ws = null, retry = 0, finished = false, sentAt = 0, lastSize = '';
-
-// Touch on a phone or tablet, mouse on a computer; the button beside Done switches, and says what it would switch to.
-let mode = '';
-try { mode = localStorage.getItem('clikcode-handoff-mode') || ''; } catch (error) { /* private browsing */ }
-if (mode !== 'touch' && mode !== 'mouse') mode = matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse';
-if (WATCH) mode = 'mouse';
-T.mode = mode;
-const showMode = () => { if (!WATCH) $('mode').textContent = mode === 'touch' ? 'Mouse' : 'Touch'; };
-showMode();
 
 // What the veil is saying: about the link (connecting, reconnecting, a tap that could not be sent), which the next picture from the page ends, or something
 // final (the link ended, another window has it, finishing), which a picture does not.
@@ -66,8 +49,20 @@ let veilAbout = 'link';
 const veil = (text, about) => { veilAbout = text ? (about || 'final') : ''; $('veilText').textContent = text || ''; $('veil').classList.toggle('on', Boolean(text)); };
 $('veil').addEventListener('click', () => { if (T.takenOver && !finished) { veil('Connecting…', 'link'); connect(); } });
 const send = (o) => { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } return false; };
+let sayTimer = 0;
+const say = (text) => { const n = $('note'); if (!n) return; n.textContent = text; n.style.color = '#d29922'; clearTimeout(sayTimer); sayTimer = setTimeout(showHolding, 4000); };
+const showHolding = () => {
+  const n = $('note'), b = $('control');
+  if (!n || !b) return;
+  n.style.color = T.holding ? '#3fb950' : '#8b949e';
+  n.textContent = T.holding ? 'You have the tab. The agent is paused.' : T.other ? 'Another window has this tab.' : (T.help ? 'The agent asks: ' + T.help : 'Watching. The agent has the tab.');
+  b.textContent = T.holding ? 'Give back' : 'Take over';
+  b.disabled = Boolean(T.other);
+};
 let seq = 0;
 const input = (o) => {
+  // Watching, nothing the person does reaches the page until they take the tab: said, not dropped quietly.
+  if (!T.holding) { say(T.other ? 'Another window has this tab. Take over there to use it here.' : 'View only: press Take over to click and type. The agent pauses while you do.'); return false; }
   if (!sentAt) sentAt = performance.now();
   // Numbered, so the computer can tell input that never arrived from input that was never sent: a number that jumps is logged there.
   o.q = ++seq;
@@ -89,15 +84,15 @@ let sizeTimer = 0;
 const sendSize = (force) => {
   const w = stage.clientWidth, h = stage.clientHeight;
   if (w < 50 || h < 50) return;
-  const o = { t: 'resize', w, h, dpr: Math.min(window.devicePixelRatio || 1, 3), m: mode };
+  const o = { t: 'resize', w, h, dpr: Math.min(window.devicePixelRatio || 1, 3), m: 'mouse' };
   const key = JSON.stringify(o);
   if (!force && key === lastSize) return;
   lastSize = key;
-  if (WATCH) refit(); else { canvas.style.width = w + 'px'; canvas.style.height = h + 'px'; }
+  refit();
   send(o);
 };
-// Watching: the picture is the tab at its own size (tab.w by tab.h page pixels), shrunk to fit the window and centred. K is how much it
-// is shrunk; a position on the screen divided by K is a position in the page. Everywhere else K is 1.
+// The picture is the tab at its own size (tab.w by tab.h page pixels), shrunk to fit the window and centred. K is how much it
+// is shrunk; a position on the screen divided by K is a position in the page. 
 let K = 1, tab = null;
 const refit = () => {
   if (!tab) return;
@@ -151,7 +146,7 @@ const connect = () => {
     retry++;
     let alive = true;
     try { alive = (await fetch(base + '/ping', { cache: 'no-store' })).status !== 410; } catch (error) { alive = true; }
-    if (!alive) { finished = true; T.ended = true; veil(WATCH ? 'This view has ended. Ask ClikCode to show the tab again.' : 'This link has ended. Ask ClikCode for a new one if you still need it.'); return; }
+    if (!alive) { finished = true; T.ended = true; veil('This view has ended. Ask ClikCode for a new link if you still need it.'); return; }
     veil('Reconnecting…', 'link');
     setTimeout(connect, Math.min(1000, 150 * retry));
   };
@@ -159,9 +154,9 @@ const connect = () => {
     if (typeof event.data !== 'string') { newest = new Uint8Array(event.data, 1); if (!decoding) drawNewest(); return; }
     let msg; try { msg = JSON.parse(event.data); } catch (error) { return; }
     if (msg.t === 'page') $('host').textContent = msg.host || '';
-    else if (msg.t === 'size') { if (WATCH && msg.w > 0 && msg.h > 0) { tab = { w: msg.w, h: msg.h }; refit(); } }
+    else if (msg.t === 'size') { if (msg.w > 0 && msg.h > 0) { tab = { w: msg.w, h: msg.h }; refit(); } }
+    else if (msg.t === 'control') { T.holding = Boolean(msg.holding); T.other = Boolean(msg.other); T.help = msg.help || ''; showHolding(); syncOverlays(); }
     else if (msg.t === 'fields') { fields = Array.isArray(msg.f) ? msg.f : []; T.fields = fields.length; syncOverlays(); }
-    else if (msg.t === 'done') { finished = true; T.ended = true; veil('Done. ClikCode will continue.'); if (BACK) setTimeout(() => { location.href = BACK; }, 900); }
   };
 };
 
@@ -201,7 +196,8 @@ const makeOverlay = (f) => {
 };
 const syncOverlays = () => {
   const keep = new Set();
-  for (const f of fields) {
+  // The phone's own inputs are laid over the page's fields only while the person holds the tab: otherwise a tap would open a keyboard that types into nothing.
+  for (const f of (T.holding ? fields : [])) {
     let e = overlay.get(f.i);
     // The one being typed in is never replaced or rewritten under the person's finger.
     if (e && e.dataset.sig !== signature(f) && e !== document.activeElement) { e.remove(); overlay.delete(f.i); e = undefined; }
@@ -225,41 +221,12 @@ const fieldAt = (x, y) => {
 // A choice or a date is the phone's own picker: the tap is kept from the page (its pop-up would open on the computer, unseen).
 const holds = (f) => Boolean(f) && (f.d.kind === 'select' || f.d.kind === 'native');
 
-// ── touch or mouse, on a phone's screen ──
+// ── a finger as a mouse, on a phone's screen ──
 const slots = new Map();
 const slotOf = (id) => { if (!slots.has(id)) { const used = new Set(slots.values()); let s = 0; while (used.has(s)) s++; slots.set(id, s); } return slots.get(id); };
-let g = null;       // touch mode: the one finger that is down
-let m = null;       // mouse mode: the one finger that is the pointer
+let m = null;       // the one finger that is the pointer
 let two = null;     // mouse mode: two fingers (scroll, or a right click)
 const mid = (list) => ({ x: round1(list.reduce((n, p) => n + p.x, 0) / list.length), y: round1(list.reduce((n, p) => n + p.y, 0) / list.length) });
-
-const touchMode = (k, list) => {
-  const pts = list.map((p) => [p.id, p.x, p.y]);
-  if (k === 's') {
-    if (list.length === 1) {
-      const f = fieldAt(list[0].x, list[0].y);
-      g = { x: list[0].x, y: list[0].y, t: performance.now(), moved: false, held: holds(f) };
-      if (g.held) return;
-    } else if (g) {
-      if (g.held) { g.held = false; input({ t: 'touch', k: 's', p: [[0, g.x, g.y]] }); }
-      g.moved = true;
-    }
-    input({ t: 'touch', k: 's', p: pts });
-    return;
-  }
-  if (k === 'm') {
-    if (g && !g.moved && list.length === 1 && dist(list[0], g) > 10) {
-      g.moved = true;
-      if (g.held) { g.held = false; input({ t: 'touch', k: 's', p: [[list[0].id, g.x, g.y]] }); }
-    }
-    if (g && g.held) return;
-    input({ t: 'touch', k: 'm', p: pts });
-    return;
-  }
-  if (g && g.held) { g = null; return; }
-  input({ t: 'touch', k, p: pts });
-  if (list.length === 0) g = null;
-};
 
 const mouseMode = (k, list) => {
   const now = performance.now();
@@ -314,7 +281,7 @@ const onTouch = (k) => (event) => {
   if (k === 's') { dragged = false; startAt = list[0] || null; onField = list.length === 1 && isOverlay(event.target); }
   if (k === 'm' && startAt && !dragged && (list.length > 1 || (list[0] && dist(list[0], startAt) > 10))) dragged = true;
   if (!(onField && !dragged)) event.preventDefault();
-  if (mode === 'touch') touchMode(k, list); else mouseMode(k, list);
+  mouseMode(k, list);
   if (k === 'e' || k === 'c') {
     const tapAway = k === 'e' && !dragged && !onField;
     if (tapAway && document.activeElement && isOverlay(document.activeElement)) document.activeElement.blur();
@@ -353,7 +320,7 @@ window.addEventListener('mouseup', (e) => {
   const p = at(e), d = down; down = null;
   if (!d.held) input({ t: 'mouse', k: 'u', b: e.button, ...p });
 });
-stage.addEventListener('mousemove', (e) => { const now = performance.now(); if (now - lastMove < 16 || (down && down.held)) return; lastMove = now; send({ t: 'mouse', k: 'm', down: down ? 1 : 0, ...at(e) }); });
+stage.addEventListener('mousemove', (e) => { const now = performance.now(); if (now - lastMove < 16 || (down && down.held) || !T.holding) return; lastMove = now; send({ t: 'mouse', k: 'm', down: down ? 1 : 0, ...at(e) }); });
 stage.addEventListener('wheel', (e) => { e.preventDefault(); input({ t: 'mouse', k: 'w', dx: e.deltaX, dy: e.deltaY, ...at(e) }); }, { passive: false });
 const NAMED = ['Enter', 'Tab', 'Backspace', 'Delete', 'Escape', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
 // A character made with Alt is a character: an Option key on a Mac, AltGr elsewhere (Windows reports it as Control and Alt together). Control or Command
@@ -368,18 +335,9 @@ canvas.addEventListener('keydown', (e) => {
 });
 
 // ── the bar ──
-if (!WATCH) {
-for (const id of ['mode', 'done']) $(id).addEventListener('pointerdown', (e) => e.preventDefault());
-$('mode').onclick = () => {
-  mode = mode === 'touch' ? 'mouse' : 'touch'; T.mode = mode;
-  try { localStorage.setItem('clikcode-handoff-mode', mode); } catch (error) { /* private browsing */ }
-  showMode();
-  if (m) clearTimeout(m.timer);
-  g = null; m = null; two = null; down = null;
-  lastSize = ''; sendSize(true);
-};
-$('done').onclick = () => { send({ t: 'done' }); veil('Finishing…'); };
-}
+$('control').onclick = () => { send({ t: T.holding ? 'give' : 'take' }); };
+$('control').addEventListener('pointerdown', (e) => e.preventDefault());
+showHolding();
 
 connect();
 })();

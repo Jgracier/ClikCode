@@ -433,30 +433,6 @@ describe('a stopped call', () => {
   });
 });
 
-describe('waiting on a handoff', () => {
-  it('a desk wait ends at a stop instead of polling for 90 seconds', async () => {
-    const { waitForDeskItem } = await import('./computer-web.js');
-    const controller = new AbortController();
-    let reads = 0;
-    setTimeout(() => controller.abort(), 20);
-    const began = Date.now();
-    const got = await waitForDeskItem({ status: 'waiting' }, async () => { reads++; return { status: 'waiting' }; }, controller.signal, 5_000, 10);
-    expect(typeof got).toBe('symbol');
-    expect(Date.now() - began).toBeLessThan(1_000);
-    expect(reads).toBeLessThan(10);
-    expect(await waitForDeskItem({ status: 'waiting' }, async () => ({ status: 'done' }), undefined, 1_000, 5)).toEqual({ status: 'done' });
-  });
-
-  it('a bounded wait clears its timer, and a stop ends it', async () => {
-    const { waitAtMost } = await import('./computer-web.js');
-    expect(await waitAtMost(Promise.resolve('x'), 60_000)).toBe('x');
-    expect(typeof await waitAtMost(new Promise(() => undefined), 10)).toBe('symbol');
-    const controller = new AbortController();
-    const waiting = waitAtMost(new Promise(() => undefined), 60_000, controller.signal);
-    controller.abort();
-    await expect(waiting).rejects.toThrow('Stopped.');
-  });
-});
 
 describe('steps sent as a JSON string', () => {
   const steps = JSON.stringify([{ do: 'click', target: 'e1' }, { do: 'upload', target: 'e2', text: '/home/user/secret.pdf' }]);

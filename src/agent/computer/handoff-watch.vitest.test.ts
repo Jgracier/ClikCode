@@ -102,19 +102,14 @@ describe('the page of a live view', () => {
   const script = (html: string): string => /<script>([\s\S]*)<\/script>/.exec(html)![1]!;
 
   it('is one script that parses, for a handoff and for watching', () => {
-    for (const html of [handoffPage(), handoffPage({ watch: true }), handoffPage({ back: '/abc/' })]) expect(() => new Function(script(html))).not.toThrow();
+    for (const html of [handoffPage()]) expect(() => new Function(script(html))).not.toThrow();
   });
 
-  it('has Done and the touch switch for a handoff, and neither for watching', () => {
-    const handoff = handoffPage(), watching = handoffPage({ watch: true });
-    expect(handoff).toContain('<button id="done">Done</button>');
-    expect(handoff).toContain('id="mode"');
-    expect(handoff).toContain('const WATCH = false;');
-    expect(watching).not.toContain('id="done"');
-    expect(watching).not.toContain('id="mode"');
-    expect(watching).toContain('const WATCH = true;');
-    expect(watching).toContain('your clicks and typing reach the page too');
-    // Nothing from anywhere else, in either.
-    for (const html of [handoff, watching]) expect(html).not.toMatch(/(?:src|href)="https?:/);
+  it('has Take over, no Done and no touch switch, and loads nothing from anywhere else', () => {
+    const html = handoffPage();
+    expect(html).not.toContain('id="done"');
+    expect(html).not.toContain('id="mode"');
+    expect(html).toContain('id="control"');
+    expect(html).not.toMatch(/(?:src|href)="https?:/);
   });
 });
