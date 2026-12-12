@@ -10,7 +10,7 @@ import type { Duplex } from 'node:stream';
 import type { BrowserContext, Page } from 'playwright-core';
 import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { LiveView } from './handoff-live.js';
-import { handoffPage } from './handoff-page.js';
+import { handoffPage, VIEWER_TAKEN_OVER } from './handoff-page.js';
 import { clearDeskInfo, deskToken, finishDeskItem, listDeskItems, readDeskInfo, tidyDesk, writeDeskInfo, type DeskInfo, type DeskItem } from './handoff-desk-store.js';
 import { allLanes, browserLane } from './browser-lane.js';
 import type { Published } from './funnel.js';
@@ -246,7 +246,8 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
   const takeOver = async (key: string): Promise<void> => {
     const before = views.get(key);
     views.delete(key);
-    before?.socket.close(1000);
+    if (before) lifecycle('handoff.desk.viewer-replaced', { lane, key: key.startsWith('b:') ? 'tab' : 'item' });
+    before?.socket.close(VIEWER_TAKEN_OVER);
     await before?.view.stop();
   };
 

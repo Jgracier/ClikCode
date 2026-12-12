@@ -10,7 +10,7 @@ import type { Page } from 'playwright-core';
 import { quiet } from '../../runtime/lifecycle-log.js';
 import { sleep } from '../../runtime/sleep.js';
 import { LiveView } from './handoff-live.js';
-import { handoffPage } from './handoff-page.js';
+import { handoffPage, VIEWER_TAKEN_OVER } from './handoff-page.js';
 import { acceptWebSocket, type LiteSocket } from './ws-lite.js';
 
 function sameToken(a: string, b: string): boolean {
@@ -94,7 +94,7 @@ export async function serveLiveView(input: {
       // One viewer at a time: a reconnect (or a second tab) takes over from the one before.
       const before = current;
       current = undefined;
-      before?.socket.close(1000);
+      before?.socket.close(VIEWER_TAKEN_OVER);
       await before?.view.stop();
       const page = await input.page();
       const view = new LiveView(page, accepted, () => {

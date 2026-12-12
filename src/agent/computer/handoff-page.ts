@@ -4,6 +4,12 @@
 /** `back`: where the phone goes once the user taps Done (the desk's list of what else is waiting). A path of this server, never free text.
  * `watch`: the page for someone watching the agent work (the show action): the picture is the tab at its own size, scaled down to fit the
  * window, there is no Done, and the pointer is always a mouse. */
+/** The close code a viewer gets when another window or device opens the same link and takes over (handoff-desk.ts, handoff-serve.ts).
+ * MEASURED 2026-12-12: closed with an ordinary code, the first viewer reconnected at once and took the link back, so two windows on one
+ * link (the desktop copy the handoff opens, and a phone) evicted each other every second and neither could click: the connection was up
+ * for a fraction of each second and the page ignored Next and Enter. With this code the loser stops, says why, and takes over only when asked. */
+export const VIEWER_TAKEN_OVER = 4001;
+
 export function handoffPage(options: { back?: string; watch?: boolean } = {}): string {
   const back = options.back && /^\/[A-Za-z0-9_\-/]{1,200}$/.test(options.back) ? options.back : '';
   const watch = options.watch === true;
@@ -55,8 +61,15 @@ const showMode = () => { if (!WATCH) $('mode').textContent = mode === 'touch' ? 
 showMode();
 
 const veil = (text) => { $('veilText').textContent = text || ''; $('veil').classList.toggle('on', Boolean(text)); };
+$('veil').addEventListener('click', () => { if (T.takenOver && !finished) { veil('Connecting…'); connect(); } });
 const send = (o) => { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } return false; };
-const input = (o) => { if (!sentAt) sentAt = performance.now(); return send(o); };
+const input = (o) => {
+  if (!sentAt) sentAt = performance.now();
+  const sent = send(o);
+  // A tap or key that cannot be sent is said, never dropped quietly.
+  if (!sent && !finished) { T.dropped = (T.dropped || 0) + 1; veil(T.takenOver ? $('veilText').textContent : 'Not connected: your last tap did not reach the page. Reconnecting…'); }
+  return sent;
+};
 const round1 = (n) => Math.round(n * 10) / 10;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const el = (tag, className, text) => { const n = document.createElement(tag); if (className) n.className = className; if (text !== undefined) n.textContent = text; return n; };
@@ -114,12 +127,19 @@ const drawNewest = async () => {
 // ── connection ──
 let fields = [];
 const connect = () => {
+  T.takenOver = false;
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + base + '/live');
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => { retry = 0; T.connected = true; $('dot').className = 'on'; lastSize = ''; sendSize(true); };
-  ws.onclose = async () => {
+  ws.onclose = async (closed) => {
     T.connected = false; $('dot').className = '';
     if (finished) return;
+    if (closed.code === ${VIEWER_TAKEN_OVER}) {
+      // Another window or device opened this link and has it now. Reconnecting here would take it straight back (and be taken again).
+      T.takenOver = true;
+      veil('This link is open in another window or device, so it is not taking your taps here. Tap here to use it here instead.');
+      return;
+    }
     retry++;
     let alive = true;
     try { alive = (await fetch(base + '/ping', { cache: 'no-store' })).status !== 410; } catch (error) { alive = true; }
