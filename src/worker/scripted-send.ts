@@ -188,7 +188,10 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
           }
           // A compaction is not named to the windows (worker-turn.ts): its line is.
           if (isOurs(event.turn, event.prompt, compacting && event.message === COMPACTING)) claim(event.turn);
-          else ours = false;
+          else {
+            ours = false;
+            if (answered) void done().catch((error: unknown) => finish(() => rejectTurn(error)));
+          }
           return;
         case 'snapshot':
           if (event.live) running = !event.live.vendorWork;
@@ -196,6 +199,7 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
           if (event.live) {
             ours = isOurs(event.live.turn, event.live.prompt);
             if (ours) claim(event.live.turn);
+            else if (answered) void done().catch((error: unknown) => finish(() => rejectTurn(error)));
           }
           return;
         case 'activity':
