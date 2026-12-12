@@ -22,6 +22,14 @@ jobs:
       NODE_ENV: test
       CLIKCODE_TEST_SKIP_BUILD: '1'
     steps:
+      - name: Validate verification target
+        env:
+          VERIFY_CHECK: ${{ matrix.check }}
+        run: |
+          case "$VERIFY_CHECK" in
+            unit|router|browser|package|display|vscode-unit|vscode-integration) ;;
+            *) echo "Unknown verification target: $VERIFY_CHECK" >&2; exit 2 ;;
+          esac
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
