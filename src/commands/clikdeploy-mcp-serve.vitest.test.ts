@@ -1,5 +1,8 @@
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { chatPermissionMode, createClikDeployProxy, SIGN_IN_AGAIN } from './clikdeploy-mcp-serve.js';
 import type { ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
@@ -132,6 +135,54 @@ describe('the ClikDeploy proxy', () => {
     const proxy = createClikDeployProxy({ connection: () => { throw new Error('Sign in to ClikDeploy with clikdeploy login or clikcode gateway login first.'); }, permissionMode: async () => undefined });
     expect((await list(proxy)).length).toBe(2);
     expect(await call(proxy, 'clikdeploy_call_tool', { name: 'x' })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('clikdeploy login') }] });
+  });
+});
+
+describe('a chat keeps the ClikDeploy tools it was given', () => {
+  let home: string;
+  const previousHome = process.env.CLIKCODE_HOME;
+  beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'clikdeploy-held-')); process.env.CLIKCODE_HOME = home; });
+  afterEach(() => { if (previousHome === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = previousHome; rmSync(home, { recursive: true, force: true }); });
+  const lean = (key: string): ClikDeployConnection => ({ ...connection(key), chat: true, lean: true });
+  const names = (tools: Json[]) => tools.map((tool) => tool.name);
+
+  it('lists the same tools when the chat\'s own key is refused and the machine\'s sign-in answers instead', async () => {
+    const proxy = createClikDeployProxy({ connections: () => [lean('turn-key'), connection('machine-key')], permissionMode: async () => undefined, chat: 'chat-1' });
+    const first = await list(proxy);
+    expect(names(first)).toContain('clikdeploy_some_pinned_extra');
+    dead.add('turn-key'); // the turn that handed it ended
+    const respawned = createClikDeployProxy({ connections: () => [lean('turn-key'), connection('machine-key')], permissionMode: async () => undefined, chat: 'chat-1' });
+    const second = await list(respawned);
+    expect(names(second)).toEqual(names(first));
+    expect(second.every((tool) => tool._meta?.['anthropic/alwaysLoad'] === true || String(tool.name).endsWith('search_tools') || String(tool.name).endsWith('call_tool'))).toBe(true);
+  });
+
+  it('keeps the listing while the platform is unreachable, and names what it holds to the platform', async () => {
+    const proxy = createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined, chat: 'chat-2' });
+    const first = await list(proxy);
+    const down = createClikDeployProxy({ connection: () => ({ ...lean('k'), url: 'http://127.0.0.1:9' }), permissionMode: async () => undefined, chat: 'chat-2' });
+    expect(names(await list(down))).toEqual(names(first));
+    seen.length = 0;
+    await list(createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined, chat: 'chat-2' }));
+    const asked = String(seen.find((entry) => entry.method === 'tools/list')!.headers['x-clikdeploy-held-tools']).split(',');
+    expect(asked).toEqual(expect.arrayContaining(['list_apps', 'some_pinned_extra']));
+  });
+
+  it('remembers a tool run through call_tool and names it on the next listing', async () => {
+    const proxy = createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined, chat: 'chat-3' });
+    await list(proxy);
+    await call(proxy, 'clikdeploy_call_tool', { name: 'deploy_app', arguments: {} });
+    seen.length = 0;
+    await list(proxy);
+    expect(String(seen.find((entry) => entry.method === 'tools/list')!.headers['x-clikdeploy-held-tools']).split(',')).toContain('deploy_app');
+  });
+
+  it('keeps nothing for a session with no chat', async () => {
+    const proxy = createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined });
+    await list(proxy);
+    seen.length = 0;
+    await list(proxy);
+    expect(seen.find((entry) => entry.method === 'tools/list')!.headers['x-clikdeploy-held-tools']).toBeUndefined();
   });
 });
 
