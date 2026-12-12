@@ -11,7 +11,9 @@ import type { BrowserContext, Page } from 'playwright-core';
 import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { LiveView } from './handoff-live.js';
 import { handoffPage } from './handoff-page.js';
-import { clearDeskInfo, deskToken, finishDeskItem, listDeskItems, tidyDesk, writeDeskInfo, type DeskItem } from './handoff-desk-store.js';
+import { clearDeskInfo, deskToken, finishDeskItem, listDeskItems, readDeskInfo, tidyDesk, writeDeskInfo, type DeskInfo, type DeskItem } from './handoff-desk-store.js';
+import { allLanes, browserLane } from './browser-lane.js';
+import type { Published } from './funnel.js';
 import { allTabs, listedUrl, type TabView } from './tab-registry.js';
 import { listNotices, type Notice } from './notices.js';
 import { acceptWebSocket, type LiteSocket } from './ws-lite.js';
@@ -166,6 +168,8 @@ interface DeskDeps {
   now?: () => number;
   /** The agent tabs to list; the shared Chrome's own by default. */
   tabs?: () => Promise<TabView[] | undefined>;
+  /** Publishes the port this desk listens on to the internet (funnel.ts `publishDesk`), or says why it cannot be. Absent: tailnet and loopback only. */
+  publish?: (port: number, lane: string) => Promise<{ published: Published } | { why: string }>;
 }
 
 /** Serve the desk until `stop()`. Resolves once it listens; undefined when no port could be taken. */
@@ -184,10 +188,28 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
     return { ok: Boolean(first) && sameToken(first!, token), rest: rest ?? '/' };
   };
   const waiting = async (id: string): Promise<DeskItem | undefined> => (await listDeskItems(stateDir)).find(item => item.id === id);
+  const lane = browserLane();
+  /** A link made by another lane's host (the connector loop's, say) reaches this one when the address is shared: it is sent on to the
+   * host that holds it, never answered as if it were no link at all. Matched by the token alone; nothing of the other desk is told. */
+  const siblingOf = async (request: IncomingMessage): Promise<string | undefined> => {
+    const first = /^\/([^/?]+)/.exec(request.url ?? '/')?.[1];
+    if (!first) return undefined;
+    for (const other of await allLanes(stateDir)) {
+      if (other === lane) continue;
+      const info = await readDeskInfo(stateDir, undefined, other);
+      if (!info || !sameToken(first, info.token)) continue;
+      return `${info.public ?? `http://${info.host}:${info.port}`}${request.url}`;
+    }
+    return undefined;
+  };
 
   const onRequest = (request: IncomingMessage, response: ServerResponse): void => {
     void (async () => {
       const { ok, rest } = route(request);
+      if (!ok && request.method === 'GET') {
+        const sibling = await siblingOf(request);
+        if (sibling) { response.writeHead(307, { location: sibling, 'cache-control': 'no-store' }).end(); lifecycle('handoff.desk.sent-to-lane', { from: lane }); return; }
+      }
       if (!ok || request.method !== 'GET') { response.writeHead(404).end(); return; }
       response.setHeader('cache-control', 'no-store');
       const asked = request.headers.host ?? '';
@@ -296,7 +318,12 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
   for (const port of deps.port !== undefined ? [deps.port] : [DESK_PORT, DESK_PORT + 1, DESK_PORT + 2, 0]) if ((bound = await listenAll(port))) break;
   if (!bound) return undefined;
   const { servers, port } = bound;
-  const info = (): Parameters<typeof writeDeskInfo>[1] => ({ pid: process.pid, host, port, token, hosts: [...deps.hosts] });
+  // Published before the address is written, so whoever reads it never holds an address that is not yet true.
+  const outcome = deps.publish ? await deps.publish(port, lane).catch((error: unknown) => ({ why: `Publishing failed: ${error instanceof Error ? error.message.slice(0, 120) : 'unknown error'}` })) : undefined;
+  const published = outcome && 'published' in outcome ? outcome.published : undefined;
+  const publicWhy = outcome && 'why' in outcome ? outcome.why : undefined;
+  if (publicWhy) lifecycle('handoff.desk.not-public', { lane, why: publicWhy });
+  const info = (): DeskInfo => ({ pid: process.pid, host, port, token, hosts: [...deps.hosts], lane, ...(published ? { public: published.base } : {}), ...(publicWhy ? { publicWhy } : {}) });
   await writeDeskInfo(stateDir, info());
   const rotate = async (): Promise<void> => {
     const fresh = await deskToken(stateDir, { now: now() });
@@ -311,14 +338,15 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
   const tidy = async (): Promise<void> => { await rotate(); await tidyDesk(stateDir, new Set((await livePages()).keys()), now()); };
   const timer = setInterval(() => { void tidy().catch(quiet('agent/computer/handoff-desk')); }, TIDY_EVERY_MS);
   timer.unref();
-  lifecycle('handoff.desk.up', { hosts: deps.hosts, port });
+  lifecycle('handoff.desk.up', { hosts: deps.hosts, port, lane, public: Boolean(published) });
   return {
-    get address() { return `http://${host}:${port}/${token}/`; },
+    get address() { return `${published?.base ?? `http://${host}:${port}`}/${token}/`; },
     async stop() {
       clearInterval(timer);
       for (const { socket, view } of views.values()) { socket.close(1001); await view.stop().catch(quiet('agent/computer/handoff-desk')); }
       views.clear();
       await clearDeskInfo(stateDir, process.pid);
+      await published?.stop().catch(quiet('agent/computer/handoff-desk'));
       close(servers);
     },
   };
