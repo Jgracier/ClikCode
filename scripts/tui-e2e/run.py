@@ -1266,6 +1266,9 @@ SCENARIOS = {
         ],
         'watch': ['please check the commit', 'Checking the workspace first.', 'The final commit is live.'],
         'final_contains': ['grok-4-fast'],
+        # The command palette deliberately covers rows of the conversation.
+        # Judge disappearance only when the overlay is not covering them.
+        'watch_covered_by': ['↑↓ choose · enter apply'],
         # The typed command is applied (the footer says so), and nothing more is said.
         'never': ['/model grok-4-fast · applied'],
     },
@@ -2912,13 +2915,14 @@ SCENARIOS = {
             {'op': 'child-end', 'id': 'c2', 'parent': 'ag1'},
             {'op': 'agent-end', 'id': 'ag1', 'result': 'investigated'},
             {'op': 'text', 'text': 'The investigation is complete.'}]}],
-        'steps': [('type', 'investigate'), ('wait_for', 'The investigation is complete.', 40), ('settle', 3)],
+        'steps': [('type', 'investigate'), ('wait_for', 'The investigation is complete.', 40), ('settle', 3), ('restart', 6), ('settle', 1)],
         'watch': [],
         # The agent began before the notes; its children began after them.
-        'always_order': [('Agent Task: investigate', 'Notes written while the agent works.'),
+        'always_order': [('Notes written while the agent works.', 'Agent Task: investigate'),
                          ('Notes written while the agent works.', 'child-alpha'), ('Notes written while the agent works.', 'child-bravo')],
-        'ever_together': [('child-alpha', 'child-bravo')],
+        'ever_together': [('Agent Task: investigate', 'child-alpha'), ('Agent Task: investigate', 'child-bravo')],
         'final_once': ['Notes written while the agent works.', 'The investigation is complete.'],
+        'final_in_order': ['Starting the investigation.', 'Notes written while the agent works.', 'Agent Task: investigate', 'The investigation is complete.'],
     },
     # 5a: a sub-agent opens into its own screen from its expanded row (Right), the main turn runs on, Left
     # returns to the main chat, and a harness that gives no way to message it says so in place of the composer.
@@ -2964,8 +2968,8 @@ SCENARIOS = {
             {'op': 'text', 'text': 'The audit is complete.'}]}],
         'steps': [('type', 'audit it'), ('wait_for', 'The audit is complete.', 40), ('settle', 3)],
         'watch': [],
-        'always_order': [('Agent Task: audit', 'Note one while it works.'), ('Note one while it works.', 'Note fourteen while it works.')],
-        'final_in_order': ['Opening the investigation.', 'Agent Task: audit', 'Note one while it works.', 'Note fourteen while it works.', 'The audit is complete.'],
+        'always_order': [('Note one while it works.', 'Agent Task: audit'), ('Note one while it works.', 'Note fourteen while it works.')],
+        'final_in_order': ['Opening the investigation.', 'Note one while it works.', 'Note fourteen while it works.', 'Agent Task: audit', 'The audit is complete.'],
         'final_once': ['Note one while it works.', 'Note fourteen while it works.', 'The audit is complete.'],
     },
     # 4/11: each thought settles where it happened -- before the text, and the
@@ -3501,6 +3505,7 @@ def run(name, spec, entry, keep):
             os.write(fd, f'\x1b[<0;{last};{row + 1}m'.encode()); pump(0.3)
     final = frames[-1][1] if frames else ''
     final2 = frames2[-1][1] if frames2 else ''
+    observed_count, observed_count2 = len(frames), len(frames2)
     # The second window goes first, so nothing it does on its way out lands
     # on the first window's final screen.
     if pid2 is not None:
@@ -3544,7 +3549,15 @@ def run(name, spec, entry, keep):
         if pid == -1 and not [worker for worker in stopped if alive(worker)]: break
         time.sleep(0.05)
 
-    watched = [(t, text) for t, text in frames if typed_at is not None and t >= typed_at]
+    # Teardown's Ctrl+C warning and scrollback dump are not UI transitions
+    # the scenario drove. Keep their raw bytes for terminal-restoration
+    # assertions, but never count their deliberate screen changes as a hop.
+    frames = frames[:observed_count]
+    frames2 = frames2[:observed_count2]
+    frame_complete = frame_complete[:observed_count]
+    chunk_at = chunk_at[:observed_count]
+    watched = [(t, text) for t, text in frames if typed_at is not None and t >= typed_at
+               and not any(hint in text for hint in spec.get('watch_covered_by', []))]
     for phrase in spec['watch']:
         seen = [i for i, (_, text) in enumerate(watched) if phrase in text]
         if not seen:

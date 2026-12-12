@@ -19,7 +19,7 @@ import { asFileDiffs } from '../agent/line-diff.js';
 import type { HarnessActivityEvent } from '../harness/prompter.js';
 import {
   ACTIVITY_PREVIEW_LINES, COMMAND_HEAD_LINES, COMMAND_TAIL_LINES, DIFF_PREVIEW_FILES, DIFF_PREVIEW_LINES,
-  markBefore, mergeActivity, sameCall, stoppedCall, withChildTool,
+  activityDisplayOffset, markBefore, mergeActivity, sameCall, stoppedCall, withChildTool,
 } from '../harness/protocol/activity-view.js';
 import { normalizeActivityEvent } from '../harness/protocol/activity-normalize.js';
 import type { TranscriptMessage, TurnActivity, TurnMark } from '../session/model.js';
@@ -212,7 +212,7 @@ export function recordTurnActivity(
     const prior = current[index]!;
     if (prior.event.parentId !== bounded.parentId || !sameCall(prior.event, bounded)) continue;
     const next = [...current];
-    next[index] = { responseOffset: prior.responseOffset, event: boundEvent(mergeActivity(prior.event, bounded)) };
+    next[index] = { responseOffset: activityDisplayOffset(prior, bounded, responseOffset) ?? responseOffset, event: boundEvent(mergeActivity(prior.event, bounded)) };
     return boundTurnActivities(next);
   }
   const added = [...current, { event: bounded, responseOffset: Math.max(0, responseOffset) }];

@@ -33,6 +33,20 @@ const open = (rl: TerminalHarnessPrompter, id: string): void => { (rl.groupExpan
 const screen = (): string => written.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '');
 
 describe('sub-agent view in the terminal', () => {
+  it('opens a fixed live-agent row with Ctrl+O then Right, without injecting expansion state', async () => {
+    const { rl, key, cancel, leave } = follow();
+    try {
+      rl.paintCurrent();
+      expect(rl.toggleLatestGroup()).toBe(true);
+      key('\u001b[C');
+      expect(rl.subView?.state.siblings[rl.subView.state.index]?.id).toBe('a2');
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(screen()).toContain('main >');
+      expect(cancel).not.toHaveBeenCalled();
+      expect(leave).not.toHaveBeenCalled();
+    } finally { rl.closeSubView(); rl.close(); }
+  });
+
   it('Right opens a sub-agent only when one is open to read; with none it is the command menu, and not again once the view is left', async () => {
     const { rl, key } = follow();
     try {

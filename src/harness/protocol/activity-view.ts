@@ -12,6 +12,20 @@ import { TOOL_CATEGORY } from './tool-category.js';
 import { isAgentToolName } from './tools.js';
 import { SPIN_MS, SPIN_PHASES } from './timings.js';
 
+/** Running agents live in the fixed progress section. Their transcript row
+ * first appears when they finish; save that same position so reopening the
+ * conversation cannot move the completed row above prose already shown.
+ * Ordinary calls keep their opening position, and duplicate completions
+ * never move an already settled row. The original sequence stays unchanged. */
+export function activityDisplayOffset(
+  prior: { event: Pick<HarnessActivityEvent, 'kind' | 'agent'>; responseOffset?: number },
+  next: Pick<HarnessActivityEvent, 'kind' | 'agent'>, at: number | undefined,
+): number | undefined {
+  return (prior.event.agent || next.agent) && prior.event.kind === 'tool-start'
+    && (next.kind === 'tool-done' || next.kind === 'tool-error')
+    ? at ?? prior.responseOffset : prior.responseOffset ?? at;
+}
+
 /** How much of a tool's work a transcript row shows. Enough to recognise the
  * edit or command at a glance without the trail crowding out the answer. */
 export const ACTIVITY_PREVIEW_LINES = 8;

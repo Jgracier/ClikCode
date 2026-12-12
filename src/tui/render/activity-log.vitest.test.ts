@@ -1,8 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { rebaseActivityOffsets, transientAssistantRequired, upsertActivityEvent } from './activity-log.js';
 import { activityLifecyclePhase, toolStatusVerb } from '../../harness/protocol/activity-view.js';
+import { readTurnActivities, recordTurnActivity } from '../../turn/turn-activities.js';
 
 describe('the activity log', () => {
+  it('places an agent completion identically live and after reading its saved turn', () => {
+    const start = { kind: 'tool-start' as const, id: 'agent', label: 'Agent investigate', agent: true, seq: 2 };
+    const done = { ...start, kind: 'tool-done' as const };
+    let live = upsertActivityEvent([], 0, 10, start, 0, 2);
+    let saved = recordTurnActivity([], start, 10);
+    live = upsertActivityEvent(live, 0, 80, done, 1, 2);
+    saved = recordTurnActivity(saved, done, 80);
+    expect(live[0]).toMatchObject({ responseOffset: 80, sequence: 2 });
+    expect(readTurnActivities(JSON.parse(JSON.stringify(saved)))[0]).toMatchObject({ responseOffset: 80, event: { seq: 2 } });
+    // Replayed completion frames must not move the row a second time.
+    expect(upsertActivityEvent(live, 0, 100, done)[0]?.responseOffset).toBe(80);
+    expect(recordTurnActivity(saved, done, 100)[0]?.responseOffset).toBe(80);
+    // Normal calls still appear where they started, even if they finish later.
+    expect(recordTurnActivity(recordTurnActivity([], { ...start, agent: false }, 10), { ...done, agent: false }, 80)[0]?.responseOffset).toBe(10);
+  });
+
   it('updates repeated tool progress in place and ignores reasoning as chat activity', () => {
     const started = upsertActivityEvent([], 3, 12, { kind: 'tool-start', id: 'call-1', label: 'search\nrepository' });
     const repeated = upsertActivityEvent(started, 3, 12, { kind: 'tool-start', id: 'call-1', label: 'search repository' });

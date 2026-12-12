@@ -12,6 +12,7 @@ import type { HarnessSession } from '../../../session/model.js';
 import { frameBands } from './bands.js';
 import { liveAgentRows, spacedLiveGroup } from '../../render/live-agents.js';
 import { waitingSpinnerGlyph } from '../../../harness/protocol/activity-view.js';
+import { tagRow } from '../../render/row-tags.js';
 
 
 type FooterInput = {
@@ -81,6 +82,14 @@ export function buildFooter(this: TerminalHarnessPrompter, input: FooterInput): 
   // has no room for the blanks the group is drawn without them (spacedLiveGroup).
   const statusBlank = waitingRows >= 2 && turn ? upper : undefined;
   if (this.surface === 'conversation' && (turn || this.backgroundWork?.agents) && !approvalRows.length) {
+    // A live agent is drawn here instead of in the transcript, but is still
+    // the same expandable call for taps, Ctrl+O and Right's full view.
+    for (const entry of this.turn ? this.activityEntries : []) {
+      if (entry.event?.agent && entry.event.kind === 'tool-start' && entry.event.id) {
+        const id = `call:${entry.event.id}`;
+        this.callGroups.set({ id, items: [{ id, entry }], running: true });
+      }
+    }
     const reserved = (this.turn && waitingRows >= 2 ? 1 : 0) + (this.turn ? 1 : 0)
       + 1 + composerRows.rows.length + 2; // blank, status, usage, composer, title, meta
     const room = targetHeight - footer.length - reserved;
@@ -88,6 +97,7 @@ export function buildFooter(this: TerminalHarnessPrompter, input: FooterInput): 
     const group = liveAgentRows(
       this.turn ? this.activityEntries : [], (id) => this.liveChildren.latest(id), this.reducedMotion ? 0 : this.waitingFrame,
       Math.max(1, inner), Math.max(1, room), this.backgroundWork,
+      (id, row) => tagRow(visibleSlice(`${row}${this.groupExpansion.isOpen(`call:${id}`) ? chalk.dim(' · → open') : ''}`, inner), { group: `call:${id}`, item: '' }),
     );
     footer.push(...spacedLiveGroup(group, room, underBlank));
   }
