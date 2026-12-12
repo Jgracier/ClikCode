@@ -32,7 +32,7 @@ async function toolRules(flags: { allowTool?: string[]; denyTool?: string[] }): 
   return { allow: (flags.allowTool ?? []).map(rule => checkToolRule(rule, 'allow-tool')), deny: (flags.denyTool ?? []).map(rule => checkToolRule(rule, 'deny-tool')) };
 }
 
-export interface AgentRunFlags { promptFile: string; systemPromptFile?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string; tab?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; mcpConfig?: string; maxCalls?: string; maxMinutes?: string; stallMinutes?: string; session?: string; model?: string; recordFile?: string }
+export interface AgentRunFlags { promptFile: string; systemPromptFile?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string; tab?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; mcpConfig?: string; maxCalls?: string; maxMinutes?: string; stallMinutes?: string; session?: string; account?: string; model?: string; recordFile?: string }
 export async function agentRun(flags: AgentRunFlags): Promise<void> {
   const { runHeadlessAgent } = await import('../agent/headless/run.js');
   const prompt = (await readText(flags.promptFile)).trim();
@@ -61,6 +61,7 @@ export async function agentRun(flags: AgentRunFlags): Promise<void> {
     maxCalls: whole(flags.maxCalls, 'max-calls', 1, 1000) ?? 60,
     maxMs: (whole(flags.maxMinutes, 'max-minutes', 1, 240) ?? 20) * 60_000,
     stallMs: (whole(flags.stallMinutes, 'stall-minutes', 1, 60) ?? 5) * 60_000,
+    ...(flags.account ?? process.env.CLIKCODE_AGENT_ACCOUNT ? { accountId: flags.account ?? process.env.CLIKCODE_AGENT_ACCOUNT } : {}),
     ...(flags.session ?? process.env.CLIKCODE_SESSION_ID ? { sessionId: flags.session ?? process.env.CLIKCODE_SESSION_ID } : {}),
     ...(flags.model ? { model: flags.model } : {}),
     ...(flags.recordFile ? { recordFile: flags.recordFile } : {}),
