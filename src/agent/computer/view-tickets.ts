@@ -1,0 +1,99 @@
+/** Tickets for the live view of a browser tab: the only way in. A ticket is random, shown once (only its hash is stored), good for one tab
+ * (or, minted at the user's own terminal, for the list of every tab), and short-lived: it lasts TICKET_MS and is extended while a viewer is
+ * connected, never past TICKET_MAX_MS. One file per ticket, so the host that checks tickets and the process that mints them never overwrite
+ * each other. Nothing here is logged with the ticket in it: the id (a hash prefix) is what the log names. */
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { atomicWriteFile } from '../../session/store/files.js';
+import { laneDir } from './browser-lane.js';
+
+export const TICKET_MS = 30 * 60_000;
+export const TICKET_MAX_MS = 12 * 3_600_000;
+const SHAPE = /^[A-Za-z0-9_-]{32,64}$/;
+
+/** `tab`: the live view of the tab with this id. `all`: the list of every tab and a view of any (the user's interactive terminal only). */
+export type TicketScope = { kind: 'tab'; targetId: string } | { kind: 'all' };
+
+export interface Ticket {
+  /** A hash prefix: names the ticket in logs and files, and cannot be turned back into it. */
+  id: string;
+  hash: string;
+  scope: TicketScope;
+  createdAt: number;
+  expiresAt: number;
+  /** Who asked for it, in words (the agent's chat, the user's terminal): for the log. */
+  by: string;
+}
+
+const dir = (stateDir: string, lane?: string): string => path.join(laneDir(stateDir, lane), 'desk', 'tickets');
+const hashOf = (ticket: string): string => createHash('sha256').update(ticket).digest('hex');
+const file = (stateDir: string, id: string, lane?: string): string => path.join(dir(stateDir, lane), `${id}.json`);
+const sameHash = (a: string, b: string): boolean => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+/** A new ticket for `scope`. Returns the ticket itself, which is not kept anywhere: whoever asked has the only copy. */
+export async function mintTicket(stateDir: string, scope: TicketScope, by: string, now: number = Date.now(), lane?: string): Promise<{ ticket: string; id: string; expiresAt: number }> {
+  const ticket = randomBytes(24).toString('base64url');
+  const hash = hashOf(ticket);
+  const id = hash.slice(0, 12);
+  const record: Ticket = { id, hash, scope, createdAt: now, expiresAt: now + TICKET_MS, by: by.slice(0, 80) };
+  await fs.mkdir(dir(stateDir, lane), { recursive: true, mode: 0o700 });
+  await atomicWriteFile(file(stateDir, id, lane), JSON.stringify(record), { mode: 0o600, durable: false });
+  lifecycle('view.ticket.minted', { ticket: id, scope: scope.kind, ...(scope.kind === 'tab' ? { tab: scope.targetId } : {}), by: record.by, minutes: Math.round(TICKET_MS / 60_000) });
+  return { ticket, id, expiresAt: record.expiresAt };
+}
+
+/** The ticket record for what a viewer presented, or undefined (unknown, wrong, expired). The reason is for the log; it never says which part was wrong. */
+export async function checkTicket(stateDir: string, presented: string, now: number = Date.now(), lane?: string): Promise<{ ticket: Ticket } | { refused: 'unknown' | 'expired' }> {
+  if (!SHAPE.test(presented)) return { refused: 'unknown' };
+  const hash = hashOf(presented);
+  let record: Ticket;
+  try { record = JSON.parse(await fs.readFile(file(stateDir, hash.slice(0, 12), lane), 'utf8')) as Ticket; }
+  catch { return { refused: 'unknown' }; /* fail-open-ok: no such ticket */ }
+  if (typeof record.hash !== 'string' || !sameHash(record.hash, hash)) return { refused: 'unknown' };
+  if (now >= record.expiresAt) return { refused: 'expired' };
+  return { ticket: record };
+}
+
+/** A viewer is connected: the ticket lasts another TICKET_MS from now, but never past TICKET_MAX_MS from when it was made. */
+export async function extendTicket(stateDir: string, ticket: Ticket, now: number = Date.now(), lane?: string): Promise<void> {
+  const expiresAt = Math.min(ticket.createdAt + TICKET_MAX_MS, now + TICKET_MS);
+  if (expiresAt <= ticket.expiresAt) return;
+  ticket.expiresAt = expiresAt;
+  await atomicWriteFile(file(stateDir, ticket.id, lane), JSON.stringify(ticket), { mode: 0o600, durable: false }).catch(quiet('agent/computer/view-tickets'));
+}
+
+/** Ends every ticket of one tab (the agent closed the view, or the tab is gone). Returns how many. */
+export async function revokeTicketsFor(stateDir: string, targetId: string, lane?: string): Promise<number> {
+  let revoked = 0;
+  for (const ticket of await listTickets(stateDir, lane)) {
+    if (ticket.scope.kind !== 'tab' || ticket.scope.targetId !== targetId) continue;
+    await fs.unlink(file(stateDir, ticket.id, lane)).catch(quiet('agent/computer/view-tickets'));
+    lifecycle('view.ticket.revoked', { ticket: ticket.id, tab: targetId });
+    revoked++;
+  }
+  return revoked;
+}
+
+export async function listTickets(stateDir: string, lane?: string): Promise<Ticket[]> {
+  const names = await fs.readdir(dir(stateDir, lane)).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return [] as string[]; throw error; });
+  const out: Ticket[] = [];
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    try { out.push(JSON.parse(await fs.readFile(path.join(dir(stateDir, lane), name), 'utf8')) as Ticket); }
+    catch (error) { swallowed('agent/computer/view-tickets', error); }
+  }
+  return out;
+}
+
+/** Forgets the tickets that ran out. Returns how many. */
+export async function sweepTickets(stateDir: string, now: number = Date.now(), lane?: string): Promise<number> {
+  let gone = 0;
+  for (const ticket of await listTickets(stateDir, lane)) {
+    if (now < ticket.expiresAt) continue;
+    await fs.unlink(file(stateDir, ticket.id, lane)).catch(quiet('agent/computer/view-tickets'));
+    gone++;
+  }
+  return gone;
+}
