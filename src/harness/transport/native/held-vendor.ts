@@ -1,3 +1,4 @@
+import { currentTurnId } from '../../../runtime/turn-latency.js';
 /** A vendor CLI kept running after its turn ended, for its background work.
  *
  * Claude Code in stream-json mode answers, writes its `result`, and may still
@@ -109,6 +110,7 @@ function opensBackgroundTurn(record: Json): boolean {
 /** Release the turn and keep its process. Undefined when the turn had already
  * ended (the caller keeps its ordinary path). */
 export function holdVendorProcess(options: HeldVendorOptions): HeldVendor | undefined {
+  const parentTurnId = currentTurnId();
   let channel: BackgroundTurnChannel | undefined;
   let exited = false;
   /** Let go: what it says on the way out (its tasks reported killed) is not
@@ -175,7 +177,7 @@ export function holdVendorProcess(options: HeldVendorOptions): HeldVendor | unde
         if (agent && !closing) agentEnded(agent, record);
       }
       if (!channel && !closing && record && opensBackgroundTurn(record) && !options.background.settled) {
-        channel = new BackgroundTurnChannel('structured-cli', 'background-work');
+        channel = new BackgroundTurnChannel('structured-cli', 'background-work', parentTurnId);
         try { options.handler(channel); } catch { /* fail-open-ok: the owner's bookkeeping */ }
       }
       if (channel) {

@@ -79,7 +79,7 @@ export type ClientCommand =
   | { type: 'watch-subagents'; on: boolean }
   /** `origin` says who asked and by which key, so the lifecycle log can answer
    *  "what stopped my agents". Optional: older clients send none. */
-  | { type: 'cancel'; restoreDraft: boolean; origin?: CancelOrigin }
+  | { type: 'cancel'; restoreDraft: boolean; origin?: CancelOrigin; target?: TurnSender }
   /** Enter again: the oldest queued user message goes into the running
    *  turn at its next pause. The turn is not cancelled. */
   | { type: 'send-queued' }
@@ -173,7 +173,7 @@ export function isTranscriptActivity(event: HarnessActivityEvent): boolean {
  * did not start it can show it as the pending message. `activities` and
  * `plan` are additive: a worker older than them sends text only. */
 /** The ids a client sent a turn with: its `sendId`, or the `queuedTurnId` of the queued message it ran. A worker that names them sends `{}` for a turn nobody gave an id to. */
-export type TurnSender = { sendId?: string; queuedTurnId?: string };
+export type TurnSender = { turnId?: string; sendId?: string; queuedTurnId?: string };
 
 export type LiveTurn = {
   text: string; waitingLabel: string; prompt?: string;
@@ -272,7 +272,7 @@ export type WorkerEvent =
       vendorWork?: true }
   /** The turn is over. `stopped`: it was stopped (Esc or Ctrl+C in any
    * window), so every window ends it as stopped, not finished. */
-  | { type: 'waiting-stop'; stopped?: true;
+  | { type: 'waiting-stop'; turn?: TurnSender; stopped?: true;
       /** What ended is the vendor's own background work (see waiting-start), not a turn a client sent. */
       vendorWork?: true }
   /** A Stop was accepted (a turn is being aborted, or one about to start
@@ -293,7 +293,7 @@ export type WorkerEvent =
    * The submitting client drops the prompt it echoed. Always followed by
    * `waiting-stop`. With `retry` the worker is going away (replaced by a newer build, moved): the prompt was not started and the sender sends
    * it again to the worker that replaces this one; no `turn-error` or `waiting-stop` follows. */
-  | { type: 'submit-rejected'; message: string; retry?: true }
+  | { type: 'submit-rejected'; message: string; retry?: true; sendId?: string; queuedTurnId?: string }
   /** A turn needs the vendor signed in. The worker has no terminal to run a
    * sign-in on, so ONE client runs it on its own and answers with
    * `sign-in-response`; the worker then retries the turn. Sent only to the

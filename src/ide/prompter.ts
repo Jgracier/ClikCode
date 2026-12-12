@@ -164,11 +164,12 @@ export class IdePrompter implements HarnessPrompter {
 
   /** An answer from the editor. Unknown ids are ignored: a request the
    * bridge already gave up on is simply late. */
-  answer(id: string, result: IdeUiResult): void {
+  answer(id: string, result: IdeUiResult): boolean {
     const resolve = this.pending.get(id);
-    if (!resolve) return;
+    if (!resolve) return false;
     this.pending.delete(id);
     resolve(result);
+    return true;
   }
 
   search(id: string, query: string): void {

@@ -50,6 +50,8 @@ export type OpenThought = { id?: string; text: string; heading?: string; seq: nu
  * (`content` is only what was typed), so a provider taking the conversation
  * over later still learns what an earlier request was about. */
 export type TranscriptMessage = {
+  /** Durable identity of the turn that produced this row. */
+  turnId?: string;
   role: 'user' | 'assistant'; content: string; activities?: TurnActivity[]; attachments?: string[];
   /** On an assistant message: its thoughts, plan, notices and approval
    * outcomes, offsets into `content` like `activities`. */
@@ -237,6 +239,8 @@ export interface HarnessSession {
   /** Crash-safe turn journal. It remains separate until completion so a
    * provider retry cannot accidentally submit the same user prompt twice. */
   pendingTurn?: {
+    turnId?: string;
+    messageId?: string;
     prompt: string;
     /** What the turn is waiting on while it makes no output by design: a private model finding a server or loading ('finding a server', 'starting model'). Gone with the first output. */
     waitingOn?: string;
@@ -346,7 +350,7 @@ export interface HarnessState {
    *  'provider-default', 'platform' -- and those fake ids then flowed into
    *  usage rollups as if a model by that name had served the request. An
    *  absent model is a fact; a fabricated one corrupts the accounting. */
-  invocations: Array<{ id: string; accountId: string; provider: string; model?: string; at: string; kind?: 'maintenance'; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; totalTokens?: number; costUsd?: number; costBreakdown?: { meteredUsd?: number; gpuUsd?: number }; credits?: number; sessionId?: string; latencyMs: number; contextProfile?: string; stopReason?: 'stopped' | 'error'; contextCalls?: number; contextSum?: number; shadowSum?: number }>;
+  invocations: Array<{ turnId?: string; id: string; accountId: string; provider: string; model?: string; at: string; kind?: 'maintenance'; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; totalTokens?: number; costUsd?: number; costBreakdown?: { meteredUsd?: number; gpuUsd?: number }; credits?: number; sessionId?: string; latencyMs: number; contextProfile?: string; stopReason?: 'stopped' | 'error'; contextCalls?: number; contextSum?: number; shadowSum?: number }>;
   /** Applies to every provider unless a providerSettings entry overrides it. */
   globalSettings: HarnessDefaultSettings;
   /** Keyed by AiLocalHarnessDefinition.provider; only the fields a user has set. */

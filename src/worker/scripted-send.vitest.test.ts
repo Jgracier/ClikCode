@@ -194,20 +194,20 @@ describe('a scripted send', () => {
     let ended = false;
     const scripted = sendScriptedTurn(config(), session.id, 'run the agents').then(() => { ended = true; });
     await new Promise((resolveWait) => setTimeout(resolveWait, 20));
-    fake.emit('event', { type: 'waiting-start', message: 'working', prompt: 'run the agents' });
+    fake.emit('event', { type: 'waiting-start', message: 'working', prompt: 'run the agents', turn: { turnId: 'own', sendId: (fake.sent.find((m) => (m as {type: string}).type === 'submit') as {sendId: string}).sendId } });
     const saved = await readState();
     saved.sessions.find((item) => item.id === session.id)!.messages = [
-      { role: 'user', content: 'run the agents' }, { role: 'assistant', content: 'six agents launched' },
+      { turnId: 'own', role: 'user', content: 'run the agents' }, { turnId: 'own', role: 'assistant', content: 'six agents launched' },
     ];
     await writeState(saved);
     fake.emit('event', { type: 'waiting-stop' });
     // The worker starts the background turn in the same tick it ends this one.
-    fake.emit('event', { type: 'waiting-start', message: 'background', vendorWork: true });
+    fake.emit('event', { type: 'waiting-start', message: 'background', vendorWork: true, turn: { turnId: 'own' } });
     await new Promise((resolveWait) => setTimeout(resolveWait, 600));
     expect(ended, 'still following the background turn').toBe(false);
     const later = await readState();
     const held = later.sessions.find((item) => item.id === session.id)!;
-    held.messages = [...(held.messages ?? []), { role: 'assistant', content: 'COLLECTED 24' }];
+    held.messages = [...(held.messages ?? []), { turnId: 'own', role: 'assistant', content: 'COLLECTED 24' }];
     await writeState(later);
     fake.emit('event', { type: 'waiting-stop' });
     await scripted;
@@ -262,10 +262,10 @@ describe('a scripted send', () => {
   }, 30_000);
 
   /** A fake attached client that records what the send gives the worker. */
-  const recording = () => {
+  const recording = (initialEvent?: unknown) => {
     const sent: Array<{ type: string; sendId?: string; origin?: unknown }> = [];
     const client: EventEmitter & { initialEvent?: unknown; send(message: unknown): void; close(): void } = Object.assign(new EventEmitter(), {
-      initialEvent: undefined as unknown,
+      initialEvent,
       send(message: unknown) { sent.push(message as never); },
       close() { client.emit('close'); },
     });
@@ -284,6 +284,7 @@ describe('a scripted send', () => {
     expect(sendId).toBeTruthy();
     client.emit('event', { type: 'waiting-start', message: 'working', prompt: 'check the release', turn: { sendId } });
     client.emit('event', { type: 'waiting-stop' });
+    client.emit('event', { type: 'waiting-start', message: 'working', prompt: 'check the release', turn: { turnId: 'later', sendId: 'other' } });
     await scripted;
     expect(ended).toBe(true);
   }, 30_000);
@@ -315,13 +316,64 @@ describe('a scripted send', () => {
     const abort = new AbortController();
     const scripted = sendScriptedTurn(config(), session.id, 'check the release', abort.signal).catch(() => undefined);
     await tick();
-    client.emit('event', { type: 'waiting-start', message: 'working', prompt: 'check the release', turn: { sendId: submitted()!.sendId } });
+    client.emit('event', { type: 'waiting-start', message: 'working', prompt: 'check the release', turn: { turnId: 'owned-turn', sendId: submitted()!.sendId } });
     abort.abort();
     await tick();
-    expect(sent.some((m) => m.type === 'cancel')).toBe(true);
+    expect(sent.find((m) => m.type === 'cancel')).toMatchObject({ target: { turnId: 'owned-turn', sendId: submitted()!.sendId } });
     client.emit('event', { type: 'waiting-stop', stopped: true });
     await scripted;
   }, 30_000);
+
+  it('returns this turn rather than a newer prompt and answer saved before the result is read', async () => {
+    const session = await gatewaySession();
+    const { client, submitted } = recording();
+    vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValue(client as unknown as WorkerClient);
+    const printed: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { printed.push(String(chunk)); return true; });
+    const scripted = sendScriptedTurn(config(), session.id, 'own request');
+    await tick();
+    const sendId = submitted()!.sendId!;
+    client.emit('event', { type: 'waiting-start', message: 'working', prompt: 'own request', turn: { turnId: 'own', sendId } });
+    const saved = await readState({ transcripts: [session.id] });
+    saved.sessions.find((s) => s.id === session.id)!.messages = [
+      { id: sendId, turnId: 'own', role: 'user', content: 'own request' },
+      { turnId: 'own', role: 'assistant', content: 'OWN ANSWER' },
+      { turnId: 'foreign', role: 'user', content: 'a later request' },
+      { turnId: 'foreign', role: 'assistant', content: 'FOREIGN ANSWER' },
+    ];
+    await writeState(saved);
+    client.emit('event', { type: 'waiting-stop', turn: { turnId: 'own', sendId } });
+    client.emit('event', { type: 'waiting-start', message: 'working', turn: { turnId: 'foreign', sendId: 'other' } });
+    await scripted;
+    expect(printed.join('')).toContain('OWN ANSWER');
+    expect(printed.join('')).not.toContain('FOREIGN ANSWER');
+  });
+
+  it('settles a rejection before waiting-start, by the submit id', async () => {
+    const session = await gatewaySession();
+    const { client, submitted } = recording();
+    vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValue(client as unknown as WorkerClient);
+    const scripted = sendScriptedTurn(config(), session.id, 'reject me').catch((error: unknown) => error);
+    await tick();
+    client.emit('event', { type: 'submit-rejected', message: 'Cannot accept', sendId: submitted()!.sendId });
+    expect(await scripted).toMatchObject({ message: 'Cannot accept' });
+  });
+
+  it('reattaches to a foreign turn without keeping cancellation ownership', async () => {
+    const session = await gatewaySession();
+    const first = recording();
+    const second = recording({ type: 'snapshot', session, live: { text: '', waitingLabel: 'working', turn: { turnId: 'foreign', sendId: 'someone-else' } } });
+    vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValueOnce(first.client as unknown as WorkerClient).mockResolvedValue(second.client as unknown as WorkerClient);
+    const abort = new AbortController();
+    const scripted = sendScriptedTurn(config(), session.id, 'own task', abort.signal).catch(() => undefined);
+    await tick();
+    first.client.emit('event', { type: 'waiting-start', message: 'working', prompt: 'own task', turn: { turnId: 'own', sendId: first.submitted()!.sendId } });
+    first.client.emit('close');
+    await tick();
+    abort.abort();
+    await scripted;
+    expect(second.sent.some((m) => m.type === 'cancel')).toBe(false);
+  });
 
   it('on a worker that does not name turns, takes the first turn with its words and not a later one', async () => {
     const session = await gatewaySession();

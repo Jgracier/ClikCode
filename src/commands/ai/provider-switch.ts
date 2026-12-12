@@ -11,9 +11,9 @@ import { hasAuthEvidence } from '../../harness/accounts/auth-files.js';
 import { inspectNativeHarnessForPicker } from '../../harness/transport/native/inspect.js';
 import { loginNativeHarness } from '../../harness/transport/native/login.js';
 import { nativeProfileEnvironment } from '../../harness/transport/profile-environment.js';
-import { providerState, type ProviderStatus } from '../../session/provider-status.js';
+import { providerState, providerStateOf, type ProviderStatus } from '../../session/provider-status.js';
 import { TERMINAL } from '../../tui/active-terminal.js';
-import { signInCancelledLine, signInOutcomeSaid, syncAccountIdentityAfterLogin, withSignIn } from '../account.js';
+import { accountSignedOutOnDisk, signInCancelledLine, signInOutcomeSaid, syncAccountIdentityAfterLogin, withSignIn } from '../account.js';
 
 export type ProviderSwitchOutcome = 'switched' | 'unchanged' | 'signed-in' | 'sign-in-cancelled' | 'sign-in-failed';
 
@@ -47,7 +47,9 @@ export async function prepareProviderSwitch(
   harness: AiLocalHarnessDefinition, state: HarnessState, account: AiHarnessAccount | undefined, prompter: HarnessPrompter | undefined, moves: boolean,
 ): Promise<ProviderSwitch> {
   const installed = (await inspectNativeHarnessForPicker(harness).catch(fallback('commands/ai/provider-switch', { installed: false }))).installed;
-  const standing = await providerState(harness, state.accounts, installed);
+  const standing = account && !harness.signInOptional
+    ? providerStateOf(harness, installed, account.status === 'ready' && await accountSignedOutOnDisk(account) === false)
+    : await providerState(harness, state.accounts, installed);
   const base: ProviderSwitch = {
     provider: harness.command, name: harness.displayName, status: standing.status, ...(standing.compat ? { compat: true as const } : {}),
     signedIn: standing.status === 'ready', outcome: moves ? 'switched' : 'unchanged',

@@ -131,6 +131,18 @@ export function createLiveCommands(ctx: WorkerContext) {
    * long as it runs (no clock: the sub-agents are what is being asked about, and they are listed). */
   let agentStopAsked: AbortController | undefined;
   const handleCancel = async (socket: Socket, command: Extract<ClientCommand, { type: 'cancel' }>): Promise<void> => {
+    // Enforce ownership in the worker, where it cannot race the next turn starting.
+    const target = command.target;
+    const active = observer.turnSender;
+    if (target && !(active && (
+      target.turnId !== undefined ? target.turnId === active.turnId
+        : target.sendId !== undefined ? target.sendId === active.sendId
+          : target.queuedTurnId !== undefined && target.queuedTurnId === active.queuedTurnId
+    ))) {
+      lifecycle('worker.cancel', { ...originFields(command), stopped: 'nothing (different turn)' });
+      sendEvent(socket, { type: 'stop-done', nothing: true });
+      return;
+    }
     // The vendor's work is over and only the record is being saved: nothing is
     // left to stop, and the turn must not be labelled stopped.
     if (ctx.activeController && ctx.turnWorkDone) {
