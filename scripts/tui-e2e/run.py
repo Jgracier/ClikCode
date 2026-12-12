@@ -756,7 +756,7 @@ SCENARIOS = {
             ('wait_for', 'now it submits twice', 20), ('settle', 0.5), ('snap', 'board-updated'),
             ('keys', '\x1b[D'), ('wait_for', 'Machines', 20), ('settle', 0.5), ('snap', 'machines'),
             ('keys', '\x1b[C'), ('wait_for', 'Fix the login page', 20), ('settle', 0.5),
-            ('keys', '\x1b[B'), ('keys', '\x1b[C'), ('wait_for', 'The folder /', 10), ('snap', 'opened'),
+            ('keys', '\x1b[C'), ('wait_for', 'The folder /', 10), ('snap', 'opened'),
             ('type', 'check the remote'), ('wait_for', 'Remote answer received.', 15), ('snap', 'answered'),
             ('type', '/provider'), ('wait_for', 'Choose a provider', 10), ('keys', '\x1b[B'), ('keys', '\r'),
             ('wait_for', 'Claude Code', 10), ('snap', 'provider-changed'),
@@ -2901,8 +2901,8 @@ SCENARIOS = {
         'dup_ok': ['Ran 2 commands'],
         'final_once': ['Running two checks at once.', 'Both checks are done.'],
     },
-    # 5: a child begun after text the parent wrote is drawn after that text,
-    # and two concurrent children each have a slot at once.
+    # 5: running children share the parent's live progress row. Its completed
+    # row follows the notes, at the same position after reopening the chat.
     'child-order': {
         'turns': [{'emits': [
             {'op': 'text', 'text': 'Starting the investigation.\n\n'},
@@ -2917,12 +2917,14 @@ SCENARIOS = {
             {'op': 'child-end', 'id': 'c2', 'parent': 'ag1'},
             {'op': 'agent-end', 'id': 'ag1', 'result': 'investigated'},
             {'op': 'text', 'text': 'The investigation is complete.'}]}],
-        'steps': [('type', 'investigate'), ('wait_for', 'The investigation is complete.', 40), ('settle', 3), ('restart', 6), ('settle', 1)],
+        'steps': [('type', 'investigate'), ('wait_for', 'The investigation is complete.', 40), ('settle', 3),
+                  ('restart', 6), ('keys', '\x1b[D'), ('settle', 1), ('keys', '\x1b[B'), ('keys', '\r'),
+                  ('wait_for', 'The investigation is complete.', 10), ('settle', 1)],
         'watch': [],
         # The agent began before the notes; its children began after them.
         'always_order': [('Notes written while the agent works.', 'Agent Task: investigate'),
                          ('Notes written while the agent works.', 'child-alpha'), ('Notes written while the agent works.', 'child-bravo')],
-        'ever_together': [('Agent Task: investigate', 'child-alpha'), ('Agent Task: investigate', 'child-bravo')],
+        'ever_together': [('Agent Task: investigate', 'child-bravo')],
         'final_once': ['Notes written while the agent works.', 'The investigation is complete.'],
         'final_in_order': ['Starting the investigation.', 'Notes written while the agent works.', 'Agent Task: investigate', 'The investigation is complete.'],
     },
