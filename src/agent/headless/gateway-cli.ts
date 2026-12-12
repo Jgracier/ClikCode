@@ -1,6 +1,7 @@
 /** The environment of a `claude` run whose model comes from the Gateway: the Gateway's Messages API, the Gateway key, a config directory of its
  * own. Nothing of the user's subscription reaches it (the same scrub as a subscription run, then the Gateway's address and key), and the
- * calls carry `x-tags: feature=<feature>` so the usage log tells this work apart. */
+ * calls carry `x-tags: feature=<feature>` so the usage log tells this work apart, and `x-clikdeploy-spend: subsidized`: the Gateway serves them from
+ * credit, a subscription or a free tier only and refuses (never charges) when none can, so a route can never fall through to a paid source. */
 import { subscriptionCliEnvironment } from '../../harness/transport/profile-environment.js';
 import { gatewayFeatureHeaders } from '../../gateway/feature-tag.js';
 
@@ -9,7 +10,7 @@ export function gatewayCliEnvironment(connection: { baseUrl: string; apiKey: str
   environment.ANTHROPIC_BASE_URL = connection.baseUrl;
   environment.ANTHROPIC_AUTH_TOKEN = connection.apiKey;
   environment.CLAUDE_CONFIG_DIR = configDir;
-  environment.ANTHROPIC_CUSTOM_HEADERS = `x-tags: ${gatewayFeatureHeaders(feature)['x-tags']}`;
+  environment.ANTHROPIC_CUSTOM_HEADERS = `x-tags: ${gatewayFeatureHeaders(feature)['x-tags']}\nx-clikdeploy-spend: subsidized`;
   environment.DISABLE_AUTOUPDATER = '1';
   environment.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
   return environment;
