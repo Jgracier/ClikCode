@@ -48,7 +48,7 @@ const BACK = ${JSON.stringify(back)};
 const WATCH = ${JSON.stringify(watch)};
 const canvas = $('c'), ctx = canvas.getContext('2d', { alpha: false });
 const stage = $('stage'), app = $('app'), overlays = $('overlays'), box = $('fit');
-const T = window.__handoff = { frames: 0, latency: 0, connected: false, ended: false, mode: 'touch', fields: 0, overlays: 0 };
+const T = window.__handoff = { frames: 0, latency: 0, connected: false, ended: false, mode: 'touch', fields: 0, overlays: 0, sent: 0, dropped: 0 };
 let ws = null, retry = 0, finished = false, sentAt = 0, lastSize = '';
 
 // Touch on a phone or tablet, mouse on a computer; the button beside Done switches, and says what it would switch to.
@@ -60,14 +60,21 @@ T.mode = mode;
 const showMode = () => { if (!WATCH) $('mode').textContent = mode === 'touch' ? 'Mouse' : 'Touch'; };
 showMode();
 
-const veil = (text) => { $('veilText').textContent = text || ''; $('veil').classList.toggle('on', Boolean(text)); };
-$('veil').addEventListener('click', () => { if (T.takenOver && !finished) { veil('Connecting…'); connect(); } });
+// What the veil is saying: about the link (connecting, reconnecting, a tap that could not be sent), which the next picture from the page ends, or something
+// final (the link ended, another window has it, finishing), which a picture does not.
+let veilAbout = 'link';
+const veil = (text, about) => { veilAbout = text ? (about || 'final') : ''; $('veilText').textContent = text || ''; $('veil').classList.toggle('on', Boolean(text)); };
+$('veil').addEventListener('click', () => { if (T.takenOver && !finished) { veil('Connecting…', 'link'); connect(); } });
 const send = (o) => { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } return false; };
+let seq = 0;
 const input = (o) => {
   if (!sentAt) sentAt = performance.now();
+  // Numbered, so the computer can tell input that never arrived from input that was never sent: a number that jumps is logged there.
+  o.q = ++seq;
   const sent = send(o);
+  if (sent) T.sent++;
   // A tap or key that cannot be sent is said, never dropped quietly.
-  if (!sent && !finished) { T.dropped = (T.dropped || 0) + 1; veil(T.takenOver ? $('veilText').textContent : 'Not connected: your last tap did not reach the page. Reconnecting…'); }
+  if (!sent && !finished) { T.dropped++; if (!T.takenOver) veil('Not connected: your last tap did not reach the page. Reconnecting…', 'link'); }
   return sent;
 };
 const round1 = (n) => Math.round(n * 10) / 10;
@@ -116,7 +123,8 @@ const drawNewest = async () => {
       ctx.drawImage(bitmap, 0, 0);
       if (bitmap.close) bitmap.close();
       T.frames++;
-      if (T.frames === 1) veil('');
+      // A picture from the page means the link is up: whatever the veil said about the link (connecting, reconnecting, a tap not sent) is no longer true.
+      if (veilAbout === 'link') veil('');
       if (sentAt) { T.latency = Math.round(performance.now() - sentAt); sentAt = 0; $('ms').textContent = T.latency + ' ms'; }
     } catch (error) { /* a frame that cannot be drawn is skipped */ }
     send({ t: 'ack' });
@@ -144,7 +152,7 @@ const connect = () => {
     let alive = true;
     try { alive = (await fetch(base + '/ping', { cache: 'no-store' })).status !== 410; } catch (error) { alive = true; }
     if (!alive) { finished = true; T.ended = true; veil(WATCH ? 'This view has ended. Ask ClikCode to show the tab again.' : 'This link has ended. Ask ClikCode for a new one if you still need it.'); return; }
-    veil('Reconnecting…');
+    veil('Reconnecting…', 'link');
     setTimeout(connect, Math.min(1000, 150 * retry));
   };
   ws.onmessage = (event) => {
@@ -323,10 +331,19 @@ document.body.addEventListener('touchmove', (e) => { if (!(onField && !dragged))
 // A computer's own mouse and keyboard.
 let down = null, lastMove = 0;
 const at = (e) => { const r = canvas.getBoundingClientRect(); return { x: round1((e.clientX - r.left) / K), y: round1((e.clientY - r.top) / K) }; };
+const overlayField = (n) => { const o = n && n.closest && n.closest('#overlays > *'); return o ? fields.find((f) => String(f.i) === o.dataset.i) : undefined; };
 stage.addEventListener('mousedown', (e) => {
-  if (isOverlay(e.target)) return;
+  const p = at(e);
+  if (isOverlay(e.target)) {
+    // The phone's own input under the pointer takes the focus and the caret (left alone here), and the page is told of the click too: a field that
+    // opens a list, a date, a suggestion or a caret of its own answers a click, and without it only typing would reach it.
+    const f = overlayField(e.target);
+    down = { x: p.x, y: p.y, held: e.button !== 0 || holds(f) };
+    if (!down.held) input({ t: 'mouse', k: 'd', b: e.button, ...p });
+    return;
+  }
   canvas.focus();
-  const p = at(e), f = fieldAt(p.x, p.y);
+  const f = fieldAt(p.x, p.y);
   if (document.activeElement && isOverlay(document.activeElement)) document.activeElement.blur();
   down = { x: p.x, y: p.y, held: holds(f) && e.button === 0 };
   if (!down.held) input({ t: 'mouse', k: 'd', b: e.button, ...p });
@@ -339,9 +356,14 @@ window.addEventListener('mouseup', (e) => {
 stage.addEventListener('mousemove', (e) => { const now = performance.now(); if (now - lastMove < 16 || (down && down.held)) return; lastMove = now; send({ t: 'mouse', k: 'm', down: down ? 1 : 0, ...at(e) }); });
 stage.addEventListener('wheel', (e) => { e.preventDefault(); input({ t: 'mouse', k: 'w', dx: e.deltaX, dy: e.deltaY, ...at(e) }); }, { passive: false });
 const NAMED = ['Enter', 'Tab', 'Backspace', 'Delete', 'Escape', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
+// A character made with Alt is a character: an Option key on a Mac, AltGr elsewhere (Windows reports it as Control and Alt together). Control or Command
+// with a key is a shortcut, and a plain Alt with a key is a menu's: neither is this page's to type.
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
 canvas.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (NAMED.includes(e.key)) { e.preventDefault(); input({ t: 'key', key: e.key }); }
+  if (e.isComposing) return;
+  const altGraph = Boolean(e.getModifierState && e.getModifierState('AltGraph')) || (e.ctrlKey && e.altKey);
+  if (e.metaKey || (e.ctrlKey && !altGraph) || (e.altKey && !altGraph && !IS_MAC)) return;
+  if (NAMED.includes(e.key)) { e.preventDefault(); input({ t: 'key', key: e.key, ...(e.shiftKey ? { shift: true } : {}) }); }
   else if (e.key.length === 1) { e.preventDefault(); input({ t: 'text', s: e.key }); }
 });
 
