@@ -17,6 +17,7 @@ import { currentToolName } from '../agent/computer/tool-names.js';
 import { untilInputEnds } from '../cli/stop-signal.js';
 import { quiet } from '../runtime/lifecycle-log.js';
 import { DEFER_COMPUTER_TOOLS_ENV } from '../agent/mcp/config.js';
+import { holdTools, readHeldTools } from '../agent/mcp/held-tools.js';
 
 type Rpc = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Record<string, any> };
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -45,6 +46,12 @@ function listComputerTools(): void { if (!computerListed) { computerListed = tru
 export function takeListChanged(): boolean { const changed = listChanged; listChanged = false; return changed; }
 /** For tests: as a session of a harness that re-reads tool lists starts. */
 export function deferComputerTools(defer: boolean): void { computerListed = !defer; listChanged = false; }
+
+/** The chat has the computer tools loaded from now on, through a restart of this server (agent/mcp/held-tools.ts). */
+async function rememberComputerTools(chat: () => Promise<string | undefined>): Promise<void> {
+  const id = await chat().catch(quiet('commands/mcp-serve'));
+  await holdTools(id, (current) => (current.computer ? undefined : { ...current, computer: true })).catch(quiet('commands/mcp-serve'));
+}
 
 const firstSentence = (text: string): string => text.split(/\n|\. /)[0]!.slice(0, 90);
 
@@ -84,13 +91,20 @@ export async function handleMcpRequest(message: Rpc, call = callInWorker, chat =
       return reply({ protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'clikcode', version: '1' }, instructions: CONVERSATION_TOOLS_NOTE });
     }
     case 'ping': return reply({});
-    case 'tools/list': { listedStamp = await installedBuildStamp(); return reply({ tools: await tools() }); }
+    case 'tools/list': {
+      listedStamp = await installedBuildStamp();
+      // A server started again (a worker replaced for a newer build, a reconnect) lists the computer tools the chat already loaded:
+      // what was loaded stays in the chat's tool list instead of going back behind the loader.
+      if (!computerListed && readHeldTools(await chat().catch(quiet('commands/mcp-serve'))).computer) computerListed = true;
+      return reply({ tools: await tools() });
+    }
     case 'tools/call': {
       const name = currentToolName(String(message.params?.name ?? ''));
       if (name === LOAD_COMPUTER_TOOLS) {
         const computer = await computerTools();
         if (!computer.length) return reply({ content: [{ type: 'text', text: 'Computer use is off (clikcode computer on turns it on).' }], isError: true });
         listComputerTools();
+        await rememberComputerTools(chat);
         return reply({ content: [{ type: 'text', text: `Loaded ${computer.map(tool => tool.name).join(', ')}: they are in your tool list now.` }], isError: false });
       }
       const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
@@ -107,6 +121,7 @@ export async function handleMcpRequest(message: Rpc, call = callInWorker, chat =
       // A computer tool is known whether computer use is on or not: off, the worker refuses it in plain words.
       if (!(await toolSet()).some(tool => tool.name === name)) return { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `Unknown tool "${name}".` } };
       listComputerTools(); // called by name without loading: list it from now on
+      await rememberComputerTools(chat);
       try {
         const result = await call({ tool: name, args });
         // A rejected call after a rebuild is most likely the caller's cached tool list: say so, and say what to do.

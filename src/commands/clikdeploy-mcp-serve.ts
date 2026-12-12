@@ -15,7 +15,8 @@
  * is not asked a second time by the account's assistant mode. */
 import { createInterface } from 'node:readline';
 import { openTransport, type McpTransport } from '../agent/mcp/transport.js';
-import { clikDeployConnection, clikDeployConnectionCandidates, type ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
+import { clikDeployConnection, clikDeployConnectionCandidates, CLIKDEPLOY_CHAT_ENV, type ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
+import { holdTools, readHeldTools, withUsed } from '../agent/mcp/held-tools.js';
 import { CLIKDEPLOY_CORE_TOOLS, PERMISSION_MODE_HEADER } from '../gateway/mcp.js';
 import { untilInputEnds } from '../cli/stop-signal.js';
 import { quiet } from '../runtime/lifecycle-log.js';
@@ -28,6 +29,8 @@ const AREA = 'commands/clikdeploy-mcp-serve';
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
 export const CLIKDEPLOY_TOOL_PREFIX = 'clikdeploy_';
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+/** The header the platform reads to keep the tools this chat holds in its listing (clikdeploy packages/clikagents tool-search/held.ts). */
+const HELD_TOOLS_HEADER = 'x-clikdeploy-held-tools';
 const MODES = new Set(['ask', 'auto', 'bypass']);
 /** A harness waits for the tool list before the session's first step; a slow or absent platform must not hold it. */
 const LIST_WAIT_MS = 8_000;
@@ -50,6 +53,8 @@ export interface ClikDeployProxyOptions {
   connections?: () => ClikDeployConnection[];
   /** The chat's permission mode now; undefined leaves it to the account's assistant mode. */
   permissionMode?: () => Promise<string | undefined>;
+  /** The chat this process answers for (default: CLIKCODE_CLIKDEPLOY_CHAT): what it was listed and used is kept for it (agent/mcp/held-tools.ts). */
+  chat?: string;
 }
 
 /** The permission mode of the chat whose worker started this process, as stored now (a /permissions change applies
@@ -128,26 +133,49 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
     if (mode) headers[PERMISSION_MODE_HEADER] = mode; else delete headers[PERMISSION_MODE_HEADER];
   }
 
+  /** The chat this process answers for; none (a plain terminal session) holds nothing between listings. */
+  const chat = options.chat ?? process.env[CLIKDEPLOY_CHAT_ENV];
+  /** search_tools and call_tool are always there: a platform that left one out still gets the stable name. */
+  const withStable = (core: Json[]): Json[] => [...core, ...FALLBACK_TOOLS.filter((fallback) => !core.some((tool) => tool.name === fallback.name))];
+
   async function listTools(): Promise<Json[]> {
+    const kept = readHeldTools(chat).clikdeploy;
     try {
       const { transport, connection, headers } = await open();
       await prepare(headers, connection);
-      const listed = await transport.request('tools/list', {}, { timeoutMs: LIST_WAIT_MS });
+      // The chat says what it holds, so the platform keeps each such tool its surface still serves: a release that moved its pin sets
+      // does not take a tool the chat already has.
+      const holds = [...new Set([...(kept?.tools ?? []).map((tool) => String(tool.name)), ...(kept?.used ?? [])])];
+      if (holds.length) headers[HELD_TOOLS_HEADER] = holds.join(','); else delete headers[HELD_TOOLS_HEADER];
+      const listed = await transport.request('tools/list', {}, { timeoutMs: LIST_WAIT_MS }).finally(() => { delete headers[HELD_TOOLS_HEADER]; });
+      // The key the chat was handed answered for it before and does not now (it expired between turns, or was revoked with the turn):
+      // the machine's sign-in would list another identity's tools, so the chat keeps what it was given.
+      if (kept?.keyed && !connection.chat) return withStable(kept.tools);
       const tools = (Array.isArray(listed.tools) ? listed.tools : []) as Json[];
       // A lean chat (the canvas bar's) is listed what the platform chose for it, every one loaded from the start: they are few and
       // used on most turns. Any other chat has the everyday core, behind the harness's own tool search when it has one.
       const core = connection.lean
         ? tools.map((tool) => ({ ...tool, _meta: { ...tool._meta, [ALWAYS_LOAD]: true } }))
         : tools.filter((tool) => CLIKDEPLOY_CORE_TOOLS.includes(String(tool.name)));
-      // search_tools and call_tool are always there: a platform that left one out still gets the stable name.
-      const missing = FALLBACK_TOOLS.filter((fallback) => !core.some((tool) => tool.name === fallback.name));
-      return [...core, ...missing];
+      // This answer is the chat's: what the platform serves it now replaces what it was given (a tool the person switched off goes).
+      await holdTools(chat, (current) => ({ ...current, clikdeploy: { keyed: Boolean(connection.chat), tools: core, used: current.clikdeploy?.used ?? [] } })).catch(quiet(AREA));
+      return withStable(core);
     } catch (error) {
       // A refused key is set aside and the listing asked again with the next; otherwise: not signed in, refused, or unreachable.
-      // The session starts anyway, and a call says why.
+      // The session starts anyway, and a call says why. A chat that was listed before keeps that listing meanwhile.
       if (refusedSignIn(error) && setAsideRefused()) return listTools();
-      return [...FALLBACK_TOOLS];
+      return kept ? withStable(kept.tools) : [...FALLBACK_TOOLS];
     }
+  }
+
+  /** A tool that ran (by its name or through call_tool) stays listed for the chat from now on. */
+  async function noteUsed(name: string, args: Json): Promise<void> {
+    const target = name === 'call_tool' ? args.name : name;
+    if (typeof target !== 'string' || !target || target === 'search_tools' || target === 'call_tool') return;
+    await holdTools(chat, (current) => {
+      const held = current.clikdeploy;
+      return held ? { ...current, clikdeploy: { ...held, used: withUsed(held.used, target) } } : undefined;
+    }).catch(quiet(AREA));
   }
 
   async function callTool(name: string, args: Json): Promise<Json> {
@@ -158,7 +186,9 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
       try {
         const opened = await open();
         await prepare(opened.headers, opened.connection);
-        return await opened.transport.request('tools/call', { name, arguments: args }, { timeoutMs: CALL_WAIT_MS });
+        const result = await opened.transport.request('tools/call', { name, arguments: args }, { timeoutMs: CALL_WAIT_MS });
+        if (result?.isError !== true) await noteUsed(name, args);
+        return result;
       } catch (error) {
         if (refusedSignIn(error)) { if (setAsideRefused()) { attempt = -1; continue; } return text(SIGN_IN_AGAIN); }
         // A connection the platform dropped (a forgotten session, a restart) is opened again once.

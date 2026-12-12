@@ -97,3 +97,23 @@ it('lists the computer tools behind one loader for a harness that re-reads tool 
     expect(after.result.tools.map(tool => tool.name)).not.toContain(LOAD_COMPUTER_TOOLS);
   } finally { deferComputerTools(false); await rm(file, { force: true }); }
 });
+
+it('lists the computer tools a chat already loaded when the server starts again, instead of putting them back behind the loader', async () => {
+  const { deferComputerTools, LOAD_COMPUTER_TOOLS } = await import('./mcp-serve.js');
+  const { stateDirectory } = await import('../session/store/paths.js');
+  const held = `${stateDirectory()}/mcp-held/held-chat-test.json`;
+  const chat = async () => 'held-chat-test';
+  const list = async () => ((await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, undefined, chat)) as unknown as ListResult).result.tools.map(tool => tool.name);
+  try {
+    await writeFile(file, copy(''));
+    deferComputerTools(true);
+    expect(await list()).toContain(LOAD_COMPUTER_TOOLS);
+    await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: LOAD_COMPUTER_TOOLS, arguments: {} } }, undefined, chat);
+    deferComputerTools(true); // the worker was replaced: a new process, the harness lists again
+    const names = await list();
+    expect(names).toContain('browser_use');
+    expect(names).not.toContain(LOAD_COMPUTER_TOOLS);
+    deferComputerTools(true);
+    expect(((await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, undefined, async () => 'another-chat')) as unknown as ListResult).result.tools.map(tool => tool.name)).toContain(LOAD_COMPUTER_TOOLS); // another chat still starts behind the loader
+  } finally { deferComputerTools(false); await rm(file, { force: true }); await rm(held, { force: true }); }
+});
