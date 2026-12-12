@@ -14,7 +14,7 @@ const boxes = (extra: string) => Array.from({ length: 6 }, (_, index) => `<input
 it.skipIf(!enabled)('types one emailed digit into each of six single-digit boxes, and leaves other boxes alone', async () => {
   const { askForFills, observeComputerPage } = await import('./computer-web.js');
   const stateDir = await mkdtemp(join(tmpdir(), 'clikcode-split-code-'));
-  const browser = await chromium.launch({ channel: 'chrome', headless: false });
+  const browser = await chromium.launch({ channel: 'chrome', headless: process.env.CLIKCODE_BROWSER_HEADLESS === '1' });
   try {
     const page = await browser.newPage();
     await page.goto(`data:text/html,${encodeURIComponent(`<h1>Enter the code</h1><div id=otp>${boxes('')}</div>

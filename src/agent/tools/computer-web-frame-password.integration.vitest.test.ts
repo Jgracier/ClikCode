@@ -11,7 +11,7 @@ const enabled = process.env.CLIKCODE_COMPUTER_SMOKE === '1';
 it.skipIf(!enabled)('reads the password rules in the frame that holds the box', async () => {
   const { askForFills, observeComputerPage } = await import('./computer-web.js');
   const stateDir = await mkdtemp(join(tmpdir(), 'clikcode-frame-password-'));
-  const browser = await chromium.launch({ channel: 'chrome', headless: false });
+  const browser = await chromium.launch({ channel: 'chrome', headless: process.env.CLIKCODE_BROWSER_HEADLESS === '1' });
   try {
     const page = await browser.newPage();
     const form = '<h2>Create your password</h2><label>Password <input type="password" name="user[password]" minlength="30" aria-describedby="rule"></label><p id="rule">Must be at least 30 characters.</p><label>Confirm password <input type="password" name="user[password_confirmation]"></label><button>Activate</button>';
