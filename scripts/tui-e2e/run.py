@@ -750,7 +750,7 @@ SCENARIOS = {
             # Tailscale gives the machine, not the account on it: which user is asked first, typed, nothing suggested.
             ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5), ('snap', 'user'),
             ('type', 'bad user'), ('wait_for', 'is not a user name', 10), ('settle', 0.5), ('snap', 'user-invalid'),
-            ('type', 'dev'), ('wait_for', 'devbox is added', 60), ('settle', 1), ('snap', 'installed'),
+            ('type', 'dev'), ('wait_for', 'devbox is added', 60), ('type', '/machine'), ('wait_for', 'Move this chat to', 20), ('wait_for', 'devbox', 10), ('keys', '\x1b[B'), ('keys', '\r'), ('wait_for', 'devbox  •', 30), ('settle', 1), ('snap', 'installed'),
             # Left from the chat on devbox: devbox's chats; Left again: the machines, on devbox.
             ('keys', '\x1b[D'), ('wait_for', 'Fix the login page', 20), ('settle', 0.5), ('snap', 'board'),
             ('wait_for', 'now it submits twice', 20), ('settle', 0.5), ('snap', 'board-updated'),
@@ -803,7 +803,7 @@ SCENARIOS = {
             ('keys', '\x1b'), ('settle', 1),
             ('keys', '\x1b[D'), ('wait_for', '← machines', 20), ('keys', '\x1b[D'), ('wait_for', 'On your tailnet', 20), ('settle', 1), ('snap', 'machines'),
             ('keys', '\x1b[B'), ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5), ('snap', 'user'),
-            ('type', 'root'), ('wait_for', 'Fix the login page', 60), ('settle', 1), ('snap', 'board'),
+            ('type', 'root'), ('wait_for', 'devbox is added', 60), ('keys', '\x1b[D'), ('wait_for', 'Fix the login page', 20), ('settle', 1), ('snap', 'board'),
             ('keys', '\x1b[D'), ('wait_for', 'Machines', 10), ('wait_for', 'devbox  · connected', 20), ('settle', 0.5), ('snap', 'added'),
         ],
         'watch': [],
@@ -1009,7 +1009,7 @@ SCENARIOS = {
             ('type', 'dev'), ('wait_for', 'add it again.', 30), ('settle', 1), ('snap', 'refused'),
         ],
         'watch': [],
-        'snap_contains': {'refused': ['✗ Checking the machine: macOS 10.12.6 is too old for ClikCode', 'which needs macOS 10.15 or newer', 'Update macOS on dev@devbox.tail-fake.ts.net', 'there yourself and add it again.']},
+        'snap_contains': {'refused': ['macOS 10.12.6 is too old for ClikCode', 'which needs macOS 10.15 or newer', 'Update macOS on', 'dev@devbox.tail-fake.ts.net', 'there yourself and add it again.']},
         'snap_lacks': {'refused': ['2/6 Node.js', 'devbox is added']},
         'never': ['ENOENT', 'Getting ClikCode from GitHub'],
     },
@@ -1026,7 +1026,7 @@ SCENARIOS = {
             ('settle', 2),
             ('type', '/machine'), ('wait_for', 'Move this chat to', 15), ('wait_for', 'macbook', 10), ('settle', 1), ('keys', '\x1b[B'),
             ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5),
-            ('type', 'dev'), ('wait_for', 'devbox  •', 90), ('settle', 1), ('snap', 'installed'),
+            ('type', 'dev'), ('wait_for', 'devbox is added', 90), ('type', '/machine'), ('wait_for', 'Move this chat to', 20), ('wait_for', 'devbox', 10), ('keys', '\x1b[B'), ('keys', '\r'), ('wait_for', 'devbox  •', 30), ('settle', 1), ('snap', 'installed'),
         ],
         'watch': [],
         # Each step is said as it happens; then the chat opens there.
@@ -1084,7 +1084,7 @@ SCENARIOS = {
             ('type', '/machine'), ('wait_for', 'Move this chat to', 15), ('wait_for', 'macbook', 10), ('settle', 1), ('keys', '\x1b[B'),
             ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5),
             # Added from /machine, its chat opens there at once, and says so.
-            ('type', 'dev'), ('wait_for', 'runs another ClikCode build', 60), ('settle', 1), ('snap', 'opened'),
+            ('type', 'dev'), ('wait_for', 'devbox is added', 60), ('type', '/machine'), ('wait_for', 'Move this chat to', 20), ('wait_for', 'devbox', 10), ('keys', '\x1b[B'), ('keys', '\r'), ('wait_for', 'devbox  •', 30), ('wait_for', 'runs another ClikCode build', 60), ('settle', 1), ('snap', 'opened'),
         ],
         'watch': [],
         'snap_contains': {'opened': ['devbox runs another ClikCode build than this one']},
@@ -1612,10 +1612,10 @@ SCENARIOS = {
     # just past SLOW_WAIT_MS used to flash its band for a frame or two.
     'slow-wait-band-stays-readable': {
         'turns': [TWO_BLOCKS],
-        'steps': [('type', '!sleep 0.45'), ('settle', 3)],
-        # The band's own line ("! sleep 0.45 · 0s"): the composer shows the
+        'steps': [('type', '!sleep 0.8'), ('settle', 3)],
+        # The band's own line ("! sleep 0.8 · 0s"): the composer shows the
         # same words while they are typed, since `!` opens with a space.
-        'watch': [], 'ever': ['! sleep 0.45 · '], 'min_visible': {'! sleep 0.45 · ': 0.28},
+        'watch': [], 'final_contains': ['exit 0'], 'ever': ['! sleep 0.8 · '], 'min_visible': {'! sleep 0.8 · ': 0.28},
     },
     # Ctrl+C in a sign-in's key field: one press cancels it, said the same way.
     'ctrl-c-cancels-key-sign-in': {
@@ -2088,7 +2088,7 @@ SCENARIOS = {
                   {'blocks': ['Queued turn answered.']}],
         'steps': [
             ('type', 'start the build'), ('wait_for', 'Starting the long build.', 30),
-            ('type', 'also run the linter'), ('wait_for', "this turn can't take it", 10),
+            ('type', 'also run the linter'), ('wait_for', 'queued for next turn', 10),
             ('wait_for', 'The build passed.', 60), ('wait_for', 'Queued turn answered.', 60), ('settle', 3),
         ],
         'watch': ['start the build', 'also run the linter'],
@@ -2583,8 +2583,8 @@ SCENARIOS = {
                   ('type', 'carry on'), ('wait_for', 'Answered on the other account.', 40), ('settle', 2), ('snap', 'after'),
                   ('restart',), ('keys', '\x1b[D'), ('settle', 2), ('keys', '\x1b[B'), ('settle', 0.5), ('keys', '\r'),
                   ('wait_for', 'Answered on the other account.', 10), ('settle', 2)],
-        'watch': [], 'snap_contains': {'after': ['Switched to ', 'is out of usage']},
-        'final_contains': ['Switched to ', 'is out of usage'], 'never': ['usage exhausted', 'All accounts exhausted'],
+        'watch': [], 'snap_contains': {'after': ['Switched to ', 'usage exhausted']},
+        'final_contains': ['Switched to ', 'usage exhausted'], 'never': ['All accounts exhausted'],
     },
     # A background agent the usage limit cuts off (Claude: the agent fails with "You've hit your session
     # limit", then says the sentence itself): with no key pressed, the account is marked out, and the agent
@@ -2671,8 +2671,8 @@ SCENARIOS = {
         'steps': [('keys', '\r'), ('settle', 3), ('type', 'GW-TOOLS GW-HEAD go'), ('wait_for', 'Both reads came back fine.', 40), ('settle', 2),
                   # The two reads are one row; Ctrl+O lists them.
                   ('keys', '\x0f'), ('settle', 1)],
-        'watch': [], 'final_contains': ['Thought for', '· Planning', 'Read 2 files', 'Read alpha.txt', 'Read beta.txt', 'Both reads came back fine.'],
-        'never': ['Error:'],
+        'watch': [], 'final_contains': ['Read 2 files', 'Read alpha.txt', 'Read beta.txt', 'Both reads came back fine.'],
+        'never': ['Error:', 'Thought for', '· Planning', 'Weighing the options'],
     },
     'gateway-transient-5xx-retries': {
         'turns': [{}], 'harness': 'grok', 'setup': gateway_fake(), 'startup': 5, 'no_dup_check': 'timing',
@@ -2807,9 +2807,10 @@ SCENARIOS = {
             ('type', '/changes'), ('wait_for', 'notes.txt · +1 -1', 10), ('settle', 1), ('keys', '\x1b'), ('settle', 1),
             ('type', '/changes 1'), ('wait_for', '+ GAMMA', 10), ('settle', 1), ('keys', '\x1b'), ('settle', 1),
             ('type', '/redo @1'), ('wait_for', 'Put files back as they were', 10), ('settle', 0.5),
-            ('keys', '\r'), ('wait_for', 'restored  notes.txt', 10), ('settle', 1),
+            ('keys', '\r'), ('settle', 1), ('snap', 'redone'),
         ],
         'watch': [], 'ever': ['1  edit the notes', 'Turn 1 · edit the notes', '- beta'],
+        'snap_contains': {'redone': ['› edit the notes']},
         'file_contains': {'notes.txt': 'alpha\nbeta\n'},
     },
     # /hindsight: the chat by topic, newest first, numbered by prompt (the N

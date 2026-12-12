@@ -130,9 +130,10 @@ export function renderPanelText(payload: Record<string, unknown>): string | unde
   }
   if (payload.panel === 'history' && Array.isArray(payload.messages)) {
     const messages = payload.messages as Array<{ role: string; content: string }>;
-    // The summary the next provider is given for the opening turns.
+    // A valid summary retained from an older build, alongside the full
+    // conversation. Provider transfers no longer substitute it for history.
     const summary = payload.summary as { through: number; text: string } | undefined;
-    const opening = summary ? `${chalk.dim(`${summaryHeadline(summary).replace(/^f/, 'F')} -- what the next provider is given for them:`)}\n${summary.text.trim()}\n\n` : '';
+    const opening = summary ? `${chalk.dim(`${summaryHeadline(summary).replace(/^f/, 'F')}:`)}\n${summary.text.trim()}\n\n` : '';
     return (`\n${chalk.bold('Conversation')}\n\n${opening}` + (messages.length
       ? messages.map((message) => `${message.role === 'assistant' ? chalk.cyan('assistant') : chalk.green('you')}\n${message.content}`).join('\n\n')
       : chalk.dim('No messages yet.')) + '\n\n');
