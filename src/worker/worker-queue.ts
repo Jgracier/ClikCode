@@ -44,7 +44,6 @@ export function createWorkerQueue(ctx: WorkerContext) {
     // A shutting-down worker starts nothing: what is queued waits for the worker that replaces it.
     if (ctx.turnRunning || ctx.shuttingDown) return false;
     markTurnRunning(ctx);
-    ctx.lastTurnStopped = false;
     ctx.activeQueuedTurnId = command.queuedTurnId;
     // runTurn settles its own end; this is for a throw it did not foresee,
     // which must still end the turn on every window rather than leave it open.
@@ -87,7 +86,7 @@ export function createWorkerQueue(ctx: WorkerContext) {
       if (!head || head.id === ctx.stalledQueuedTurnId) return;
       if (head.kind !== 'notification') {
         const message = head.kind === undefined;
-        const runnable = message && !ctx.lastTurnStopped && !await needsWindow(current);
+        const runnable = message && !current.queueHeld && !await needsWindow(current);
         ctx.queuedUserTurn = runnable;
         if (!runnable) { broadcastQueueChanged(); return; }
       }

@@ -16,8 +16,6 @@ export class WorkerLink {
   workerTurnRunning = false;
   /** The same for the vendor's own background work, which no message waits behind: one sent over it starts a turn. */
   vendorWorkRunning = false;
-  /** The last turn ended stopped: nothing queued behind it runs until the user acts. */
-  stopped = false;
   /** `taken`: the worker has said it has the submit (a turn started, queued, or failed). Until then it may only be in the socket. */
   turnWaiter: { resolve: () => void; reject: (error: Error) => void; error?: Error; taken?: boolean } | undefined;
   /** Sign-ins the panel runs for its worker: only for the conversation it
@@ -103,8 +101,6 @@ export class WorkerLink {
       case 'waiting-start':
         this.vendorWorkRunning = event.vendorWork === true;
         this.workerTurnRunning = !this.vendorWorkRunning;
-        if (this.vendorWorkRunning) return;
-        this.stopped = false;
         return;
       case 'sign-in-pending':
         // The panel shows this conversation: it runs the sign-in unless a window already does.
@@ -147,7 +143,6 @@ export class WorkerLink {
         this.vendorWorkRunning = false;
         if (event.vendorWork) { this.refreshFigures(); return; }
         this.workerTurnRunning = false;
-        this.stopped = event.stopped === true;
         const waiter = this.turnWaiter;
         this.turnWaiter = undefined;
         // The turn is settled first: its end must not hang on the gauge below.

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  beginPendingTurn, consumeSessionTurn, discardPendingTurn, enqueueSessionTurn, failPendingTurn, finishPendingTurn, recordPendingActivity, recordPendingSteer,
+  beginPendingTurn, consumeSessionTurn, discardPendingTurn, enqueueSessionTurn, failPendingTurn, finishPendingTurn, holdQueuedTurns, recordPendingActivity, recordPendingSteer,
   recordPendingMark, runningActivityLabel, sessionTranscriptMessages, setPendingThought, settledTranscriptMessages, stopPendingCalls,
   updatePendingResponse, type PendingTurnWithHints,
 } from './checkpoint.js';
@@ -630,5 +630,19 @@ describe('recording a steer', () => {
     const running = session();
     beginPendingTurn(running, 'go', stamp(0));
     expect(recordPendingSteer(running, 'now', stamp(1), 0, stamp(1))).toBe(true);
+  });
+});
+
+describe('the queue a Stop holds', () => {
+  it('is held on the conversation only when something is queued, and any turn that begins releases it', () => {
+    const chat = session();
+    expect(holdQueuedTurns(chat)).toBe(false); // nothing queued: nothing to hold
+    enqueueSessionTurn(chat, { id: 'q1', text: 'next', submittedAt: stamp(1) }, stamp(1));
+    expect(holdQueuedTurns(chat)).toBe(true);
+    expect(chat.queueHeld).toBe(true);
+    expect(holdQueuedTurns(chat)).toBe(false); // already held
+    beginPendingTurn(chat, 'a new message of the user', stamp(2));
+    expect(chat.queueHeld).toBeUndefined();
+    expect(chat.queuedTurns).toHaveLength(1); // released to run after it, not dropped
   });
 });

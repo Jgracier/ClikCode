@@ -213,12 +213,21 @@ export function runningActivityLabel(pending: HarnessSession['pendingTurn']): st
   return open ? `running ${open.label}` : undefined;
 }
 
+/** The turn ended stopped by the user: what is queued behind it is held (HarnessSession.queueHeld). False when there is nothing to hold or it already is. */
+export function holdQueuedTurns(session: HarnessSession): boolean {
+  if (!session.queuedTurns?.length || session.queueHeld) return false;
+  session.queueHeld = true;
+  return true;
+}
+
 /** Starting another turn commits an older interrupted checkpoint first.
  *
  * The session's date moves here and when the turn finishes, not on every
  * streamed delta: it is an index field, and the index is not rewritten while
  * an answer streams (writeTranscriptCheckpoint). */
 export function beginPendingTurn(session: HarnessSession, prompt: string, now: string, automatic?: string): void {
+  // A turn is starting: whatever Stop was holding back is released to run after it (HarnessSession.queueHeld).
+  delete session.queueHeld;
   const pending = session.pendingTurn;
   // The same request, and it never produced output. A retry is that one
   // line, not a second copy of it in the transcript.

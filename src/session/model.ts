@@ -290,6 +290,11 @@ export interface HarnessSession {
      * simply runs it as the next turn. */
     steer?: boolean;
   }>;
+  /** The user pressed Stop on a turn with messages queued behind it: those messages are held, not run, until a turn is started by the
+   * user (a message of their own, or running a queued one). Saved with the conversation so a worker that replaces the one that
+   * heard the Stop holds them too. Set when the stopped turn ends (worker-io.ts holdQueue); cleared where a turn begins
+   * (turn/checkpoint.ts beginPendingTurn). */
+  queueHeld?: true;
   /** A turn that ran out of usage everywhere, parked until the provider's
    * quota resets ("Wait for reset"); the worker sends it then. */
   resumeAt?: import('../turn/usage-exhausted.js').ResumeAt;
