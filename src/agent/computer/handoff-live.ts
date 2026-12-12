@@ -5,7 +5,7 @@
  *
  * A view for watching (`watch`, the show action) is the same stream with the tab left as it is: the agent is working in it, so it keeps its own
  * size and layout, the viewer scales the picture to its window, and its pointer and keys reach the page as a mouse and a keyboard. */
-import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
+import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import type { CDPSession, Frame, Page } from 'playwright-core';
 import { cleanPoints, cleanSize, keyEvent, MAX_CLIP, MAX_REPEAT, MAX_TEXT, modifierBit, nextClickCount, OUTSIDE, physicalKey, type KeyEvent, type Size } from './handoff-input.js';
 import type { LiteSocket } from './ws-lite.js';
@@ -215,6 +215,13 @@ export class LiveView {
   private lastPress: { at: number; x: number; y: number; button: string; count: number } | undefined;
   /** Watching: the size of the frames Chrome sends, which changes when the tab's own size does. */
   private frameSize = '';
+  /** What the viewer's input did, so a drop is visible (handoff.input in the lifecycle log): every press, key, text and field message the viewer
+   * numbers (`q`) is logged as received and as applied or not, with where it landed and what it hit, never the words typed. A gap in the numbers
+   * is input the viewer sent that never arrived (handoff.input.gap), and the page's own count of what it could not send is on its status line. */
+  private lastQ = 0;
+  private readonly audit = { received: 0, applied: 0, skipped: 0, failed: 0, lost: 0 };
+  /** What the message being handled did: filled in by handle(), read by drain(). */
+  private note: Record<string, unknown> = {};
 
   constructor(private readonly page: Page, private readonly socket: LiteSocket, private readonly finish: () => void, private readonly activity: () => void = () => undefined, options: { watch?: boolean } = {}) {
     this.watch = options.watch === true;
@@ -248,6 +255,7 @@ export class LiveView {
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
+    if (this.audit.received > 0 || this.audit.lost > 0) lifecycle('handoff.input.summary', { watch: this.watch, lastQ: this.lastQ, ...this.audit });
     clearTimeout(this.unstick);
     clearTimeout(this.fieldsTimer);
     const cdp = this.cdp;
@@ -272,6 +280,12 @@ export class LiveView {
     if (!message || typeof message !== 'object' || typeof message.t !== 'string') return;
     this.activity();
     if (message.t === 'ack') { this.onAck(); return; }
+    if (typeof message.q === 'number' && Number.isInteger(message.q)) {
+      // A viewer numbers what it sends that matters; a number that jumps is something it sent that never got here.
+      if (message.q > this.lastQ + 1 && this.lastQ > 0) { this.audit.lost += message.q - this.lastQ - 1; lifecycle('handoff.input.gap', { watch: this.watch, from: this.lastQ + 1, to: message.q - 1 }); }
+      this.lastQ = Math.max(this.lastQ, message.q);
+      message.at = Date.now();
+    }
     // A stream of moves only matters at its latest point: a slow page must not make the phone's finger lag behind by a queue of them.
     const last = this.queue.at(-1);
     if (last && ((message.t === 'touch' && message.k === 'm' && last.t === 'touch' && last.k === 'm') || (message.t === 'mouse' && message.k === 'm' && last.t === 'mouse' && last.k === 'm') || (message.t === 'resize' && last.t === 'resize') || (message.t === 'fill' && last.t === 'fill' && message.i === last.i))) this.queue[this.queue.length - 1] = message;
@@ -285,10 +299,25 @@ export class LiveView {
     this.draining = true;
     try {
       for (let message = this.queue.shift(); message && !this.stopped; message = this.queue.shift()) {
-        await this.handle(message).catch(quiet('agent/computer/handoff-live'));
+        this.note = {};
+        let failed: string | undefined;
+        await this.handle(message).catch((error: unknown) => { failed = error instanceof Error ? error.message.slice(0, 120) : 'unknown error'; swallowed('agent/computer/handoff-live', error); });
+        this.record(message, failed);
         if (message.t !== 'hello' && message.t !== 'resize' && message.t !== 'done') this.scheduleFields(80);
       }
     } finally { this.draining = false; }
+  }
+
+  /** One line per numbered input: what arrived, how long it waited, and whether Chrome was given it (with where and what was under it). */
+  private record(message: Message, failed: string | undefined): void {
+    if (typeof message.q !== 'number') return;
+    this.audit.received++;
+    const skipped = typeof this.note.skipped === 'string' ? this.note.skipped : undefined;
+    if (failed) this.audit.failed++; else if (skipped) this.audit.skipped++; else this.audit.applied++;
+    lifecycle('handoff.input', {
+      q: message.q, kind: message.t, ...(message.k !== undefined ? { k: message.k } : {}), watch: this.watch, waitedMs: typeof message.at === 'number' ? Date.now() - message.at : undefined,
+      outcome: failed ? 'failed' : skipped ? 'skipped' : 'applied', ...(failed ? { error: failed } : {}), ...(skipped ? { why: skipped } : {}), ...this.note, skipped: undefined,
+    });
   }
 
   private async handle(message: Message): Promise<void> {
@@ -302,12 +331,14 @@ export class LiveView {
       }
       case 'touch': {
         // A watched tab has no touch screen to send a finger to: the viewer's page sends a mouse.
-        if (this.watch) return;
+        if (this.watch) { this.note.skipped = 'a watched tab has no touch screen'; return; }
         const points = cleanPoints(message.p);
         const type = ({ s: 'touchStart', m: 'touchMove', e: 'touchEnd', c: 'touchCancel' } as Record<string, 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel'>)[String(message.k)];
-        if (!points || !type) return;
+        if (!points || !type) { this.note.skipped = 'not a touch the page can use'; return; }
         const view = this.lastView = await this.view();
         const mapped = points.map(point => ({ ...toPage(view, point.x, point.y), id: point.id }));
+        this.note = { ...this.note, points: points.length, ...(mapped[0] ? { x: Math.round(mapped[0].x), y: Math.round(mapped[0].y) } : {}), zoom: Math.round(view.scale * 100) / 100 };
+        if (type === 'touchStart' && mapped[0]) this.note.hit = await this.hitAt(mapped[0].x, mapped[0].y);
         // A frame from another site (a CAPTCHA, a payment form) runs in a process of its own, and Chrome does not pass emulated touch into it; it does
         // pass a mouse click. So a finger that goes down on one waits: lifted without moving it clicks, moved it is a touch and scrolls as usual.
         if (type === 'touchStart' && points.length === 1 && !this.foreign && await this.overForeignFrame(mapped[0]!.x, mapped[0]!.y)) {
@@ -353,16 +384,18 @@ export class LiveView {
       }
       case 'mouse': {
         const x = Number(message.x), y = Number(message.y);
-        if (!Number.isFinite(x) || !Number.isFinite(y) || x < -OUTSIDE || y < -OUTSIDE || x > 20_000 || y > 20_000) return;
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < -OUTSIDE || y < -OUTSIDE || x > 20_000 || y > 20_000) { this.note.skipped = 'a position outside any page'; return; }
         // A watched agent tab is never viewport-emulated: its input coordinates already match its own pixels. Reading
         // visualViewport over CDP for every move added a full browser round trip before dispatch, and made pointer queues lag.
         const view = this.watch ? SAME_VIEW : (this.lastView = await this.view());
         const at = toPage(view, x, y);
         const button = BUTTONS[Number(message.b)] ?? 'left';
         const mask = { left: 1, middle: 4, right: 2 }[button];
+        this.note = { ...this.note, x: Math.round(at.x), y: Math.round(at.y), button };
+        if (message.k === 'd') this.note.hit = await this.hitAt(at.x, at.y);
         if (message.k === 'w') { await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: Math.max(-2000, Math.min(2000, Number(message.dx) || 0)), deltaY: Math.max(-2000, Math.min(2000, Number(message.dy) || 0)) }); return; }
         const type = ({ d: 'mousePressed', u: 'mouseReleased', m: 'mouseMoved' } as Record<string, 'mousePressed' | 'mouseReleased' | 'mouseMoved'>)[String(message.k)];
-        if (!type) return;
+        if (!type) { this.note.skipped = 'not a mouse action'; return; }
         let clickCount = 0;
         if (type === 'mousePressed') { clickCount = nextClickCount(this.lastPress, Date.now(), at.x, at.y, button); this.lastPress = { at: Date.now(), x: at.x, y: at.y, button, count: clickCount }; }
         else if (type === 'mouseReleased') clickCount = this.lastPress?.button === button ? this.lastPress.count : 1;
@@ -371,14 +404,17 @@ export class LiveView {
       }
       case 'key': {
         const key = keyEvent(message.key);
-        if (key) await this.pressKey(key, Math.max(1, Math.min(MAX_REPEAT, Math.floor(Number(message.n) || 1))));
+        if (!key) { this.note.skipped = 'not a key a viewer may press'; return; }
+        this.note = { ...this.note, key: key.key, shift: message.shift === true };
+        await this.pressKey(key, Math.max(1, Math.min(MAX_REPEAT, Math.floor(Number(message.n) || 1))), message.shift === true);
         return;
       }
       case 'press': {
         // Watching: one physical key of the viewer's keyboard going down or up, shortcuts and all.
-        if (!this.watch || typeof message.code !== 'string') return;
+        if (!this.watch || typeof message.code !== 'string') { this.note.skipped = 'only a watching viewer presses physical keys'; return; }
         const key = physicalKey(message.code);
-        if (!key) return;
+        if (!key) { this.note.skipped = 'not a key on a keyboard'; return; }
+        this.note = { ...this.note, code: message.code, down: message.down === true };
         await this.pressPhysical(message.code, key, message.down === true);
         return;
       }
@@ -390,8 +426,9 @@ export class LiveView {
         // One character typed at the picture itself, with no field under the pointer (a page's own shortcut, a canvas app): a real key press.
         // More than one (a watching viewer's typed or pasted run, caps input 3) goes in at once, as a keyboard's input method commits it.
         const text = message.s;
-        if (typeof text !== 'string' || text.length === 0 || text.length > MAX_TEXT) return;
-        if ([...text].length > 1) { if (this.watch) await cdp.send('Input.insertText', { text }); return; }
+        if (typeof text !== 'string' || text.length === 0 || text.length > MAX_TEXT) { this.note.skipped = 'text empty or too long'; return; }
+        this.note.chars = [...text].length;
+        if ([...text].length > 1) { if (this.watch) await cdp.send('Input.insertText', { text }); else this.note.skipped = 'a run of text is for a watching viewer'; return; }
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: text, text, unmodifiedText: text });
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: text });
         return;
@@ -399,8 +436,10 @@ export class LiveView {
       case 'fill': {
         // The whole value of one field, as a person typing it would put it in (the page hears real input).
         const index = Number(message.i), value = message.v;
-        if (!Number.isInteger(index) || index < 0 || typeof value !== 'string' || value.length > MAX_TEXT) return;
-        if (await this.evaluateFor<string>(index, prepareFill) !== 'ok') return;
+        if (!Number.isInteger(index) || index < 0 || typeof value !== 'string' || value.length > MAX_TEXT) { this.note.skipped = 'a value the page cannot take'; return; }
+        this.note.chars = value.length;
+        const prepared = await this.evaluateFor<string>(index, prepareFill);
+        if (prepared !== 'ok') { this.note.skipped = `the field is ${prepared ?? 'not reachable'}`; return; }
         if (value === '') await this.pressKey(keyEvent('Backspace')!, 1);
         else await cdp.send('Input.insertText', { text: value });
         return;
@@ -408,6 +447,7 @@ export class LiveView {
       case 'set': {
         const value = message.v;
         const ok = typeof value === 'string' ? value.length <= 2_000 : Array.isArray(value) && value.length <= 300 && value.every(item => typeof item === 'string' && item.length <= 2_000);
+        if (!ok) this.note.skipped = 'a value the page cannot take';
         if (ok) {
           const index = Number.isInteger(message.i) ? Number(message.i) : -1;
           if (index >= 0) await this.evaluateFor(index, local => setValueExpression(value as string | string[], local));
@@ -437,11 +477,12 @@ export class LiveView {
     } catch (error) { return swallowed('agent/computer/handoff-live', error); }
   }
 
-  private async pressKey(key: KeyEvent, times: number): Promise<void> {
+  private async pressKey(key: KeyEvent, times: number, shift = false): Promise<void> {
     const cdp = this.cdp!;
+    const modifiers = shift ? 8 : 0;
     for (let i = 0; i < times; i++) {
-      await cdp.send('Input.dispatchKeyEvent', { type: key.text ? 'keyDown' : 'rawKeyDown', key: key.key, code: key.code, windowsVirtualKeyCode: key.vk, nativeVirtualKeyCode: key.vk, ...(key.text ? { text: key.text, unmodifiedText: key.text } : {}) });
-      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: key.key, code: key.code, windowsVirtualKeyCode: key.vk, nativeVirtualKeyCode: key.vk });
+      await cdp.send('Input.dispatchKeyEvent', { type: key.text ? 'keyDown' : 'rawKeyDown', modifiers, key: key.key, code: key.code, windowsVirtualKeyCode: key.vk, nativeVirtualKeyCode: key.vk, ...(key.text ? { text: key.text, unmodifiedText: key.text } : {}) });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers, key: key.key, code: key.code, windowsVirtualKeyCode: key.vk, nativeVirtualKeyCode: key.vk });
     }
   }
 
@@ -466,6 +507,12 @@ export class LiveView {
     const commands = mac ? [code === 'KeyZ' && this.mods & 8 ? 'redo' : mac] : undefined;
     const text = name === 'Enter' ? '\r' : [...name].length === 1 && (this.mods & 7) === 0 ? name : undefined;
     await cdp.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...event, ...(text ? { text, unmodifiedText: text } : {}), ...(commands ? { commands } : {}) });
+  }
+
+  /** What is under a point of the page, for the input log: its kind only (tag, role, type, whether it is a frame or in a shadow tree), never its text or value. */
+  private async hitAt(x: number, y: number): Promise<string> {
+    const found = await this.evaluate<string>(`((x, y) => { let e = document.elementFromPoint(x, y); if (!e) return 'nothing'; let shadow = false; while (e.shadowRoot && e.shadowRoot.elementFromPoint) { const inner = e.shadowRoot.elementFromPoint(x, y); if (!inner || inner === e) break; e = inner; shadow = true; } return e.tagName.toLowerCase() + (e.getAttribute('role') ? '[' + e.getAttribute('role') + ']' : '') + (e.tagName === 'INPUT' ? '[' + (e.type || 'text') + ']' : '') + (shadow ? ' (in shadow)' : ''); })(${x}, ${y})`);
+    return found ?? 'unknown';
   }
 
   /** Whether a point of the page is over a frame from another site (its document cannot be read from here). */
