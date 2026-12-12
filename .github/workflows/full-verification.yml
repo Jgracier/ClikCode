@@ -44,6 +44,7 @@ jobs:
     env:
       NODE_ENV: test
       CLIKCODE_TEST_SKIP_BUILD: '1'
+      PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -109,3 +110,13 @@ jobs:
             packages/clikrouter/router-results.json
             packages/vscode/vscode-results.json
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() && matrix.check == 'display' }}
+        with:
+          name: display-${{ matrix.shard }}-captures
+          path: |
+            /tmp/clikcode-e2e-*/capture.bin
+            /tmp/clikcode-e2e-*/frames*.txt
+            /tmp/clikcode-e2e-*/final*.txt
+            /tmp/clikcode-e2e-*/state/logs/lifecycle.log
+          if-no-files-found: ignore
