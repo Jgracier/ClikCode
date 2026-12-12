@@ -209,12 +209,20 @@ export function usageReportAll(
 ): { text: string } {
   const now = options.now ?? Date.now();
   const name = options.providerName ?? ((provider: string) => provider);
-  const providers = [...new Set([...state.accounts.map((account) => account.provider), ...state.invocations.map((item) => item.provider)])]
+  const rollups = invocationRollups(state);
+  const providers = [...new Set([...state.accounts.map((account) => account.provider), ...state.invocations.map((item) => item.provider), ...rollups.map((item) => item.provider)])]
     .sort((left, right) => name(left).localeCompare(name(right)));
   const sections = providers.map((provider) => {
     const accounts = state.accounts.filter((account) => account.provider === provider);
     const totals = sumInvocations(state.invocations.filter((item) => item.provider === provider));
-    const unknown = state.invocations.filter((item) => item.provider === provider && item.costUsd === undefined).length;
+    let unknown = state.invocations.filter((item) => item.provider === provider && item.costUsd === undefined).length;
+    for (const rollup of rollups) {
+      if (rollup.provider !== provider) continue;
+      totals.turns += rollup.calls - (rollup.maintenanceCalls ?? 0);
+      totals.maintenance += rollup.maintenanceCalls ?? 0;
+      totals.totalTokens += rollup.totalTokens ?? rollup.inputTokens + rollup.outputTokens;
+      unknown += rollup.calls;
+    }
     const cost = costText(totals.costUsd, unknown, totals.turns + totals.maintenance - unknown);
     return [
       name(provider),
