@@ -169,8 +169,11 @@ export async function recoverFromFailure(ctx: VendorTurnContext, observer: Vendo
     message: (failure instanceof Error ? failure.message : String(failure)).slice(0, 8000),
   });
   const failed: Failed = { ...record, failure, failureKind };
-  // signInForTurn marks the attempt's one sign-in (attempt.authRetried).
-  if (failureKind === 'authentication-required' && !ctx.attempt.authRetried && await retryAfterSignIn(ctx, failed)) return;
+  // signInForTurn marks the attempt's one sign-in (attempt.authRetried). A
+  // sign-in is a wait on a person, so it is asked for only when no other
+  // account of this provider can take the turn: with one that is signed in,
+  // the turn moves (switchAccount marks this one as needing a sign-in).
+  if (failureKind === 'authentication-required' && !ctx.attempt.authRetried && !await ctx.accounts.hasAnotherAccount() && await retryAfterSignIn(ctx, failed)) return;
   if (failureKind === 'native-thread-invalid' && !ctx.attempt.nativeThreadRetried) { await retryOnFreshThread(ctx, failed); return; }
   if (failureKind === 'account-ineligible' && isModelRefusal(failure) && await retryOnAnotherModel(ctx, failed)) return;
   // Nothing else to run on and the account is signed out: the turn ends as a typed not-signed-in failure (same words).

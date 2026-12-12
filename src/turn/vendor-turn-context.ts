@@ -1,4 +1,5 @@
 /** The state one vendor turn's attempts share, held in one object. */
+import { accountSignedOutOnDisk } from '../commands/account.js';
 import { diagnostic } from '../runtime/lifecycle-log.js';
 import type { HarnessSession, HarnessState } from '../session/model.js';
 import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../harness/definition.js';
@@ -114,6 +115,7 @@ export async function createVendorTurnContext(input: AccountTurnInput): Promise<
     model: model ?? undefined, ...(run.pinnedAccount ? { pinned: true } : {}),
     persist: () => checkpoint.persistNow(), current: () => context.account, adopt: (to) => { context.account = to; },
     beforeSwitch: () => leavePersistentTransport(session.id),
+    signedOutOnDisk: accountSignedOutOnDisk,
   });
   const context: VendorTurnContext = {
     state, session, harness, text, startedAt, signal, run, prompter, checkpoint, accounts,

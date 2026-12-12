@@ -412,3 +412,80 @@ describe('the failover step both account backends take', () => {
     await expect(exhausted.result).rejects.toThrow(/Usage Exhausted|exhausted/i);
   });
 });
+
+describe('a signed-out account never holds a turn while another can take it', () => {
+  it('moves a chat off an account that needs a sign-in to one that is signed in, before anything is asked', () => {
+    const dead = account('dead', { status: 'needs_login' });
+    const live = account('live');
+    expect(initialAccountChoice(state([dead, live]), dead, () => true, new Map())).toMatchObject({
+      kind: 'switch', reason: 'authentication-required', account: { id: 'live' },
+    });
+  });
+
+  it('keeps the turn on the account when no other can take it, so the sign-in is the one thing asked', () => {
+    const dead = account('dead', { status: 'needs_login' });
+    const alsoDead = account('also-dead', { status: 'needs_login' });
+    expect(initialAccountChoice(state([dead, alsoDead]), dead, () => true, new Map()).kind).toBe('continue');
+    expect(initialAccountChoice(state([dead]), dead, () => true, new Map()).kind).toBe('continue');
+  });
+
+  it('never picks another signed-out account as the place to move', () => {
+    const dead = account('dead', { status: 'needs_login' });
+    expect(initialAccountChoice(state([dead, account('also-dead', { status: 'needs_login' })]), dead, () => true, new Map()).kind).toBe('continue');
+  });
+
+  function start(accounts: AiHarnessAccount[], current: AiHarnessAccount, signedOutOnDisk: (account: AiHarnessAccount) => Promise<boolean>, pinned = false) {
+    const adopted: string[] = [];
+    const persisted = vi.fn(async () => undefined);
+    const routing = turnAccounts({
+      state: state(accounts), session: { id: 's', accountId: current.id } as HarnessSession,
+      matchesBackend: () => true, persist: persisted, current: () => current, adopt: (to) => { adopted.push(to.id); },
+      signedOutOnDisk, ...(pinned ? { pinned: true } : {}),
+    });
+    return { routing, adopted, persisted };
+  }
+
+  it('finds a signed-out credential on disk for an account recorded as ready, and moves off it', async () => {
+    // The blanked ~/.clikcode/profiles/claude/<id>/.credentials.json: empty tokens, status still ready.
+    const blanked = account('blanked');
+    const live = account('live');
+    const { routing, adopted } = start([blanked, live], blanked, async (item) => item.id === 'blanked');
+    expect(await routing.start()).toBe(true);
+    expect(adopted).toEqual(['live']);
+    expect(blanked.status).toBe('needs_login');
+  });
+
+  it('records the account as signed out when there is nowhere to move, so the turn signs in instead of failing in the vendor', async () => {
+    const blanked = account('blanked');
+    const { routing, adopted, persisted } = start([blanked], blanked, async () => true);
+    expect(await routing.start()).toBe(false);
+    expect(adopted).toEqual([]);
+    expect(blanked.status).toBe('needs_login');
+    expect(persisted).toHaveBeenCalled();
+  });
+
+  it('leaves an account alone when its credential is there', async () => {
+    const fine = account('fine');
+    const { routing, adopted, persisted } = start([fine, account('other')], fine, async () => false);
+    expect(await routing.start()).toBe(false);
+    expect(adopted).toEqual([]);
+    expect(fine.status).toBe('ready');
+    expect(persisted).not.toHaveBeenCalled();
+  });
+
+  it('does not take an unreadable credential check for a sign-out', async () => {
+    const fine = account('fine');
+    const { routing } = start([fine, account('other')], fine, async () => { throw new Error('EACCES'); });
+    expect(await routing.start()).toBe(false);
+    expect(fine.status).toBe('ready');
+  });
+
+  it('says whether another account could take the turn after a refusal to sign in', async () => {
+    const current = account('current');
+    expect(await start([current, account('other')], current, async () => false).routing.hasAnotherAccount()).toBe(true);
+    expect(await start([current, account('dead', { status: 'needs_login' })], current, async () => false).routing.hasAnotherAccount()).toBe(false);
+    expect(await start([current], current, async () => false).routing.hasAnotherAccount()).toBe(false);
+    // A chat pinned to its account has nowhere to go: signing in is the only way on.
+    expect(await start([current, account('other')], current, async () => false, true).routing.hasAnotherAccount()).toBe(false);
+  });
+});
