@@ -98,6 +98,10 @@ function waitingKey(this: TerminalHarnessPrompter, turn: NonNullable<TerminalHar
       return;
     }
   }
+  // An open command menu owns Right at the end of the draft, just as it
+  // owns Enter. Letting it reach draftKey moved the cursor and reset the
+  // chosen row, so a running turn's /model could never be opened with Right.
+  if (key === '\u001b[C' && !this.signInInput && draft.cursor >= draft.text.length && this.waitingPalette(turn).length) key = '\r';
   // Left with nothing typed steps away from the turn -- to the conversation
   // board -- and leaves it running: the worker owns it, not this window.
   if (key === '\u001b[D' && !draft.text && turn.leave) {

@@ -1,4 +1,4 @@
-/** The command menu opened while a turn runs is a real menu: Up and Down choose its row, Enter runs that row. */
+/** The command menu opened while a turn runs: Enter and Right apply the selected row. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerminalHarnessPrompter } from './prompter.js';
 
@@ -14,15 +14,16 @@ beforeEach(() => {
 afterEach(() => { Object.assign(process.stdout, { isTTY: realTty }); process.stdout.write = realWrite; });
 
 describe('the command menu during a turn', () => {
-  it('Up and Down choose a row and Enter runs the chosen one, not the first', async () => {
+  it.each(['\r', '\u001b[C'])('applies the selected model command with %j without stopping the turn', async (apply) => {
     const rl = new TerminalHarnessPrompter();
     (rl as unknown as { currentSession: unknown }).currentSession = { id: 's', workspace: '/w', messages: [], route: 'gateway' };
     rl.paletteCommands = [
-      { label: '/model', value: '/model', detail: 'choose a model' },
       { label: '/effort', value: '/effort', detail: 'choose effort' },
+      { label: '/model', value: '/model', detail: 'choose a model' },
     ] as never;
     const command = vi.fn(async () => ({ disposition: 'command', commandOutcome: 'applied' }) as never);
-    rl.startWaiting('thinking', vi.fn(), async () => ({ disposition: 'queued' }) as never, command, vi.fn());
+    const cancel = vi.fn();
+    rl.startWaiting('thinking', cancel, async () => ({ disposition: 'queued' }) as never, command, vi.fn());
     const key = (k: string): void => (rl as unknown as { onWaitingKey(k: string): void }).onWaitingKey(k);
     try {
       key('\u001b[C');
@@ -33,10 +34,29 @@ describe('the command menu during a turn', () => {
       expect(rl.waitingPaletteSelected).toBe(1);
       // The arrow chose a row; it did not move the draft's cursor or scroll away.
       expect(rl.composer.text).toBe('/');
-      key('\r');
+      key(apply);
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(command).toHaveBeenCalledWith('/effort');
+      expect(command).toHaveBeenCalledWith('/model');
       expect(rl.waitingPaletteSelected).toBe(0);
+      expect(cancel).not.toHaveBeenCalled();
+    } finally { rl.close(); }
+  });
+
+  it('Right applies the selected model argument rather than resetting it to the first', async () => {
+    const rl = new TerminalHarnessPrompter();
+    rl.paletteCommands = [{ label: '/model', value: '/model', argValues: () => [{ value: 'alpha' }, { value: 'beta' }] }];
+    const command = vi.fn(async () => ({ disposition: 'command', commandOutcome: 'applied' }) as never);
+    rl.startWaiting('thinking', vi.fn(), async () => ({ disposition: 'queued' }) as never, command, vi.fn());
+    const key = (k: string): void => (rl as unknown as { onWaitingKey(k: string): void }).onWaitingKey(k);
+    try {
+      rl.composer.set('/model ');
+      key('\u001b[B');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(rl.waitingPaletteSelected).toBe(1);
+      key('\u001b[C');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(command).toHaveBeenCalledWith('/model beta');
+      expect(rl.composer.text).toBe('');
     } finally { rl.close(); }
   });
 });
