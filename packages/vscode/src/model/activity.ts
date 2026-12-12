@@ -1,6 +1,6 @@
 /** A live turn's rows -- tool calls, thoughts -- folded in by the terminal's rules. */
 import { asFileDiffs } from '../../../../src/agent/line-diff';
-import { activityLifecyclePhase, appendThought, childActivity, mergeActivity, sameCall, stoppedCall, withChildTool } from '../../../../src/harness/protocol/activity-view';
+import { activityDisplayOffset, activityLifecyclePhase, appendThought, childActivity, mergeActivity, sameCall, stoppedCall, withChildTool } from '../../../../src/harness/protocol/activity-view';
 import type { BackgroundWork } from '../../../../src/harness/protocol/background-agents';
 import { CHILDREN_SHOWN } from '../../../../src/tui/render/child-rows';
 import type { FileDiff, HarnessActivityEvent } from '../protocol';
@@ -182,7 +182,7 @@ export function upsertActivity(live: LiveTurn, raw: HarnessActivityEvent, offset
     const activities = [...live.activities];
     activities[index] = asActivity(prior.key, merged, {
       ...(prior.startedAt ? { startedAt: prior.startedAt } : {}),
-      ...(prior.offset !== undefined ? { offset: prior.offset } : {}),
+      offset: activityDisplayOffset({ event: prior, responseOffset: prior.offset }, merged, offset),
       ...(prior.seq !== undefined ? { seq: prior.seq } : {}),
       ...(prior.children ? { children: prior.children } : {}),
       ...(prior.child && merged.kind === 'tool-start' ? { child: prior.child } : {}),

@@ -10,6 +10,7 @@ import { visibleSlice } from './width.js';
 export function liveAgentRows(
   entries: readonly ActivityEntry[], latestChild: (id: string) => string | undefined,
   frame: number, width: number, limit: number, background?: BackgroundWork,
+  decorate?: (id: string, row: string) => string,
 ): string[] {
   const active = entries.filter((entry) => entry.event?.agent && entry.event.kind === 'tool-start' && entry.event.id)
     .map((entry) => ({ id: entry.event!.id!, agentId: entry.event!.agentId, label: entry.event!.label, child: latestChild(entry.event!.id!) }));
@@ -20,9 +21,10 @@ export function liveAgentRows(
   const all = [...active, ...named, ...Array.from({ length: unnamed }, (_, index) => ({ id: `background-${index}`, label: `Background agent ${index + 1}` }))];
   if (!all.length || limit < 1) return [];
   const shown = all.slice(-(all.length > limit && limit > 1 ? limit - 1 : limit));
-  const rows = shown.map((agent) => visibleSlice(
-    `  ${look.paint.accent(agentSpinnerGlyph(frame))}  ${agent.label}${'child' in agent && agent.child ? `  ·  ${agent.child}` : ''}`, width,
-  ));
+  const rows = shown.map((agent) => {
+    const row = visibleSlice(`  ${look.paint.accent(agentSpinnerGlyph(frame))}  ${agent.label}${'child' in agent && agent.child ? `  ·  ${agent.child}` : ''}`, width);
+    return decorate && active.some((entry) => entry.id === agent.id) ? decorate(agent.id, row) : row;
+  });
   const hidden = all.length - shown.length;
   if (hidden && limit > 1) rows.unshift(visibleSlice(`  ${chalk.dim(`+${hidden} other subagent${hidden === 1 ? '' : 's'} running`)}`, width));
   else if (hidden) rows[0] = visibleSlice(`${chalk.dim(`+${hidden} more · `)}${rows[0]}`, width);

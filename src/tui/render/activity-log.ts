@@ -6,7 +6,7 @@ import chalk from 'chalk';
 import { sanitizeTerminalText } from './text.js';
 import { visibleSlice } from './width.js';
 import { renderActivityLine } from '../../harness/protocol/activity-line.js';
-import { mergeActivity, sameCall, stoppedCall } from '../../harness/protocol/activity-view.js';
+import { activityDisplayOffset, mergeActivity, sameCall, stoppedCall } from '../../harness/protocol/activity-view.js';
 import type { HarnessActivityEvent } from '../../harness/prompter.js';
 import { look, toolGlyph } from '../../harness/protocol/tool-category-style.js';
 import { TOOL_CATEGORY } from '../../harness/protocol/tool-category.js';
@@ -122,7 +122,7 @@ export function upsertActivityEvent(
   if (matchIndex >= 0) {
     const prior = next[matchIndex]!;
     const effective = mergeActivity(prior.event!, normalized);
-    next[matchIndex] = { ...prior, event: effective, lines: entryLines(effective, prior.decision) };
+    next[matchIndex] = { ...prior, responseOffset: activityDisplayOffset({ event: prior.event!, responseOffset: prior.responseOffset }, effective, responseOffset), event: effective, lines: entryLines(effective, prior.decision) };
   } else {
     // A refusal made before the call was reported stands alone, and the
     // call's failure frame that follows is the same event: absorbed, since
