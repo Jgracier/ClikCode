@@ -12,7 +12,7 @@ import { expandHomePath, queueAttachment } from '../session/attachments.js';
 import { afterTurnFailure, prepareTurn } from '../session/attach.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
-import { consumeSessionTurn } from '../turn/checkpoint.js';
+import { consumeSessionTurn, holdQueuedTurns } from '../turn/checkpoint.js';
 import { resumeWaitLabel } from '../turn/usage-exhausted.js';
 import { isShellCommandLine } from '../commands/ai/shell-run.js';
 import { aiSessionCommand } from '../tui/slash/handlers.js';
@@ -119,7 +119,6 @@ export class BridgeTurns {
       return;
     }
     const typedAt = this.cancelEpoch;
-    this.host.link.stopped = false;
     this.host.enqueue(async () => {
       try {
         this.submitEpoch = typedAt;
@@ -141,11 +140,11 @@ export class BridgeTurns {
    * interactive loop does at the top of every pass. */
   async drainQueue(): Promise<void> {
     let previous: string | undefined;
-    // The last turn ended stopped: what is queued behind it waits for the user.
+    // A stopped turn's queue is held (queueHeld): what is queued behind it waits for the user.
     while (!this.host.closed && this.host.sessionId) {
       const state = await readState({ transcripts: [this.host.sessionId!] });
       const session = state.sessions.find((item) => item.id === this.host.sessionId);
-      const next = session ? queuedNext(session, { stopped: this.host.link.stopped, ...(previous ? { justRan: previous } : {}) }) : undefined;
+      const next = session ? queuedNext(session, previous ? { justRan: previous } : {}) : undefined;
       if (!session || !next) return;
       const queued = next.entry;
       previous = queued.id;
@@ -234,7 +233,10 @@ export class BridgeTurns {
     if (epoch !== this.cancelEpoch) {
       // Stopped before it was sent: it never runs. A typed message goes back
       // to the composer; a queued one stays queued for the user to decide.
-      this.host.link.stopped = true;
+      // Held on the conversation, as a stopped turn's queue is (the worker never saw this one, so it cannot).
+      const held = await readState({ transcripts: [targetId] });
+      const heldSession = held.sessions.find((item) => item.id === targetId);
+      if (heldSession && holdQueuedTurns(heldSession)) await writeState(held);
       this.host.channel.send({ type: 'worker', sessionId: targetId, event: { type: 'submit-rejected', message: 'Stopped' } });
       if (turn.echo && !turn.queuedTurnId) this.host.channel.send({ type: 'worker', sessionId: targetId, event: { type: 'restore-draft', text: prompt, ...(this.submissionId ? { ids: [this.submissionId] } : {}) } });
       return;

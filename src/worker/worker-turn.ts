@@ -202,7 +202,8 @@ export function createTurnRunner(ctx: WorkerContext) {
     // turn open on every window for ever.
     const ended = await currentSessionAndAccount().catch(quiet('worker/worker-turn'));
     markTurnOver(ctx);
-    ctx.lastTurnStopped = turnOutcome === 'cancelled';
+    // Stopped with messages queued behind it: they are held, on the conversation itself, so a worker that replaces this one holds them too.
+    if (turnOutcome === 'cancelled') await ctx.io.holdQueue().catch(quiet('worker/worker-turn'));
     observer.endTurn(ended?.session, ended?.account, turnOutcome === 'cancelled');
     lifecycle('worker.turn.end', { turnId, outcome: turnOutcome, ms: Date.now() - turnStarted });
     // The one model line for this turn: which model, how long, what it used (turn-model-line.ts).

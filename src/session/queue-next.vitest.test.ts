@@ -11,8 +11,8 @@ describe('what a window runs next from the queue', () => {
     expect(queuedNext({})).toBeUndefined();
   });
   it('holds messages after a Stop, but not commands', () => {
-    expect(queuedNext({ queuedTurns: [entry('m')] }, { stopped: true })).toBeUndefined();
-    expect(queuedNext({ queuedTurns: [entry('c', 'command')] }, { stopped: true })?.kind).toBe('command');
+    expect(queuedNext({ queuedTurns: [entry('m')], queueHeld: true })).toBeUndefined();
+    expect(queuedNext({ queuedTurns: [entry('c', 'command')], queueHeld: true })?.kind).toBe('command');
   });
   it('does not run again the entry that just ran and is still at the head', () => {
     expect(queuedNext({ queuedTurns: [entry('m')] }, { justRan: 'm' })).toBeUndefined();

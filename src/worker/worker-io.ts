@@ -5,7 +5,7 @@ import type { HarnessSession } from '../session/model.js';
 import { readState } from '../session/state/read.js';
 import type { AiHarnessAccount } from '../harness/definition.js';
 import { writeState } from '../session/state/write.js';
-import { enqueueSessionTurn } from '../turn/checkpoint.js';
+import { enqueueSessionTurn, holdQueuedTurns } from '../turn/checkpoint.js';
 import { formatShellNotifications, type ShellNotification } from '../agent/session-state.js';
 import type { WorkerContext } from './worker-context.js';
 
@@ -60,7 +60,13 @@ export function createWorkerIo(ctx: WorkerContext) {
     enqueueSessionTurn(found, { id: randomUUID(), text, submittedAt, kind: 'notification', ...(durable ? { durable: true } : {}) }, submittedAt);
     await writeState(latest);
   };
-  return { currentSessionAndAccount, note, broadcastQueueChanged, showEveryWindow, recordNotifications, recordNotificationText };
+  /** The turn ended because the user stopped it: what is queued behind it stays queued and does not run (HarnessSession.queueHeld). */
+  const holdQueue = async (): Promise<void> => {
+    const latest = await readState({ transcripts: [sessionId] });
+    const found = latest.sessions.find((item) => item.id === sessionId);
+    if (found && holdQueuedTurns(found)) await writeState(latest);
+  };
+  return { currentSessionAndAccount, note, broadcastQueueChanged, showEveryWindow, recordNotifications, recordNotificationText, holdQueue };
 }
 
 export type WorkerIo = ReturnType<typeof createWorkerIo>;
