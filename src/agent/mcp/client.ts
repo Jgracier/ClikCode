@@ -16,6 +16,8 @@ export interface McpToolInfo {
   description?: string;
   inputSchema?: Record<string, unknown>;
   annotations?: { readOnlyHint?: boolean; title?: string; [key: string]: unknown };
+  /** The server's own notes on the tool (MCP `_meta`), e.g. that it is in its everyday core (McpServerSpec.coreMeta). */
+  _meta?: Record<string, unknown>;
 }
 
 export type McpContent =

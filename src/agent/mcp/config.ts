@@ -38,6 +38,9 @@ export type McpServerSpec = (
    * behind the loader -- a built-in server's everyday set (the rest are found
    * with its search). Absent: every tool follows the deferral rule. */
   core?: readonly string[];
+  /** The `_meta` key with which the server itself marks a tool as core (true): the server's own declaration, read
+   * from each listing, instead of a list of names kept here. */
+  coreMeta?: string;
   /** How long a turn waits for this server before going on without its
    * tools; a start still under way carries on and serves a later turn. Set
    * on a built-in server a coding turn does not need (the Gateway's

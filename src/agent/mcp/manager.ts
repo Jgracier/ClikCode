@@ -126,7 +126,7 @@ export class McpManager {
       for (const info of state.tools) {
         const name = mcpToolName(state.spec.name, info.name, taken);
         taken.add(name);
-        tools.push(mcpToolDefinition(state.spec.name, info, name, (tool, args, signal) => this.call(state, tool, args, signal), state.spec.core?.includes(info.name) ?? false));
+        tools.push(mcpToolDefinition(state.spec.name, info, name, (tool, args, signal) => this.call(state, tool, args, signal), isCoreTool(state.spec, info)));
       }
       if (state.client.hasResources) {
         const options = (signal?: AbortSignal) => ({ timeoutMs: this.timeouts.callMs, ...(signal ? { signal } : {}) });
@@ -380,3 +380,7 @@ export async function releaseMcp(): Promise<void> {
   await current?.manager.shutdown();
 }
 
+/** A tool the server's spec names as core, or that the server marks core itself (spec.coreMeta). */
+export function isCoreTool(spec: Pick<McpServerSpec, 'core' | 'coreMeta'>, info: McpToolInfo): boolean {
+  return (spec.core?.includes(info.name) ?? false) || (spec.coreMeta !== undefined && info._meta?.[spec.coreMeta] === true);
+}

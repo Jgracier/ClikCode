@@ -21,13 +21,11 @@ import type { HarnessSession } from '../session/model.js';
 
 const CLIKDEPLOY_MCP_SERVER = 'clikdeploy';
 
-/** What an agent reaches for without searching: who am I, my apps, their
- * logs and deployments, deploy and restart -- and the search and dispatcher
- * for the rest. */
-export const CLIKDEPLOY_CORE_TOOLS: readonly string[] = [
-  'meta_read', 'list_apps', 'get_app', 'get_app_logs', 'list_deployments', 'get_deployment',
-  'deploy_app', 'restart_app', 'search_tools', 'call_tool',
-];
+/** What an agent reaches for without searching (who am I, my apps, their logs and deployments, deploy and restart, and the search
+ * and dispatcher for the rest) is the platform's to say: its search-mode listing marks each such tool with this `_meta` key
+ * (clikdeploy packages/clikagents tool-search/pinned.ts CLI_CORE_META, pin set `cli`). A list of names kept here fell out of
+ * step with the platform's tools, which nothing tied it to. */
+export const CLIKDEPLOY_CORE_META = 'clikdeploy/core';
 
 /** How long a Gateway turn waits for ClikDeploy's MCP server. */
 export const CLIKDEPLOY_MCP_TURN_WAIT_MS = 3000;
@@ -50,7 +48,7 @@ export function clikDeployMcpServer(connection: { baseUrl: string; apiKey: strin
       ...(adminMfaToken ? { 'x-admin-mfa': adminMfaToken } : {}),
       ...(permissionMode ? { [PERMISSION_MODE_HEADER]: permissionMode } : {}),
     },
-    core: CLIKDEPLOY_CORE_TOOLS,
+    coreMeta: CLIKDEPLOY_CORE_META,
     // Its tools/list took the whole 30 s connect timeout in a harness
     // benchmark run (bench/harness), and every Gateway turn waited for it
     // before its first model step, coding turn or not. It answers in ~0.3 s
