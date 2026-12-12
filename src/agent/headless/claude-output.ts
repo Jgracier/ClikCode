@@ -23,6 +23,8 @@ export class ClaudeOutput {
   error?: string;
   initialized = false;
   resultError?: string;
+  /** The CLI's own retry notice (system/api_retry): the HTTP status and message its model source answered, before any step ran. */
+  refusal?: { status: number; message: string };
   private readonly required: string[];
   constructor(required: string[]) { this.required = required; }
   accept(line: string): void {
@@ -44,6 +46,8 @@ export class ClaudeOutput {
         break;
       }
     }
+    if (event.type === 'system' && event.subtype === 'api_retry' && typeof event.error_status === 'number' && !this.refusal)
+      this.refusal = { status: event.error_status, message: typeof event.error === 'string' ? event.error : '' };
     const at = new Date().toISOString();
     const message = event.message as { content?: unknown } | undefined;
     const parts = message && Array.isArray(message.content) ? message.content as Array<Record<string, unknown>> : [];

@@ -7,7 +7,9 @@ import { createInterface } from 'node:readline';
 import { ClaudeOutput } from './claude-output.js';
 import { check, lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { guardedEnvironment } from '../../harness/transport/output-guard.js';
-import { scrubSecrets } from '../computer/secret-scrubber.js';
+import { registerSecret, scrubSecrets } from '../computer/secret-scrubber.js';
+import { classifyRouteFailure, holdRoute, resetAfter, routeCooldowns, routeLabel, type PlannedRoute, type RouteSwitch } from './route-plan.js';
+import { gatewayCliEnvironment, statusIn } from './gateway-cli.js';
 import { ACTIVITY_ENV, MAX_CALLS_ENV, readActivity } from './activity.js';
 import { helperRoutes } from './models.js';
 import { catalogTurn } from './catalog-turn.js';
@@ -31,6 +33,8 @@ export interface HeadlessAgentOptions {
   stateDir: string;
   /** Write every step of the run here (JSON lines, secrets hidden): what the agent said, each tool call with its input, each answer. Claude Code only. */
   recordFile?: string;
+  /** The routes the run may use, in order (route-plan.ts). A limit or a model that is not served moves the run to the next; absent: the subscription only. */
+  routes?: PlannedRoute[];
 }
 export interface HeadlessAgentResult {
   /** Tool calls the agent started; null when the activity file could not be read. */
@@ -44,12 +48,21 @@ export interface HeadlessAgentResult {
   usage?: import('./claude-output.js').RunUsage;
   /** Steps written to the record file. */
   recorded?: number;
+  /** The route the run ended on (`subscription`, `gateway:<model>`), and each move to another before it: when, from, to, why. */
+  route?: string;
+  switches?: RouteSwitch[];
 }
 
 /** The ClikCode program a spawned MCP server runs (this same installed build). */
 const clikcodeEntry = (): string => process.argv[1]!;
 
 export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<HeadlessAgentResult> {
+  const trace: { switches: RouteSwitch[]; route?: string } = { switches: [] };
+  const result = await runOnRoutes(options, trace);
+  return { ...result, ...(trace.route ? { route: trace.route } : {}), ...(trace.switches.length ? { switches: trace.switches } : {}) };
+}
+
+async function runOnRoutes(options: HeadlessAgentOptions, trace: { switches: RouteSwitch[]; route?: string }): Promise<HeadlessAgentResult> {
   const [{ mkdtemp, writeFile, readFile, rm }, { tmpdir }, { join }, { spawn }] = await Promise.all([import('node:fs/promises'), import('node:os'), import('node:path'), import('node:child_process')]);
   const { readState } = await import('../../session/state/read.js');
   const { subscriptionCliEnvironment } = await import('../../harness/transport/profile-environment.js');
@@ -65,10 +78,44 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
     catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error) }; }
   }
   const extra = (): Partial<HeadlessAgentResult> => (voters ? { captchaVoters: voters } : {});
+  const plan: PlannedRoute[] = options.routes?.length ? options.routes : [{ kind: 'subscription' }];
+  const held = await routeCooldowns(options.stateDir);
+  let planAt = plan.findIndex(item => !held[routeLabel(item)]);
+  if (planAt < 0) return { text: '', calls: 0, timedOut: false, error: `Every capable route is at a limit: ${plan.map(item => `${routeLabel(item)} until ${held[routeLabel(item)]?.until}`).join('; ')}.`, ...extra() };
+  /** The route is at a limit (or its model is not served): hold it until its reset, write the switch down, take the next route that is not held. False: none left. */
+  const moveOn = async (reason: 'limit' | 'not-served', detail: string): Promise<boolean> => {
+    const from = routeLabel(plan[planAt]!);
+    const now = Date.now(), until = resetAfter(detail, reason, now);
+    if (plan[planAt]!.kind === 'gateway') await holdRoute(options.stateDir, from, reason, until, now).catch(quiet('agent/headless/run'));
+    let next = planAt + 1;
+    while (next < plan.length && held[routeLabel(plan[next]!)]) next++;
+    if (next >= plan.length) return false;
+    const record: RouteSwitch = { at: new Date(now).toISOString(), from, to: routeLabel(plan[next]!), reason, detail: scrubSecrets(detail).replace(/\s+/g, ' ').slice(0, 300), until: new Date(until).toISOString() };
+    trace.switches.push(record);
+    lifecycle('headless.agent.route-switch', { ...record });
+    planAt = next;
+    return true;
+  };
   for (;;) {
+    const planned = plan[planAt]!;
+    const viaGateway = planned.kind === 'gateway';
+    trace.route = routeLabel(planned);
+    let gatewayLink: { baseUrl: string; apiKey: string } | undefined;
     let route;
-    try { [route] = await helperRoutes(await readState({ transcripts: [] }), { sessionId, ...(options.accountId ? { accountId: options.accountId } : {}), attempted, model: options.model, purpose: options.computer || Object.keys(options.servers ?? {}).length ? 'tools' : undefined }); }
-    catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error), ...extra() }; }
+    if (planned.kind === 'gateway') {
+      try {
+        const [{ gatewayConnection }, Conf] = await Promise.all([import('../models/for-session.js'), import('conf').then(m => m.default)]);
+        gatewayLink = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
+        registerSecret(gatewayLink.apiKey);
+      } catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error), ...extra() }; }
+      route = { harness: 'claude', account: { id: 'gateway', label: 'Gateway' } as unknown as import('../../harness/definition.js').AiHarnessAccount, model: planned.model, sessionId: undefined as string | undefined };
+    } else try { [route] = await helperRoutes(await readState({ transcripts: [] }), { sessionId, ...(options.accountId ? { accountId: options.accountId } : {}), attempted, model: options.model, purpose: options.computer || Object.keys(options.servers ?? {}).length ? 'tools' : undefined }); }
+    catch (error) {
+      const said = error instanceof Error ? error.message : String(error);
+      // Every account of the subscription route is at its limit: the next route takes the run. Anything else is the error, as before.
+      if (classifyRouteFailure(said) === 'limit' && await moveOn('limit', said)) continue;
+      return { text: '', calls: 0, timedOut: false, error: said, ...extra() };
+    }
     if (!route) return { text: '', calls: 0, timedOut: false, error: 'No helper route available.', ...extra() };
     sessionId = route.sessionId ?? sessionId;
     const { account, model } = route;
@@ -142,7 +189,7 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       }
       const args = agentArgs({ useCodex, ...(model ? { model } : {}), servers: launch, dir, config, final, prompt, ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}) });
       // A signed-in native account, never a key, token, gateway URL or cloud switch inherited from the parent.
-      const env = subscriptionCliEnvironment(account.nativeProfile!);
+      const env = viaGateway ? gatewayCliEnvironment(gatewayLink!, join(dir, 'claude-home'), 'connector-agent') : subscriptionCliEnvironment(account.nativeProfile!);
       if (!useCodex) {
         // These local tools are required, so wait for schemas instead of starting a
         // browser task with only the connector server (or no tools at all).
@@ -158,12 +205,22 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
       lines?.on('line', line => {
         output!.accept(line);
         if (output!.error) unavailable.abort();
+        // A Gateway route told no, before any step ran: the CLI would retry ten times; the plan moves on at once.
+        else if (viaGateway && output!.refusal && output!.steps.length === 0 && classifyRouteFailure(`API Error: ${output!.refusal.status} ${output!.refusal.message}`, output!.refusal.status) !== 'fault') unavailable.abort();
       });
       if (useCodex) child.stdout!.on('data', c => { text = (text + String(c)).slice(-20_000); });
       child.stderr!.on('data', c => { diagnostics = (diagnostics + String(c)).slice(-4_000); });
       const { code, timedOut, stalled, stopped } = await superviseAgent(child, { activity, maxMs: options.maxMs, stallMs: options.stallMs, signal: options.signal ? AbortSignal.any([options.signal, unavailable.signal]) : unavailable.signal });
       lines?.close();
       if (output) text = output.text;
+      if (viaGateway) {
+        // Only the CLI's own error channels are read for a limit, never what the model said: prose about a rate limit is not one.
+        const said = [diagnostics, output?.diagnostics, output?.error, output?.resultError, output?.refusal && `API Error: ${output.refusal.status} ${output.refusal.message}`].filter(Boolean).join('\n');
+        if (said && !timedOut && (code !== 0 || output?.error || output?.resultError || output?.refusal) && await callsMade(activity) === 0) {
+          const kind = classifyRouteFailure(said, statusIn(said));
+          if (kind !== 'fault' && await moveOn(kind, said)) continue;
+        }
+      }
       // The record is written whatever the ending: a run that failed is the one whose steps matter most.
       const recorded = output && options.recordFile ? await writeRecord(options.recordFile, output.steps) : undefined;
       const kept = { ...(output?.usage ? { usage: output.usage } : {}), ...(recorded !== undefined ? { recorded } : {}) };

@@ -71,4 +71,10 @@ describe('the run record', () => {
     expect(step.text.length).toBeLessThan(8_100);
     expect(step.text).toContain('characters cut');
   });
+  it('keeps the first retry notice the CLI printed, with its status', () => {
+    const output = new ClaudeOutput([]);
+    output.accept(JSON.stringify({ type: 'system', subtype: 'api_retry', error_status: 529, error: 'overloaded' }));
+    output.accept(JSON.stringify({ type: 'system', subtype: 'api_retry', error_status: 429, error: 'rate_limit' }));
+    expect(output.refusal).toEqual({ status: 529, message: 'overloaded' });
+  });
 });
