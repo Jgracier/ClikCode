@@ -109,7 +109,7 @@ export type ClientCommand =
    * `sign-in-request`; any other is ignored. */
   | { type: 'sign-in-claim'; id: string }
   /** What a window typed into a worker-run sign-in (`sign-in-state`): a code, a key, or the number of a choice. */
-  | { type: 'sign-in-input'; id: string; text: string }
+  | { type: 'sign-in-input'; id: string; text: string; inputId?: string }
   /** The user cancelled a worker-run sign-in. Only this ends it before it finishes: a window leaving does not. */
   | { type: 'sign-in-cancel'; id: string }
   /** The window running a sign-in no longer shows its conversation: taken
@@ -305,8 +305,9 @@ export type WorkerEvent =
   | { type: 'sign-in-pending'; id: string; name: string }
   /** A sign-in the WORKER runs (it outlives any window's call): its link, code and question as they stand, sent on every change and to
    * a window that attaches meanwhile. Ended by `request-closed`. Sent only to windows that attached with `signInStates`. */
+  | { type: 'sign-in-input-accepted'; id: string; inputId: string }
   | { type: 'sign-in-state'; id: string; name: string; state: 'starting' | 'installing' | 'awaiting-user' | 'awaiting-input' | 'connected' | 'failed' | 'timeout';
-      verificationUrl?: string; userCode?: string; prompt?: string; choices?: string[]; secret?: boolean; acceptsInput?: boolean; error?: string;
+      verificationUrl?: string; userCode?: string; prompt?: string; inputId?: string; choices?: string[]; secret?: boolean; acceptsInput?: boolean; error?: string;
       /** Its final state (connected/failed/timeout) only: how it ended, and with `failed` the typed reason (LoginView). */
       outcome?: 'signed-in' | 'failed' | 'cancelled'; reason?: string }
   /** The turn is parked waiting for a sign-in (`pending: true`, sent to every window, and to one attaching meanwhile) or no longer is

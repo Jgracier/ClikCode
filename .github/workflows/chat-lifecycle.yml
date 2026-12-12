@@ -42,3 +42,7 @@ jobs:
           src/commands/ai/provider-switch.vitest.test.ts
           src/turn/checkpoint.vitest.test.ts
           src/ide/bridge-retire.vitest.test.ts
+          src/ide/prompter.vitest.test.ts
+          src/ide/bridge-worker-owned-sign-in.vitest.test.ts
+          src/worker/owned-sign-in.vitest.test.ts
+          src/service/login-ending.vitest.test.ts
