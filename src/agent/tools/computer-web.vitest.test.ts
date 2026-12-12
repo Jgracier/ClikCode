@@ -476,7 +476,14 @@ describe('a handoff on a computer the user may be at', () => {
     expect(await openHandoffHere('http://a/', { env: { DISPLAY: ':0', SSH_CONNECTION: '1 2 3 4' }, open })).toBe('');
     expect(await openHandoffHere('http://b/', { env: { DISPLAY: ':0', CLIKCODE_HANDOFF_DESKTOP: '0' }, open })).toBe('');
     expect(await openHandoffHere('http://c/', { env: { DISPLAY: ':0' }, open: async () => false })).toBe('');
-    expect(opened).toEqual(['http://100.1.2.3:4000/t/x/']);
+    // A desktop link made on demand: minted only when there is a desktop to open it on (a link binds to the browser that opens it first).
+    let minted = 0;
+    const mint = async () => { minted++; return 'http://127.0.0.1:4000/own/'; };
+    expect(await openHandoffHere(mint, { env: { DISPLAY: ':0', SSH_CONNECTION: '1 2 3 4' }, open })).toBe('');
+    expect(minted).toBe(0);
+    expect(await openHandoffHere(mint, { env: { DISPLAY: ':0' }, open })).toContain('also open');
+    expect(minted).toBe(1);
+    expect(opened).toEqual(['http://100.1.2.3:4000/t/x/', 'http://127.0.0.1:4000/own/']);
   });
 });
 
