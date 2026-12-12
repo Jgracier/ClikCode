@@ -62,21 +62,34 @@ const tokenFile = (stateDir: string): string => path.join(deskDir(stateDir), 'to
 export const DESK_TOKEN_MAX_AGE_MS = 7 * 24 * 3_600_000;
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{24,}$/;
 
+/** How many replaced desk addresses are remembered, so that a saved old link can be told it was replaced instead of answering as if it never existed. */
+const RETIRED_KEPT = 8;
+type SavedToken = { token?: unknown; createdAt?: unknown; retired?: unknown };
+async function readSavedToken(stateDir: string): Promise<SavedToken | undefined> {
+  try {
+    const text = (await fs.readFile(tokenFile(stateDir), 'utf8')).trim();
+    try { return JSON.parse(text) as SavedToken; } catch { return { token: text, createdAt: (await fs.stat(tokenFile(stateDir))).mtimeMs }; }
+  } catch { return undefined; /* fail-open-ok: first run */ }
+}
+/** Desk addresses that were replaced (too old, or rotated on request). Only for telling the person their saved link was replaced. */
+export async function retiredDeskTokens(stateDir: string): Promise<string[]> {
+  const saved = await readSavedToken(stateDir);
+  return Array.isArray(saved?.retired) ? saved.retired.filter((t): t is string => typeof t === 'string' && TOKEN_SHAPE.test(t)) : [];
+}
+
 /** The desk's secret path. Kept across restarts so the address the user saved keeps working, and replaced with a new one
- * once it is older than DESK_TOKEN_MAX_AGE_MS (or `rotate` is asked for). A token file from before ages from its write time. */
-export async function deskToken(stateDir: string, options: { now?: number; rotate?: boolean } = {}): Promise<string> {
+ * once it is older than DESK_TOKEN_MAX_AGE_MS (or `rotate` is asked for). A token file from before ages from its write time.
+ * `keep` leaves a valid token in place however old it is (used while a person is still waiting on a link under it).
+ * The replaced address is remembered (retiredDeskTokens) so the desk can say "replaced" rather than 404. */
+export async function deskToken(stateDir: string, options: { now?: number; rotate?: boolean; keep?: boolean } = {}): Promise<string> {
   const now = options.now ?? Date.now();
-  if (!options.rotate) {
-    try {
-      const text = (await fs.readFile(tokenFile(stateDir), 'utf8')).trim();
-      let saved: { token?: unknown; createdAt?: unknown };
-      try { saved = JSON.parse(text) as typeof saved; } catch { saved = { token: text, createdAt: (await fs.stat(tokenFile(stateDir))).mtimeMs }; }
-      if (typeof saved.token === 'string' && TOKEN_SHAPE.test(saved.token) && typeof saved.createdAt === 'number' && now - saved.createdAt < DESK_TOKEN_MAX_AGE_MS && saved.createdAt <= now + 60_000) return saved.token;
-    } catch { /* fail-open-ok: first run */ }
-  }
+  const saved = await readSavedToken(stateDir);
+  if (!options.rotate && saved && typeof saved.token === 'string' && TOKEN_SHAPE.test(saved.token) && typeof saved.createdAt === 'number' && (options.keep || (now - saved.createdAt < DESK_TOKEN_MAX_AGE_MS && saved.createdAt <= now + 60_000))) return saved.token;
   const token = randomBytes(24).toString('base64url');
+  const before = await retiredDeskTokens(stateDir);
+  const retired = (typeof saved?.token === 'string' && TOKEN_SHAPE.test(saved.token) ? [saved.token, ...before] : before).slice(0, RETIRED_KEPT);
   await fs.mkdir(deskDir(stateDir), { recursive: true, mode: 0o700 });
-  await atomicWriteFile(tokenFile(stateDir), JSON.stringify({ token, createdAt: now }), { mode: 0o600 });
+  await atomicWriteFile(tokenFile(stateDir), JSON.stringify({ token, createdAt: now, retired }), { mode: 0o600 });
   return token;
 }
 

@@ -11,7 +11,7 @@ import type { BrowserContext, Page } from 'playwright-core';
 import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { LiveView } from './handoff-live.js';
 import { handoffPage, VIEWER_TAKEN_OVER } from './handoff-page.js';
-import { clearDeskInfo, deskToken, finishDeskItem, listDeskItems, readDeskInfo, tidyDesk, writeDeskInfo, type DeskInfo, type DeskItem } from './handoff-desk-store.js';
+import { clearDeskInfo, deskToken, retiredDeskTokens, finishDeskItem, listDeskItems, readDeskInfo, tidyDesk, writeDeskInfo, type DeskInfo, type DeskItem } from './handoff-desk-store.js';
 import { allLanes, browserLane } from './browser-lane.js';
 import type { Published } from './funnel.js';
 import { allTabs, listedUrl, type TabView } from './tab-registry.js';
@@ -177,8 +177,9 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
   const { stateDir, context } = deps;
   const livePages = async () => pagesById([context, ...await deps.contexts?.() ?? []]);
   const now = deps.now ?? Date.now;
-  // Read on every request: the token is replaced once it is too old (DESK_TOKEN_MAX_AGE_MS), and the old link then stops working.
-  let token = await deskToken(stateDir, { now: now() });
+  // The token is replaced once it is too old (DESK_TOKEN_MAX_AGE_MS) and no link is waiting on it; the old link then answers 410 "replaced".
+  const someoneWaits = async (): Promise<boolean> => (await listDeskItems(stateDir)).some(item => item.status === 'waiting');
+  let token = await deskToken(stateDir, { now: now(), keep: await someoneWaits() });
   const views = new Map<string, { socket: LiteSocket; view: LiveView }>();
   const host = deps.hosts[0]!;
   const listTabs = deps.tabs ?? (() => allTabs(stateDir, { now: now() }));
@@ -209,6 +210,14 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
       if (!ok && request.method === 'GET') {
         const sibling = await siblingOf(request);
         if (sibling) { response.writeHead(307, { location: sibling, 'cache-control': 'no-store' }).end(); lifecycle('handoff.desk.sent-to-lane', { from: lane }); return; }
+      }
+      if (!ok && request.method === 'GET') {
+        const first = /^\/([^/?]+)/.exec(request.url ?? '/')?.[1];
+        if (first && (await retiredDeskTokens(stateDir)).some(old => sameToken(first, old))) {
+          lifecycle('handoff.desk.old-link', { lane });
+          response.writeHead(410, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('This link was replaced by a newer one. Ask the agent that sent it for a new link.');
+          return;
+        }
       }
       if (!ok || request.method !== 'GET') { response.writeHead(404).end(); return; }
       response.setHeader('cache-control', 'no-store');
@@ -327,7 +336,8 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
   const info = (): DeskInfo => ({ pid: process.pid, host, port, token, hosts: [...deps.hosts], lane, ...(published ? { public: published.base } : {}), ...(publicWhy ? { publicWhy } : {}) });
   await writeDeskInfo(stateDir, info());
   const rotate = async (): Promise<void> => {
-    const fresh = await deskToken(stateDir, { now: now() });
+    // An old address is replaced only when nobody is waiting on a link under it: replacing it mid-wait ends that person's link.
+    const fresh = await deskToken(stateDir, { now: now(), keep: await someoneWaits() });
     if (fresh === token) return;
     token = fresh;
     // The open live views were reached through the old address; they end with it.

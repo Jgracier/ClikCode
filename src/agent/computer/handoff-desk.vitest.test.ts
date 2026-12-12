@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { addDeskItem, deskHeldTargets, deskToken, DESK_TOKEN_MAX_AGE_MS, DESK_WAIT_MS, finishDeskItem, listDeskItems, readDeskInfo, takeFinishedResumes, tidyDesk, writeDeskInfo } from './handoff-desk-store.js';
+import { addDeskItem, deskHeldTargets, deskToken, retiredDeskTokens, DESK_TOKEN_MAX_AGE_MS, DESK_WAIT_MS, finishDeskItem, listDeskItems, readDeskInfo, takeFinishedResumes, tidyDesk, writeDeskInfo } from './handoff-desk-store.js';
 import { deskListing, deskListPage, deskNotices } from './handoff-desk.js';
 import { planTabClosures, type TabRecord } from './tab-registry.js';
 
@@ -24,6 +24,22 @@ it('the desk address does not live forever: a token older than its age limit is 
   expect(next).toMatch(/^[A-Za-z0-9_-]{24,}$/);
   expect(await deskToken(dir, { now: 2_000 + DESK_TOKEN_MAX_AGE_MS })).toBe(next);
   expect(await deskToken(dir, { rotate: true })).not.toBe(next);
+});
+
+it('keeps an old address while a link under it is still waited on', async () => {
+  const first = await deskToken(dir, { now: 1_000 });
+  expect(await deskToken(dir, { now: 1_000 + DESK_TOKEN_MAX_AGE_MS * 2, keep: true })).toBe(first);
+  expect(await retiredDeskTokens(dir)).toEqual([]);
+});
+
+it('remembers replaced addresses so an old saved link can be told it was replaced', async () => {
+  const first = await deskToken(dir, { now: 1_000 });
+  expect(await retiredDeskTokens(dir)).toEqual([]);
+  const next = await deskToken(dir, { now: 1_000 + DESK_TOKEN_MAX_AGE_MS });
+  expect(await retiredDeskTokens(dir)).toEqual([first]);
+  const third = await deskToken(dir, { rotate: true });
+  expect(await retiredDeskTokens(dir)).toEqual([next, first]);
+  expect(third).not.toBe(next);
 });
 
 it('says where the desk is only while its host process is alive', async () => {
@@ -119,6 +135,12 @@ it('serves every agent tab at one address on this computer: waiting ones first, 
     expect((await fetch(`${base}b/CCCC0003/`)).status).toBe(410);
     expect((await fetch(`${base}b/DDDD0004/`)).status).toBe(410);
     expect((await fetch(base.replace(info.token, 'x'.repeat(info.token.length)) + 'tabs')).status).toBe(404);
+    // The desk takes up a new token on its next tidy; a link made with an address the file has since retired is told so, not 404.
+    const old = await deskToken(dir, { rotate: true });
+    await deskToken(dir, { rotate: true });
+    const replaced = await fetch(base.replace(info.token, old) + 'tabs');
+    expect(replaced.status).toBe(410);
+    expect(await replaced.text()).toContain('replaced');
   } finally { await desk?.stop(); }
 });
 
