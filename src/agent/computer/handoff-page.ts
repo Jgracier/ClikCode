@@ -129,8 +129,18 @@ const drawNewest = async () => {
 
 // ── connection ──
 let fields = [];
-const connect = () => {
+const root = '/' + location.pathname.split('/')[1];
+let bound = false;
+const connect = async () => {
   T.takenOver = false;
+  if (!bound) {
+    // The link binds to this browser first (an HttpOnly cookie); a link already opened in another browser is refused, not shared.
+    let b = null;
+    try { b = await fetch(root + '/bind', { method: 'POST', cache: 'no-store' }); } catch (error) { b = null; }
+    if (b && b.status === 403) { finished = true; T.ended = true; veil('This link is already open in another browser. A link works in one browser only: ask for a new one.'); return; }
+    if (!b || !b.ok) { veil('Reconnecting…', 'link'); setTimeout(connect, 1000); return; }
+    bound = true;
+  }
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + base + '/live');
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => { retry = 0; T.connected = true; $('dot').className = 'on'; lastSize = ''; sendSize(true); };

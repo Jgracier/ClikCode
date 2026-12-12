@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { checkTicket, extendTicket, listTickets, mintTicket, revokeTicketsFor, sweepTickets, TICKET_MAX_MS, TICKET_MS } from './view-tickets.js';
+import { bindTicket, checkTicket, extendTicket, listTickets, mintTicket, revokeTicketsFor, sweepTickets, ticketBinding, TICKET_MAX_MS, TICKET_MS } from './view-tickets.js';
 
 let dir = '';
 beforeEach(() => { dir = mkdtempSync(path.join(tmpdir(), 'clikcode-tickets-')); });
@@ -39,4 +39,21 @@ it('ends the tickets of one tab and forgets the ones that ran out', async () => 
   expect('ticket' in await checkTicket(dir, b.ticket, 1)).toBe(true);
   expect(await sweepTickets(dir, TICKET_MS + 1)).toBe(1);
   expect(await listTickets(dir)).toEqual([]);
+});
+
+it('binds a ticket once: the first browser gets a secret, only its hash is kept, a race has one winner, and revoking forgets it', async () => {
+  const made = await mintTicket(dir, { kind: 'tab', targetId: 'AAAA0001' }, 'x', 0);
+  const checked = await checkTicket(dir, made.ticket, 1);
+  if (!('ticket' in checked)) throw new Error('should be live');
+  expect(await ticketBinding(dir, checked.ticket, undefined)).toBe('unbound');
+  const won = await Promise.all([bindTicket(dir, checked.ticket), bindTicket(dir, checked.ticket)]);
+  const secret = won.find(Boolean)!;
+  expect(won.filter(Boolean)).toHaveLength(1);
+  const folder = path.join(dir, 'computer', 'desk', 'tickets');
+  for (const name of readdirSync(folder)) expect(readFileSync(path.join(folder, name), 'utf8')).not.toContain(secret);
+  expect(await ticketBinding(dir, checked.ticket, secret)).toBe('mine');
+  expect(await ticketBinding(dir, checked.ticket, undefined)).toBe('elsewhere');
+  expect(await ticketBinding(dir, checked.ticket, `${secret.slice(0, -1)}${secret.endsWith('A') ? 'B' : 'A'}`)).toBe('elsewhere');
+  await revokeTicketsFor(dir, 'AAAA0001');
+  expect(readdirSync(folder)).toEqual([]);
 });

@@ -11,7 +11,7 @@ import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { LiveView } from './handoff-live.js';
 import { handoffPage, VIEWER_TAKEN_OVER } from './handoff-page.js';
 import { clearDeskInfo, readDeskInfo, writeDeskInfo, type DeskInfo } from './handoff-desk-store.js';
-import { checkTicket, extendTicket, sweepTickets, type Ticket } from './view-tickets.js';
+import { bindingCookie, bindTicket, checkTicket, extendTicket, sweepTickets, ticketBinding, TICKET_MAX_MS, type Ticket } from './view-tickets.js';
 import { listTabStates, reclaimIfAbandoned, tidyTabStates, type TabState } from './tab-control.js';
 import { allLanes, browserLane } from './browser-lane.js';
 import type { Published } from './funnel.js';
@@ -113,8 +113,15 @@ const drawTabs = (tabs) => {
     box.append(a);
   }
 };
+const root = '/' + location.pathname.split('/')[1];
+let bound = false;
 const load = async () => {
   try {
+    if (!bound) {
+      const b = await fetch(root + '/bind', { method: 'POST', cache: 'no-store' });
+      if (b.status === 403) { document.getElementById('sub').textContent = 'This link is already open in another browser. Ask for a new one at your computer.'; return; }
+      bound = b.ok;
+    }
     const [n, t] = await Promise.all([fetch(base + '/notices', { cache: 'no-store' }), fetch(base + '/tabs', { cache: 'no-store' })]);
     if (n.ok) drawNotices(await n.json());
     if (t.ok) { const tabs = await t.json(); drawTabs(tabs); document.getElementById('sub').textContent = tabs.some((x) => x.help) ? 'An agent asks for you. Tap a tab, then Take over.' : 'Tap a tab to watch it live. Take over when you want to click and type.'; }
@@ -143,6 +150,19 @@ interface DeskDeps {
 }
 
 const GONE_TEXT = 'This link is not valid any more (it expired, or the agent closed it). Ask for a new one.';
+const BOUND_TEXT = 'This link is already open in another browser. A link works in the one browser that opened it first; ask for a new one.';
+/** The binding secret a request's cookies carry for this ticket, if any. */
+function bindingOf(request: Pick<IncomingMessage, 'headers'>, id: string): string | undefined {
+  const name = `${bindingCookie(id)}=`;
+  for (const part of String(request.headers.cookie ?? '').split(';')) { const kv = part.trim(); if (kv.startsWith(name)) return kv.slice(name.length); }
+  return undefined;
+}
+/** The cookie that binds a ticket to this browser: HttpOnly, SameSite=Strict, Secure when the request came over HTTPS (Funnel/serve, our own loopback
+ * proxy, says so); a plain-HTTP tailnet or loopback address could not keep a Secure cookie. Path / so it is not keyed by the ticket. */
+export function bindingSetCookie(request: Pick<IncomingMessage, 'headers'> & { socket: { remoteAddress?: string | undefined } }, id: string, secret: string): string {
+  const https = LOOPBACK.test(request.socket.remoteAddress ?? '') && String(request.headers['x-forwarded-proto'] ?? '').split(',').at(-1)!.trim() === 'https';
+  return `${bindingCookie(id)}=${secret}; Path=/; Max-Age=${Math.round(TICKET_MAX_MS / 1000)}; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`;
+}
 const LOOPBACK = /^(?:127\.|::1$|::ffff:127\.)/;
 /** Who is looking, for the log: a short device description and where the request came from. Never a ticket, never input.
  * `from` is the socket's peer. Only a peer on loopback is a proxy of this computer's own (Tailscale Funnel/serve), and only the last
@@ -196,15 +216,32 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly base:
         response.writeHead(got.refused === 'expired' ? 410 : 404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end(GONE_TEXT);
         return;
       }
-      if (request.method !== 'GET') { response.writeHead(404).end(); return; }
       const { ticket, rest } = got;
       response.setHeader('cache-control', 'no-store');
+      // The first browser to redeem a ticket binds it; every other browser is refused on every path, and that is logged.
+      const binding = await ticketBinding(stateDir, ticket, bindingOf(request, ticket.id), lane);
+      const refuseBound = (): void => { lifecycle('view.refused', { lane, why: 'bound-elsewhere', ticket: ticket.id, by: ticket.by, ...viewerOf(request) }); response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }).end(BOUND_TEXT); };
+      if (binding === 'elsewhere') { refuseBound(); return; }
+      if (rest === '/bind' && request.method === 'POST') {
+        // Only the page's own script binds (a link preview or prefetch that only GETs the page does not), and only from this origin.
+        if (!sameOrigin(request.headers.origin, request.headers.host) || request.headers.origin === undefined) { response.writeHead(403).end(); return; }
+        if (binding === 'mine') { response.writeHead(204).end(); return; }
+        const secret = await bindTicket(stateDir, ticket, lane);
+        if (!secret) { refuseBound(); return; }
+        lifecycle('view.ticket.bound', { lane, ticket: ticket.id, by: ticket.by, ...viewerOf(request) });
+        response.writeHead(204, { 'set-cookie': bindingSetCookie(request, ticket.id, secret) }).end();
+        return;
+      }
+      if (request.method !== 'GET') { response.writeHead(404).end(); return; }
+      // Unbound, a ticket shows only its page (no data in it); the page binds first, and everything it then reads needs the binding.
+      const bound = binding === 'mine';
       const asked = request.headers.host ?? '';
       const socketOrigin = /^[\w.:[\]-]{1,80}$/.test(asked) ? ` ws://${asked}` : '';
       const csp = `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'self'${socketOrigin}`;
       const html = { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp };
       if (ticket.scope.kind === 'all') {
         if (rest === '/') { response.writeHead(200, html).end(deskListPage()); return; }
+        if (!bound && rest !== '/') { response.writeHead(403).end(); return; }
         if (rest === '/notices') { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(deskNotices(await listNotices(stateDir), now()))); return; }
         if (rest === '/tabs') { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(deskTabs(await listTabs() ?? [], await listTabStates(stateDir, lane)))); return; }
       }
@@ -212,6 +249,7 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly base:
       if (!tab) { response.writeHead(404).end(); return; }
       const known = (await listTabs() ?? []).some(t => t.id === tab.id && !t.anchor);
       if (!known) { response.writeHead(410, { 'content-type': 'text/plain; charset=utf-8' }).end('This tab is closed.'); return; }
+      if (!bound && tab.tail !== '/') { response.writeHead(403).end(); return; }
       if (tab.tail === '/ping') { response.writeHead(204).end(); return; }
       if (tab.tail === '/') {
         response.writeHead(200, html).end(handoffPage());
@@ -221,7 +259,7 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly base:
     })().catch(error => { quiet('agent/computer/handoff-desk')(error); if (!response.headersSent) response.writeHead(500); response.end(); });
   };
 
-  /** One viewer per ticket: a reload or a second device on the same link takes over from the one before. */
+  /** One viewer per ticket: a reload or a second window of the same browser takes over from the one before (another browser is refused: the ticket is bound). */
   const takeOver = async (key: string): Promise<void> => {
     const before = views.get(key);
     views.delete(key);
@@ -235,6 +273,8 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly base:
       const got = await ticketOf(request);
       if (!('ticket' in got)) { lifecycle('view.refused', { lane, why: got.refused, socket: true, ...viewerOf(request) }); socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); return; }
       const { ticket, rest } = got;
+      const binding = await ticketBinding(stateDir, ticket, bindingOf(request, ticket.id), lane);
+      if (binding !== 'mine') { lifecycle('view.refused', { lane, why: binding === 'elsewhere' ? 'bound-elsewhere' : 'not-bound', socket: true, ticket: ticket.id, by: ticket.by, ...viewerOf(request) }); socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return; }
       const tab = tabFor(ticket, rest);
       if (!tab || tab.tail !== '/live') { socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); return; }
       const page = (await livePages()).get(tab.id);
