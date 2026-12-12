@@ -52,7 +52,10 @@ if (argv[0] === 'login') {
   const signedIn = (code) => {
     if (code === 0 && process.env.HOME) {
       mkdirSync(`${process.env.HOME}/.grok`, { recursive: true });
-      writeFileSync(`${process.env.HOME}/.grok/auth.json`, `${JSON.stringify({ 'https://accounts.x.ai::fake': { email: 'fake@grok.test' } })}\n`);
+      // Some vendors authenticate without publishing an account identity. Keep
+      // that case separate from signing back into the same known account.
+      const identity = process.env.FAKE_LOGIN_NO_IDENTITY === '1' ? {} : { email: 'fake@grok.test' };
+      writeFileSync(`${process.env.HOME}/.grok/auth.json`, `${JSON.stringify({ 'https://accounts.x.ai::fake': identity })}\n`);
     }
     process.exit(code);
   };
