@@ -3907,6 +3907,7 @@ def main():
     parser.add_argument('entry', nargs='?', default=os.path.join(REPO, 'dist', 'index.js'))
     parser.add_argument('--repeat', type=int, default=1)
     parser.add_argument('--only')
+    parser.add_argument('--shard', default='0/1', help='zero-based shard index/count; scenarios keep their original order')
     parser.add_argument('--keep', action='store_true')
     # Every scenario that names no width of its own runs at this one.
     parser.add_argument('--cols', type=int)
@@ -3914,14 +3915,23 @@ def main():
     # that has not landed here) with the stream that makes each pass, and exits.
     parser.add_argument('--expect-fail', action='store_true', dest='list_expected')
     args = parser.parse_args()
+    try:
+        shard, shards = map(int, args.shard.split('/'))
+    except ValueError:
+        parser.error('--shard takes index/count, for example 0/8')
+    if shards < 1 or not 0 <= shard < shards:
+        parser.error('--shard needs count above zero and 0 <= index < count')
+    selected = set(args.only.split(',')) if args.only else None
+    if selected and selected.difference(SCENARIOS):
+        parser.error('unknown scenarios: ' + ', '.join(sorted(selected.difference(SCENARIOS))))
     if args.list_expected:
         marked = [(spec['expect_fail'], name) for name, spec in SCENARIOS.items() if spec.get('expect_fail')]
         for stream, name in sorted(marked): print(f'{stream:12} {name}')
         sys.exit(0)
     entry = os.path.abspath(args.entry)
     failed = 0
-    for name, spec in SCENARIOS.items():
-        if args.only and name not in args.only.split(','): continue
+    for index, (name, spec) in enumerate(SCENARIOS.items()):
+        if index % shards != shard or (selected is not None and name not in selected): continue
         if args.cols and 'cols' not in spec: spec = {**spec, 'cols': args.cols}
         for attempt in range(1, args.repeat + 1):
             problems, root, final = run(name, spec, entry, args.keep)

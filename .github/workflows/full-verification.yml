@@ -6,30 +6,45 @@ on:
         description: 'Checks to run as a JSON array'
         type: string
         default: '["unit","router","browser","package","display","vscode-unit","vscode-integration"]'
+      display-only:
+        description: 'Optional comma-separated display scenarios; empty runs every scenario'
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          VERIFY_CHECKS: ${{ inputs.checks }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+          const checks = JSON.parse(process.env.VERIFY_CHECKS);
+          const allowed = new Set(['unit', 'router', 'browser', 'package', 'display', 'vscode-unit', 'vscode-integration']);
+          if (!Array.isArray(checks) || !checks.length || checks.some(check => !allowed.has(check))) throw new Error('Choose one or more known verification targets');
+          const include = [...new Set(checks)].flatMap(check => check === 'display'
+            ? Array.from({ length: 8 }, (_, shard) => ({ check, shard }))
+            : [{ check, shard: 0 }]);
+          appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
+          NODE
   verify:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 2
-      matrix:
-        check: ${{ fromJSON(inputs.checks) }}
-    name: ${{ matrix.check }}
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.check == 'display' && format('display {0}/8', matrix.shard) || matrix.check }}
     env:
       NODE_ENV: test
       CLIKCODE_TEST_SKIP_BUILD: '1'
     steps:
-      - name: Validate verification target
-        env:
-          VERIFY_CHECK: ${{ matrix.check }}
-        run: |
-          case "$VERIFY_CHECK" in
-            unit|router|browser|package|display|vscode-unit|vscode-integration) ;;
-            *) echo "Unknown verification target: $VERIFY_CHECK" >&2; exit 2 ;;
-          esac
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
@@ -71,7 +86,9 @@ jobs:
           "$RUNNER_TEMP/display-venv/bin/pip" install pyte
       - name: Real terminal display suite
         if: matrix.check == 'display'
-        run: '"$RUNNER_TEMP/display-venv/bin/python" scripts/tui-e2e/run.py --repeat 3'
+        env:
+          DISPLAY_ONLY: ${{ inputs.display-only }}
+        run: '"$RUNNER_TEMP/display-venv/bin/python" scripts/tui-e2e/run.py --repeat 3 --shard "${{ matrix.shard }}/8" --only "$DISPLAY_ONLY"'
       - name: VS Code type check and unit suite
         if: matrix.check == 'vscode-unit'
         run: |
