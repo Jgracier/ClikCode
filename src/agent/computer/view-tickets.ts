@@ -1,7 +1,7 @@
 /** Tickets for the live view of a browser tab: the only way in. A ticket is random, shown once (only its hash is stored), good for one tab
  * (or, minted at the user's own terminal, for the list of every tab), and short-lived: it lasts TICKET_MS and is extended while a viewer is
  * connected, never past TICKET_MAX_MS. One file per ticket, so the host that checks tickets and the process that mints them never overwrite
- * each other. Nothing here is logged with the ticket in it: the id (a hash prefix) is what the log names. */
+ * each other. The first browser to redeem a ticket binds it (an HttpOnly cookie, ticketBinding); no other browser gets in. Nothing here is logged with the ticket in it: the id (a hash prefix) is what the log names. */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -31,6 +31,9 @@ const dir = (stateDir: string, lane?: string): string => path.join(laneDir(state
 const hashOf = (ticket: string): string => createHash('sha256').update(ticket).digest('hex');
 const file = (stateDir: string, id: string, lane?: string): string => path.join(dir(stateDir, lane), `${id}.json`);
 const sameHash = (a: string, b: string): boolean => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** Which browser redeemed a ticket first: the hash of the secret in that browser's cookie. Its own file, created exclusively, so two first redemptions at once never both win. */
+const bindFile = (stateDir: string, id: string, lane?: string): string => path.join(dir(stateDir, lane), `${id}.bind`);
+const BINDING_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 
 /** A new ticket for `scope`. Returns the ticket itself, which is not kept anywhere: whoever asked has the only copy. */
 export async function mintTicket(stateDir: string, scope: TicketScope, by: string, now: number = Date.now(), lane?: string): Promise<{ ticket: string; id: string; expiresAt: number }> {
@@ -56,6 +59,26 @@ export async function checkTicket(stateDir: string, presented: string, now: numb
   return { ticket: record };
 }
 
+/** The cookie that carries a ticket's binding: named by the ticket's id, never by the ticket. */
+export const bindingCookie = (id: string): string => `cv_${id}`;
+
+/** Whether the browser presenting `secret` (its binding cookie) is the one this ticket is bound to: `mine`, `elsewhere` (another browser redeemed it
+ * first), or `unbound` (nobody has yet). A link that travels on (forwarded, pasted, read from a transcript) does not work in a second browser. */
+export async function ticketBinding(stateDir: string, ticket: Ticket, secret: string | undefined, lane?: string): Promise<'mine' | 'elsewhere' | 'unbound'> {
+  let stored: string;
+  try { stored = (await fs.readFile(bindFile(stateDir, ticket.id, lane), 'utf8')).trim(); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'unbound'; throw error; }
+  return secret !== undefined && BINDING_SHAPE.test(secret) && sameHash(stored, hashOf(secret)) ? 'mine' : 'elsewhere';
+}
+
+/** Binds an unbound ticket to the browser redeeming it now: returns the secret for its cookie, or undefined when another browser won the race. */
+export async function bindTicket(stateDir: string, ticket: Ticket, lane?: string): Promise<string | undefined> {
+  const secret = randomBytes(32).toString('base64url');
+  try { await fs.writeFile(bindFile(stateDir, ticket.id, lane), hashOf(secret), { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return undefined; throw error; }
+  return secret;
+}
+
 /** A viewer is connected: the ticket lasts another TICKET_MS from now, but never past TICKET_MAX_MS from when it was made. */
 export async function extendTicket(stateDir: string, ticket: Ticket, now: number = Date.now(), lane?: string): Promise<void> {
   const expiresAt = Math.min(ticket.createdAt + TICKET_MAX_MS, now + TICKET_MS);
@@ -70,6 +93,7 @@ export async function revokeTicketsFor(stateDir: string, targetId: string, lane?
   for (const ticket of await listTickets(stateDir, lane)) {
     if (ticket.scope.kind !== 'tab' || ticket.scope.targetId !== targetId) continue;
     await fs.unlink(file(stateDir, ticket.id, lane)).catch(quiet('agent/computer/view-tickets'));
+    await fs.rm(bindFile(stateDir, ticket.id, lane), { force: true }).catch(quiet('agent/computer/view-tickets'));
     lifecycle('view.ticket.revoked', { ticket: ticket.id, tab: targetId });
     revoked++;
   }
@@ -93,6 +117,7 @@ export async function sweepTickets(stateDir: string, now: number = Date.now(), l
   for (const ticket of await listTickets(stateDir, lane)) {
     if (now < ticket.expiresAt) continue;
     await fs.unlink(file(stateDir, ticket.id, lane)).catch(quiet('agent/computer/view-tickets'));
+    await fs.rm(bindFile(stateDir, ticket.id, lane), { force: true }).catch(quiet('agent/computer/view-tickets'));
     gone++;
   }
   return gone;
