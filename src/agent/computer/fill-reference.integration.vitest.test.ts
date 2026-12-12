@@ -29,6 +29,6 @@ it.skipIf(process.env.CLIKCODE_COMPUTER_SMOKE !== '1')('commits a typed field af
     expect(Date.now() - start).toBeLessThan(5_000);
     expect(await page.locator('input').inputValue()).toBe('1234');
     expect(await page.locator('input').getAttribute('data-committed')).toBe('yes');
-    expect(await page.locator(`aria-ref=${ref}`).count()).toBe(0);
+    expect(await page.ariaSnapshot({ mode: 'ai' } as never)).not.toContain(`[ref=${ref}]`);
   } finally { await browser.close(); }
 }, 15_000);

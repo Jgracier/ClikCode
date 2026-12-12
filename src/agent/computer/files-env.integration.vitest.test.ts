@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { beforeAll, expect, it } from 'vitest';
 import { useSourceBrowserHost } from './test-host-build.js';
 import { closeComputerBrowser } from './browser.js';
+import { runningHostDisplay } from './browser-host.js';
 import { computerWebTool } from '../tools/computer-web.js';
 import { setComputerEnabled } from './settings.js';
 import type { ToolContext } from '../tool-contract.js';
@@ -261,8 +262,11 @@ async function runsHeadless(env: Record<string, string | undefined>): Promise<bo
       const opened = await run({ action: 'open', url: `${base}/` });
       expect(opened.isError).toBeUndefined();
       expect(opened.output).toContain('ok');
-      const { computerPage } = await import('./browser.js');
-      return /HeadlessChrome/.test(await (await computerPage(stateDir)).evaluate(() => navigator.userAgent));
+      // The public user agent deliberately omits HeadlessChrome. Read the
+      // live host's launch mode rather than treating that disguise as a window.
+      const display = await runningHostDisplay(stateDir);
+      expect(display).toBeDefined();
+      return display === 'headless';
     });
   } finally {
     for (const [key, value] of Object.entries(before)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
