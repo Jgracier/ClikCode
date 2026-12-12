@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { defineTool } from '../tool-contract.js';
 import { detectHumanCheck, passHumanCheck, type HumanCheckResult } from '../computer/human-check.js';
-import { quarantineComputerPages, keepComputerPagesActive, adoptPage, allTabs, arrivedPages, closeComputerPage, ownedPages, computerPage, moveTabToCloud, moveTabToLocal, moveTabFromProfile, moveTabToProfile, tabIsInCloud, openComputerPage, openNewComputerPage, recoverComputerPage, startComputerBrowser, tabProfile, targetIdOf } from '../computer/browser.js';
+import { quarantineComputerPages, keepComputerPagesActive, adoptPage, allTabs, arrivedPages, closeComputerPage, ownedPages, computerPage, moveTabToCloud, moveTabToLocal, moveTabFromProfile, moveTabToProfile, tabIsInCloud, openComputerPage, openNewComputerPage, recoverComputerPage, startComputerBrowser, tabProfile, targetIdOf, userControlGate } from '../computer/browser.js';
 import { checkKey, clickExtras, clickWith, closeTab, dragStep, fillTarget, hoverStep, listTabs, PAGE_ACTIONS, PAGE_DESCRIPTION, PAGE_PARAMETERS, pageAction, scrollStep, waitForState, withScreenshot, type PageAction, type PageArgs, type ScrollDirection, type StepExtras } from '../computer/page-control.js';
 import { COMPUTER_OFF, captchaSolvingAllowed, computerEnabled, generatedPasswordsAllowed, unattendedEnabled } from '../computer/settings.js';
 import { MAX_TOOL_IMAGE_BYTES, sniffImage } from '../images.js';
@@ -60,7 +60,6 @@ import { deleteNamedSecret, saveNamedSecret } from '../computer/credential-vault
 import { VENDOR_MFA_DESTINATION } from '../computer/secret-destinations.js';
 import { lintRecipe } from '../computer/recipe-tools.js';
 import { oauthConnect } from '../computer/oauth-consent.js';
-import { findTailnetAddress, runTailnetHandoff } from '../computer/tailnet-handoff.js';
 import type { Frame, Locator, Page } from 'playwright-core';
 import type { ToolContext, ToolRunResult } from '../tool-contract.js';
 import { sleep } from '../../runtime/sleep.js';
@@ -489,8 +488,7 @@ export const computerWebTool = defineTool<WebArgs>({
     // `profile` is what callers naturally write for `label` (the profile to use); it used to be ignored without a word.
     const profileAlias = (args as { profile?: unknown }).profile;
     if (typeof profileAlias === 'string' && profileAlias && !args.label) args.label = profileAlias;
-    if (args.action === 'handoff') return handoffAction(args, hostCtx).catch((error: unknown) => ({ output: error instanceof Error ? error.message : String(error), isError: true }));
-    if (args.action === 'show') return showAction(args, hostCtx).catch((error: unknown) => ({ output: error instanceof Error ? error.message : String(error), isError: true }));
+    if (args.action === 'handoff' || args.action === 'show') return liveViewAction(args, hostCtx).catch((error: unknown) => ({ output: error instanceof Error ? error.message : String(error), isError: true }));
     return runInOrder(args, hostCtx);
   },
 });
@@ -500,6 +498,16 @@ const AFTER_NEW_TAB = new Set(['open', 'observe', 'screenshot', 'console', 'cook
 
 function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult> {
   return inOrder(args.tab ? `${hostCtx.stateDir}#${args.tab}` : hostCtx.stateDir, async (hold): Promise<ToolRunResult> => {
+    // The user may take any tab over from its live view: while they hold it this call waits, and the first call after they give it back says what happened.
+    const gate = await userControlGate(hostCtx.stateDir, args.tab, hostCtx.signal);
+    if (gate.held) return { output: gate.held };
+    const result = await runBody(args, hostCtx, hold);
+    return gate.note ? { ...result, output: `${gate.note}\n\n${result.output}` } : result;
+  });
+}
+
+async function runBody(args: WebArgs, hostCtx: ToolContext, hold: Parameters<Parameters<typeof inOrder<ToolRunResult>>[1]>[0]): Promise<ToolRunResult> {
+  {
     // Unattended: a private prompt about a site (a password, a code, an account choice) is parked in the queue, not shown.
     // Missing profile details follow the same rule: no private dialog can suspend an unattended worker.
     const ctx: ToolContext = await unattendedEnabled(hostCtx.stateDir) && hostCtx.requestPrivateLogin
@@ -756,7 +764,7 @@ function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
       }
       return { output: error instanceof Error ? error.message : String(error), isError: true };
     }
-  });
+  }
 }
 
 
@@ -940,7 +948,6 @@ async function pageNames(page: Page): Promise<string[]> {
 const ACTS_ON_PAGE: ReadonlySet<string> = new Set(['click', 'press', 'fill', 'choose', 'steps', 'upload', 'drag', 'open', 'reload', 'login', 'evaluate']);
 const pageActedAt = sharedState('page-acted-at', () => new WeakMap<Page, number>());
 
-const handoffs = sharedState('handoffs', () => new Map<string, { link: Promise<string>; url?: string; done: Promise<{ ok: true } | { ok: false; message: string }>; stop: AbortController }>());
 
 /** Actions that look at the page or act on it as the agent asked: a box the page raises meanwhile is held for the agent's answer. The others (a sign-in, a key capture) dismiss it. */
 const DIALOG_AWARE: ReadonlySet<string> = new Set(['click', 'fill', 'choose', 'press', 'scroll', 'wait', 'upload', 'steps', 'observe', 'network', 'dialog', 'hover', 'drag', 'back', 'forward', 'reload', 'evaluate', 'screenshot']);
@@ -2036,25 +2043,11 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       ];
       return { output: lines.join('\n'), ...(sent.some(delivery => !delivery.ok) ? { isError: true } : {}) };
     }
-    case 'handoff': return handoffAction(args, ctx);
+    case 'handoff': case 'show': return liveViewAction(args, ctx);
     default: throw new Error(`Unknown action "${String(args.action)}". Actions: ${ACTION_LIST}.`);
   }
 }
 
-/** show runs OUTSIDE the chat's call queue too, and is bounded (handoff-show.ts, SHOW_LIMIT_MS): it only looks at the tab, and the user
- * asked to watch now. Queued, it waited behind whatever the chat (or a sub-agent sharing its tab) was doing, a sign-in waiting on an emailed
- * code for minutes, and the agent sat with no answer (2026-11-25). Closing the view needs no tab at all. */
-export async function showAction(args: Pick<WebArgs, 'tab' | 'clear'>, ctx: Pick<ToolContext, 'stateDir'>, show?: typeof import('../computer/handoff-show.js').showTab): Promise<ToolRunResult> {
-  if (args.clear !== true && !(await computerEnabled(ctx.stateDir))) throw new Error(COMPUTER_OFF);
-  const showTab = show ?? (await import('../computer/handoff-show.js')).showTab;
-  return { output: await showTab({ stateDir: ctx.stateDir, ...(args.tab ? { tab: args.tab } : {}), ...(args.clear === true ? { clear: true } : {}) }) };
-}
-
-/**
- * The handoff: a live view of the tab for a step only the user can do, on whatever device they open the link with. It runs OUTSIDE the chat's call queue (inOrder): waiting for the user can take minutes, and every other call of
- * the chat would otherwise line up behind the wait and time out. The first call returns the link at once; a repeat call waits up to
- * 90 s for the user and, if they are not done, shows the same link again so it is never lost; `clear: true` takes the tab back.
- */
 /** One reset through the site's own "Forgot password" link and emailed link (password-reset.ts), on this tab, with this tool's own
  * steps: the new password is generated and saved by the fill like a sign-up's. */
 async function resetOnPage(page: Page, args: WebArgs, ctx: ToolContext): Promise<ResetOutcome> {
@@ -2091,127 +2084,51 @@ export async function humanCheckBeforeHandoff(url: string, key: string, tried: S
   return { cleared: false, note: `The human check (${result.widget ?? 'unknown kind'}) was tried in-house first and did not clear${result.seen ? ` (${result.seen})` : result.outcome === 'puzzle' ? ' (captcha solving is off)' : ''}.` };
 }
 
-async function handoffAction(args: WebArgs, ctx: ToolContext): Promise<ToolRunResult> {
-  const handoffKey = args.tab ? `${ctx.stateDir}#${args.tab}` : ctx.stateDir;
+/** The live view of this chat's tab: a link (a ticket for that one tab) the user opens on any device to watch, and to take over when they want. It never
+ * waits for them: an agent that needs a person for a step (a captcha, a code) says so with `handoff`, which also marks the tab as asked-for, and goes on
+ * (other tabs, other work, or ending its turn). While the user holds the tab the agent's next call on it waits, and the first call after tells it what
+ * changed (browser.ts userControlGate). `show` is the same link without the ask. It runs OUTSIDE the chat's call queue: it only looks at the tab, and the
+ * user asked to watch now. `clear: true` ends the links to the tab (and the ask). */
+async function liveViewAction(args: Pick<WebArgs, 'tab' | 'clear' | 'label' | 'text' | 'resume' | 'action'>, ctx: Pick<ToolContext, 'stateDir' | 'signal'>): Promise<ToolRunResult> {
+  const asking = args.action === 'handoff';
+  if (args.clear === true) {
+    const page = ownedPages(ctx.stateDir, args.tab).current;
+    const id = page && !page.isClosed() ? await targetIdOf(page).catch(quiet('agent/tools/computer-web')) : undefined;
+    if (!id) return { output: 'No live view is open on this tab.' };
+    const { revokeTicketsFor } = await import('../computer/view-tickets.js');
+    const { withdrawHelp } = await import('../computer/tab-control.js');
+    const ended = await revokeTicketsFor(ctx.stateDir, id);
+    await withdrawHelp(ctx.stateDir, id);
+    return { output: ended ? 'The live view links to this tab are closed. The tab is unchanged.' : 'No live view was open on this tab.' };
+  }
+  if (!(await computerEnabled(ctx.stateDir))) throw new Error(COMPUTER_OFF);
+  const key = args.tab ? `${ctx.stateDir}#${args.tab}` : ctx.stateDir;
   let solverNote = '';
-  if (args.clear !== true && !handoffs.has(handoffKey) && !deskWaits.has(handoffKey)) {
+  if (asking && !humanChecked.has(key)) {
     const page = await computerPage(ctx.stateDir, args.tab);
-    const inCloud = tabIsInCloud(ctx.stateDir, args.tab);
-    const tried = inCloud ? undefined : await humanCheckBeforeHandoff(page.url(), handoffKey, humanChecked, {
+    const tried = tabIsInCloud(ctx.stateDir, args.tab) ? undefined : await humanCheckBeforeHandoff(page.url(), key, humanChecked, {
       detect: () => detectHumanCheck(page),
       pass: async () => passHumanCheck(page, { stateDir: ctx.stateDir, solve: await captchaSolvingAllowed(ctx.stateDir), ...(ctx.signal ? { signal: ctx.signal } : {}) }),
     });
     if (tried?.cleared) return { output: tried.note };
     if (tried) solverNote = `${tried.note}\n`;
   }
-  const result = await handoffLink(args, ctx, handoffKey);
-  return solverNote && !result.isError ? { ...result, output: `${solverNote}${result.output}` } : result;
+  await computerPage(ctx.stateDir, args.tab);
+  const label = (typeof args.label === 'string' && args.label.trim()) || (typeof args.text === 'string' && args.text.trim()) || '';
+  const resume = typeof args.resume === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(args.resume) ? args.resume : undefined;
+  const { liveViewLink } = await import('../computer/browser.js');
+  const made = await liveViewLink(ctx.stateDir, args.tab, 'the agent (browser tool)', asking ? { label: label || 'Browser step', kind: 'other', ...(typeof args.text === 'string' && args.text.trim() ? { note: args.text } : {}), ...(resume ? { resume } : {}) } : undefined);
+  if (!made) {
+    throw new Error('There is no live view to give: ClikCode\'s browser host is not serving it (an older host still running, no Tailscale on this computer, or this tab is in the cloud browser). Use the browser once with this version, or `clikcode computer view` at the user\'s terminal; for a cloud tab the user uses `clikcode computer browser-use view`.');
+  }
+  const { deskReach } = await import('../computer/handoff-desk-store.js');
+  const here = await openHandoffHere(made.link);
+  const ask = asking ? `You asked for them${label ? ` (${label})` : ''}: they will see it listed as asking, with the link. Do NOT wait for them: carry on with other work, or end your turn. ` : '';
+  return { output: `${solverNote}Live view of this tab (${deskReach(made.info)}; expires in 30 minutes and is extended while it is open): ${made.link}${here}\nThe user watches it, and presses Take over to click and type. ${ask}While they hold the tab your next call on it waits, and when they give it back that call goes on and starts by telling you what changed. Close it with ${asking ? 'handoff' : 'show'} and clear: true.` };
 }
 
-async function handoffLink(args: WebArgs, ctx: ToolContext, handoffKey: string): Promise<ToolRunResult> {
-  const viaDesk = await deskHandoff(args, ctx, handoffKey);
-  if (viaDesk) return viaDesk;
-  let running = handoffs.get(handoffKey);
-  if (args.clear === true) {
-    if (!running) return { output: 'No handoff is open on this tab.' };
-    running.stop.abort();
-    handoffs.delete(handoffKey);
-    return { output: 'The handoff is closed; the tab is yours again.' };
-  }
-  if (!running) {
-    const stop = new AbortController();
-    let resolveLink!: (link: string) => void; let failLink!: (error: Error) => void;
-    const link = new Promise<string>((resolve, reject) => { resolveLink = resolve; failLink = reject; });
-    link.catch(quiet('agent/tools/computer-web'));
-    // In ClikDeploy's remote terminal the app forwards a loopback link through this computer's agent; elsewhere the user's device
-    // reaches this computer directly over their Tailscale network. No relay, no third party either way.
-    const host = viaClikDeploy() ? '127.0.0.1' : await findTailnetAddress();
-    if (!host) throw new Error('A handoff link is served on the user\'s Tailscale network, and this computer is not on one (no Tailscale address). If the user is at this computer, use show: it opens the same live view in their own browser here, and they can do the step in it. Otherwise they need Tailscale installed and signed in on this computer and on their device.');
-    const done = runTailnetHandoff({ stateDir: ctx.stateDir, host, signal: stop.signal, onLink: resolveLink, ...(args.tab ? { tab: args.tab } : {}) })
-      .then(() => ({ ok: true as const }), (error: unknown) => { failLink(error instanceof Error ? error : new Error(String(error))); return { ok: false as const, message: error instanceof Error ? error.message : String(error) }; })
-      .finally(() => { handoffs.delete(handoffKey); });
-    running = { link, done, stop };
-    handoffs.set(handoffKey, running);
-    // A link that never comes up ends the handoff: left in the map it would be found again with no address ("(opening)") forever.
-    const url = await waitAtMost(running.link, 45_000, ctx.signal).catch((error: unknown) => { stop.abort(); if (handoffs.get(handoffKey) === running) handoffs.delete(handoffKey); throw error; });
-    if (url === TIMED_OUT) { stop.abort(); if (handoffs.get(handoffKey) === running) handoffs.delete(handoffKey); throw new Error('The handoff link did not come up.'); }
-    running.url = url;
-    return { output: `Handoff link (a live view of this tab ${handoffReach()}; reusable until Done, ends after 10 idle minutes): ${url}${await openHandoffHere(url)}\n${HANDOFF_NEXT}` };
-  }
-  const outcome = await waitAtMost(running.done, 90_000, ctx.signal).catch((error: unknown): typeof STOPPED => { if (error instanceof StoppedError) return STOPPED; throw error; });
-  if (outcome === STOPPED) return { output: `Stopped waiting. The handoff is still open at ${running.url ?? 'its link'}; call handoff again to wait, or handoff with clear: true to take the tab back.` };
-  if (outcome === TIMED_OUT) return { output: `The user has not finished yet. The link is still ${running.url ?? '(opening)'}; show it to them again. Call handoff again to keep waiting, or handoff with clear: true to take the tab back.` };
-  return outcome.ok ? { output: 'The user finished the browser step. Continue from the current page.' } : { output: outcome.message, isError: true };
-}
-
-const TIMED_OUT = Symbol('timed out');
-const STOPPED = Symbol('stopped');
-/** `work`, or TIMED_OUT after `ms`; rejects with StoppedError when `signal` aborts. Its timer and listener are always removed. */
-export function waitAtMost<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise<T | typeof TIMED_OUT> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort = (): void => undefined;
-  const bounded = new Promise<typeof TIMED_OUT>((resolve, reject) => {
-    timer = setTimeout(() => resolve(TIMED_OUT), ms);
-    onAbort = () => reject(new StoppedError());
-    if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
-  });
-  return Promise.race([work, bounded]).finally(() => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); });
-}
-
-/** In ClikDeploy's remote terminal: the user is in ClikDeploy Mobile (or its web terminal), which opens a loopback link through this
- * computer's agent. */
-const viaClikDeploy = (): boolean => process.env.CLIKDEPLOY_REMOTE_TERMINAL === '1';
-/** Where a handoff link opens, said the same way on both paths. Read when a link is made: the desk's own state decides (a desk published
- * on Funnel opens anywhere; one that is not says it opens only on the tailnet, and why). */
-const handoffReach = (info?: { public?: string; publicWhy?: string }): string => info?.public
-  ? 'for the user: it opens from any device over HTTPS, through their Tailscale Funnel; the link is the only key to it'
-  : viaClikDeploy()
-    ? "for the user: tapped in ClikDeploy, it opens through this computer's agent, no Tailscale needed"
-    : `on the user's Tailscale network only: it opens on a device that is on the tailnet${info?.publicWhy ? `; it is not public because ${info.publicWhy}` : ''}`;
-
-/** What the agent does with a handoff link, whichever way it was made. */
-const HANDOFF_NEXT = 'Give the user the link: they do the step only they can do (a CAPTCHA, MFA, a code) in it and press Done. Then call handoff again to wait until they are done. Until then leave this tab to them; your other tabs still work. If the user only wants to watch you work, that is show, not handoff.';
-
-/** The item each chat tab has on the handoff desk, so a repeat call waits on the same one. */
-const deskWaits = sharedState('desk-handoffs', () => new Map<string, string>());
-
-/** The handoff through the desk the browser host serves: an address that outlives this process, valid until the user taps Done.
- * Undefined when the desk is not there (an older host still running, no tailnet, a cloud tab): the caller falls back to a link of its own. */
-async function deskHandoff(args: WebArgs, ctx: ToolContext, handoffKey: string): Promise<ToolRunResult | undefined> {
-  const store = await import('../computer/handoff-desk-store.js');
-  const info = await store.readDeskInfo(ctx.stateDir);
-  if (!info) return undefined;
-  const known = deskWaits.get(handoffKey);
-  if (args.clear === true) {
-    if (!known) return undefined;
-    deskWaits.delete(handoffKey);
-    await store.removeDeskItem(ctx.stateDir, known);
-    return { output: 'The handoff is closed; the tab is yours again.' };
-  }
-  let item = known ? await store.readDeskItem(ctx.stateDir, known) : undefined;
-  if (!item) {
-    const { putTabOnDesk } = await import('../computer/browser.js');
-    await computerPage(ctx.stateDir, args.tab);
-    const label = (typeof args.label === 'string' && args.label.trim()) || (typeof args.text === 'string' && args.text.trim()) || '';
-    const resume = typeof args.resume === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(args.resume) ? args.resume : undefined;
-    const put = await putTabOnDesk(ctx.stateDir, args.tab, { label: label || 'Browser step', kind: 'other', ...(resume ? { resume } : {}) });
-    if (!put) return undefined;
-    deskWaits.set(handoffKey, put.item.id);
-    const address = `${store.deskSharedAddress(info)}t/${put.item.id}/`;
-    return { output: `Handoff link (a live view of this tab ${handoffReach(info)}): ${address}${await openHandoffHere(address)}\nIt stays valid until the user presses Done, reloads included, and the tab is kept open for them for up to twelve hours even if this chat ends. Everything waiting on them is listed at ${store.deskSharedAddress(info)} (one address that never changes). ${HANDOFF_NEXT}` };
-  }
-  const id = item.id;
-  const polled = await waitForDeskItem(item, () => store.readDeskItem(ctx.stateDir, id), ctx.signal);
-  if (polled === STOPPED) return { output: `Stopped waiting. The handoff is still open at ${`${store.deskSharedAddress(info)}t/${id}/`}; call handoff again to wait, or handoff with clear: true to take the tab back.` };
-  item = polled;
-  if (item?.status === 'waiting') return { output: `The user has not finished yet. The link is still ${`${store.deskSharedAddress(info)}t/${id}/`}; show it to them again. Call handoff again to keep waiting, or handoff with clear: true to take the tab back.` };
-  deskWaits.delete(handoffKey);
-  await store.removeDeskItem(ctx.stateDir, id);
-  return item?.status === 'done' ? { output: 'The user finished the browser step. Continue from the current page.' } : { output: 'The handoff ended without the user finishing (it waited too long, or the tab was closed). Observe the page, and hand off again if it is still needed.', isError: true };
-}
-
-/** A handoff waits on the person: when they may be at this computer (a desktop session, not ssh), its live view is opened on the
- * desktop too, in their own browser, so the step is in front of them as well as a link away. Bounded by the opener's own settle time;
+/** When the user may be at this computer (a desktop session, not ssh), the live view is opened on the desktop too, in their own browser, so the tab is
+ * in front of them as well as a link away. Bounded by the opener's own settle time;
  * CLIKCODE_HANDOFF_DESKTOP=0 turns it off. Returns the sentence to add for the agent, or nothing. */
 export async function openHandoffHere(url: string, deps: { env?: NodeJS.ProcessEnv; open?: (url: string, session: Record<string, string>) => Promise<boolean> } = {}): Promise<string> {
   const env = deps.env ?? process.env;
@@ -2219,20 +2136,10 @@ export async function openHandoffHere(url: string, deps: { env?: NodeJS.ProcessE
   const { desktopSession, remoteSession } = await import('../computer/browser-launch.js');
   const session = remoteSession(env) ? undefined : desktopSession({ env });
   if (!session) return '';
-  const open = deps.open ?? (await import('../computer/handoff-show.js')).openOnDesktop;
+  const open = deps.open ?? (await import('../computer/desktop-open.js')).openOnDesktop;
   const opened = await open(url, session).catch(fallback('agent/tools/computer-web', false));
   lifecycle('browser.handoff.desktop', { opened });
-  return opened ? '\nIt is also open on this computer\'s desktop now, in the user\'s own browser: they can do the step there.' : '';
-}
-
-/** Polls a desk item while the user has not finished, up to `ms`; STOPPED as soon as `signal` aborts. */
-export async function waitForDeskItem<T extends { status: string }>(item: T | undefined, read: () => Promise<T | undefined>, signal?: AbortSignal, ms = 90_000, every = 1_000): Promise<T | undefined | typeof STOPPED> {
-  for (let waited = 0; item?.status === 'waiting' && waited < ms; waited += every) {
-    try { await sleep(every, signal, () => new StoppedError()); }
-    catch { /* fallback-ok: the sleep ends only by the stop signal */ return STOPPED; }
-    item = await read();
-  }
-  return item;
+  return opened ? '\nIt is also open on this computer\'s desktop now, in the user\'s own browser: they can watch and take over there.' : '';
 }
 
 /** A native dialog or separate popup window is outside the page, so a click

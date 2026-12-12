@@ -17,13 +17,16 @@ import { watchConsole } from './console-log.js';
 import { stopIfStillLoading, watchNavigations } from './navigation-watch.js';
 import { allTabs, closeTabsByLabel, closeTabsOfOwner, readTabRecords, sweepTabs, writeTabRecord, type TabRecord } from './tab-registry.js';
 import { sleep } from '../../runtime/sleep.js';
+import { StoppedError } from './stopped.js';
 import { browserDisplay, browserProvider, type BrowserDisplay } from './settings.js';
 import { browserUseConnection, stopBrowserUse } from './browser-use-cloud.js';
 import { contextEgress, egressOfPage, egressServer, ownChromePages, pageEgress } from './egress.js';
 import { EgressNotServed, requestHostedContext, requestSeparateProfile } from './egress-host.js';
 import { joinVideoRecording } from './video-recordings.js';
 import { joinRecording } from './network-recordings.js';
-import { addDeskItem, deskHeldTargets, deskItemAddress, readDeskInfo, type DeskItem, type DeskKind } from './handoff-desk-store.js';
+import { deskSharedBase, readDeskInfo, ticketLink, type DeskInfo } from './handoff-desk-store.js';
+import { askForHelp, heldTabs, readTabState, reclaimIfAbandoned, releasedNote, takeReleased, userHolds, type HelpKind } from './tab-control.js';
+import { mintTicket } from './view-tickets.js';
 
 type Connected = { browser: Browser; context: BrowserContext };
 const running = sharedState('browser-running', () => new Map<string, Promise<Connected>>());
@@ -684,22 +687,13 @@ const joining = sharedState('browser-netrec-joining', () => new WeakMap<Page, Pr
 
 // ── who holds each tab: written down so any chat can list it and the sweep can close what no one holds (tab-registry.ts) ──
 
-interface Held { id: Promise<string | undefined>; tab?: string; openedAt: number; lastUsedAt: number; written: number; parked: boolean; liveView?: string }
+interface Held { id: Promise<string | undefined>; tab?: string; openedAt: number; lastUsedAt: number; written: number; parked: boolean }
 const held = sharedState('browser-held', () => new WeakMap<Page, Held>());
 const WRITE_EVERY_MS = 5_000;
 const SWEEP_EVERY_MS = 60_000;
 const lastSweep = sharedState('browser-last-sweep', () => new Map<string, number>());
 
 const ownerLabel = (): string => `worker ${process.pid}${process.env.CLIKCODE_SESSION_ID ? ` (session ${process.env.CLIKCODE_SESSION_ID.slice(0, 8)})` : ''}`;
-
-/** Write down that a live view of `page` is being served at `address` (show), or that it no longer is: `clikcode computer browsers`
- * lists it from the tab's record, whichever process asks. */
-export function markLiveView(stateDir: string, page: Page, address: string | undefined): void {
-  const entry = held.get(page);
-  if (!entry || entry.liveView === address) return;
-  if (address) entry.liveView = address; else delete entry.liveView;
-  void flushHeld(stateDir, page, entry, true).catch(quiet('agent/computer/browser'));
-}
 
 /** A page of the shared Chrome by the browser's own id, for a command outside any chat (`clikcode computer browsers watch`). */
 export async function computerPageById(stateDir: string, id: string): Promise<Page | undefined> {
@@ -736,7 +730,6 @@ async function flushHeld(stateDir: string, page: Page, entry: Held, force: boole
   const record: TabRecord = {
     id, ...(entry.tab ? { tab: entry.tab } : {}), ownerPid: entry.parked ? 0 : process.pid, owner: entry.parked ? `parked by ${ownerLabel()}` : ownerLabel(),
     openedAt: entry.openedAt, lastUsedAt: entry.lastUsedAt, ...(page.isClosed() ? {} : { url: page.url() }), ...(entry.parked ? { parked: true } : {}), ...(egressOfPage(page) ? { egress: egressOfPage(page)! } : {}),
-    ...(entry.liveView ? { liveView: entry.liveView } : {}),
     ...(profilePages.has(page) ? { profile: profilePages.get(page)! } : {}),
   };
   await writeTabRecord(stateDir, record);
@@ -921,10 +914,10 @@ export async function allComputerPages(stateDir: string): Promise<Page[]> {
   return context.pages().filter(page => !page.isClosed());
 }
 
-/** The pages the handoff desk is not holding for the user. A held tab is let go of (no longer this chat's) but stays open. */
+/** The pages the user is not holding or being asked about. A held tab is let go of (no longer this chat's) but stays open. */
 async function notDeskHeld(stateDir: string, pages: readonly Page[]): Promise<Page[]> {
   // Which tabs the desk holds could not be read: none is closed (the tab sweep collects an unowned one later), never all of them.
-  const read = await check('agent/computer/browser', deskHeldTargets(stateDir));
+  const read = await check('agent/computer/browser', heldTabs(stateDir));
   if (!read.known) return [];
   const heldIds = read.value;
   if (!heldIds.size) return [...pages];
@@ -937,17 +930,53 @@ async function notDeskHeld(stateDir: string, pages: readonly Page[]): Promise<Pa
   return free;
 }
 
-/** Put this chat's tab on the handoff desk: it stays open, whoever ends, until the user taps Done there (or twelve hours pass).
- * Returns the item and its address, or undefined when the desk is not being served (no browser host of this build, no tailnet)
- * or the tab is in the cloud browser. */
-export async function putTabOnDesk(stateDir: string, tab: string | undefined, input: { label: string; kind?: DeskKind; note?: string; resume?: string }): Promise<{ item: DeskItem; address: string } | undefined> {
+/** A link to the live view of this chat's tab: a ticket for that one tab on the desk the browser host serves (view-tickets.ts). The user watches it
+ * and takes it over when they want; nothing waits. With `help`, the tab is also marked as asked-for (a captcha, a code), which keeps it open for
+ * them even if this chat ends. Undefined when the desk is not being served (no browser host of this build, no tailnet) or the tab is in the cloud. */
+export async function liveViewLink(stateDir: string, tab: string | undefined, by: string, help?: { label: string; kind?: HelpKind; note?: string; resume?: string }): Promise<{ link: string; info: DeskInfo; targetId: string; expiresAt: number } | undefined> {
   const info = await readDeskInfo(stateDir);
   const page = mine(stateDir, tab);
   if (!info || !page || page.isClosed() || cloudPages.has(page)) return undefined;
   const targetId = await targetIdOf(page).catch(quiet('agent/computer/browser'));
   if (!targetId) return undefined;
-  const item = await addDeskItem(stateDir, { targetId, url: page.url(), ...input });
-  return { item, address: deskItemAddress(info, item.id) };
+  if (help) await askForHelp(stateDir, { targetId, url: page.url(), ...help });
+  const made = await mintTicket(stateDir, { kind: 'tab', targetId }, by);
+  return { link: ticketLink(deskSharedBase(info), made.ticket), info, targetId, expiresAt: made.expiresAt };
+}
+
+/** How long one call waits for a user who has taken the tab before it says so and returns. The user may be a while; the agent may do other work. */
+const HELD_CALL_MS = 10 * 60_000;
+/** Before a call on a tab: waits while the user holds it, then says what happened if they used it. `held`: they still have it (the call did nothing).
+ * `note`: they had it and gave it back (or left): one line for the agent, once. Nothing at all when the user never touched the tab. */
+export async function userControlGate(stateDir: string, tab: string | undefined, signal?: AbortSignal): Promise<{ held?: string; note?: string }> {
+  const page = ownedPages(stateDir, tab).current;
+  if (!page || page.isClosed()) return {};
+  const id = await targetIdOf(page).catch(quiet('agent/computer/browser'));
+  if (!id) return {};
+  const began = Date.now();
+  let noted = false;
+  for (;;) {
+    const state = await readTabState(stateDir, id);
+    if (!state?.control) break;
+    if (!userHolds(state, Date.now())) { await reclaimIfAbandoned(stateDir, id, page.url()); break; }
+    if (!noted) { noted = true; lifecycle('view.agent.paused', { tab: id }); }
+    if (Date.now() - began >= HELD_CALL_MS) return { held: `The user has taken over this tab (${Math.round((Date.now() - state.control.since) / 60_000)} min ago) and has not given it back. Nothing was done. Call again to keep waiting for them, or work on something else meanwhile.` };
+    try { await sleep(500, signal, () => new StoppedError()); } catch { return { held: 'Stopped while waiting for the user, who has taken over this tab. Nothing was done.' }; }
+  }
+  const released = await takeReleased(stateDir, id);
+  if (released) lifecycle('view.agent.resumed', { tab: id, why: released.why, pausedSeconds: Math.round((Date.now() - began) / 1000) });
+  return released ? { note: releasedNote(released) } : {};
+}
+
+/** The agent asks the person for this chat's tab (a captcha, a code) without making a link: the tab is marked and kept open, listed as asking for them, and
+ * `resume` wakes the caller once they have taken it and given it back. */
+export async function askForHelpOnTab(stateDir: string, tab: string | undefined, help: { label: string; kind?: HelpKind; note?: string; resume?: string }): Promise<boolean> {
+  const page = mine(stateDir, tab);
+  if (!page || page.isClosed() || cloudPages.has(page)) return false;
+  const targetId = await targetIdOf(page).catch(quiet('agent/computer/browser'));
+  if (!targetId) return false;
+  await askForHelp(stateDir, { targetId, url: page.url(), ...help });
+  return true;
 }
 
 /** Expired work keeps only its old Page objects. Remove their ownership before allowing a new call to open a fresh tab. */

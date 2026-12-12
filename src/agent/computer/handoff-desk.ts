@@ -1,9 +1,8 @@
-/** The handoff desk: one address for every tab of ClikCode's browser, served by the browser host for as long as the browser runs,
- * on this computer (127.0.0.1) and on the user's Tailscale network when there is one. It lists the tabs that wait on the user
- * (a CAPTCHA, a code, a sign-in) first, then every other agent tab, and opens the live view of any of them. The address
- * never changes, a link to one tab works until the user taps Done (reloads and reconnects included), and the tab itself is
- * held open meanwhile (handoff-desk-store.ts). Nothing here answers a challenge: it only brings the user to it quickly. */
-import { timingSafeEqual } from 'node:crypto';
+/** The live view of every tab of ClikCode's browser, served by the browser host for as long as the browser runs, on this computer (127.0.0.1),
+ * on the user's Tailscale network when there is one, and on Funnel when that is on. There is no address without a ticket (view-tickets.ts):
+ * a ticket opens the live view of one tab (or, from the user's own terminal, a list of every tab). The view is view-only until the user
+ * takes the tab (tab-control.ts); the agent pauses while they hold it. Every ticket refused, watch and take-over is logged: who, when,
+ * from what. Never the ticket and never what was typed. Nothing here answers a challenge: it only brings the user to the tab. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
@@ -11,7 +10,9 @@ import type { BrowserContext, Page } from 'playwright-core';
 import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { LiveView } from './handoff-live.js';
 import { handoffPage, VIEWER_TAKEN_OVER } from './handoff-page.js';
-import { clearDeskInfo, deskToken, retiredDeskTokens, finishDeskItem, listDeskItems, readDeskInfo, tidyDesk, writeDeskInfo, type DeskInfo, type DeskItem } from './handoff-desk-store.js';
+import { clearDeskInfo, readDeskInfo, writeDeskInfo, type DeskInfo } from './handoff-desk-store.js';
+import { checkTicket, extendTicket, sweepTickets, type Ticket } from './view-tickets.js';
+import { listTabStates, reclaimIfAbandoned, tidyTabStates, type TabState } from './tab-control.js';
 import { allLanes, browserLane } from './browser-lane.js';
 import type { Published } from './funnel.js';
 import { allTabs, listedUrl, type TabView } from './tab-registry.js';
@@ -20,11 +21,8 @@ import { acceptWebSocket, type LiteSocket } from './ws-lite.js';
 
 /** The port the desk asks for first, so the address survives a restart; the next ones are tried when it is taken. */
 const DESK_PORT = 47_811;
-const TIDY_EVERY_MS = 60_000;
+const TIDY_EVERY_MS = 30_000;
 
-function sameToken(a: string, b: string): boolean {
-  return a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-}
 function sameOrigin(origin: string | undefined, host: string | undefined): boolean {
   if (origin === undefined) return true;
   try { return new URL(origin).host === host; } catch { return false; } // fallback-ok: an origin that does not parse is refused
@@ -46,24 +44,14 @@ async function pagesById(contexts: readonly BrowserContext[]): Promise<Map<strin
   return map;
 }
 
-const KIND_SAYS: Record<DeskItem['kind'], string> = { captcha: 'Human check', code: 'Code', 'sign-in': 'Sign-in', other: 'Browser step' };
-
-/** What the list page is told about each item: no tab ids, no addresses beyond the host. */
-export function deskListing(items: readonly DeskItem[], now: number): Array<{ id: string; label: string; kind: string; note?: string; host?: string; minutes: number }> {
-  return items.filter(item => item.status === 'waiting').map(item => ({
-    id: item.id, label: item.label, kind: KIND_SAYS[item.kind], ...(item.note ? { note: item.note } : {}), ...(item.host ? { host: item.host } : {}),
-    minutes: Math.max(0, Math.round((now - item.createdAt) / 60_000)),
-  }));
-}
-
-/** What the list page is told about every agent tab: its id (the desk's links name it), title and address without query; the waiting item, if any. */
-export function deskTabs(tabs: readonly TabView[], items: readonly DeskItem[]): Array<{ id: string; title: string; url: string; name?: string; waiting?: string }> {
-  const waiting = new Map(items.filter(item => item.status === 'waiting').map(item => [item.targetId, item.id]));
+/** What the list page is told about every agent tab: its id (the list's links name it), title and address without query, and what the agent asked for, if anything. */
+export function deskTabs(tabs: readonly TabView[], states: readonly TabState[]): Array<{ id: string; title: string; url: string; name?: string; help?: string; holding?: boolean }> {
+  const byId = new Map(states.map(state => [state.targetId, state]));
   return tabs.filter(tab => !tab.anchor).map(tab => {
     const url = listedUrl(tab.url ?? '');
-    const item = waiting.get(tab.id);
-    return { id: tab.id, title: (tab.title || url || 'New tab').slice(0, 120), url: url.slice(0, 200), ...(tab.tab ? { name: tab.tab.slice(0, 60) } : {}), ...(item ? { waiting: item } : {}) };
-  }).sort((a, b) => Number(Boolean(b.waiting)) - Number(Boolean(a.waiting)));
+    const state = byId.get(tab.id);
+    return { id: tab.id, title: (tab.title || url || 'New tab').slice(0, 120), url: url.slice(0, 200), ...(tab.tab ? { name: tab.tab.slice(0, 60) } : {}), ...(state?.help ? { help: state.help.note ?? state.help.label } : {}), ...(state?.control ? { holding: true } : {}) };
+  }).sort((a, b) => Number(Boolean(b.help)) - Number(Boolean(a.help)));
 }
 
 /** What the list page is told about each notice from a background program (`clikcode notify`). */
@@ -89,29 +77,11 @@ a.item:active{background:#21262d}
 .note{color:#c9d1d9;font-size:14px;margin-top:6px}.meta{color:#8b949e;font-size:13px;margin-top:6px}
 #empty{color:#8b949e;padding:30px 0;text-align:center}
 </style>
-<main><h1>Waiting on you</h1><div id="sub">Checking…</div><div id="notices"></div><div id="list"></div><div id="empty" hidden>Nothing is waiting. This page updates by itself.</div><h1>Agent browsers</h1><div id="tabsub" class="meta">Tap a tab to watch it live; you can click and type in it too.</div><div id="tabs"></div></main>
+<main><h1>Agent browsers</h1><div id="sub" class="meta">Checking…</div><div id="notices"></div><div id="tabs"></div></main>
 <script>
 (() => {
 const base = location.pathname.replace(/\\/$/, '');
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-let last = '';
-const draw = (items) => {
-  const key = JSON.stringify(items);
-  document.title = items.length ? '(' + items.length + ') ClikCode desk' : 'ClikCode desk';
-  document.getElementById('sub').textContent = items.length ? items.length + (items.length === 1 ? ' tab is' : ' tabs are') + ' waiting. Tap one, finish it, tap Done.' : 'All clear.';
-  document.getElementById('empty').hidden = items.length > 0;
-  if (key === last) return;
-  last = key;
-  const list = document.getElementById('list');
-  list.textContent = '';
-  for (const item of items) {
-    const a = el('a', 'item'); a.href = base + '/t/' + encodeURIComponent(item.id) + '/';
-    const top = el('div', 'top'); top.append(el('span', 'label', item.label), el('span', 'kind', item.kind)); a.append(top);
-    if (item.note) a.append(el('div', 'note', item.note));
-    a.append(el('div', 'meta', (item.host ? item.host + ' · ' : '') + (item.minutes < 1 ? 'just now' : item.minutes + ' min')));
-    list.append(a);
-  }
-};
 let lastNotices = '';
 const drawNotices = (notices) => {
   const key = JSON.stringify(notices);
@@ -136,18 +106,18 @@ const drawTabs = (tabs) => {
   box.textContent = '';
   if (!tabs.length) box.append(el('div', 'meta', 'No agent tabs are open.'));
   for (const tab of tabs) {
-    const a = el('a', 'item'); a.href = base + (tab.waiting ? '/t/' + encodeURIComponent(tab.waiting) : '/b/' + encodeURIComponent(tab.id)) + '/';
-    const top = el('div', 'top'); top.append(el('span', 'label', tab.title), el('span', tab.waiting ? 'kind' : 'kind watch', tab.waiting ? 'Waiting' : 'Watch')); a.append(top);
+    const a = el('a', 'item'); a.href = base + '/b/' + encodeURIComponent(tab.id) + '/';
+    const top = el('div', 'top'); top.append(el('span', 'label', tab.title), el('span', tab.help ? 'kind' : 'kind watch', tab.help ? 'Asks for you' : tab.holding ? 'You have it' : 'Watch')); a.append(top);
+    if (tab.help) a.append(el('div', 'note', tab.help));
     a.append(el('div', 'meta', (tab.name ? tab.name + ' · ' : '') + tab.url));
     box.append(a);
   }
 };
 const load = async () => {
   try {
-    const [r, n, t] = await Promise.all([fetch(base + '/items', { cache: 'no-store' }), fetch(base + '/notices', { cache: 'no-store' }), fetch(base + '/tabs', { cache: 'no-store' })]);
+    const [n, t] = await Promise.all([fetch(base + '/notices', { cache: 'no-store' }), fetch(base + '/tabs', { cache: 'no-store' })]);
     if (n.ok) drawNotices(await n.json());
-    if (r.ok) draw(await r.json());
-    if (t.ok) drawTabs(await t.json());
+    if (t.ok) { const tabs = await t.json(); drawTabs(tabs); document.getElementById('sub').textContent = tabs.some((x) => x.help) ? 'An agent asks for you. Tap a tab, then Take over.' : 'Tap a tab to watch it live. Take over when you want to click and type.'; }
   }
   catch (error) { document.getElementById('sub').textContent = 'Cannot reach this computer. Retrying…'; }
 };
@@ -172,135 +142,110 @@ interface DeskDeps {
   publish?: (port: number, lane: string) => Promise<{ published: Published } | { why: string }>;
 }
 
-/** Serve the desk until `stop()`. Resolves once it listens; undefined when no port could be taken. */
-export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly address: string; stop(): Promise<void> } | undefined> {
+const GONE_TEXT = 'This link is not valid any more (it expired, or the agent closed it). Ask for a new one.';
+/** Who is looking, for the log: a short device description and where the request came from. Never a ticket, never input. */
+function viewerOf(request: IncomingMessage): { device: string; from: string } {
+  const agent = String(request.headers['user-agent'] ?? '').replace(/[^\x20-\x7e]/g, '').slice(0, 90);
+  const via = String(request.headers['x-forwarded-for'] ?? '').split(',')[0]!.trim().slice(0, 45);
+  return { device: agent || 'unknown device', from: via || request.socket.remoteAddress || 'unknown' };
+}
+
+/** Serve the live views until `stop()`. Resolves once it listens; undefined when no port could be taken. */
+export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly base: string; stop(): Promise<void> } | undefined> {
   const { stateDir, context } = deps;
   const livePages = async () => pagesById([context, ...await deps.contexts?.() ?? []]);
   const now = deps.now ?? Date.now;
-  // The token is replaced once it is too old (DESK_TOKEN_MAX_AGE_MS) and no link is waiting on it; the old link then answers 410 "replaced".
-  const someoneWaits = async (): Promise<boolean> => (await listDeskItems(stateDir)).some(item => item.status === 'waiting');
-  let token = await deskToken(stateDir, { now: now(), keep: await someoneWaits() });
   const views = new Map<string, { socket: LiteSocket; view: LiveView }>();
   const host = deps.hosts[0]!;
   const listTabs = deps.tabs ?? (() => allTabs(stateDir, { now: now() }));
-
-  const route = (request: IncomingMessage): { ok: boolean; rest: string } => {
-    const [, first, rest] = /^\/([^/?]+)(\/[^?]*)?/.exec(request.url ?? '/') ?? [];
-    return { ok: Boolean(first) && sameToken(first!, token), rest: rest ?? '/' };
-  };
-  const waiting = async (id: string): Promise<DeskItem | undefined> => (await listDeskItems(stateDir)).find(item => item.id === id);
   const lane = browserLane();
-  /** A link made by another lane's host (the connector loop's, say) reaches this one when the address is shared: it is sent on to the
-   * host that holds it, never answered as if it were no link at all. Matched by the token alone; nothing of the other desk is told. */
-  const siblingOf = async (request: IncomingMessage): Promise<string | undefined> => {
-    const first = /^\/([^/?]+)/.exec(request.url ?? '/')?.[1];
-    if (!first) return undefined;
+
+  /** The ticket a request presents (the first path segment), from this lane or, for a link made by another lane's host, that lane's. */
+  const ticketOf = async (request: IncomingMessage): Promise<{ ticket: Ticket; rest: string } | { refused: 'unknown' | 'expired'; sibling?: string; rest: string }> => {
+    const [, first, rest] = /^\/([^/?]+)(\/[^?]*)?/.exec(request.url ?? '/') ?? [];
+    const path = rest ?? '/';
+    if (!first) return { refused: 'unknown', rest: path };
+    const own = await checkTicket(stateDir, first, now(), lane);
+    if ('ticket' in own) return { ticket: own.ticket, rest: path };
+    // A link made by another lane's host (the connector loop's, say) reaches this one when the address is shared: it is sent on to the host that holds it.
     for (const other of await allLanes(stateDir)) {
       if (other === lane) continue;
+      if (!('ticket' in await checkTicket(stateDir, first, now(), other))) continue;
       const info = await readDeskInfo(stateDir, undefined, other);
-      if (!info || !sameToken(first, info.token)) continue;
-      return `${info.public ?? `http://${info.host}:${info.port}`}${request.url}`;
+      if (info) return { refused: own.refused, sibling: `${info.public ?? `http://${info.host}:${info.port}`}${request.url}`, rest: path };
     }
-    return undefined;
+    return { refused: own.refused, rest: path };
+  };
+  /** The tab a path asks for, when this ticket may see it. */
+  const tabFor = (ticket: Ticket, rest: string): { id: string; tail: string } | undefined => {
+    if (ticket.scope.kind === 'tab') return { id: ticket.scope.targetId, tail: rest };
+    const m = /^\/b\/([A-Fa-f0-9]{8,64})(\/.*)?$/.exec(rest);
+    return m ? { id: m[1]!, tail: m[2] ?? '/' } : undefined;
   };
 
   const onRequest = (request: IncomingMessage, response: ServerResponse): void => {
     void (async () => {
-      const { ok, rest } = route(request);
-      if (!ok && request.method === 'GET') {
-        const sibling = await siblingOf(request);
-        if (sibling) { response.writeHead(307, { location: sibling, 'cache-control': 'no-store' }).end(); lifecycle('handoff.desk.sent-to-lane', { from: lane }); return; }
+      const got = await ticketOf(request);
+      if (!('ticket' in got)) {
+        if (got.sibling && request.method === 'GET') { response.writeHead(307, { location: got.sibling, 'cache-control': 'no-store' }).end(); lifecycle('handoff.desk.sent-to-lane', { from: lane }); return; }
+        lifecycle('view.refused', { lane, why: got.refused, ...viewerOf(request) });
+        response.writeHead(got.refused === 'expired' ? 410 : 404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end(GONE_TEXT);
+        return;
       }
-      if (!ok && request.method === 'GET') {
-        const first = /^\/([^/?]+)/.exec(request.url ?? '/')?.[1];
-        if (first && (await retiredDeskTokens(stateDir)).some(old => sameToken(first, old))) {
-          lifecycle('handoff.desk.old-link', { lane });
-          response.writeHead(410, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('This link was replaced by a newer one. Ask the agent that sent it for a new link.');
-          return;
-        }
-      }
-      if (!ok || request.method !== 'GET') { response.writeHead(404).end(); return; }
+      if (request.method !== 'GET') { response.writeHead(404).end(); return; }
+      const { ticket, rest } = got;
       response.setHeader('cache-control', 'no-store');
       const asked = request.headers.host ?? '';
       const socketOrigin = /^[\w.:[\]-]{1,80}$/.test(asked) ? ` ws://${asked}` : '';
       const csp = `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'self'${socketOrigin}`;
-      if (rest === '/') { response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp }).end(deskListPage()); return; }
-      if (rest === '/notices') { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(deskNotices(await listNotices(stateDir), now()))); return; }
-      if (rest === '/tabs') { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(deskTabs(await listTabs() ?? [], await listDeskItems(stateDir)))); return; }
-      const watched = /^\/b\/([A-Fa-f0-9]{8,64})(\/ping|\/)?$/.exec(rest);
-      if (watched) {
-        const known = (await listTabs() ?? []).some(tab => tab.id === watched[1] && !tab.anchor);
-        if (!known) { response.writeHead(410, { 'content-type': 'text/plain; charset=utf-8' }).end('This tab is closed.'); return; }
-        if (watched[2] === '/ping') { response.writeHead(204).end(); return; }
-        if (watched[2] === undefined) { response.writeHead(302, { location: `/${token}/b/${watched[1]}/` }).end(); return; }
-        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp }).end(handoffPage({ back: `/${token}/`, watch: true }));
-        return;
+      const html = { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp };
+      if (ticket.scope.kind === 'all') {
+        if (rest === '/') { response.writeHead(200, html).end(deskListPage()); return; }
+        if (rest === '/notices') { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(deskNotices(await listNotices(stateDir), now()))); return; }
+        if (rest === '/tabs') { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(deskTabs(await listTabs() ?? [], await listTabStates(stateDir, lane)))); return; }
       }
-      if (rest === '/items') { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(deskListing(await listDeskItems(stateDir), now()))); return; }
-      const tab = /^\/t\/([A-Za-z0-9_-]{6,40})(\/ping|\/)?$/.exec(rest);
-      if (tab) {
-        const item = await waiting(tab[1]!);
-        // A finished or unknown item answers 410, which the live page reads as "this link has ended".
-        if (!item || item.status !== 'waiting') { response.writeHead(410, { 'content-type': 'text/plain; charset=utf-8' }).end('This step is finished.'); return; }
-        if (tab[2] === '/ping') { response.writeHead(204).end(); return; }
-        if (tab[2] === undefined) { response.writeHead(302, { location: `/${token}/t/${item.id}/` }).end(); return; }
-        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp }).end(handoffPage({ back: `/${token}/` }));
+      const tab = tabFor(ticket, rest);
+      if (!tab) { response.writeHead(404).end(); return; }
+      const known = (await listTabs() ?? []).some(t => t.id === tab.id && !t.anchor);
+      if (!known) { response.writeHead(410, { 'content-type': 'text/plain; charset=utf-8' }).end('This tab is closed.'); return; }
+      if (tab.tail === '/ping') { response.writeHead(204).end(); return; }
+      if (tab.tail === '/') {
+        response.writeHead(200, html).end(handoffPage());
         return;
       }
       response.writeHead(404).end();
     })().catch(error => { quiet('agent/computer/handoff-desk')(error); if (!response.headersSent) response.writeHead(500); response.end(); });
   };
 
-  /** One viewer per tab: a reload or a second device takes over from the one before. */
+  /** One viewer per ticket: a reload or a second device on the same link takes over from the one before. */
   const takeOver = async (key: string): Promise<void> => {
     const before = views.get(key);
     views.delete(key);
-    if (before) lifecycle('handoff.desk.viewer-replaced', { lane, key: key.startsWith('b:') ? 'tab' : 'item' });
+    if (before) lifecycle('view.watch.replaced', { lane, ticket: key.slice(0, 12) });
     before?.socket.close(VIEWER_TAKEN_OVER);
     await before?.view.stop();
   };
 
   const onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
-    const { ok, rest } = route(request);
-    const watched = /^\/b\/([A-Fa-f0-9]{8,64})\/live$/.exec(rest);
-    if (ok && watched) {
-      const targetId = watched[1]!;
-      void (async () => {
-        const page = (await livePages()).get(targetId);
-        if (!page) { socket.end('HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n'); return; }
-        const accepted = acceptWebSocket(request, socket, head, { allowOrigin: origin => sameOrigin(origin, request.headers.host) });
-        if (!accepted) return;
-        const key = `b:${targetId}`;
-        await takeOver(key);
-        const view = new LiveView(page, accepted, () => undefined, () => undefined, { watch: true });
-        views.set(key, { socket: accepted, view });
-        accepted.onClose(() => { if (views.get(key)?.socket === accepted) views.delete(key); });
-        // A closed tab leaves a still picture: the viewer's page reads the close and goes back to the list.
-        page.once('close', () => accepted.close(1001));
-        await view.start();
-      })().catch(error => { quiet('agent/computer/handoff-desk')(error); socket.destroy(); });
-      return;
-    }
-    const tab = /^\/t\/([A-Za-z0-9_-]{6,40})\/live$/.exec(rest);
-    if (!ok || !tab) { socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); return; }
-    const id = tab[1]!;
     void (async () => {
-      const item = await waiting(id);
-      if (!item || item.status !== 'waiting') { socket.end('HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n'); return; }
-      const page = (await livePages()).get(item.targetId);
-      if (!page) { await finishDeskItem(stateDir, id, 'closed', now()); socket.end('HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n'); return; }
+      const got = await ticketOf(request);
+      if (!('ticket' in got)) { lifecycle('view.refused', { lane, why: got.refused, socket: true, ...viewerOf(request) }); socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); return; }
+      const { ticket, rest } = got;
+      const tab = tabFor(ticket, rest);
+      if (!tab || tab.tail !== '/live') { socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); return; }
+      const page = (await livePages()).get(tab.id);
+      if (!page) { socket.end('HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n'); return; }
       const accepted = acceptWebSocket(request, socket, head, { allowOrigin: origin => sameOrigin(origin, request.headers.host) });
       if (!accepted) return;
-      await takeOver(id);
-      const view = new LiveView(page, accepted, () => {
-        void finishDeskItem(stateDir, id, 'done', now()).then(() => lifecycle('handoff.desk.done', { id, label: item.label, kind: item.kind, waitedMs: now() - item.createdAt })).catch(quiet('agent/computer/handoff-desk'));
-        if (!accepted.closed) accepted.send(JSON.stringify({ t: 'done' }));
-        const mine = views.get(id);
-        views.delete(id);
-        setTimeout(() => { accepted.close(1000); void mine?.view.stop(); }, 80);
-      });
-      views.set(id, { socket: accepted, view });
-      accepted.onClose(() => { if (views.get(id)?.socket === accepted) views.delete(id); });
+      await takeOver(ticket.id);
+      const who = viewerOf(request);
+      const startedAt = now();
+      const view = new LiveView(page, accepted, () => undefined, () => { void extendTicket(stateDir, ticket, now(), lane); }, { watch: true, control: { stateDir, targetId: tab.id, lane, viewer: `${who.device.slice(0, 40)} ticket ${ticket.id}` } });
+      views.set(ticket.id, { socket: accepted, view });
+      lifecycle('view.watch.start', { lane, ticket: ticket.id, tab: tab.id, by: ticket.by, ...who });
+      accepted.onClose(() => { if (views.get(ticket.id)?.socket === accepted) views.delete(ticket.id); lifecycle('view.watch.end', { lane, ticket: ticket.id, tab: tab.id, seconds: Math.round((now() - startedAt) / 1000) }); });
+      // A closed tab leaves a still picture: the viewer's page reads the close and says so.
+      page.once('close', () => accepted.close(1001));
       await view.start();
     })().catch(error => { quiet('agent/computer/handoff-desk')(error); socket.destroy(); });
   };
@@ -333,25 +278,20 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly addre
   const published = outcome && 'published' in outcome ? outcome.published : undefined;
   const publicWhy = outcome && 'why' in outcome ? outcome.why : undefined;
   if (publicWhy) lifecycle('handoff.desk.not-public', { lane, why: publicWhy });
-  const info = (): DeskInfo => ({ pid: process.pid, host, port, token, hosts: [...deps.hosts], lane, ...(published ? { public: published.base } : {}), ...(publicWhy ? { publicWhy } : {}) });
+  const info = (): DeskInfo => ({ pid: process.pid, host, port, hosts: [...deps.hosts], lane, ...(published ? { public: published.base } : {}), ...(publicWhy ? { publicWhy } : {}) });
   await writeDeskInfo(stateDir, info());
-  const rotate = async (): Promise<void> => {
-    // An old address is replaced only when nobody is waiting on a link under it: replacing it mid-wait ends that person's link.
-    const fresh = await deskToken(stateDir, { now: now(), keep: await someoneWaits() });
-    if (fresh === token) return;
-    token = fresh;
-    // The open live views were reached through the old address; they end with it.
-    for (const { socket, view } of views.values()) { socket.close(1001); await view.stop().catch(quiet('agent/computer/handoff-desk')); }
-    views.clear();
-    await writeDeskInfo(stateDir, info());
-    lifecycle('handoff.desk.token-rotated', { hosts: deps.hosts, port });
+  const tidy = async (): Promise<void> => {
+    await sweepTickets(stateDir, now(), lane);
+    const pages = await livePages();
+    await tidyTabStates(stateDir, new Set(pages.keys()), now(), lane);
+    // A viewer that went away without giving the tab back loses it, so the agent is told and goes on.
+    for (const state of await listTabStates(stateDir, lane)) if (state.control) await reclaimIfAbandoned(stateDir, state.targetId, pages.get(state.targetId)?.url(), now(), lane);
   };
-  const tidy = async (): Promise<void> => { await rotate(); await tidyDesk(stateDir, new Set((await livePages()).keys()), now()); };
   const timer = setInterval(() => { void tidy().catch(quiet('agent/computer/handoff-desk')); }, TIDY_EVERY_MS);
   timer.unref();
   lifecycle('handoff.desk.up', { hosts: deps.hosts, port, lane, public: Boolean(published) });
   return {
-    get address() { return `${published?.base ?? `http://${host}:${port}`}/${token}/`; },
+    get base() { return published?.base ?? `http://${host}:${port}`; },
     async stop() {
       clearInterval(timer);
       for (const { socket, view } of views.values()) { socket.close(1001); await view.stop().catch(quiet('agent/computer/handoff-desk')); }

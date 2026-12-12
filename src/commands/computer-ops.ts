@@ -288,16 +288,13 @@ export async function computerNetworkRecord(op: 'start' | 'stop' | 'status', fla
 
 // ── clikcode computer desk finished ──
 
-/** Items the user finished on the handoff desk that name something to resume. --take marks them taken so the next call skips them. */
+/** The names the user has finished with (took a tab asked for, and gave it back). --take marks them taken so the next call skips them. */
 export async function computerDeskFinished(flags: { take?: boolean; remove?: string }): Promise<void> {
-  const desk = await import('../agent/computer/handoff-desk-store.js');
+  const control = await import('../agent/computer/tab-control.js');
   const dir = stateDirectory();
-  if (flags.remove) {
-    for (const item of await desk.listDeskItems(dir)) if (item.resume === flags.remove && item.status === 'waiting') await desk.removeDeskItem(dir, item.id);
-    return print({ removed: flags.remove });
-  }
-  const items = flags.take ? await desk.takeFinishedResumes(dir) : (await desk.listDeskItems(dir)).filter(item => item.status === 'done' && item.resume && !item.resumeSent);
-  print({ finished: items.map(item => ({ id: item.id, resume: item.resume, kind: item.kind, label: item.label })) });
+  if (flags.remove) { await control.withdrawHelpFor(dir, flags.remove); return print({ removed: flags.remove }); }
+  const names = flags.take ? await control.takeFinishedResumes(dir) : (await control.listTabStates(dir)).flatMap(state => state.resume && !state.resume.sent ? [state.resume.name] : []);
+  print({ finished: names.map(name => ({ resume: name })) });
 }
 
 // ── clikcode computer settings ──

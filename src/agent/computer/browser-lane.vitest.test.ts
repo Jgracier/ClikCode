@@ -145,7 +145,7 @@ describe('two lanes side by side', () => {
       ],
       hostPid: async lane => (lane === 'loop' ? 5 : 4), display: async () => 'headless' as const,
       measure: pid => ({ renderers: pid, bytes: GIB }), ageOf: () => 1000,
-      desk: async () => ({ info: undefined, items: [] }), chats: async () => new Map(), notices: async () => [], watchViews: async () => new Map(),
+      desk: async () => ({ info: undefined, states: [] }), chats: async () => new Map(), notices: async () => [],
     });
     expect(overview.tabs.map(t => [t.id, t.lane])).toEqual([['MAIN1', 'main'], ['LOOP1', 'loop']]);
     expect(overview.lanes).toMatchObject([{ lane: 'loop', running: true, hostPid: 5, renderers: 5, tabs: 1 }]);

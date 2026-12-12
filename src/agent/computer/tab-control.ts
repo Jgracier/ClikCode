@@ -140,6 +140,21 @@ export async function takeFinishedResumes(stateDir: string, lane?: string): Prom
   return names;
 }
 
+/** Whether the user finished with a tab someone asked help on under this name (they took it and gave it back); marks it taken. The caller carries on from the page. */
+export async function takeResumeFor(stateDir: string, name: string, lane?: string): Promise<boolean> {
+  for (const state of await listTabStates(stateDir, lane)) {
+    if (state.resume?.name !== name) continue;
+    const { resume: _resume, ...rest } = state;
+    await write(stateDir, rest, lane);
+    return true;
+  }
+  return false;
+}
+/** The help asked under this name is no longer wanted (the caller gave up or found another way). */
+export async function withdrawHelpFor(stateDir: string, name: string, lane?: string): Promise<void> {
+  for (const state of await listTabStates(stateDir, lane)) if (state.help?.resume === name) await withdrawHelp(stateDir, state.targetId, lane);
+}
+
 /** Tabs no sweep, worker exit or tab cap may close: the user holds them, or the agent asked for help on them and it is not yet old. */
 export async function heldTabs(stateDir: string, now: number = Date.now(), lane?: string): Promise<Set<string>> {
   const held = new Set<string>();

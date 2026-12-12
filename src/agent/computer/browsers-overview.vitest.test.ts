@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { browsersOverview, browsersText, forgetWatchView, pickTab, processAgeMs, recordWatchView, watchViews } from './browsers-overview.js';
+import { browsersOverview, browsersText, pickTab, processAgeMs } from './browsers-overview.js';
 import type { TabView } from './tab-registry.js';
 
 const NOW = 10_000_000;
@@ -12,7 +9,7 @@ describe('the browsers list', () => {
   const deps = {
     now: NOW,
     tabs: async () => [
-      view({ id: 'AAAA1111', tab: 'signup', ownerPid: 41, owner: 'worker 41 (session 9d0c4a35)', url: 'https://signin.aws.amazon.com/oauth?code=SECRET&state=x', title: 'Sign in', liveView: 'http://127.0.0.1:5000/t/' }),
+      view({ id: 'AAAA1111', tab: 'signup', ownerPid: 41, owner: 'worker 41 (session 9d0c4a35)', url: 'https://signin.aws.amazon.com/oauth?code=SECRET&state=x', title: 'Sign in' }),
       view({ id: 'BBBB2222', ownerPid: 0, owner: 'parked by worker 7', parked: true, egress: 'prod', url: 'https://dash.example.com/keys' }),
       view({ id: 'CCCC3333', owner: 'not recorded (opened before tracking)', recorded: false, url: 'about:blank' }),
     ],
@@ -20,33 +17,26 @@ describe('the browsers list', () => {
     display: async () => 'hidden' as const,
     measure: () => ({ renderers: 7, bytes: 3 * 2 ** 30 }),
     ageOf: () => 2 * 3_600_000,
-    desk: async () => ({ info: { pid: 99, host: '100.1.2.3', port: 4000, token: 'tok' }, items: [{ id: 'd1', label: 'AWS', kind: 'captcha' as const, targetId: 'BBBB2222', createdAt: NOW - 300_000, status: 'waiting' as const }] }),
+    desk: async () => ({ info: { pid: 99, host: '100.1.2.3', port: 4000 }, states: [{ targetId: 'BBBB2222', help: { label: 'AWS', kind: 'captcha' as const, since: NOW - 300_000 } }, { targetId: 'AAAA1111', control: { since: NOW - 60_000, beat: NOW - 1000, viewer: 'phone' } }] }),
     chats: async () => new Map([[41, '9d0c4a35-1abf']]),
     alive: (pid: number) => pid === 41,
     notices: async () => [],
-    watchViews: async () => new Map([['CCCC3333', 'http://127.0.0.1:6000/w/']]),
   };
 
   it('joins the records, the browser\'s pages and the desk, with totals', async () => {
     const overview = await browsersOverview('/nowhere', deps);
-    expect(overview.totals).toEqual({ tabs: 3, waiting: 1, longestWaitMs: 300_000, unrecorded: 1 });
-    expect(overview).toMatchObject({ running: true, display: 'hidden', hostPid: 99, renderers: 7, ageMs: 7_200_000, desk: 'http://100.1.2.3:4000/tok/' });
+    expect(overview.totals).toEqual({ tabs: 3, asking: 1, longestAskMs: 300_000, unrecorded: 1 });
+    expect(overview).toMatchObject({ running: true, display: 'hidden', hostPid: 99, renderers: 7, ageMs: 7_200_000, desk: true });
     expect(overview.tabs[0]!.url).toBe('https://signin.aws.amazon.com/oauth?…');
     expect(JSON.stringify(overview)).not.toContain('SECRET');
-    expect(overview.tabs[0]).toMatchObject({ n: 1, name: 'signup', chat: '9d0c4a35-1abf', ownerAlive: true, liveView: 'http://127.0.0.1:5000/t/', idleMs: 30_000 });
-    expect(overview.tabs[1]).toMatchObject({ parked: true, egress: 'prod', waiting: { label: 'AWS', kind: 'captcha', waitedMs: 300_000, address: 'http://100.1.2.3:4000/tok/t/d1/' } });
+    expect(overview.tabs[0]).toMatchObject({ n: 1, name: 'signup', chat: '9d0c4a35-1abf', ownerAlive: true, userHolds: true, idleMs: 30_000 });
+    expect(overview.tabs[1]).toMatchObject({ parked: true, egress: 'prod', help: { label: 'AWS', kind: 'captcha', askedMs: 300_000 } });
     const text = browsersText(overview, 'how');
-    expect(text).toContain('3 tabs open, 1 waiting on you (longest 5m), 1 unrecorded · window hidden (virtual display), up 2h, 7 renderers, 3.0 GB');
+    expect(text).toContain('3 tabs open, 1 asking for you (longest 5m), 1 unrecorded · window hidden (virtual display), up 2h, 7 renderers, 3.0 GB');
     expect(text).toContain('"signup" · chat 9d0c4a35');
-    expect(text).toContain('WAITING ON YOU 5m: AWS [captcha]');
+    expect(text).toContain('ASKS FOR YOU 5m: AWS [captcha]');
     expect(text).toContain('unrecorded');
     expect(text.trim().endsWith('how')).toBe(true);
-  });
-
-  it('shows a watch view as open, like a show view', async () => {
-    const overview = await browsersOverview('/nowhere', deps);
-    expect(overview.tabs[2]!.liveView).toBe('http://127.0.0.1:6000/w/');
-    expect(browsersText(overview, 'how')).toContain('live view open http://127.0.0.1:6000/w/');
   });
 
   it('lists open notices under their own heading, with or without a browser', async () => {
@@ -71,19 +61,6 @@ describe('the browsers list', () => {
     const overview = await browsersOverview('/nowhere', { ...deps, tabs: async () => undefined, hostPid: async () => undefined });
     expect(overview.running).toBe(false);
     expect(browsersText(overview, 'how')).toMatch(/not running/);
-  });
-
-  it('keeps a watch view while its process runs, and drops one whose process ended', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'watch-'));
-    try {
-      await recordWatchView(dir, 'TAB1', 'http://127.0.0.1:7000/x/');
-      expect(await watchViews(dir, () => true)).toEqual(new Map([['TAB1', 'http://127.0.0.1:7000/x/']]));
-      expect(await watchViews(dir, () => false)).toEqual(new Map());
-      expect(await watchViews(dir, () => true)).toEqual(new Map());
-      await recordWatchView(dir, 'TAB2', 'http://127.0.0.1:7001/y/');
-      await forgetWatchView(dir, 'TAB2');
-      expect(await watchViews(dir)).toEqual(new Map());
-    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it('reads a process age from /proc', () => {

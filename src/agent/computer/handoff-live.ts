@@ -9,6 +9,8 @@ import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import type { CDPSession, Frame, Page } from 'playwright-core';
 import { cleanPoints, cleanSize, keyEvent, MAX_CLIP, MAX_REPEAT, MAX_TEXT, modifierBit, nextClickCount, OUTSIDE, physicalKey, type KeyEvent, type Size } from './handoff-input.js';
 import type { LiteSocket } from './ws-lite.js';
+import { giveBack, holdControl, readTabState, takeControl, userHolds } from './tab-control.js';
+import { randomBytes } from 'node:crypto';
 
 /** Runs in every page of the tab: says what a control is, as what the phone needs to show a matching one. A password's value is never read. */
 const DESCRIBE_SCRIPT = `(() => {
@@ -176,6 +178,22 @@ const READ_VIEW = '({ scale: visualViewport.scale, x: visualViewport.offsetLeft,
 
 const BUTTONS = ['left', 'middle', 'right'] as const;
 
+/** Who a live view is for, when the tab has an agent working in it: the user's input reaches the page only while they hold the tab (tab-control.ts).
+ * Without `implicit`, a viewer asks with `take` and hands it back with `give`; with it (a transport whose client has no such buttons) the first input
+ * takes the tab and a quiet spell gives it back. */
+export interface ViewControl {
+  stateDir: string;
+  targetId: string;
+  lane?: string;
+  /** Who is looking, in words, for the log (a device and a ticket id, never the ticket). */
+  viewer: string;
+  implicit?: boolean;
+}
+/** The messages that act on the page: held back from a viewer that does not hold the tab. */
+const INPUT_MESSAGES = new Set(['mouse', 'touch', 'key', 'press', 'text', 'fill', 'set', 'clip']);
+/** An implicit viewer that has sent nothing for this long has finished with the tab. */
+const IMPLICIT_IDLE_MS = 20_000;
+
 const FRAME_IDS = 1_000_000;
 const MAX_FRAMES = 4;
 /** How long a finger held still on a frame from another site becomes a mouse button held down. */
@@ -222,9 +240,17 @@ export class LiveView {
   private readonly audit = { received: 0, applied: 0, skipped: 0, failed: 0, lost: 0 };
   /** What the message being handled did: filled in by handle(), read by drain(). */
   private note: Record<string, unknown> = {};
+  /** This viewer's part in who has the tab: it holds it only while the tab's record names it. */
+  private readonly control: ViewControl | undefined;
+  private readonly mine = randomBytes(3).toString('hex');
+  private holding = false;
+  private told = '';
+  private lastInputAt = 0;
+  private controlTimer: NodeJS.Timeout | undefined;
 
-  constructor(private readonly page: Page, private readonly socket: LiteSocket, private readonly finish: () => void, private readonly activity: () => void = () => undefined, options: { watch?: boolean } = {}) {
+  constructor(private readonly page: Page, private readonly socket: LiteSocket, private readonly finish: () => void, private readonly activity: () => void = () => undefined, options: { watch?: boolean; control?: ViewControl } = {}) {
     this.watch = options.watch === true;
+    this.control = options.control;
     // Listening starts now, not when Chrome is ready: what the phone sends first (its size) waits in the queue.
     socket.onMessage((data, binary) => { if (!binary) this.accept(String(data)); });
     socket.onClose(() => { void this.stop(); });
@@ -248,6 +274,7 @@ export class LiveView {
     if (this.watch) this.send({ t: 'caps', input: 3 });
     await this.page.bringToFront().catch(quiet('agent/computer/handoff-live'));
     this.sendPage(this.page.url());
+    if (this.control) { await this.tendControl(); this.controlTimer = setInterval(() => { void this.tendControl().catch(quiet('agent/computer/handoff-live')); }, 1_000); this.controlTimer.unref(); }
     this.up = true;
     void this.drain();
   }
@@ -258,6 +285,7 @@ export class LiveView {
     if (this.audit.received > 0 || this.audit.lost > 0) lifecycle('handoff.input.summary', { watch: this.watch, lastQ: this.lastQ, ...this.audit });
     clearTimeout(this.unstick);
     clearTimeout(this.fieldsTimer);
+    clearInterval(this.controlTimer);
     const cdp = this.cdp;
     if (!cdp) return;
     const quietly = quiet('agent/computer/handoff-live');
@@ -320,8 +348,41 @@ export class LiveView {
     });
   }
 
+  /** Reads who has the tab and tells the viewer when that changed. An implicit viewer that went quiet hands the tab back. */
+  private async tendControl(): Promise<void> {
+    const control = this.control;
+    if (!control || this.stopped) return;
+    const now = Date.now();
+    if (control.implicit && this.holding && now - this.lastInputAt >= IMPLICIT_IDLE_MS) await giveBack(control.stateDir, control.targetId, 'given-back', this.page.url(), now, control.lane);
+    const state = await readTabState(control.stateDir, control.targetId, control.lane);
+    const holds = userHolds(state, now);
+    this.holding = holds && state?.control?.viewer.endsWith(`#${this.mine}`) === true;
+    if (this.holding) await holdControl(control.stateDir, control.targetId, now, control.lane);
+    const says = JSON.stringify([this.holding, holds && !this.holding, state?.help?.note ?? '']);
+    if (says === this.told) return;
+    this.told = says;
+    this.send({ t: 'control', holding: this.holding, other: holds && !this.holding, ...(state?.help ? { help: state.help.note ?? state.help.label } : {}) });
+  }
+
   private async handle(message: Message): Promise<void> {
     const cdp = this.cdp!;
+    const control = this.control;
+    if (control && message.t === 'take') {
+      if (!this.holding) { await takeControl(control.stateDir, control.targetId, `${control.viewer} #${this.mine}`, this.page.url(), Date.now(), control.lane); await this.tendControl(); }
+      return;
+    }
+    if (control && message.t === 'give') {
+      if (this.holding) { await giveBack(control.stateDir, control.targetId, 'given-back', this.page.url(), Date.now(), control.lane); this.holding = false; await this.tendControl(); }
+      return;
+    }
+    if (control && typeof message.t === 'string' && INPUT_MESSAGES.has(message.t)) {
+      if (control.implicit && !this.holding && !(message.t === 'mouse' && message.k === 'm')) {
+        await takeControl(control.stateDir, control.targetId, `${control.viewer} #${this.mine}`, this.page.url(), Date.now(), control.lane);
+        await this.tendControl();
+      }
+      if (this.holding) this.lastInputAt = Date.now();
+      else { this.note.skipped = 'view only: the agent has the tab'; return; }
+    }
     switch (message.t) {
       case 'hello': case 'resize': {
         this.mode = this.watch || message.m === 'mouse' ? 'mouse' : 'touch';

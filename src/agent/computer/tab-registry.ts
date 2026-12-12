@@ -21,7 +21,7 @@ import { check, lifecycle, quiet, swallowed, type Check } from '../../runtime/li
 import { pidIsAlive } from '../../session/store/locks.js';
 import { atomicWriteFile } from '../../session/store/files.js';
 import { allLanes, laneDir } from './browser-lane.js';
-import { deskHeldTargets } from './handoff-desk-store.js';
+import { heldTabs } from './tab-control.js';
 
 export interface TabRecord {
   /** The browser's own id for the page (CDP target id). */
@@ -43,8 +43,6 @@ export interface TabRecord {
   egress?: string;
   /** Separate persistent browser profile; absent for the shared browser. */
   profile?: string;
-  /** The address a live view of this tab is served at (show), while one is. */
-  liveView?: string;
   /** A stand-in written by a sweep for a page no worker recorded: `openedAt` is when a sweep first saw it. A worker's own record
    * replaces it. */
   unrecorded?: boolean;
@@ -310,8 +308,8 @@ export async function sweepTabs(stateDir: string, deps: SweepDeps = {}): Promise
   if (!views) return [];
   const live = new Set(views.map(view => view.id));
   const records = await readTabRecords(stateDir, deps.lane);
-  // What the desk holds for the user, or no sweep: a held tab is never closed on a read that failed.
-  const held = await check('agent/computer/tab-registry', deskHeldTargets(stateDir, now, deps.lane));
+  // What the user holds or was asked for, or no sweep: a held tab is never closed on a read that failed.
+  const held = await check('agent/computer/tab-registry', heldTabs(stateDir, now, deps.lane));
   if (!held.known) return [];
   const deskHeld = held.value;
   const plan = planTabClosures({ records: views, liveIds: live, now, limits: deps.limits ?? tabLimits(), alive: deps.alive ?? pidIsAlive, deskHeld });
@@ -346,7 +344,7 @@ export async function closeTabsByLabel(stateDir: string, label: string, deps: Sw
   const views = (await allTabs(stateDir, { ...(deps.lane ? { lane: deps.lane } : {}), ...(deps.list ? { list: deps.list } : {}) })) ?? [];
   const closed: TabView[] = [];
   // Unread throws (callers log it): a tab the desk holds for the user is never closed on a read that failed.
-  const deskHeld = await deskHeldTargets(stateDir, undefined, deps.lane);
+  const deskHeld = await heldTabs(stateDir, undefined, deps.lane);
   for (const view of views.filter(item => item.tab === label && !item.anchor && !deskHeld.has(item.id))) if (await closeTabLogged(stateDir, view, 'asked to close', deps)) closed.push(view);
   return closed;
 }
@@ -355,7 +353,7 @@ export async function closeTabsByLabel(stateDir: string, label: string, deps: Sw
 export async function closeTabsOfOwner(stateDir: string, pid: number, deps: SweepDeps = {}): Promise<number> {
   const views = (await allTabs(stateDir, { ...(deps.lane ? { lane: deps.lane } : {}), ...(deps.list ? { list: deps.list } : {}) })) ?? [];
   let count = 0;
-  const deskHeld = await deskHeldTargets(stateDir, undefined, deps.lane);
+  const deskHeld = await heldTabs(stateDir, undefined, deps.lane);
   for (const view of views.filter(item => item.ownerPid === pid && !item.parked && !item.anchor && !deskHeld.has(item.id))) if (await closeTabLogged(stateDir, view, 'owner ended', deps)) count++;
   return count;
 }
