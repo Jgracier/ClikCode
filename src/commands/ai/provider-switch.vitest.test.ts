@@ -4,11 +4,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { localHarnessForCommand } from '../../runtime/lazy-bridge.js';
+import type { AiHarnessAccount } from '../../harness/definition.js';
 import type { HarnessSession } from '../../session/model.js';
 import { readState } from '../../session/state/read.js';
 import { writeState } from '../../session/state/write.js';
 
 const vendor = vi.hoisted(() => ({
+  expired: new Set<string>(),
   installed: new Set<string>(['claude']), signedIn: false, loginError: undefined as (Error & { cancelled?: boolean }) | undefined,
   logins: 0, selected: 0, logged: [] as Array<{ event: string; fields: Record<string, unknown> }>,
 }));
@@ -35,6 +38,7 @@ vi.mock('../account.js', async (original) => ({
   withSignIn: async (_prompter: unknown, _name: string, work: () => Promise<unknown>) => work(),
   signInOutcomeSaid: (error: { cancelled?: boolean }) => (error?.cancelled ? 'cancelled' : error ? 'failed' : undefined),
   signInCancelledLine: (error: { cancelled?: boolean }) => (error?.cancelled ? 'Sign-in to Claude Code cancelled' : undefined),
+  accountSignedOutOnDisk: async (account: AiHarnessAccount) => vendor.expired.has(account.id),
   syncAccountIdentityAfterLogin: async (_harness: unknown, account: unknown) => account,
 }));
 vi.mock('../../runtime/lifecycle-log.js', async (original) => ({
@@ -42,14 +46,14 @@ vi.mock('../../runtime/lifecycle-log.js', async (original) => ({
   lifecycle: (event: string, fields: Record<string, unknown>) => { vendor.logged.push({ event, fields }); },
 }));
 const { moveToProvider } = await import('./conversations.js');
-const { ProviderSignInError } = await import('./provider-switch.js');
+const { ProviderSignInError, prepareProviderSwitch } = await import('./provider-switch.js');
 
 const saved = process.env.CLIKCODE_HOME;
 let root: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'cc-switch-'));
   process.env.CLIKCODE_HOME = root;
-  Object.assign(vendor, { installed: new Set(['claude']), signedIn: false, loginError: undefined, logins: 0, selected: 0, logged: [] });
+  Object.assign(vendor, { expired: new Set<string>(), installed: new Set(['claude']), signedIn: false, loginError: undefined, logins: 0, selected: 0, logged: [] });
   const state = await readState();
   const now = new Date().toISOString();
   state.sessions.push({
@@ -112,5 +116,21 @@ describe('switching to a provider', () => {
     vendor.signedIn = false; vendor.logins = 0;
     expect(await moveToProvider('s1', 'claude', { prompter })).toMatchObject({ status: 'not-signed-in', outcome: 'signed-in' });
     expect(vendor.logins).toBe(1);
+  });
+});
+
+
+describe('switching uses the chosen account credentials', () => {
+  it.each([true, false])('the chosen profile is expired: %s, regardless of another account', async (expired) => {
+    const account = (id: string): AiHarnessAccount => ({ id, provider: 'anthropic', label: id, authKind: 'vendor-cli', models: [], status: 'ready', credentialRef: 'fixture' });
+    const chosen = account('chosen');
+    const other = account('other');
+    vendor.expired.add(expired ? chosen.id : other.id);
+    vendor.signedIn = true;
+    const state = await readState();
+    state.accounts.push(chosen, other);
+    const result = await prepareProviderSwitch(localHarnessForCommand('claude')!, state, chosen, prompter, true);
+    expect(vendor.logins).toBe(expired ? 1 : 0);
+    expect(result.outcome).toBe(expired ? 'signed-in' : 'switched');
   });
 });
