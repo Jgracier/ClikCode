@@ -132,9 +132,6 @@ export function runOptionPicker<T>(
     let selected = settings?.startAt === undefined ? Math.max(0, marked)
       : Math.max(0, options.findIndex((option) => same(option.value, settings.startAt as T)));
     let stopInput: () => void = () => {};
-    // Section headings take a row each, so a short list counts them too.
-    const headings = options.filter((option, index) => option.group && option.group !== options[index - 1]?.group).length;
-    const capacity = Math.min(options.length + headings, settings?.rows ?? 8) + 2;
     const currentOptions = (): readonly PickerOption<T>[] => settings?.onFilter ? filteredOptions : settings?.refreshedOptions?.() ?? options;
     const filterOptions = (): void => {
       if (!settings?.onFilter) return;
@@ -181,6 +178,12 @@ export function runOptionPicker<T>(
       choice.value === inlineValue(option) ? chalk.bold.cyan(`● ${choice.label}`) : chalk.dim(`○ ${choice.label}`)
     )).join('  ');
     const draw = (): void => {
+      // Discovery/search can populate an initially small list. Its overlay
+      // must be sized from the current rows, including their headings;
+      // retaining the opening count hid newly discovered machines.
+      const current = currentOptions();
+      const headings = current.filter((option, index) => option.group && option.group !== current[index - 1]?.group).length;
+      const capacity = Math.min(current.length + headings, settings?.rows ?? 8) + 2;
       const visible = visibleOptions();
       if (selected >= visible.length) selected = Math.max(0, visible.length - 1);
       const renderOptions = visible.map((option) => ({

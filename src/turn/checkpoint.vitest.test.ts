@@ -54,6 +54,36 @@ describe('a turn that left background agents running', () => {
 });
 
 describe('durable turn checkpoints', () => {
+  it('keeps an accepted request and its failure notice when preflight never opened a journal', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'clikcode-preflight-failure-'));
+    const previous = process.env.CLIKCODE_HOME;
+    process.env.CLIKCODE_HOME = home;
+    try {
+      const { markFailedTurn } = await import('./turn-journal.js');
+      const { readState } = await import('../session/state/read.js');
+      const { writeState } = await import('../session/state/write.js');
+      const target = { ...session(), id: randomUUID() };
+      const state = await readState();
+      state.sessions.push(target);
+      await writeState(state);
+      const mark = { kind: 'notice' as const, id: 'notice:1', seq: 1, responseOffset: 0, message: 'Image attachments are not available' };
+      await markFailedTurn(target.id, 'Inspect the image', { marks: [mark] });
+      const saved = (await readState({ transcripts: [target.id] })).sessions.find((item) => item.id === target.id)!;
+      expect(saved.messages).toEqual(target.messages);
+      expect(saved.pendingTurn).toMatchObject({ prompt: 'Inspect the image', failedAt: expect.any(String), marks: [mark] });
+      expect(sessionTranscriptMessages(saved).map((message) => message.content)).toContain('Inspect the image');
+      // Re-reading/re-reporting the same failure cannot create another turn or notice.
+      await markFailedTurn(target.id, 'Inspect the image', { marks: [mark] });
+      const again = (await readState({ transcripts: [target.id] })).sessions.find((item) => item.id === target.id)!;
+      expect(again.pendingTurn?.marks).toEqual([mark]);
+      expect(again.messages).toEqual(target.messages);
+    } finally {
+      if (previous === undefined) delete process.env.CLIKCODE_HOME;
+      else process.env.CLIKCODE_HOME = previous;
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it('saves a failed partial turn without listing its still-open worker as generating', async () => {
     const home = await mkdtemp(join(tmpdir(), 'clikcode-failed-turn-'));
     const previous = process.env.CLIKCODE_HOME;

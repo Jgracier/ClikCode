@@ -137,7 +137,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     const failed = checkpoint ? await checkpoint.fail(command.text).catch((saveError: unknown) => { journalError(saveError); return false; }) : false;
     if (!failed) {
       await checkpoint?.close().catch(quiet('worker/worker-turn'));
-      await markFailedTurn(sessionId, command.text).catch(journalError);
+      await markFailedTurn(sessionId, command.text, observer.liveSnapshot()).catch(journalError);
     }
     observer.broadcast({ type: 'turn-error', message, ...(said ? { said: true as const } : {}), ...notSignedInFields(error) });
     // The one retry after the reset ran out too: it is not parked again.

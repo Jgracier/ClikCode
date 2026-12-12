@@ -73,10 +73,19 @@ export async function discardInterruptedTurn(id: string, prompt: string): Promis
 
 /** End the live status after a failed turn without losing the request and
  * partial answer that a later account or provider may continue. */
-export async function markFailedTurn(id: string, prompt: string): Promise<void> {
+export async function markFailedTurn(id: string, prompt: string, unsaved?: { marks?: readonly TurnMark[] }): Promise<void> {
   const state = await readState({ transcripts: [id] });
   const session = state.sessions.find((item) => item.id === id);
-  if (session && failPendingTurn(session, prompt, new Date().toISOString())) await writeState(state);
+  if (!session) return;
+  const now = new Date().toISOString();
+  // Preflight can fail before the route opens its journal. The worker has
+  // already accepted this request and shown its notices; keep those facts
+  // before its final snapshot replaces the live view with saved state.
+  if (unsaved) {
+    if (session.pendingTurn?.prompt.trim() !== prompt.trim()) beginPendingTurn(session, prompt, now);
+    for (const mark of unsaved.marks ?? []) recordPendingMark(session, mark, now);
+  }
+  if (failPendingTurn(session, prompt, now)) await writeState(state);
 }
 
 const QUEUED_TURN_ALREADY_RUN = 'ERR_QUEUED_TURN_ALREADY_RUN';
