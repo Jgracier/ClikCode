@@ -21,6 +21,14 @@ describe('the route a headless agent runs on', () => {
   it('does not substitute another chat when the bound chat is missing', () => {
     expect(agentRoute({ accounts, sessions: [chat('now', 'claude', 'claude-a')] }, { sessionId: 'missing' })).toEqual({ error: expect.stringContaining('no other chat') });
   });
+  it('keeps the account a bound chat last ran on natively while the chat is on a gateway model', () => {
+    const gatewayChat = { id: 'bound', route: 'gateway', provider: 'gateway', model: 'glm-5', updatedAt: 'z', previousNativeThread: { harness: 'claude', id: 't', accountId: 'claude-a' } } as never;
+    expect(agentRoute({ accounts, sessions: [chat('other', 'codex', 'codex-b'), gatewayChat] }, { sessionId: 'bound' })).toMatchObject({ harness: 'claude', account: { id: 'claude-a' } });
+  });
+  it('says why a bound chat that never ran natively names no account', () => {
+    const gatewayChat = { id: 'bound', route: 'gateway', provider: 'gateway', model: 'glm-5', updatedAt: 'z' } as never;
+    expect(agentRoute({ accounts, sessions: [chat('other', 'codex', 'codex-b'), gatewayChat] }, { sessionId: 'bound' })).toEqual({ error: expect.stringContaining('never run on a signed-in native harness') });
+  });
   it('moves to another account of the same vendor on quota exhaustion', () => {
     const accounts = [account('a', 'openai', 'CODEX_HOME', 'exhausted'), account('b', 'openai', 'CODEX_HOME')];
     expect(agentRoute({ accounts, sessions: [chat('now', 'codex', 'a')] }, { model: 'small' })).toMatchObject({ account: { id: 'b' }, model: 'small' });
