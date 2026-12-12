@@ -18,10 +18,10 @@ const { recoverFromFailure } = await import('./vendor-recovery.js');
 const { NotSignedInError, notSignedInFields } = await import('./not-signed-in.js');
 
 const observer = { recordUnfinishedAttempt: () => undefined } as unknown as VendorObserver;
-function ctxWith(attempt: { authRetried: boolean; nativeThreadRetried: boolean }): VendorTurnContext {
+function ctxWith(attempt: { authRetried: boolean; nativeThreadRetried: boolean }, anotherAccount = false): VendorTurnContext {
   return {
     harness: { command: 'fake', displayName: 'Fake' }, session: { id: 's1' }, account: { id: 'acct-a' },
-    attempt, askedText: 'go', turnText: 'go', accounts: {},
+    attempt, askedText: 'go', turnText: 'go', accounts: { hasAnotherAccount: async () => anotherAccount },
   } as unknown as VendorTurnContext;
 }
 const failedWith = (error: Error): AttemptRecord => ({
@@ -66,6 +66,15 @@ describe('recoverFromFailure', () => {
     const other = await recoverFromFailure(ctxWith({ authRetried: false, nativeThreadRetried: false }), observer, failedWith(new Error('boom'))).catch((caught: unknown) => caught);
     expect(other).not.toBeInstanceOf(NotSignedInError);
     expect(notSignedInFields(other)).toEqual({});
+  });
+
+  it('moves to another signed-in account instead of asking a person to sign in', async () => {
+    // A sign-in is a wait on a person (up to the vendor's own limit); another
+    // account that can take the turn is not. It was asked first, on every turn,
+    // while the working account sat unused.
+    await recoverFromFailure(ctxWith({ authRetried: false, nativeThreadRetried: false }, true), observer, signedOut());
+    expect(steps.signIn).not.toHaveBeenCalled();
+    expect(steps.switched).toHaveBeenCalledTimes(1);
   });
 
   it('retries once on a fresh thread when the thread to resume is gone, then switches', async () => {

@@ -1,6 +1,6 @@
 /** Select a usable account for a turn or a failover. */
 import { accountRefusesModel, recordModelRefusal } from '../harness/accounts/model-refusals.js';
-import { quiet } from '../runtime/lifecycle-log.js';
+import { quiet, swallowed } from '../runtime/lifecycle-log.js';
 import { USAGE_RECHECK_MS, accountCanTakeTurn, modelQuotaRefusalHolds, quotaRefusalHolds, usageReadingIsCurrent, vendorWindows } from '../harness/accounts/usage-reading.js';
 import { quotaScopeForModel } from '../harness/accounts/quota-scope.js';
 import { isDirectModelProvider } from '../runtime/lazy-bridge.js';
@@ -126,11 +126,19 @@ export function initialAccountChoice(
   matchesBackend: (candidate: AiHarnessAccount) => boolean,
   attempted: Map<string, number>,
   options: { now?: number; turns?: number; model?: string } = {},
-): { kind: 'continue' } | { kind: 'switch'; account: AiHarnessAccount; reason: 'quota-exhausted' | 'low-room' } {
+): { kind: 'continue' } | { kind: 'switch'; account: AiHarnessAccount; reason: 'quota-exhausted' | 'low-room' | 'authentication-required' } {
   const now = options.now ?? Date.now();
   const refused = quotaRefusalHolds(current, now, quotaScopeForModel(current, options.model));
   const fallback = nextUsableFailoverAccount(state, current, matchesBackend, new Map([...attempted, [current.id, now]]), now, options.model);
   if (!fallback) return { kind: 'continue' };
+  // An account that needs a sign-in cannot take the turn at all, so the chat
+  // leaves it for one that is signed in. Asking for the sign-in is for the
+  // case with nowhere else to go: it is a wait on a person, and the chat
+  // used to take it on every turn while a working account sat unused.
+  if (current.status === 'needs_login') {
+    attempted.set(current.id, now);
+    return { kind: 'switch', account: fallback, reason: 'authentication-required' };
+  }
   const early = !refused && accountCanTakeTurn(fallback, now, quotaScopeForModel(fallback, options.model))
     && earlyMoveTarget(current, [fallback], state.invocations, { now, turns: options.turns ?? 1 }) !== undefined;
   if (!refused && !early) return { kind: 'continue' };
@@ -304,11 +312,23 @@ export function turnAccounts(input: {
   model?: string;
   /** No other account may take the turn (TurnRunOptions.pinnedAccount). */
   pinned?: boolean;
+  /** Whether the vendor's own sign-in for an account recorded as ready is
+   * gone from disk (commands/account.ts accountSignedOutOnDisk): blanked by a
+   * login that ran out of time, deleted, revoked. Read at the start of a turn
+   * for every provider, so a signed-out account is found before the vendor is
+   * run on it, not as that run's failure. */
+  signedOutOnDisk?: (account: AiHarnessAccount) => Promise<boolean>;
 }) {
   const { state, session, prompter, persist } = input;
   const matchesBackend = input.pinned ? (): boolean => false : input.matchesBackend;
   const tally: FailoverTally = { attempted: new Map(), exhaustedAny: false };
   const recordAccount = turnAccountRecorder(session, persist);
+  // A check that cannot be read says nothing: the turn goes on, and a vendor that
+  // is signed out says so itself (vendor-recovery.ts).
+  const signedOutOnDisk = async (account: AiHarnessAccount): Promise<boolean> => {
+    if (account.status !== 'ready' || !input.signedOutOnDisk) return false;
+    return await input.signedOutOnDisk(account).catch((error: unknown) => { swallowed('turn/account-routing', error); return false; });
+  };
   let switchedFrom: string | undefined;
   /** Why the turn left that account: the failure it met there. */
   let switchReason: AccountMoveReason = 'quota-exhausted';
@@ -342,6 +362,11 @@ export function turnAccounts(input: {
       const view = await storedView(state);
       const current = input.current();
       const stored = view.accounts.find((item) => item.id === current.id) ?? current;
+      if (await signedOutOnDisk(current)) {
+        current.status = 'needs_login';
+        stored.status = 'needs_login';
+        await persist();
+      }
       const initial = initialAccountChoice(view, stored, matchesBackend, tally.attempted, { ...(turns === undefined ? {} : { turns }), ...(input.model ? { model: input.model } : {}) });
       if (initial.kind !== 'switch') {
         chosen(state, stored);
@@ -351,6 +376,15 @@ export function turnAccounts(input: {
       await carry?.(to);
       await switchTo(to, initial.reason);
       return true;
+    },
+    /** Whether another account of this provider could take the turn now: the
+     * question before a sign-in is asked of a person (a sign-in is a wait on
+     * them; another account that is signed in is not). */
+    async hasAnotherAccount(): Promise<boolean> {
+      const view = await storedView(state);
+      const current = input.current();
+      const stored = view.accounts.find((item) => item.id === current.id) ?? current;
+      return nextUsableFailoverAccount(view, stored, matchesBackend, new Map([...tally.attempted, [current.id, Date.now()]]), Date.now(), input.model) !== undefined;
     },
     /** accountAfterFailure for the current account. */
     after: (failure: unknown, kind: AccountFailureKind, signal?: AbortSignal): Promise<AiHarnessAccount> => accountAfterFailure({
