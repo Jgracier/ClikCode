@@ -235,7 +235,9 @@ export type WorkerEvent =
    * were folded in memory before their write landed): `session.messages` is
    * then just the `count - end` that follow, and the window reads the first
    * `end` and appends those. */
-  | { type: 'snapshot'; session: HarnessSession; account?: string; live?: LiveTurn; background?: BackgroundWork; stopped?: true; saved?: { count: number; gen?: string; end?: number } }
+  /** `pending`: an approval or question the turn waits on, in this snapshot itself (sent to a window that attaches, which is also re-sent
+   * each as its own event, reofferPending): a window that takes the snapshot as the whole truth has them with it, not a moment after. */
+  | { type: 'snapshot'; session: HarnessSession; account?: string; live?: LiveTurn; background?: BackgroundWork; stopped?: true; saved?: { count: number; gen?: string; end?: number }; pending?: Array<Extract<WorkerEvent, { type: 'approval-request' | 'question-request' }>> }
   | { type: 'delta'; text: string; mode: 'append' | 'replace' }
   | { type: 'activity'; event: HarnessActivityEvent }
   /** A line of the turn's own transcript that is not a tool call: an account

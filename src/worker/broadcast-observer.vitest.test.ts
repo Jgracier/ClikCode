@@ -535,6 +535,29 @@ describe('a harness question', () => {
     expect(observer.pendingRequestCount).toBe(0);
   });
 
+  it('is in the snapshot a window attaches with, so the window that takes the snapshot as the whole truth has it with it', async () => {
+    const observer = new BroadcastObserver();
+    observer.startTurn('thinking');
+    void observer.askQuestions(request);
+    void observer.approval('Run make?');
+    const late = fakeClient();
+    observer.attach(late.socket);
+    observer.snapshotFor(late.socket, { id: 's' } as never);
+    const snapshot = late.frames.find((frame) => frame.type === 'snapshot') as { pending?: { type: string; id: string }[] };
+    expect(snapshot.pending?.map((event) => event.type).sort()).toEqual(['approval-request', 'question-request']);
+    // Re-sent as events as well: a window that reads only events (an older one) still gets them.
+    observer.reofferPending(late.socket);
+    expect(late.frames.filter((frame) => frame.type === 'question-request')).toHaveLength(1);
+  });
+
+  it('leaves `pending` out of a snapshot when nothing waits', () => {
+    const observer = new BroadcastObserver();
+    const client = fakeClient();
+    observer.attach(client.socket);
+    observer.snapshotFor(client.socket, { id: 's' } as never);
+    expect(client.frames.find((frame) => frame.type === 'snapshot')).not.toHaveProperty('pending');
+  });
+
   it('closes in every window when the vendor withdraws it, and is cancelled', async () => {
     const observer = new BroadcastObserver();
     const client = fakeClient();
