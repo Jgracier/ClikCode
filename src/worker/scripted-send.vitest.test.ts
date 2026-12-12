@@ -217,6 +217,30 @@ describe('a scripted send', () => {
     expect(printed.filter((line) => line.includes('"session"')), 'one answer printed').toHaveLength(1);
   }, 30_000);
 
+  it('finishes its background answer when a newer foreground turn takes over', async () => {
+    const session = await gatewaySession();
+    const sent: Array<{ type: string; sendId?: string }> = [];
+    const fake = Object.assign(new EventEmitter(), { initialEvent: undefined, send(message: { type: string; sendId?: string }) { sent.push(message); }, close() {} });
+    vi.spyOn(WorkerClient, 'attachExisting').mockResolvedValue(fake as unknown as WorkerClient);
+    const printed: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { printed.push(String(chunk)); return true; });
+    const running = sendScriptedTurn(config(), session.id, 'own');
+    await vi.waitFor(() => expect(sent.some((message) => message.type === 'submit')).toBe(true));
+    const sendId = sent.find((message) => message.type === 'submit')!.sendId!;
+    fake.emit('event', { type: 'waiting-start', message: 'working', turn: { turnId: 'own', sendId } });
+    const state = await readState({ transcripts: [session.id] });
+    state.sessions.find((s) => s.id === session.id)!.messages = [
+      { role: 'user', content: 'own', id: sendId, turnId: 'own' },
+      { role: 'assistant', content: 'own answer', turnId: 'own' },
+    ];
+    await writeState(state);
+    fake.emit('event', { type: 'waiting-stop', turn: { turnId: 'own', sendId } });
+    fake.emit('event', { type: 'waiting-start', message: 'background', vendorWork: true, turn: { turnId: 'own' } });
+    fake.emit('event', { type: 'waiting-start', message: 'working', turn: { turnId: 'foreign', sendId: 'other' } });
+    await running;
+    expect((JSON.parse(printed.join('')) as { text: string }).text).toBe('own answer');
+  });
+
   it('ends when no background turn follows', async () => {
     const session = await gatewaySession();
     const fake = Object.assign(new EventEmitter(), { initialEvent: undefined, send() {}, close() { fake.emit('close'); } });
