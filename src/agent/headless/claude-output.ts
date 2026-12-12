@@ -64,7 +64,12 @@ export class ClaudeOutput {
         ...(typeof event.total_cost_usd === 'number' ? { costUsd: event.total_cost_usd } : {}), ...(typeof event.num_turns === 'number' ? { turns: event.num_turns } : {}) };
       if (typeof event.result === 'string') this.text = event.result.slice(-20_000);
       else if (Array.isArray(event.errors)) this.text = event.errors.filter(e => typeof e === 'string').join('\n').slice(-20_000);
-      if (event.is_error === true && !this.error) this.resultError = 'Claude Code reported a failed run.';
+      // The CLI's own words for why the run failed (its error text, or the result it printed), so a failed run says what failed.
+      if (event.is_error === true && !this.error) {
+        const said = Array.isArray(event.errors) ? event.errors.filter(e => typeof e === 'string').join(' ') : typeof event.result === 'string' ? event.result : '';
+        const cause = typeof event.subtype === 'string' && event.subtype !== 'success' ? `${event.subtype}${said ? ': ' : ''}` : '';
+        this.resultError = `Claude Code reported a failed run${cause || said ? ` (${cause}${said.replace(/\s+/g, ' ').slice(0, 300)})` : ''}.`;
+      }
     }
   }
   startupError(): string | undefined {

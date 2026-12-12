@@ -77,4 +77,12 @@ describe('the run record', () => {
     output.accept(JSON.stringify({ type: 'system', subtype: 'api_retry', error_status: 429, error: 'rate_limit' }));
     expect(output.refusal).toEqual({ status: 529, message: 'overloaded' });
   });
+  it('says why a failed run failed, in the CLI\'s own words', () => {
+    const output = new ClaudeOutput([]);
+    output.accept(JSON.stringify({ type: 'result', is_error: true, subtype: 'error_during_execution', errors: ['API Error: 400 context length exceeded'] }));
+    expect(output.resultError).toBe('Claude Code reported a failed run (error_during_execution: API Error: 400 context length exceeded).');
+    const bare = new ClaudeOutput([]);
+    bare.accept(JSON.stringify({ type: 'result', is_error: true }));
+    expect(bare.resultError).toBe('Claude Code reported a failed run.');
+  });
 });
