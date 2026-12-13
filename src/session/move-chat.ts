@@ -49,6 +49,7 @@ export interface ChatExport {
     effort: string;
     permissionMode?: AiHarnessPermissionMode;
     planMode?: boolean;
+    roles?: string[];
     speed?: 'fast';
     sandbox?: 'off' | 'workspace';
     harnessOptions?: Record<string, unknown>;

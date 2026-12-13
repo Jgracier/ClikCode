@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll } from 'vitest';
 import { describe, expect, it } from 'vitest';
-import { holdResourceNote, stripResourceNotes, withMoveNote, withResourceNotes, wrapResourceNote } from './resource-notes.js';
+import { holdResourceNote, stripResourceNotes, withMoveNote, withResourceNotes, withRoleNote, wrapResourceNote } from './resource-notes.js';
 import { normalizeImportedTranscript } from './failover-prompt.js';
 import { LiveTurnInputBroker } from './live-input.js';
 
@@ -81,5 +81,18 @@ describe('resource notes', () => {
     expect(await broker.steerNote('too late')).toBe(false);
     broker.setSteerPort({ offer: async () => false });
     expect(await broker.steerNote('not a moment')).toBe(false);
+  });
+});
+
+describe('the role note', () => {
+  it("leads every turn of a chat with roles, is read back off it, and leaves a regular chat's words alone", () => {
+    expect(withRoleNote({}, 'hello')).toBe('hello');
+    expect(withRoleNote({ roles: [] }, 'hello')).toBe('hello');
+    const sent = withRoleNote({ roles: ['orchestrator'] }, 'hello');
+    expect(sent).toContain('Orchestrator role');
+    expect(sent).toContain('message_conversation');
+    expect(sent.endsWith('\n\nhello')).toBe(true);
+    expect(stripResourceNotes(sent).trim()).toBe('hello');
+    expect(withRoleNote({ roles: ['orchestrator'] }, '/compact')).toBe('/compact');
   });
 });

@@ -1,5 +1,6 @@
 /** One turn of the worker: run it for the attached windows, and settle how it
  * ended -- cancelled, failed or finished -- before the next one may start. */
+import { finishedTurn, tellOrchestrators } from './chat-finished.js';
 import { notSignedInFields } from '../turn/not-signed-in.js';
 import { randomUUID } from 'node:crypto';
 import { isTurnCancelled, turnCancelledError } from '../agent/cancellation.js';
@@ -211,6 +212,9 @@ export function createTurnRunner(ctx: WorkerContext) {
     lifecycle('turn.model', turnModelFields(ended?.session, turnId, turnStarted, turnOutcome));
     // Only a completed Claude Code turn refreshes its prompt cache window.
     void ctx.keepWarm?.turnEnded(turnOutcome === 'completed' ? lastHarness : undefined).catch(quiet('worker/worker-turn'));
+    // The Orchestrator chats on this machine are told it finished (chat-finished.ts).
+    const finished = ended ? finishedTurn(ended.session, command.text, turnOutcome, isCompactRequest(command.text)) : undefined;
+    if (finished) void tellOrchestrators(finished).catch(quiet('worker/worker-turn'));
     // Its new messages, embedded for search by meaning (search/hybrid.ts); in the background, never failing the turn.
     void import('../search/hybrid.js').then((hybrid) => hybrid.indexAfterTurn(sessionId)).catch(quiet('worker/worker-turn'));
     endTurnClock(turnId);

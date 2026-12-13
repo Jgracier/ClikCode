@@ -179,6 +179,8 @@ export interface AgentTurnInput {
   /** The sandbox as it stands now, read before every tool call. Absent = `sandbox` throughout. */
   currentSandbox?: () => import('./sandbox.js').SandboxMode | undefined;
   planMode?: boolean;
+  /** The chat holds the Orchestrator role: its agent gets the tools to message and stop other chats. */
+  orchestrator?: boolean;
   /** Plan mode as it stands now, read before every model step and tool call. Absent = `planMode` throughout. */
   currentPlanMode?: () => boolean;
   modelClient: ModelClient;

@@ -12,6 +12,7 @@ import { computerEnabled } from '../agent/computer/settings.js';
 import type { ToolDefinition } from '../agent/tool-contract.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { CONVERSATION_TOOLS, CONVERSATION_TOOLS_NOTE } from '../search/tools.js';
+import { ROLE_TOOLS, holdsOrchestrator } from '../search/role-tools.js';
 import type { callWorkerTool } from './computer-tool-client.js';
 import { currentToolName } from '../agent/computer/tool-names.js';
 import { untilInputEnds } from '../cli/stop-signal.js';
@@ -65,7 +66,14 @@ async function alwaysTools(): Promise<readonly ToolDefinition[]> {
   return [(await import('../agent/tools/clikdeploy-step-up.js')).clikDeployStepUpTool as unknown as ToolDefinition];
 }
 
-async function tools(): Promise<unknown[]> {
+/** Whether the Orchestrator's tools were in the list last given out: a chat that took or let go of the role since is told to ask again. */
+let roleListed = false;
+async function roleToolsFor(chat: () => Promise<string | undefined>): Promise<boolean> {
+  return holdsOrchestrator(await chat().catch(quiet('commands/mcp-serve'))).catch(() => false);
+}
+
+async function tools(chat: () => Promise<string | undefined> = chatOfWorker): Promise<unknown[]> {
+  roleListed = await roleToolsFor(chat);
   const computer = await computerTools();
   const listed = computerListed || !computer.length ? computer.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters })) : [{
     name: LOAD_COMPUTER_TOOLS,
@@ -73,7 +81,8 @@ async function tools(): Promise<unknown[]> {
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   }];
   const always = (await alwaysTools()).map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters, _meta: { [ALWAYS_LOAD]: true } }));
-  return [...CONVERSATION_TOOLS.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })), ...always, ...listed];
+  const role = roleListed ? ROLE_TOOLS.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })) : [];
+  return [...CONVERSATION_TOOLS.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })), ...role, ...always, ...listed];
 }
 
 /** The worker connection, loaded with the first call: a session that never calls a tool does not pay for it. */
@@ -107,7 +116,7 @@ export async function handleMcpRequest(message: Rpc, call = callInWorker, chat =
       // A server started again (a worker replaced for a newer build, a reconnect) lists the computer tools the chat already loaded:
       // what was loaded stays in the chat's tool list instead of going back behind the loader.
       if (!computerListed && readHeldTools(await chat().catch(quiet('commands/mcp-serve'))).computer) computerListed = true;
-      return reply({ tools: await tools() });
+      return reply({ tools: await tools(chat) });
     }
     case 'tools/call': {
       const name = currentToolName(String(message.params?.name ?? ''));
@@ -119,7 +128,9 @@ export async function handleMcpRequest(message: Rpc, call = callInWorker, chat =
         return reply({ content: [{ type: 'text', text: `Loaded ${computer.map(tool => tool.name).join(', ')}: they are in your tool list now.` }], isError: false });
       }
       const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
-      const conversationTool = CONVERSATION_TOOLS.find(tool => tool.name === name);
+      // The chat took or let go of the Orchestrator role since its list was made: the client is told to ask for the list again.
+      if ((await roleToolsFor(chat)) !== roleListed) listChanged = true;
+      const conversationTool = CONVERSATION_TOOLS.find(tool => tool.name === name) ?? ROLE_TOOLS.find(tool => tool.name === name);
       if (conversationTool) {
         try {
           const currentSessionId = await chat().catch(quiet('commands/mcp-serve'));

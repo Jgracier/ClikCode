@@ -1,5 +1,5 @@
 /** Choices that set something on the open conversation: model, agent, effort,
- * permissions, account, fast, plan, send. */
+ * permissions, account, fast, plan, roles, send. */
 import { planModeOnChat, setAgentPlanMode } from '../agent/plan-mode-setting.js';
 import { selectGatewayAgent } from '../commands/ai/sessions.js';
 import { aiSettingsSetGlobal } from '../commands/ai/settings.js';
@@ -38,6 +38,7 @@ export async function chooseSetting(cx: ChooseContext, choice: IdeChoice): Promi
       else await aiSettingsSetGlobal('send', parseSendMode(choice.mode), false);
       done();
       return true;
+    case 'roles': await setting(`/roles ${choice.roles.length ? choice.roles.join(',') : 'none'}`); done(); return true;
     case 'fast': await setting(`/fast ${choice.on ? 'on' : 'off'}`); done(); return true;
     case 'plan': {
       const { session } = await host.current();

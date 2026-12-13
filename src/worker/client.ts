@@ -372,6 +372,12 @@ export async function workerForCommands(sessionId: string): Promise<WorkerRuntim
   return spawnSessionWorker(sessionId);
 }
 
+/** A completion update for an Orchestrator chat (chat-finished.ts): to its worker, started for it when none runs. */
+export async function tellChatFinished(sessionId: string, notice: string): Promise<void> {
+  const record = await workerForCommands(sessionId);
+  await tellWorker(record, { type: 'chat-finished', token: record.token, notice });
+}
+
 /** Whether the conversation has a worker running now (nothing is attached). */
 export async function runningWorker(sessionId: string): Promise<boolean> {
   return Boolean(await findRunningWorker(sessionId));

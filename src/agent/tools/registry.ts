@@ -5,7 +5,7 @@ import { askUserTool } from './ask-user.js';
 import { agentTool } from './agent.js';
 import { agentSendTool, agentWaitTool } from './agent-messaging.js';
 import { bashInputTool, bashOutputTool, bashTool, killBashTool } from './bash.js';
-import { conversationTools } from './conversations.js';
+import { conversationTools, roleTools } from './conversations.js';
 import { editFileTool } from './edit-file.js';
 import { enterPlanModeTool } from './enter-plan-mode.js';
 import { exitPlanModeTool } from './exit-plan-mode.js';
@@ -27,13 +27,15 @@ import { waitTool } from './wait.js';
 import { webSearchTool } from './web-search.js';
 import { writeFileTool } from './write-file.js';
 
-export function defaultTools(): ToolDefinition[] {
+/** `orchestrator`: the chat holds the Orchestrator role (session/roles.ts), so it can message and stop other chats. */
+export function defaultTools(orchestrator = false): ToolDefinition[] {
   return [
     readFileTool, listDirTool, globTool, grepTool, lspTool,
     writeFileTool, editFileTool, multiEditTool, applyPatchTool, notebookEditTool,
     bashTool, bashOutputTool, bashInputTool, killBashTool, waitTool, monitorTool, scheduleWakeupTool,
     webFetchTool, webSearchTool, todoWriteTool, enterPlanModeTool, exitPlanModeTool, skillTool,
     taskTool, agentTool, agentSendTool, agentWaitTool, listAgentsTool, askUserTool, ...conversationTools,
+    ...(orchestrator ? roleTools : []),
   ];
 }
 

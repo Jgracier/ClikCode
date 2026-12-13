@@ -1,7 +1,9 @@
 /** The user's conversations, for ClikCode's own agent: the same tools vendors
  * get over MCP (search/mcp.ts), answered in process. Search, read, and active
- * leave out the chat the agent is in. Hindsight is that chat. */
+ * leave out the chat the agent is in. Hindsight is that chat. The Orchestrator
+ * role's tools (search/role-tools.ts) are listed only to a chat holding it. */
 import { CONVERSATION_TOOLS, type ConversationTool } from '../../search/tools.js';
+import { ROLE_TOOLS } from '../../search/role-tools.js';
 import { defineTool, type ToolDefinition } from '../tool-contract.js';
 
 const clip = (text: string, max = 48): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -24,6 +26,21 @@ export const conversationTools: readonly ToolDefinition[] = CONVERSATION_TOOLS.m
   description: tool.description,
   parameters: tool.inputSchema,
   label: (args) => label(tool, args),
+  async run(args, ctx) {
+    const result = await tool.run(args, { currentSessionId: ctx.sessionId });
+    return { output: result.text, ...(result.isError ? { isError: true } : {}) };
+  },
+}));
+
+const roleLabel = (name: string, args: Record<string, unknown>): string =>
+  `${name === 'message_conversation' ? 'Message' : 'Stop'} conversation ${clip(String(args.id ?? ''), 12)}`;
+
+export const roleTools: readonly ToolDefinition[] = ROLE_TOOLS.map((tool) => defineTool<Record<string, unknown>>({
+  name: tool.name,
+  class: 'write',
+  description: tool.description,
+  parameters: tool.inputSchema,
+  label: (args) => roleLabel(tool.name, args),
   async run(args, ctx) {
     const result = await tool.run(args, { currentSessionId: ctx.sessionId });
     return { output: result.text, ...(result.isError ? { isError: true } : {}) };

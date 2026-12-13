@@ -17,7 +17,7 @@ export const SLASH_HANDLER_KEYS = [
   'help', 'status', 'new', 'redraw', 'exit', 'restart', 'compact', 'context', 'export', 'history', 'hindsight', 'copy', 'select', 'changes',
   'review', 'init', 'memory', 'diff', 'cwd', 'add-dir', 'mention',
   'provider', 'accounts', 'machine', 'login', 'logout', 'gateway',
-  'model', 'hostedModels', 'effort', 'fast', 'permissions', 'sandbox', 'computer', 'browsers', 'send', 'options', 'capabilities', 'settings',
+  'model', 'hostedModels', 'effort', 'fast', 'roles', 'permissions', 'sandbox', 'computer', 'browsers', 'send', 'options', 'capabilities', 'settings',
   'sessions', 'resume', 'search', 'rename', 'fork', 'redo', 'archive', 'delete',
   'usage', 'doctor', 'agents', 'update',
 ] as const;
@@ -200,6 +200,7 @@ export const SLASH_COMMANDS: readonly SlashCommandEntry[] = [
       ? { available: true }
       : { available: false, reason: 'Speed is a ClikDeploy Gateway choice: it picks among the providers of one model.' }),
   }),
+  entry('roles', 'Settings', 'what this chat is besides a chat: Orchestrator coordinates your other chats; none = a regular chat', { argHint: '[none | <role>[,<role>] | +<role> | -<role>]', duringTurn: 'apply' }),
   entry('permissions', 'Settings', 'approval behavior', {
     aliases: ['permission'], argHint: '[ask|bypass|auto]', duringTurn: 'apply',
     availability: (session, harness) => notOffered('Permission modes', bothRoutes('setting permissions')(session, harness), harness,
