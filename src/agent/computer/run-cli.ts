@@ -47,10 +47,10 @@ export function signalTree(child: ChildProcess, signal: NodeJS.Signals): void {
   try { child.kill(signal); } catch { /* fail-open-ok: already gone */ }
 }
 
-export function runCli(command: string, argv: string[], options: { stdin?: string; signal?: AbortSignal; timeoutMs?: number; maxChars?: number; graceMs?: number } = {}): Promise<CliResult> {
+export function runCli(command: string, argv: string[], options: { stdin?: string; signal?: AbortSignal; timeoutMs?: number; maxChars?: number; graceMs?: number; env?: NodeJS.ProcessEnv } = {}): Promise<CliResult> {
   if (options.signal?.aborted) return Promise.resolve({ code: null, text: '', missing: false });
   return new Promise(resolve => {
-    const child = spawn(command, argv, { stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
+    const child = spawn(command, argv, { stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], ...(options.env ? { env: options.env } : {}), windowsHide: true, detached: process.platform !== 'win32' });
     killOnExit(child);
     let text = '';
     let settled = false;

@@ -528,6 +528,13 @@ function noStdinMessage(program: string, support: Exclude<CliStdinSupport, 'yes'
  * `owner`: the login recorded with the saved key (its meta.owner). It fills an `owner` slot the plan left empty, and joins the JSON of an
  * admin_ai_add_api_key command that has no owner field (a destination saved before it had one), so ClikDeploy names and updates the
  * owner's account instead of adding a numbered one. */
+/** The environment for a `clikdeploy` call made for this chat: the chat's permission mode, when it can be read (clikdeploy-mcp-serve.ts), else none. */
+async function sessionModeEnv(): Promise<NodeJS.ProcessEnv | undefined> {
+  const { chatPermissionMode } = await import('../../commands/clikdeploy-mcp-serve.js');
+  const mode = await chatPermissionMode().catch(() => undefined);
+  return mode ? { ...process.env, CLIKDEPLOY_PERMISSION_MODE: mode } : undefined;
+}
+
 export async function sendToDestinations(stateDir: string, list: readonly Destination[], value: string, signal?: AbortSignal, options: { retryDelayMs?: number; hidden?: Record<string, string>; owner?: string } = {}): Promise<Delivery[]> {
   const all = await loadDestinations(stateDir);
   const out: Delivery[] = [];
@@ -608,11 +615,14 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
       const support = await cliStdinSupport(program!, signal);
       if (support !== 'yes') { out.push({ label, ok: false, cause: 'tool-unavailable', message: `NOT delivered: ${noStdinMessage(program!, support)}` }); continue; }
     }
-    let result = await runCli(program!, args, { ...(stdin !== undefined ? { stdin } : {}), signal, timeoutMs: 90_000 });
+    // The chat's permission mode rides with the ClikDeploy call (the CLI sends it as x-clikdeploy-permission-mode), so the platform leaves asking to the chat, as it does for the tools a turn reaches.
+    const env = program === 'clikdeploy' ? await sessionModeEnv() : undefined;
+    const cli = { ...(stdin !== undefined ? { stdin } : {}), ...(env ? { env } : {}), signal, timeoutMs: 90_000 };
+    let result = await runCli(program!, args, cli);
     // An empty or non-JSON reply (a 502 while the proxy restarts) is retried once; the CLI cannot say more than its own words.
     if (!result.missing && template.verify === 'connection' && emptyReply(result)) {
       await sleep(options.retryDelayMs ?? SEND_RETRY_DELAY_MS);
-      result = await runCli(program!, args, { ...(stdin !== undefined ? { stdin } : {}), signal, timeoutMs: 90_000 });
+      result = await runCli(program!, args, cli);
     }
     if (result.missing) { out.push({ label, ok: false, cause: 'tool-unavailable', message: `The ${program} command is not installed on this computer.` }); continue; }
     // Custom, JWT, OAuth1 and mTLS connectors take their credential as named props (auth.custom.props), and ClikDeploy says so
@@ -627,7 +637,7 @@ export async function sendToDestinations(stateDir: string, list: readonly Destin
       const { apiKey: _key, baseUrlVariables: _values, ...keep } = sent;
       const reshaped = JSON.stringify({ ...keep, props: shaped.props, ...(Object.keys(shaped.rest).length ? { baseUrlVariables: shaped.rest } : {}) });
       if (args[dash + 1] === '-') stdin = reshaped; else args[dash + 1] = reshaped;
-      result = await runCli(program!, args, { ...(stdin !== undefined ? { stdin } : {}), signal, timeoutMs: 90_000 });
+      result = await runCli(program!, args, { ...cli, ...(stdin !== undefined ? { stdin } : {}) });
     }
     if (template.verify === 'connection' && params.integration) {
       // One line, whatever the command printed: `connected` only when ClikDeploy itself lists an active connection.
