@@ -2,7 +2,8 @@ import { mkdtemp, readFile, rm, writeFile, mkdir, readdir, utimes } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CLIKDEPLOY_CHAT_ENV, CLIKDEPLOY_CONFIG_DIR_ENV, clikDeployConnection, clikDeploySessionServer, clikDeployToolsAtOpen } from './clikdeploy-session.js';
+import { CLIKDEPLOY_CHAT_ENV, CLIKDEPLOY_CONFIG_DIR_ENV, clikDeployConnection, clikDeployConnectionCandidates, clikDeploySessionServer, clikDeployToolsAtOpen } from './clikdeploy-session.js';
+import { holdChatTurnKey } from './chat-turn-key.js';
 import { stateDirectory } from '../../session/store/paths.js';
 import { forgetChatClikDeployKey, readChatClikDeployKey, saveChatClikDeployKey, validChatClikDeployKey } from './chat-clikdeploy-key.js';
 import { ampMcpConfig, BUILT_IN_MCP_NAME, codexMcpLaunch, globalMcpServers } from '../../harness/transport/acp-mcp-servers.js';
@@ -125,6 +126,32 @@ describe('a ClikDeploy key handed to one chat (the canvas turn running on this m
     expect(machine.chat).toBeUndefined();
     forgetChatClikDeployKey('chat-2');
     expect(readChatClikDeployKey('chat-2')).toBeUndefined();
+  });
+
+  it('a chat handed a key has that key alone: the machine sign-in is no candidate to fall back to', async () => {
+    await signIn();
+    saveChatClikDeployKey('chat-h', HANDED);
+    expect(clikDeployConnectionCandidates({ ...process.env, [CLIKDEPLOY_CHAT_ENV]: 'chat-h' }).map((c) => c.key)).toEqual([HANDED.key]);
+    expect(clikDeployConnectionCandidates({ ...process.env, [CLIKDEPLOY_CHAT_ENV]: 'other' }).map((c) => c.key)).toEqual([KEY]);
+  });
+
+  it('the turn holds the handed key: renewed while it runs, ended and forgotten when it ends; a newer key is the next turn\'s', async () => {
+    saveChatClikDeployKey('chat-t', HANDED);
+    const asked: string[] = [];
+    const fetch = (async (url: string, init: RequestInit) => { asked.push(`${init.method} ${url} ${(init.headers as Record<string, string>).authorization}`); return new Response('{}', { status: 200 }); }) as unknown as typeof globalThis.fetch;
+    const held = holdChatTurnKey('chat-t', { fetch, everyMs: 10 });
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    await held.release();
+    expect(asked.filter((line) => line.startsWith('POST')).length).toBeGreaterThanOrEqual(2);
+    expect(asked.at(-1)).toBe(`DELETE ${HANDED.url}/api/assistant/turn-key Bearer ${HANDED.key}`);
+    expect(readChatClikDeployKey('chat-t')).toBeUndefined();
+
+    saveChatClikDeployKey('chat-t', HANDED);
+    const again = holdChatTurnKey('chat-t', { fetch, everyMs: 60_000 });
+    saveChatClikDeployKey('chat-t', { ...HANDED, key: 'cdk_next_turn' });
+    await again.release();
+    expect(readChatClikDeployKey('chat-t')?.key).toBe('cdk_next_turn');
+    expect(holdChatTurnKey('no-key-chat', { fetch }).release()).resolves.toBeUndefined();
   });
 
   it('reaches a chat whose session was opened before the key came: the spec names the chat, and the key is read when a tool is called', async () => {
