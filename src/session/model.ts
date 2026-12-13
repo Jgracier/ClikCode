@@ -135,6 +135,8 @@ export interface HarnessSession {
    * until the user approves the plan it proposes (exit_plan_mode), which turns
    * it off. Absent = off. Vendor harnesses keep theirs in harnessOptions. */
   planMode?: boolean;
+  /** The roles it holds (session/roles.ts): optional behaviours, any number; absent or empty = a regular chat. */
+  roles?: string[];
   name?: string;
   /** Who named it. `user` is a /rename and is never overwritten; `provider` is
    * the harness's own title; `message` is the user's first message, which gives

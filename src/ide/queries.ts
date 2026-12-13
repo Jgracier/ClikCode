@@ -8,6 +8,7 @@
  * the other way through `choose` in bridge.ts, onto the same commands the
  * pickers end in.
  */
+import { parseRoles, ROLE_IDS } from '../session/roles.js';
 import { quiet } from '../runtime/lifecycle-log.js';
 import { sendModeOf } from '../turn/send-mode.js';
 import { turnFacts } from '../session/conversation-state.js';
@@ -195,6 +196,7 @@ export async function chatSettings(state: HarnessState, session: HarnessSession)
   if (permissions.length) settings.permissions = { current: session.permissionMode ?? 'ask', choices: [...permissions] };
   if (planModeOnChat(session, harness)) settings.plan = session.planMode === true;
   else if (harness?.planMode) settings.plan = session.harnessOptions?.[harness.planMode.option] === harness.planMode.value;
+  settings.roles = { current: parseRoles(session.roles), choices: [...ROLE_IDS] };
   return settings;
 }
 

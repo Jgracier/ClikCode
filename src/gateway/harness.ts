@@ -11,6 +11,7 @@
  * This module turns a ClikCode session into a AgentTurnInput, and the
  * loop's callbacks back into the prompter's own transcript rows.
  */
+import { hasRole } from '../session/roles.js';
 import type { ApprovalPreview } from '../tui/render/approval-block.js';
 import type { McpServerSpec } from '../agent/mcp/config.js';
 import { runAgentLoop } from '../agent/run-turn.js';
@@ -115,6 +116,7 @@ export async function runAgentSessionTurn(
     permissionMode,
     // Plan mode (Settings): research only until the user approves a plan.
     planMode: session.planMode === true,
+    ...(hasRole(session.roles, 'orchestrator') ? { orchestrator: true } : {}),
     ...(input.onPlanModeExit ? { onPlanModeExit: input.onPlanModeExit } : {}),
     ...(input.onPlanModeEnter ? { onPlanModeEnter: input.onPlanModeEnter } : {}),
     // A switch (ask -> bypass) while the turn runs applies to its next tool call: the

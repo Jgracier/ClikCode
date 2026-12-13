@@ -23,7 +23,7 @@ import { recordReachFor, writeFullRecord } from '../session/full-record.js';
 import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { createVendorTurnContext, type VendorTurnContext } from './vendor-turn-context.js';
-import { withMoveNote } from './resource-notes.js';
+import { withMoveNote, withRoleNote } from './resource-notes.js';
 import { withCompactionNote } from './compaction-run.js';
 import { recallBoundary } from './compaction.js';
 import { noteAccountSwitch } from './account-switch-note.js';
@@ -179,7 +179,7 @@ export async function sendVendorTurn(input: AccountTurnInput): Promise<'switch' 
     await startVendorTurn(ctx);
     // A chat that just moved here: the agent is told so, ahead of everything
     // the turn sends -- the taken-up conversation included (session/move.ts).
-    ctx.turnText = withMoveNote(ctx.session, ctx.turnText);
+    ctx.turnText = withRoleNote(ctx.session, withMoveNote(ctx.session, ctx.turnText));
     // The first request after a compaction names where the whole conversation is kept.
     const hasHindsight = reachesBuiltInMcp(ctx.harness, sessionTurnTransport(ctx.harness, ctx.session));
     if (!ctx.run.compaction) ctx.turnText = await withCompactionNote(ctx.session, ctx.turnText, hasHindsight);

@@ -54,6 +54,7 @@
  *      read where the harness keeps them (worker/subagent-feed.ts). An older bridge ignores the feature: `subagent` (revision 8) reads one on request
  *  16  `ui-closed` and `sign-in-input-accepted`: acknowledgement of a particular prompt or sign-in question;
  *      `sign-in-answer.inputId` binds a retried answer to that question instead of the next one
+ *  17  `choose roles` and `chat-settings.roles`: a chat's optional roles (session/roles.ts), Orchestrator among them
  *
  * ClikCode and the extension are published separately (the CLI first, in the
  * same ClikDeploy run), so a bump reaches npm before the extension that
@@ -61,7 +62,7 @@
  */
 export const IDE_PROTOCOL = {
   version: 1,
-  revision: 16,
+  revision: 17,
   oldestSupported: 1,
   oldestRevision: 11,
 } as const;

@@ -301,6 +301,8 @@ export interface IdeChatSettings {
   effort?: { current?: string; choices: string[] };
   permissions?: { current: string; choices: string[] };
   plan?: boolean;
+  /** The chat's roles (session/roles.ts), and every role there is. */
+  roles?: { current: string[]; choices: string[] };
   fast?: boolean;
   /** `/send`: what a message typed mid-turn does, in every chat. */
   send?: 'steer' | 'queue';
@@ -323,6 +325,8 @@ export type IdeChoice =
   | { kind: 'effort'; value: string }
   | { kind: 'permissions'; value: string }
   | { kind: 'plan'; on: boolean }
+  /** `/roles`: the chat's roles (session/roles.ts), all of them; none makes it a regular chat again. */
+  | { kind: 'roles'; roles: string[] }
   /** ClikDeploy Gateway: served by the fastest provider instead of the cheapest. */
   | { kind: 'fast'; on: boolean }
   /** `/send`: what a message typed mid-turn does, in every chat (one global setting). */

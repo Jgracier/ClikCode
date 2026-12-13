@@ -19,6 +19,7 @@ import { applyClikCodeAgentSessionPolicy, applyFreshLocalSessionPolicy } from '.
 import { aiSettingsClearProvider, aiSettingsSetGlobal, aiSettingsSetProvider } from '../../../commands/ai/settings.js';
 import { cliThreadTransport } from '../../../harness/transport/select.js';
 import { type HeadlessSlashHandler, saveSettings } from './shared.js';
+import { applyRolesArgument, rolesText } from '../../../session/roles-setting.js';
 
 export const settingsHandlers = {
   permissions: async ({ state, session, words }) => {
@@ -99,6 +100,13 @@ export const settingsHandlers = {
   },
   // Global, not this chat's: how mid-turn messages go is the user's habit.
   // The worker reads it as each message arrives (session-worker.ts).
+  roles: async ({ state, session, words }) => {
+    if (!words.length) return emitHarnessOutput({ panel: 'roles', roles: session.roles ?? [], text: rolesText(session.roles) });
+    session.roles = applyRolesArgument(session.roles, words.join(' '));
+    if (!session.roles.length) delete session.roles;
+    await saveSettings(state, session);
+    return emitHarnessOutput({ panel: 'settings-updated', roles: session.roles ?? [], text: rolesText(session.roles) });
+  },
   send: async ({ state, words }) => {
     if (!words[0]) {
       const current = sendModeOf(state.globalSettings);

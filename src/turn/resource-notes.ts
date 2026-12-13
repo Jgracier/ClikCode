@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { safeRecordFileName, stateDirectory } from '../session/store/paths.js';
 
 import { isCommandPrompt, wrapResourceNote } from './resource-note-text.js';
+import { hasRole, roleInstructions } from '../session/roles.js';
+import { ROLE_TOOLS_NOTE } from '../search/role-tools-note.js';
 export { stripResourceNotes, wrapResourceNote } from './resource-note-text.js';
 
 function pathFor(sessionId: string): string { return join(stateDirectory(), 'resource-notes', `${safeRecordFileName(sessionId)}.json`); }
@@ -51,4 +53,11 @@ export function withResourceNotes(sessionId: string, turnText: string): string {
  * cleared when that turn completes (turn-journal.ts), not when it starts. */
 export function withMoveNote(session: { moveNote?: string }, turnText: string): string {
   return session.moveNote && !isCommandPrompt(turnText) ? `${wrapResourceNote(session.moveNote)}\n\n${turnText}` : turnText;
+}
+
+/** What the chat's roles tell it (session/roles.ts), in front of every turn's text as a resource note, so it holds for any provider and
+ * a vendor's copy of the turn read back is stripped of it. A regular chat (no roles) is sent its words as they are. */
+export function withRoleNote(session: { roles?: string[] }, turnText: string): string {
+  const said = [roleInstructions(session.roles), ...(hasRole(session.roles, 'orchestrator') ? [ROLE_TOOLS_NOTE] : [])].filter(Boolean).join(' ');
+  return said && !isCommandPrompt(turnText) ? `${wrapResourceNote(said)}\n\n${turnText}` : turnText;
 }
