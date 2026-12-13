@@ -152,6 +152,16 @@ describe('a ClikDeploy key handed to one chat (the canvas turn running on this m
     await again.release();
     expect(readChatClikDeployKey('chat-t')?.key).toBe('cdk_next_turn');
     expect(holdChatTurnKey('no-key-chat', { fetch }).release()).resolves.toBeUndefined();
+
+    // A key left from before turns held them (or from a crash), older than any live one can be: forgotten, not held.
+    saveChatClikDeployKey('chat-t', HANDED);
+    const old = new Date(Date.now() - 31 * 60_000);
+    await utimes(join(process.env.CLIKCODE_HOME!, 'clikdeploy-chat', 'chat-t.sealed'), old, old);
+    const stale = holdChatTurnKey('chat-t', { fetch, everyMs: 60_000 });
+    expect(readChatClikDeployKey('chat-t')).toBeUndefined();
+    asked.length = 0;
+    await stale.release();
+    expect(asked).toEqual([]);
   });
 
   it('reaches a chat whose session was opened before the key came: the spec names the chat, and the key is read when a tool is called', async () => {
