@@ -382,8 +382,23 @@ export async function gatewayModelPicker(rl: HarnessPrompter, id: string, curren
 async function chooseModelSource(rl: HarnessPrompter, model: GatewayModelList['models'][number]): Promise<string | undefined | null> {
   const picked = await chooseOption(rl, `Choose a source for ${gatewayModelLabel(model)}`, [
     { label: 'Automatic', detail: '· the Gateway routes it', value: 'auto' },
-    ...(model.sources ?? []).map((source) => ({ label: source.id, detail: `· ${source.access}`, value: source.id })),
+    ...(model.sources ?? []).map((source) => ({ label: source.id, detail: `· ${source.access}${sourceFacts(source)}`, value: source.id })),
   ]);
   if (picked === undefined || picked === null) return null;
   return picked === 'auto' ? undefined : picked;
+}
+
+/** What a provider has and has done for a model, in one short run after its tier: "serving · 97% of 214 in 7 d · $4,980 ≈ 1.2B tokens".
+ * Only what the Gateway knows: a provider with no record for the model is "no recent calls", never 0%. */
+export function sourceFacts(source: NonNullable<GatewayModelList['models'][number]['sources']>[number]): string {
+  const parts: string[] = [];
+  if (source.status && source.status !== 'serving') parts.push(source.status.replace('-', ' '));
+  else if (source.status === 'serving') parts.push('serving');
+  parts.push(source.attempts7d && source.successRate7d !== undefined ? `${Math.round(source.successRate7d * 100)}% of ${source.attempts7d.toLocaleString('en-US')} in 7 d` : 'no recent calls');
+  if (source.creditUsd !== undefined) {
+    const tokens = source.tokensEstimated;
+    const text = tokens === undefined ? '' : ` ≈ ${tokens >= 1e9 ? `${(tokens / 1e9).toFixed(1)}B` : tokens >= 1e6 ? `${(tokens / 1e6).toFixed(1)}M` : `${Math.round(tokens / 1e3)}k`} tokens`;
+    parts.push(`$${source.creditUsd.toLocaleString('en-US', { maximumFractionDigits: 0 })} credit${text}`);
+  }
+  return ` · ${parts.join(' · ')}`;
 }
