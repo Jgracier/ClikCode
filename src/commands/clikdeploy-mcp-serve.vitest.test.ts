@@ -103,6 +103,17 @@ describe('the ClikDeploy proxy', () => {
     expect(asked.every((header) => header === 'Bearer gateway-key')).toBe(true);
   });
 
+  it('a key a canvas turn handed the chat is the only one: refused, the call says the key ended and nothing runs on another key', async () => {
+    const handed = { ...connection('turn-key'), chat: true as const };
+    dead.add('turn-key');
+    // Two keys offered as if the machine were signed in too: the handed one is refused and the call stops there.
+    const proxy = createClikDeployProxy({ connections: () => [handed, connection('machine-key')], permissionMode: async () => undefined });
+    const result = await call(proxy, 'clikdeploy_list_apps');
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/^This chat's ClikDeploy key has ended/);
+    expect(seen.some((entry) => entry.headers.authorization === 'Bearer machine-key')).toBe(false);
+  });
+
   it('does not ask a refused key again, and says to sign in when every key is refused', async () => {
     dead.add('a').add('b');
     const proxy = createClikDeployProxy({ connections: () => [connection('a'), connection('b')], permissionMode: async () => undefined });

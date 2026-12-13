@@ -15,6 +15,7 @@
  * is not asked a second time by the account's assistant mode. */
 import { createInterface } from 'node:readline';
 import { openTransport, type McpTransport } from '../agent/mcp/transport.js';
+import { keyRefusal } from '../agent/mcp/clikdeploy-refusal.js';
 import { clikDeployConnection, clikDeployConnectionCandidates, CLIKDEPLOY_CHAT_ENV, type ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
 import { holdTools, readHeldTools, withUsed } from '../agent/mcp/held-tools.js';
 import { CLIKDEPLOY_CORE_TOOLS, PERMISSION_MODE_HEADER } from '../gateway/mcp.js';
@@ -37,7 +38,7 @@ const LIST_WAIT_MS = 8_000;
 /** A deploy through call_tool can run for minutes. */
 const CALL_WAIT_MS = 10 * 60_000;
 
-export const SIGN_IN_AGAIN = 'ClikDeploy refused the saved sign-in (it expired or was revoked). Sign in again with `clikdeploy login` or `clikcode gateway login`; the ClikDeploy tools use the new sign-in on their next call.';
+export { SIGN_IN_AGAIN } from '../agent/mcp/clikdeploy-refusal.js';
 
 /** Listed when the platform cannot be reached at session start: the two that reach everything, under stable names. */
 const FALLBACK_TOOLS: readonly Json[] = [
@@ -190,7 +191,12 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
         if (result?.isError !== true) await noteUsed(name, args);
         return result;
       } catch (error) {
-        if (refusedSignIn(error)) { if (setAsideRefused()) { attempt = -1; continue; } return text(SIGN_IN_AGAIN); }
+        if (refusedSignIn(error)) {
+          // A key the canvas turn handed this chat is the only one its calls run with: refused, it says so (keyRefusal), never another key.
+          const handed = tried?.chat === true;
+          if (!handed && setAsideRefused()) { attempt = -1; continue; }
+          return text(keyRefusal(401, error instanceof Error ? error.message : String(error), handed));
+        }
         // A connection the platform dropped (a forgotten session, a restart) is opened again once.
         if (attempt === 0 && upstream?.transport.closed !== false) { upstream = undefined; continue; }
         return text(`ClikDeploy could not run ${name}: ${error instanceof Error ? error.message : String(error)}`);

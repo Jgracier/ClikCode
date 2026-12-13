@@ -35,8 +35,8 @@ const configAt = (projectName: string, cwd: string | undefined): Conf =>
  * this machine's sign-in, the `clikdeploy` CLI's first, then ClikCode's Gateway sign-in.
  * Throws when there is none. */
 /**
- * EVERY key this process could sign in with, best first: the key the chat was handed, then the clikdeploy CLI's, then ClikCode's
- * Gateway sign-in. They are separate sign-ins, and a login rotates or revokes the one it replaces, so the best one is not always the
+ * EVERY key this process could sign in with, best first: the key the chat was handed ALONE when it was handed one, else the clikdeploy
+ * CLI's, then ClikCode's Gateway sign-in. They are separate sign-ins, and a login rotates or revokes the one it replaces, so the best one is not always the
  * one that still works: a caller that is refused moves to the next (clikdeploy-mcp-serve.ts) instead of stopping at the first.
  * Each key appears once, however many places hold it. Empty when nothing is signed in.
  */
@@ -46,7 +46,9 @@ export function clikDeployConnectionCandidates(env: NodeJS.ProcessEnv = process.
   const out: ClikDeployConnection[] = [];
   const add = (connection: ClikDeployConnection) => { if (!out.some((known) => known.key === connection.key && known.url === connection.url)) out.push(connection); };
   const handed = readChatClikDeployKey(env[CLIKDEPLOY_CHAT_ENV]);
-  if (handed) add({ url: handed.url, key: handed.key, config: cli, codeConfig: code, chat: true, ...(handed.lean ? { lean: true } : {}) });
+  // A chat a canvas turn handed a key runs as that turn and nothing else: were it refused, moving on to this machine's own sign-in would
+  // carry the canvas turn on the machine's full key (and the person's key on to a turn they did not type here). The refusal is said instead.
+  if (handed) return [{ url: handed.url, key: handed.key, config: cli, codeConfig: code, chat: true, ...(handed.lean ? { lean: true } : {}) }];
   const cliUrl = (env.CLIKDEPLOY_API_URL_OVERRIDE || env.CLIKDEPLOY_API_URL || getApiUrl(cli)).replace(/\/+$/, '');
   const cliKey = getApiKeyForUrl(cli, cliUrl);
   if (cliKey) add({ url: cliUrl, key: cliKey, config: cli, codeConfig: code });
