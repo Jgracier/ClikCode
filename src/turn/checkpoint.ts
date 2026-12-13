@@ -213,9 +213,11 @@ export function runningActivityLabel(pending: HarnessSession['pendingTurn']): st
   return open ? `running ${open.label}` : undefined;
 }
 
-/** The turn ended stopped by the user: what is queued behind it is held (HarnessSession.queueHeld). False when there is nothing to hold or it already is. */
+/** The turn ended stopped by the user: the conversation waits for them (HarnessSession.queueHeld). What is queued behind the turn, and
+ * anything that arrives later on its own (a background shell that finished, a wakeup), is held until a turn the user starts. Held even
+ * with nothing queued yet: a notification that comes after the Stop is queued then. False when it already is. */
 export function holdQueuedTurns(session: HarnessSession): boolean {
-  if (!session.queuedTurns?.length || session.queueHeld) return false;
+  if (session.queueHeld) return false;
   session.queueHeld = true;
   return true;
 }

@@ -634,9 +634,12 @@ describe('recording a steer', () => {
 });
 
 describe('the queue a Stop holds', () => {
-  it('is held on the conversation only when something is queued, and any turn that begins releases it', () => {
+  it('is held on the conversation by every Stop, queued or not, and any turn that begins releases it', () => {
     const chat = session();
-    expect(holdQueuedTurns(chat)).toBe(false); // nothing queued: nothing to hold
+    expect(holdQueuedTurns(chat)).toBe(true); // nothing queued yet: what arrives later on its own (a finished shell) is held too
+    expect(chat.queueHeld).toBe(true);
+    beginPendingTurn(chat, 'a message of the user', stamp(0));
+    expect(chat.queueHeld).toBeUndefined();
     enqueueSessionTurn(chat, { id: 'q1', text: 'next', submittedAt: stamp(1) }, stamp(1));
     expect(holdQueuedTurns(chat)).toBe(true);
     expect(chat.queueHeld).toBe(true);
