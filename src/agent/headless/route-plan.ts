@@ -30,7 +30,7 @@ export function parseRoutes(text: string): PlannedRoute[] {
   });
 }
 
-const NOT_SERVED = /\b(?:model[^.\n]{0,60}(?:not found|not available|unavailable|not served|not supported|does not exist|unknown|no provider|not enabled|no longer)|(?:no|unknown) (?:such )?model|MODEL_(?:NOT_FOUND|UNAVAILABLE|NOT_SERVED)|model_not_found)\b/i;
+const NOT_SERVED = /\b(?:issue with the selected model|model[^.\n]{0,60}(?:not found|not available|unavailable|not served|not supported|does not exist|unknown|no provider|not enabled|no longer)|(?:no|unknown) (?:such )?model|MODEL_(?:NOT_FOUND|UNAVAILABLE|NOT_SERVED)|model_not_found)\b/i;
 
 /** A limit (the route is out of usage or throttled: wait for its reset), a model that is not served (take another), or a fault (a real error: never
  * switched away, so it stays visible). Machine signals first (status, the CLI's error kind); wording only from the vendor's own error text. */

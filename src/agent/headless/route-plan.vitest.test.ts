@@ -14,6 +14,7 @@ describe('which failures move a run to the next route', () => {
   it.each([
     ['The model glm-9 is not available on this account.', undefined],
     ['model_not_found: no provider serves qwen-x', 404],
+    ["There's an issue with the selected model (deepseek-v4-flash). It may not exist or you may not have access to it. Run --model to pick a different model.", undefined],
   ])('a model that is not served: %s', (text, status) => expect(classifyRouteFailure(text, status)).toBe('not-served'));
   it.each([
     'API Error: 500 internal error from the upstream provider',
