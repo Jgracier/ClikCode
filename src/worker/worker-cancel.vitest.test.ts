@@ -51,7 +51,7 @@ function build(options: { sessionReadMs?: number; sessionFails?: boolean } = {})
   const alice = fakeSocket();
   observer.attach(alice.socket);
   const ctx = {
-    sessionId: 's1', config: {}, observer, token: 't', agentSession: { notifications: [] },
+    sessionId: 's1', config: {}, observer, token: 't', agentSession: { notifications: [], wakeups: new Map() },
     turnRunning: false, activeQueuedTurnId: undefined, draining: false, stalledQueuedTurnId: undefined, idleTimer: undefined,
     activeController: undefined, activeLiveInput: undefined, activeSubmissions: undefined, activeRestoreDraft: undefined,
     submitsInFlight: 0, shuttingDown: false, pendingCancel: undefined, stopAnnounced: false, resumingTurn: false, retireWhenIdle: false,
@@ -65,7 +65,7 @@ function build(options: { sessionReadMs?: number; sessionFails?: boolean } = {})
         if (options.sessionFails) throw new Error('conversation not found');
         return { session };
       },
-      note: (message: string) => observer.activity(message), broadcastNotice: () => undefined, broadcastQueueChanged: () => undefined, showEveryWindow: () => undefined, recordNotifications: async () => undefined,
+      note: (message: string) => observer.activity(message), broadcastNotice: () => undefined, broadcastQueueChanged: () => undefined, showEveryWindow: () => undefined, recordNotifications: async () => undefined, holdQueue: async () => undefined,
     },
   } as never as import('./worker-context.js').WorkerContext;
   ctx.queue = createWorkerQueue(ctx);

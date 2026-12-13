@@ -84,9 +84,12 @@ export function createWorkerQueue(ctx: WorkerContext) {
       const head = current.queuedTurns?.[0];
       ctx.queuedUserTurn = false;
       if (!head || head.id === ctx.stalledQueuedTurnId) return;
+      // The user stopped the last turn: nothing starts on its own until they do, a finished shell's notification included
+      // (it would look as if the Stop had failed). It stays queued and goes in once their next turn has begun.
+      if (current.queueHeld) { broadcastQueueChanged(); return; }
       if (head.kind !== 'notification') {
         const message = head.kind === undefined;
-        const runnable = message && !current.queueHeld && !await needsWindow(current);
+        const runnable = message && !await needsWindow(current);
         ctx.queuedUserTurn = runnable;
         if (!runnable) { broadcastQueueChanged(); return; }
       }

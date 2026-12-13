@@ -2,6 +2,7 @@
  * steer a message into it, send a queued one now, take one out of the queue. */
 import { randomUUID } from 'node:crypto';
 import { existingSessionAgents } from '../agent/background-agents.js';
+import { cancelWakeups } from '../agent/session-state.js';
 import { isClikCodeAgent } from '../session/route.js';
 import type { Socket } from 'node:net';
 import { lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
@@ -127,6 +128,11 @@ export function createLiveCommands(ctx: WorkerContext) {
   };
 
   const originFields = cancelOriginFields;
+  /** A Stop ends what the chat would do next on its own: the wakeups the model scheduled for itself go with the turn they belonged to. */
+  const cancelOwnFollowUps = (): void => {
+    const cancelled = cancelWakeups(ctx.agentSession);
+    if (cancelled) lifecycle('worker.cancel.wakeups', { cancelled });
+  };
   /** The turn whose Stop was held back for running sub-agents; a second Stop on it confirms, for as
    * long as it runs (no clock: the sub-agents are what is being asked about, and they are listed). */
   let agentStopAsked: AbortController | undefined;
@@ -163,6 +169,7 @@ export function createLiveCommands(ctx: WorkerContext) {
         }
       }
       agentStopAsked = undefined;
+      cancelOwnFollowUps();
       lifecycle('worker.cancel', { ...originFields(command), stopped: 'turn' });
       const repeated = ctx.stopAnnounced && ctx.activeController.signal.aborted;
       // A repeated Stop must not take back the first's draft decision.
@@ -186,6 +193,7 @@ export function createLiveCommands(ctx: WorkerContext) {
     // A submit accepted but not yet a turn: the Stop is the turn's, and is
     // applied the moment it starts (worker-turn.ts).
     if (ctx.submitsInFlight > 0) {
+      cancelOwnFollowUps();
       lifecycle('worker.cancel', { ...originFields(command), stopped: 'pending turn' });
       const pending = ctx.pendingCancel ?? (ctx.pendingCancel = { restoreDraft: command.restoreDraft ? socket : undefined, askers: new Set() });
       pending.askers.add(socket);
@@ -196,12 +204,14 @@ export function createLiveCommands(ctx: WorkerContext) {
     // work (its tasks, sub-agents, or a follow-up between turns), and Stop
     // stops that too.
     if (hasHeldVendorProcess(sessionId)) {
+      cancelOwnFollowUps();
       lifecycle('worker.cancel', { ...originFields(command), stopped: 'held vendor' });
       announceStopping(undefined);
       try { await stopHeldVendorProcess(sessionId); } finally { if (!ctx.turnRunning) ctx.stopAnnounced = false; observer.broadcast({ type: 'stop-done' }); }
       return;
     }
     if (ctx.vendorBackground.busy || await persistentWorkRunning(sessionId)) {
+      cancelOwnFollowUps();
       announceStopping(undefined);
       try {
         // The background commands go by pid, with their process groups: closing the vendor alone left a spinning
@@ -215,6 +225,7 @@ export function createLiveCommands(ctx: WorkerContext) {
     }
     // Else a turn parked for the reset, if there is one. Said out loud
     // either way: the window that asked is waiting to hear that it is over.
+    cancelOwnFollowUps();
     lifecycle('worker.cancel', { ...originFields(command), stopped: ctx.resumeWaiter.pending ? 'reset wait' : 'nothing' });
     try { await ctx.resumeWaiter.cancel(); } finally { sendEvent(socket, { type: 'stop-done', nothing: true }); }
     return;
