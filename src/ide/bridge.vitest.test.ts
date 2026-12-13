@@ -278,6 +278,14 @@ describe('the editor bridge and Stop', () => {
     return { bridge, inner, sent };
   };
 
+  it('names the message whose turn is meant, so a Stop delivered late ends only that turn', async () => {
+    const { bridge, inner, sent } = stopSetup();
+    inner.workerTurnRunning = true;
+    bridge.handle({ type: 'cancel', restoreDraft: false, trigger: 'programmatic', sendId: 'send-1' });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ type: 'cancel', restoreDraft: false, origin: { client: 'bridge', pid: process.pid, trigger: 'programmatic' }, target: { sendId: 'send-1' } });
+  });
+
   it('sends a Stop once, with no clock: the worker answers it (stopping, the turn\'s end, or stop-done)', async () => {
     vi.useFakeTimers();
     try {

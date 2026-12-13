@@ -71,11 +71,11 @@ export class WorkerLink {
   /** Stop: sent to the worker, attached on the way if need be. The worker
    * answers (`stopping`, then the turn's end, or `stop-done`); this keeps no
    * clock and sends nothing twice. */
-  async cancelTurn(restoreDraft: boolean, trigger: 'editor-stop' | 'programmatic' = 'editor-stop'): Promise<void> {
+  async cancelTurn(restoreDraft: boolean, trigger: 'editor-stop' | 'programmatic' = 'editor-stop', sendId?: string): Promise<void> {
     const id = this.host.sessionId;
     try {
       const client = this.worker?.client ?? (id ? await this.workerFor(id) : undefined);
-      client?.send({ type: 'cancel', restoreDraft, origin: cancelOrigin('bridge', trigger) });
+      client?.send({ type: 'cancel', restoreDraft, origin: cancelOrigin('bridge', trigger), ...(sendId ? { target: { sendId } } : {}) });
     } catch (error) { this.host.report(error); }
   }
 

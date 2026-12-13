@@ -89,7 +89,9 @@ export type IdeRequest =
     attachments?: readonly string[];
     /** What a message typed while a turn runs does, as the window that typed it has chosen (`/send`): into the turn, or behind it. Absent: the setting of the machine the chat is on. */
     mode?: 'steer' | 'queue' }
-  | { type: 'cancel'; restoreDraft: boolean; trigger?: 'editor-stop' | 'programmatic' }
+  /** `sendId`: the message whose turn is meant (the id it was sent with): a Stop that arrives late, or is delivered again, ends only that
+   * turn, never one started after it. Absent: whatever turn runs. */
+  | { type: 'cancel'; restoreDraft: boolean; trigger?: 'editor-stop' | 'programmatic'; sendId?: string }
   /** Enter again: the oldest queued user message goes into the running turn. */
   | { type: 'send-queued' }
   /** The editor's stop-agents action: the worker names what it would stop, and stops only with `confirm`. */

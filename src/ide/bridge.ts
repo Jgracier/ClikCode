@@ -289,7 +289,7 @@ export class IdeBridge {
         return;
       case 'cancel':
         this.turns.noteCancel();
-        this.track(this.link.cancelTurn(request.restoreDraft, request.trigger));
+        this.track(this.link.cancelTurn(request.restoreDraft, request.trigger, request.sendId));
         return;
       case 'stop-agents':
         if (this.sessionId) this.track(this.link.workerFor(this.sessionId).then((client) => client.send({ type: 'agents', action: 'stop', ...(request.ids ? { ids: request.ids } : {}), ...(request.all ? { all: true } : {}), ...(request.confirm ? { confirm: true } : {}) }), (error: unknown) => this.report(error)));
