@@ -94,6 +94,13 @@ export function readChatClikDeployKey(sessionId: string | undefined): ChatClikDe
   }
 }
 
+/** How long ago this chat's key was handed (written), in ms; undefined when it has none. */
+export function chatClikDeployKeyAgeMs(sessionId: string): number | undefined {
+  const path = keyPath(sessionId);
+  if (!path) return undefined;
+  try { return Date.now() - statSync(path).mtimeMs; } catch { /* fallback-ok: no key for this chat */ return undefined; }
+}
+
 export function forgetChatClikDeployKey(sessionId: string): void {
   const path = keyPath(sessionId);
   if (path) rmSync(path, { force: true });

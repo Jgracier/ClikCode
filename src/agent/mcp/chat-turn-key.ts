@@ -8,7 +8,7 @@
  * Read the key once, at the start: the turn holds THAT key. A newer one written meanwhile (the canvas opening the chat for its next
  * message) is the next turn's, and is left alone. */
 import { lifecycle } from '../../runtime/lifecycle-log.js';
-import { forgetChatClikDeployKey, readChatClikDeployKey } from './chat-clikdeploy-key.js';
+import { chatClikDeployKeyAgeMs, forgetChatClikDeployKey, readChatClikDeployKey } from './chat-clikdeploy-key.js';
 
 /** Three renewals fit in the platform's 15-minute lease: one missed renewal never ends a live turn's key. */
 export const TURN_KEY_RENEW_EVERY_MS = 5 * 60_000;
@@ -17,7 +17,13 @@ export interface HeldTurnKey { release(): Promise<void> }
 
 type Fetch = typeof fetch;
 
+/** A handed key nobody held for this long is dead: the platform renews it at most while its request is attached (15 minutes), then its
+ * 15-minute lease runs out, and only a turn holding it renews it after that (and forgets it when it ends). One left from before turns
+ * held their keys (or from a crash) is forgotten instead of being the next turn's only key. */
+export const UNHELD_KEY_DEAD_MS = 30 * 60_000;
+
 export function holdChatTurnKey(sessionId: string, options: { fetch?: Fetch; everyMs?: number } = {}): HeldTurnKey {
+  if ((chatClikDeployKeyAgeMs(sessionId) ?? 0) > UNHELD_KEY_DEAD_MS) forgetChatClikDeployKey(sessionId);
   const held = readChatClikDeployKey(sessionId);
   if (!held) return { release: async () => undefined };
   const call = options.fetch ?? fetch;
