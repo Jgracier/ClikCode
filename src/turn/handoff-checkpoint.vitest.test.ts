@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HarnessSession, HarnessState } from '../session/model.js';
-import { synchronizeNativeTranscript } from './handoff.js';
+const running = vi.hoisted(() => ({ turn: undefined as unknown }));
+vi.mock('../worker/turn-bridge.js', async (original) => ({ ...await original<object>(), workerTurn: async () => running.turn }));
+const { synchronizeNativeTranscript } = await import('./handoff.js');
 
 describe('reopening a vendor thread after an interrupted turn', () => {
   it('keeps journaled subagent work when the native transcript contains only the answer text', async () => {
@@ -39,6 +41,36 @@ describe('reopening a vendor thread after an interrupted turn', () => {
       // The thought the journal kept goes with the answer it was had for.
       expect(session.messages?.at(-1)?.marks).toMatchObject([{ kind: 'thought', heading: 'Reading first', durationMs: 2500 }]);
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves a turn a worker is running alone: its prompt in the vendor file is not a finished turn', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'clikcode-handoff-running-'));
+    try {
+      const workspace = join(root, 'work');
+      const config = join(root, 'claude');
+      const directory = join(config, 'projects', workspace.replace(/[^a-zA-Z0-9]/g, '-'));
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, 'thread.jsonl'), [
+        { type: 'user', message: { content: [{ type: 'text', text: 'inspect' }] } },
+        { type: 'assistant', message: { content: [{ type: 'text', text: 'Partial finding' }] } },
+      ].map((line) => JSON.stringify(line)).join('\n'));
+      const now = new Date().toISOString();
+      const session = {
+        id: 'chat', route: 'local', provider: 'anthropic', accountId: 'account', nativeHarness: 'claude',
+        nativeSessionId: 'thread', workspace, model: 'opus', effort: 'medium', permissionMode: 'ask',
+        createdAt: now, updatedAt: now, status: 'active', messages: [],
+        pendingTurn: { prompt: 'inspect', response: '', startedAt: now, updatedAt: now, outputStarted: true, activities: [] },
+      } as unknown as HarnessSession;
+      const state = { accounts: [{ id: 'account', nativeProfile: { env: 'CLAUDE_CONFIG_DIR', path: config } }] } as HarnessState;
+      running.turn = { turnId: 't1' };
+      expect(await synchronizeNativeTranscript(state, session)).toBe(false);
+      // Folded here, the turn's own end would add the same prompt a second time.
+      expect(session.pendingTurn).toBeDefined();
+      expect(session.messages).toEqual([]);
+    } finally {
+      running.turn = undefined;
       await rm(root, { recursive: true, force: true });
     }
   });

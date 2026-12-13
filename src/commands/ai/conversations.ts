@@ -143,7 +143,7 @@ export async function moveToProvider(
   // started. The new provider is what the next model call runs on. Between
   // turns the move is whole: the old thread is folded into the record.
   const running = await turnIsRunning(id);
-  if (!running) await synchronizeNativeTranscript(state, current);
+  await synchronizeNativeTranscript(state, current);
   const accountId = selection.accountId ?? preferredAccountId(state, harness.provider);
   const account = accountId ? state.accounts.find((item) => item.id === accountId) : undefined;
   // Effort and permission mode are the conversation's, not the provider's.

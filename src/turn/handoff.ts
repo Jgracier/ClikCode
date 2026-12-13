@@ -10,7 +10,7 @@ import { readClaudeFsTranscriptForSync } from '../session/discovery/vendors/clau
 import { reconcileNativeTranscript } from '../session/discovery/transcript.js';
 import { nativeProfileEnvironment } from '../harness/transport/profile-environment.js';
 import { allLocalHarnesses, harnessSupportsEffort, harnessSupportsPermissionMode, localHarnessForCommand } from '../runtime/lazy-bridge.js';
-import { fallback } from '../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../runtime/lifecycle-log.js';
 
 /** (A target with no effort control gets none: '' is "the vendor's own
  * default", never an invented 'medium'.)
@@ -108,6 +108,13 @@ export function carriedHandoffModel(
  * files; this only reconciles ClikCode's cached view after an exact-id resume. */
 export async function synchronizeNativeTranscript(state: HarnessState, session: HarnessSession): Promise<boolean> {
   if (!session.nativeHarness || !session.nativeSessionId) return false;
+  // A turn a worker is running is not an interrupted one. The vendor file already holds its prompt and the
+  // text so far; folded in here, the journal is retired under the worker, which writes it back and ends the
+  // turn by adding the same prompt again -- every window opening the chat mid-turn made a duplicate.
+  if (session.pendingTurn) {
+    const { workerTurn } = await import('../worker/turn-bridge.js');
+    if (await workerTurn(session.id).catch(quiet('turn/handoff'))) return false;
+  }
   const harness = localHarnessForCommand(session.nativeHarness);
   const reader = harness ? nativeTranscriptReader(harness) : undefined;
   if (!harness || !reader) return false;
