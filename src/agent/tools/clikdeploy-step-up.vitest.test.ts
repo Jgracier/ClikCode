@@ -41,16 +41,19 @@ afterEach(async () => {
 
 describe('ClikDeploy private step-up', () => {
   it('exchanges an authenticator code and keeps it and the token out of the tool result', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ data: { token: 'private-unlock-token' } }), { status: 200 }));
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ data: { token: 'private-unlock-token' } }), { status: 200 }));
     const result = await clikDeployStepUpTool.run({ action: 'unlock' }, { requestPrivateSecret: async () => '123456' } as unknown as ToolContext);
     expect(result.isError).toBeUndefined();
     expect(result.output).not.toMatch(/123456|private-unlock-token/);
-    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toEqual({ code: '123456' });
+    // The key is asked about first (GET /api/admin/2fa), then the code goes out.
+    expect(String(fetchMock.mock.calls[0]![0])).toBe('https://clikdeploy.test/api/admin/2fa');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]![1]!.body))).toEqual({ code: '123456' });
     expect(new Conf({ projectName: 'clikdeploy' }).get('adminMfaToken')).toBe('private-unlock-token');
   });
 
   it('uses a password only as a header for the named admin call', async () => {
     new Conf({ projectName: 'clikdeploy' }).set('adminMfaToken', 'saved-unlock-token');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ data: { enabled: true, unlocked: true } }), { status: 200 }));
     const asked: string[] = [];
     const result = await clikDeployStepUpTool.run({ action: 'call', tool: 'admin_users_manage', arguments: { action: 'access_grant', email: 'a@example.com' }, password: true }, {
       requestPrivateSecret: async (name: string) => { asked.push(name); return 'private-password'; },
@@ -65,14 +68,14 @@ describe('ClikDeploy private step-up', () => {
   });
 
   it('unlocks when the platform holds the unlock and sends no receipt', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ data: { credential: 'key:k1', expiresInMs: 3_600_000 } }), { status: 200 }));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ data: { credential: 'key:k1', expiresInMs: 3_600_000 } }), { status: 200 }));
     const result = await clikDeployStepUpTool.run({ action: 'unlock' }, { requestPrivateSecret: async () => '123456' } as unknown as ToolContext);
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('an hour');
   });
 
   it('asks for the code only when the platform says the key needs it, then runs the call again', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ data: {} }), { status: 200 }));
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ data: {} }), { status: 200 }));
     let refused = false;
     calls.respond = (method) => {
       if (method !== 'tools/call') return undefined;
@@ -87,7 +90,8 @@ describe('ClikDeploy private step-up', () => {
     calls.respond = undefined;
     expect(result.isError).toBeUndefined();
     expect(asked).toEqual(['ClikDeploy authenticator']);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The key check, then the code.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(calls.requests.filter(call => call.method === 'tools/call')).toHaveLength(2);
     expect(result.output).not.toContain('654321');
   });
