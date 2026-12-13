@@ -227,6 +227,6 @@ export const SLASH_COMMANDS: readonly SlashCommandEntry[] = [
   entry('usage', 'Info', 'quota, tokens, and cost for this provider; all accounts; or tokens per hour/day/week/month/year with and without context auto-tune', { aliases: ['cost'], argHint: '[all|hour|day|week|month|year [N]]' }),
   entry('agents', 'Tools', 'background agents: list, view recorded work, or stop one', { argHint: '[view [id]|stop <id>|stop all] [confirm]', duringTurn: 'apply' }),
   entry('doctor', 'Info', 'check installed harnesses and accounts'),
-  entry('update', 'Info', "update ClikCode on the machine this chat runs on: to GitHub main, or a commit for a ClikCode Remote install", { argHint: '[commit]' }),
+  entry('update', 'Info', "update ClikCode on the machine this chat runs on (to GitHub main, or a commit for a ClikCode Remote install), or a provider's CLI by its own update command: /update codex, /update claude code, /update all", { argHint: '[harness|all|commit]' }),
   entry('help', 'Info', 'all commands'),
 ];

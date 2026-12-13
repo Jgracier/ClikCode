@@ -39,6 +39,7 @@ import { interactiveToolsPicker } from '../pickers/tools.js';
 import { interactiveSettingsPicker } from '../pickers/settings.js';
 import { doctorSummary } from '../doctor-summary.js';
 import { parseCommitArgument, updateThisMachine } from '../../remote/self-update.js';
+import { harnessNamed, updateHarnessCommand } from '../../harness/transport/native/update-command.js';
 import { localMachineName } from '../../remote/board-rows.js';
 import { emitHarnessOutput } from '../../harness/output.js';
 import { sendModeOf, SEND_MODE_DETAIL, SEND_MODES } from '../../turn/send-mode.js';
@@ -435,6 +436,9 @@ export async function dispatchLine(host: SlashHost, id: string, line: string, op
     // This machine's ClikCode -- the machine that owns this chat, which is
     // where this runs (remote/self-update.ts). Busy work, not a turn.
     update: async () => {
+      // `/update codex`, `/update claude code`, `/update all`: that vendor's own update command (harness/transport/native/update-command.ts).
+      const named = harnessNamed(args);
+      if (named) return { notice: await host.withBusy(`updating ${named === 'all' ? 'the harnesses' : named.displayName}`, () => updateHarnessCommand(named, progressLine('update'))) };
       const commit = parseCommitArgument(args);
       const result = await host.withBusy(`updating ClikCode on ${localMachineName()}`, () => updateThisMachine({ ...(commit ? { commit } : {}), line: progressLine('update') }));
       return { notice: result.text };
