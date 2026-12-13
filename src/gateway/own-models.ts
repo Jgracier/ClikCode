@@ -54,7 +54,7 @@ export type OwnModelStart =
   | { phase: 'starting-model'; elapsedS: number; expectedS?: number; remainingS?: number; overdue?: boolean; step?: 'downloading' | 'loading'; downloadedBytes?: number; downloadBytes?: number };
 
 /** One of the user's own models as the Gateway answers it: up, on its way (`start` says where), or its start ended (`detail` says why). */
-export interface OwnModelStatus { state: 'running' | 'starting' | 'failed'; start?: OwnModelStart; detail?: string }
+export interface OwnModelStatus { state: 'running' | 'starting' | 'failed' | 'stopped'; start?: OwnModelStart; detail?: string }
 
 function startOf(raw: unknown): OwnModelStart | undefined {
   const value = raw as { phase?: unknown; elapsedS?: unknown; expectedS?: unknown; remainingS?: unknown; overdue?: unknown; step?: unknown; downloadedBytes?: unknown; downloadBytes?: unknown } | undefined;
@@ -76,9 +76,9 @@ function startOf(raw: unknown): OwnModelStart | undefined {
 export async function ownModelStatus(model: string, options: Options = {}): Promise<OwnModelStatus> {
   const result = await gatewayCall('/v1/models/wake', { method: 'POST', body: { model } }, options);
   const data = result.body?.data as { state?: unknown; start?: unknown; detail?: unknown } | undefined;
-  if (!result.ok || (data?.state !== 'running' && data?.state !== 'starting' && data?.state !== 'failed')) throw gatewayError('wake', result);
+  if (!result.ok || (data?.state !== 'running' && data?.state !== 'starting' && data?.state !== 'failed' && data?.state !== 'stopped')) throw gatewayError('wake', result);
   const start = data.state === 'starting' ? startOf(data.start) : undefined;
-  return { state: data.state, ...(start ? { start } : {}), ...(data.state === 'failed' && typeof data.detail === 'string' ? { detail: data.detail } : {}) };
+  return { state: data.state, ...(start ? { start } : {}), ...((data.state === 'failed' || data.state === 'stopped') && typeof data.detail === 'string' ? { detail: data.detail } : {}) };
 }
 
 /** How long the user's models may sit idle before their GPU is released, in minutes; 0 = never. */

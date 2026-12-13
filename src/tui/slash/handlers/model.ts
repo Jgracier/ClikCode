@@ -209,6 +209,7 @@ export const modelHandlers = {
       if (chosen?.own && chosen.own.state !== 'running') {
         const woken = await ownModelStatus(chosen.id).catch(quiet('tui/slash/handlers/model'));
         if (woken?.state === 'failed') return emitHarnessOutput({ panel: 'settings-updated', text: `${chosen.id} could not start. ${woken.detail ?? 'Retry it from Hosted AI.'}` });
+        if (woken?.state === 'stopped') return emitHarnessOutput({ panel: 'settings-updated', text: `${chosen.id} was stopped. ${woken.detail ?? 'Start it again from Hosted AI.'}` });
         if (woken?.state === 'starting') {
           followOwnModelStart(session.id, chosen.id, woken.start);
           return emitHarnessOutput({ panel: 'settings-updated', text: `Starting ${chosen.id} on its GPU. Type away: your message waits and goes the moment it is ready.` });

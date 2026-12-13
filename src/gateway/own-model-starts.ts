@@ -48,6 +48,11 @@ async function poll(sessionId: string, follow: Follow): Promise<void> {
     say({ sessionId, ended: { ok: false, text: `${follow.model} could not start. ${status.detail ?? 'Retry it from Hosted AI.'}` } });
     return;
   }
+  if (status?.state === 'stopped') {
+    follows.delete(sessionId);
+    say({ sessionId, ended: { ok: false, text: `${follow.model} was stopped. ${status.detail ?? 'Start it again from Hosted AI.'}` } });
+    return;
+  }
   // An unreadable status keeps the last reading: the next poll says more.
   if (status) { follow.start = status.start; follow.polledAt = Date.now(); }
   show(sessionId, follow);
