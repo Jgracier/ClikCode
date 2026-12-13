@@ -103,6 +103,9 @@ export function gatewayModelClient(input: {
       ...subscriptionsHeader(input.subscriptions ?? true),
       ...(input.internal ? gatewayFeatureHeaders(input.internal.feature) : {}),
       ...(input.internal?.subsidizedOnly ? { 'x-clikdeploy-spend': 'subsidized' } : {}),
+      // A chosen model that cannot answer is followed by the Gateway's own choice rather than the first error (a reply names the model
+      // that answered). Not for the subsidized-only voters: their pinned model is the point.
+      ...(input.model && input.model !== 'auto' && !input.internal?.subsidizedOnly ? { 'x-clikdeploy-fallback': 'auto' } : {}),
     },
     errorCodes: GATEWAY_ERROR_CODES,
     // A hosted model starts answering in seconds: the long first-chunk wait
