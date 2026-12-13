@@ -16,6 +16,21 @@ import { gatewayConnection } from '../agent/models/for-session.js';
 import { CLIKCODE_USER_AGENT } from '../version.js';
 import { gatewaySubscriptionsOn, subscriptionsHeader } from './subscriptions.js';
 
+/** One provider that serves a model, as the Gateway tells the super admin: its tier, and what it has and has done for THIS model.
+ * Each fact is absent where the Gateway does not know it (never shown as zero). */
+export interface GatewayModelSource {
+  id: string;
+  access: GatewayAccess;
+  creditUsd?: number;
+  /** About this many tokens of this model its credit buys at the list price (3 input to 1 output). */
+  tokensEstimated?: number;
+  /** Last 7 days: attempts made for this model, and the share that served (0..1). */
+  attempts7d?: number;
+  successRate7d?: number;
+  /** serving | idle | held | no-credit | down. */
+  status?: string;
+}
+
 interface GatewayModel {
   id: string;
   /** The lab that made it (`anthropic`, `meta`), as the Gateway names it; absent when unknown. Never who serves it. */
@@ -40,7 +55,7 @@ interface GatewayModel {
   access?: GatewayAccess;
   /** The funded sources that can serve it, in the order the Gateway tries them. Sent to the super admin only: they choose one after
    * the model. Everyone else is routed by the Gateway and never sees one. */
-  sources?: Array<{ id: string; access: GatewayAccess }>;
+  sources?: GatewayModelSource[];
   /** One of the user's own models: one they run on ClikDeploy compute (GPUs they rent, or their own
    * server), not charged per token. `asleep` and `starting` ones are chosen like any other: the first
    * message waits for the model to come up (agent/turn-model-step.ts waitForModelStart).
@@ -340,9 +355,23 @@ export function fromOpenAIModelList(data: readonly unknown[]): GatewayModelList 
       ...(typeof entry.access === 'string' && ACCESS.has(entry.access) ? { access: entry.access as GatewayAccess } : {}),
       ...(Array.isArray(entry.sources)
         ? (() => {
-            const sources = entry.sources.flatMap((item): Array<{ id: string; access: GatewayAccess }> => {
-              const source = item as { id?: unknown; access?: unknown } | null;
-              return typeof source?.id === 'string' && source.id && typeof source.access === 'string' && ACCESS.has(source.access) ? [{ id: source.id, access: source.access as GatewayAccess }] : [];
+            const sources = entry.sources.flatMap((item): GatewayModelSource[] => {
+              const source = item as { id?: unknown; access?: unknown; credit_usd?: unknown; tokens_estimated?: unknown; attempts_7d?: unknown; success_rate_7d?: unknown; status?: unknown } | null;
+              if (!(typeof source?.id === 'string' && source.id && typeof source.access === 'string' && ACCESS.has(source.access))) return [];
+              const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+              const creditUsd = count(source.credit_usd);
+              const tokensEstimated = count(source.tokens_estimated);
+              const attempts7d = count(source.attempts_7d);
+              const successRate7d = count(source.success_rate_7d);
+              return [{
+                id: source.id,
+                access: source.access as GatewayAccess,
+                ...(creditUsd !== undefined ? { creditUsd } : {}),
+                ...(tokensEstimated !== undefined ? { tokensEstimated } : {}),
+                ...(attempts7d !== undefined ? { attempts7d } : {}),
+                ...(successRate7d !== undefined ? { successRate7d } : {}),
+                ...(typeof source.status === 'string' && source.status ? { status: source.status } : {}),
+              }];
             });
             return sources.length ? { sources } : {};
           })()
