@@ -48,6 +48,9 @@ const HEADLESS_SLASH_HANDLERS: Record<SlashHandlerKey, HeadlessSlashHandler> = {
   hostedModels: INTERACTIVE_ONLY('hosted AI'),
   // This machine's ClikCode, the way it was installed (remote/self-update.ts).
   update: async ({ args }) => {
+    const { harnessNamed, updateHarnessCommand } = await import('../../harness/transport/native/update-command.js');
+    const named = harnessNamed(args);
+    if (named) { emitHarnessOutput({ panel: 'update', text: await updateHarnessCommand(named, (text) => emitHarnessOutput({ panel: 'update', text })) }); return; }
     const { parseCommitArgument, updateThisMachine } = await import('../../remote/self-update.js');
     const commit = parseCommitArgument(args);
     const result = await updateThisMachine({ ...(commit ? { commit } : {}), line: (text) => emitHarnessOutput({ panel: 'update', text }) });

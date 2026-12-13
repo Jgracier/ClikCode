@@ -324,6 +324,62 @@ export function refreshAcpAgent(spec: InstallSpec, deps: { install?: (npmPackage
   return work;
 }
 
+/** What a harness's update did: the line to show. */
+export interface HarnessUpdateOutcome { harness: string; ok: boolean; text: string }
+
+const UPDATE_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * Bring an installed harness up to date the way its vendor says: its own update command (`claude update`, `codex update`,
+ * `opencode upgrade`: the catalog's updateArgv), else installing its package afresh when it is an npm package or has an installer
+ * script. Never installs one that is missing (that is ensureHarnessInstalled, on choosing it). One at a time per harness on the
+ * machine (the install lock), the vendor's command with no terminal and only an installer's environment, bounded in time.
+ * Resolves with what happened, never throws: the caller prints it or logs it.
+ */
+export async function updateHarness(spec: InstallSpec & { updateArgv?: readonly string[] }): Promise<HarnessUpdateOutcome> {
+  const failed = (text: string): HarnessUpdateOutcome => ({ harness: spec.command, ok: false, text });
+  const path = await resolveBinaryPath(spec.binary);
+  if (!path) return failed(`${spec.displayName} is not installed here, so there is nothing to update (choosing it installs it).`);
+  const route = harnessInstallRoute(spec);
+  if (!spec.updateArgv && route.kind === 'none') return failed(`${spec.displayName} has no update command ClikCode may run. Update it the way you installed it.`);
+  try {
+    const output = await withInstallLock(`${spec.command}-update`, async () => {
+      if (spec.updateArgv) {
+        const result = await runInstallCommand(path, spec.updateArgv, { env: installerEnv(process.env), timeoutMs: UPDATE_TIMEOUT_MS });
+        if (result.code !== 0) throw commandFailure(`${spec.binary} ${spec.updateArgv.join(' ')}`, result);
+        return installFailureTail(result.output);
+      }
+      await runRoute(spec, route as Exclude<HarnessInstallRoute, { kind: 'none' }>);
+      return '';
+    });
+    lifecycle('vendor.harness.updated', { harness: spec.command });
+    return { harness: spec.command, ok: true, text: `${spec.displayName} is up to date.${output ? `\n${output}` : ''}` };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    lifecycle('vendor.harness.update-failed', { harness: spec.command, message: message.slice(0, 300) });
+    return failed(`Could not update ${spec.displayName}: ${message}`);
+  }
+}
+
+const AUTO_UPDATE_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The update that waits for a moment: one try per harness per machine a day, run when the chat that used it has gone quiet
+ * (its vendor idle-closed, worker/worker-idle.ts), never inside a turn. The stamp is written before the try, so a harness whose
+ * update fails is asked again tomorrow, not on every idle close. Resolves undefined when it was not due.
+ */
+export async function updateHarnessWhenQuiet(spec: InstallSpec & { updateArgv?: readonly string[] }, deps: { now?: () => number; directory?: string; update?: typeof updateHarness } = {}): Promise<HarnessUpdateOutcome | undefined> {
+  const now = deps.now ?? Date.now;
+  const stamp = join(deps.directory ?? join(stateDirectory(), 'tools'), `harness-update-${spec.command.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
+  try {
+    const last = JSON.parse(await readFile(stamp, 'utf8')) as { at?: number };
+    if (typeof last.at === 'number' && now() - last.at < AUTO_UPDATE_EVERY_MS) return undefined;
+  } catch { /* fail-open-ok: no stamp: never updated on this machine, which is the answer */ }
+  await mkdir(dirname(stamp), { recursive: true });
+  await writeFile(stamp, JSON.stringify({ at: now() }));
+  return (deps.update ?? updateHarness)(spec);
+}
+
 /** For tests: forget which agents this process refreshed. */
 export function resetAcpRefreshForTests(): void { refreshing.clear(); }
 

@@ -12,6 +12,20 @@ import { currentWorkerBuild, liveWorkerRecords, workerRecordCount, workerRecordW
 import { BUILD_WATCH_MS, RETIRE_QUIET_MS } from './build-retire.js';
 import type { WorkerContext } from './worker-context.js';
 
+/** The chat's vendor just went quiet: the moment its harness is brought up to date (once a day a machine, install.ts
+ * updateHarnessWhenQuiet). The vendor is closed and no turn is running, so nothing of this chat's runs on the old binary. */
+async function updateHarnessOfChat(sessionId: string): Promise<void> {
+  const { readState } = await import('../session/state/read.js');
+  const session = (await readState({ transcripts: [] })).sessions.find((item) => item.id === sessionId);
+  const { sessionHarness } = await import('../tui/slash/context.js');
+  const harness = sessionHarness(session);
+  if (!harness) return;
+  const { updateHarnessWhenQuiet } = await import('../harness/transport/native/install.js');
+  const { clearNativeHarnessInspectionCache } = await import('../harness/transport/native/inspect.js');
+  const outcome = await updateHarnessWhenQuiet(harness);
+  if (outcome) clearNativeHarnessInspectionCache(harness.command);
+}
+
 /** No attached client and no turn running, for this long: the worker exits
  * on its own rather than living forever the way the process it replaces
  * did. Generous enough that a flaky reconnect (the original SIGHUP/SIGINT
@@ -227,6 +241,7 @@ export function createIdleControl(ctx: WorkerContext) {
     if (decision === 'later') { armVendorIdle(idleForMs < VENDOR_IDLE_CLOSE_MS ? VENDOR_IDLE_CLOSE_MS - idleForMs : VENDOR_WORK_RECHECK_MS); return; }
     lifecycle('vendor.idle-close', { idleMs: idleForMs, clients: observer.attachedCount });
     await closePersistentTransport(sessionId);
+    void updateHarnessOfChat(sessionId).catch(quiet('worker/worker-idle'));
   };
 
   /** When the vendor's background work began to hold this worker up. */
