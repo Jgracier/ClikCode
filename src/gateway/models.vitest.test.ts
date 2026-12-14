@@ -316,12 +316,12 @@ describe('what a source has and has done', () => {
     const { sourceFacts } = await import('../tui/pickers/model.js');
     const list = fromOpenAIModelList([
       { id: 'gpt-5.4', owned_by: 'openai', access: 'paid', sources: [
-        { id: 'microsoft-foundry', access: 'paid', credit_usd: 4980.4, tokens_estimated: 1.2e9, attempts_7d: 214, success_rate_7d: 0.97, status: 'serving' },
+        { id: 'microsoft-foundry', access: 'credit', credit_usd: 4980.4, tokens_estimated: 1.2e9, attempts_7d: 214, success_rate_7d: 0.97, status: 'serving' },
         { id: 'openrouter', access: 'paid', credit_usd: -1, success_rate_7d: 'x' },
       ] },
     ]);
     const [foundry, other] = list.models[0]!.sources!;
-    expect(foundry).toMatchObject({ creditUsd: 4980.4, tokensEstimated: 1.2e9, attempts7d: 214, successRate7d: 0.97, status: 'serving' });
+    expect(foundry).toMatchObject({ access: 'credit', creditUsd: 4980.4, tokensEstimated: 1.2e9, attempts7d: 214, successRate7d: 0.97, status: 'serving' });
     expect(other).toEqual({ id: 'openrouter', access: 'paid' });
     expect(sourceFacts(foundry!)).toBe(' · serving · 97% of 214 in 7 d · $4,980 credit ≈ 1.2B tokens');
     expect(sourceFacts(other!)).toBe(' · no recent calls');
