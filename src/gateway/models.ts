@@ -63,8 +63,8 @@ interface GatewayModel {
   own?: { state: 'running' | 'asleep' | 'starting' | 'failed'; detail?: string; tools: boolean; /** The model the deployment serves: the list id is an opaque deployment id. */ modelId?: string };
 }
 
-type GatewayAccess = 'subscription' | 'free' | 'paid';
-const ACCESS = new Set<string>(['subscription', 'free', 'paid']);
+type GatewayAccess = 'subscription' | 'free' | 'credit' | 'paid';
+const ACCESS = new Set<string>(['subscription', 'free', 'credit', 'paid']);
 
 /** A model as a row names it: `claude-opus-5-5 (subscription)` where the Gateway says which tier serves it. */
 export function gatewayModelLabel(model: GatewayModel): string {
