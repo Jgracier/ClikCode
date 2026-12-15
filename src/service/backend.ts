@@ -22,6 +22,9 @@ import { accountUsageCanBeAsked, accountUsageReading } from '../harness/accounts
 import { USAGE_RECHECK_MS, accountBackAt, accountCanTakeTurn, usageAskedAt } from '../harness/accounts/usage-reading.js';
 import { accountSignedOutOnDisk, aiAccountRemove, aiAccountSignIn, checkAccountStatus } from '../commands/account.js';
 import { withTurnMcpServers } from '../harness/transport/acp-mcp-servers.js';
+import type { McpServerSpec } from '../agent/mcp/config.js';
+import { COMPUTER_SERVER, computerToolNames, type ToolRules } from '../agent/headless/tool-fittings.js';
+import { stateDirectory } from '../session/store/paths.js';
 import { classifyTurnFailure, refusalEndingReply } from '../turn/account-evidence.js';
 import { sessionTranscriptMessages } from '../turn/checkpoint.js';
 import { textTranscript } from '../turn/turn-activities.js';
@@ -223,10 +226,24 @@ export async function runServiceTurn(config: Conf, request: TurnRequest, emit: (
   forceStoreSession(session.id);
   await writeState(state);
   const observer = new EventObserver(emit);
-  lifecycle('service.turn.start', { harness: harness.command, account: account.id.slice(0, 8), session: session.id.slice(0, 8), ...(request.model ? { model: request.model } : {}) });
+  lifecycle('service.turn.start', { harness: harness.command, account: account.id.slice(0, 8), session: session.id.slice(0, 8), ...(request.model ? { model: request.model } : {}), ...(request.computer ? { computer: true } : {}) });
   try {
     const { runSessionTurn } = await import('../turn/session-turn.js');
-    const servers = request.mcp ? [{ name: 'platform', transport: 'http' as const, url: request.mcp.url, headers: request.mcp.headers ?? {} }] : [];
+    const servers: McpServerSpec[] = request.mcp ? [{ name: 'platform', transport: 'http' as const, url: request.mcp.url, headers: request.mcp.headers ?? {} }] : [];
+    if (request.computer) {
+      // The same computer server `clikcode agent run --computer` mounts (headless/run.ts): this
+      // install's own program, one tab, beside the platform server. The tab is the caller's when
+      // named, else this turn's own (`service-<session>`, never a shared page). A named profile is
+      // moved into before the turn starts, so the first browser call already works in it; the tab's
+      // profile and pages persist on disk after the turn (the computer server closes its tab when
+      // the harness lets go, and the profile is the browser's own on-disk state).
+      const tab = request.computer.tab ?? `service-${session.id}`;
+      if (request.computer.profile && request.computer.profile !== 'shared') {
+        const { moveTabToProfile } = await import('../agent/computer/browser.js');
+        await moveTabToProfile(stateDirectory(), request.computer.profile, tab, request.computer.egress);
+      }
+      servers.push(computerServerSpec(request.computer, tab, session.id));
+    }
     await withTurnMcpServers(servers, () => runSessionTurn(config, session.id, turnPrompt(request), controller.signal, { prompter: observer, pinnedAccount: true }));
     // A turn some transports answer without streaming it: the saved answer is the text.
     if (!observer.text) {
@@ -257,6 +274,28 @@ export async function runServiceTurn(config: Conf, request: TurnRequest, emit: (
     await forgetTurnSession(session.id);
     await rm(workspace, { recursive: true, force: true }).catch(quiet('service/backend'));
   }
+}
+
+/** The computer server of one service turn, in the shape `clikcode agent run --computer` mounts it
+ * (headless/run.ts): this install's own program (`process.argv[1]`, the same entry the service runs
+ * from) over stdio, pinned to `tab`, its call budget counted in this server alone. The rules were
+ * already checked at the door (turns.ts parseComputer); what is served here is `computerToolNames`'
+ * answer, so a rule that leaves only `browser_use` serves only `browser_use`. `computer_use` can never
+ * be in it (parseComputer refuses it, and a service has no desktop) -- the check here is the same one
+ * at the mount, so a future caller of this helper cannot serve it either. */
+export function computerServerSpec(computer: NonNullable<TurnRequest['computer']>, tab: string, sessionId: string): Extract<McpServerSpec, { transport: 'stdio' }> {
+  const rules: ToolRules = { allow: computer.allowTools ?? [], deny: computer.denyTools ?? [] };
+  if (computerToolNames(rules).includes('computer_use' as never)) throw new Error('computer_use cannot be served by the service: it has no desktop.');
+  const entry = process.env.CLIKCODE_MCP_ENTRY || process.argv[1];
+  if (!entry) throw new Error('This ClikCode entry cannot start its computer server.');
+  const args = [entry, 'computer', 'mcp', '--tab', tab, '--max-calls', String(computer.maxCalls ?? 200),
+    ...(computer.egress ? ['--egress', computer.egress] : []),
+    ...(computer.blockUrls ?? []).flatMap((pattern) => ['--block-url', pattern]),
+    ...(computer.blockMessage ? ['--block-message', computer.blockMessage] : []),
+    ...(rules.allow ?? []).flatMap((rule) => ['--allow-tool', rule]),
+    ...(rules.deny ?? []).flatMap((rule) => ['--deny-tool', rule]),
+    ...(computer.captchaVoters !== undefined ? ['--captcha-voters', computer.captchaVoters] : [])];
+  return { name: COMPUTER_SERVER, transport: 'stdio', command: process.execPath, args, env: { CLIKCODE_SESSION_ID: sessionId } };
 }
 
 /** When the account is back, as the refusal just recorded on it says. */

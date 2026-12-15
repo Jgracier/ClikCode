@@ -16,6 +16,8 @@ import type { AccountFailureKind } from '../turn/failover.js';
 import { isTurnCancelled } from '../agent/cancellation.js';
 import { isUsageExhaustedMessage } from '../turn/usage-exhausted.js';
 import { redactForLog } from '../runtime/redact.js';
+import { checkToolRule, computerToolNames, type ToolRules } from '../agent/headless/tool-fittings.js';
+import { parseVoterList } from '../agent/computer/captcha-model.js';
 
 export type ErrorReason = 'needs-login' | 'revoked' | 'limited' | 'not-entitled' | 'model-unavailable' | 'timeout' | 'crashed';
 
@@ -32,6 +34,33 @@ export interface TurnRequest {
   system?: string;
   messages: Array<{ role: string; content: string }>;
   mcp?: { url: string; headers?: Record<string, string> };
+  /** ClikCode's computer tools in one tab (the same shape `clikcode agent run --computer` takes), mounted
+   * beside `mcp`: browser_use/account_use, the internal captcha solver, profiles, vault and egress. Absent:
+   * no computer tools -- the old service shape (platform MCP only), unchanged.
+   *
+   *  - `tab`: the browser tab label; absent: a per-turn tab (`service-<turn id>`), so concurrent turns
+   *    never share a page. A given tab is the caller's to name, reuse and close.
+   *  - `profile`: a separate persistent browser profile (the `isolate` action's name: lower-case,
+   *    digits, dashes; `shared` is the main profile). The tab is moved into it before the turn starts.
+   *  - `egress`: the named way out the tab's pages leave through (`home`: this machine's own connection).
+   *  - `blockUrls`/`blockMessage`: addresses never opened, as in `computer mcp`.
+   *  - `allowTools`/`denyTools`: tool-fittings rules (`server__tool`/`tool`, `*` suffix; deny wins).
+   *    `computer_use` (the desktop) is never served here: a service has no desktop and no `blockUrls`
+   *    could be honoured outside the tab.
+   *  - `captchaVoters`: comma list of Gateway voter models, or `none`; absent: the settings/roster.
+   *  - `maxCalls`: the tab's call budget (counted across this turn's computer server only); absent: 200,
+   *    at most 5000. The platform server has no budget here. */
+  computer?: {
+    tab?: string;
+    profile?: string;
+    egress?: string;
+    blockUrls?: string[];
+    blockMessage?: string;
+    allowTools?: string[];
+    denyTools?: string[];
+    captchaVoters?: string;
+    maxCalls?: number;
+  };
   maxTurns?: number;
   timeoutMs?: number;
 }
@@ -62,14 +91,67 @@ export function parseTurnRequest(body: unknown): TurnRequest | { error: string }
     if (!headers || typeof headers !== 'object' || Object.values(headers).some((value) => typeof value !== 'string')) return { error: 'mcp.headers must be an object of strings' };
     mcp = { url: given.url, headers: headers as Record<string, string> };
   }
+  const computer = parseComputer(input.computer);
+  if (computer === 'invalid') return { error: 'computer is not a valid computer option (see docs/SERVICE.md)' };
   const number = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
   return {
     accountId: input.accountId, messages,
     ...(input.model ? { model: input.model as string } : {}),
     ...(input.system ? { system: input.system as string } : {}),
     ...(mcp ? { mcp } : {}),
+    ...(computer ? { computer } : {}),
     ...(number(input.maxTurns) ? { maxTurns: Math.floor(number(input.maxTurns)!) } : {}),
     ...(number(input.timeoutMs) ? { timeoutMs: Math.min(MAX_TURN_TIMEOUT_MS, number(input.timeoutMs)!) } : {}),
+  };
+}
+
+/** The `computer` option as this service reads it: `undefined` when absent (no computer tools), 'invalid'
+ * when present but not the shape above. Everything is validated here, at the door the caller already
+ * trusts for `mcp`: a tab/profile/egress name is the same `[a-z0-9-]` the browser itself accepts (a longer
+ * tab is allowed: connector tabs are longer than a profile name), a tool rule is `checkToolRule`'s, a voter
+ * list is `parseVoterList`'s, `computer_use` is refused rather than served, and `blockUrls` patterns must
+ * compile. A wrong shape is a 400 before any turn starts, never a surprise mid-turn. */
+function parseComputer(given: unknown): TurnRequest['computer'] | 'invalid' | undefined {
+  if (given === undefined || given === null) return undefined;
+  if (typeof given !== 'object' || Array.isArray(given)) return 'invalid';
+  const raw = given as Record<string, unknown>;
+  const name = (value: unknown, max: number): string | undefined | 'invalid' => {
+    if (value === undefined) return undefined;
+    return typeof value === 'string' && new RegExp(`^[a-z0-9][a-z0-9-]{0,${max - 1}}$`).test(value) ? value : 'invalid';
+  };
+  const tab = name(raw.tab, 64);
+  const profile = name(raw.profile, 32);
+  const egress = name(raw.egress, 32);
+  if (tab === 'invalid' || profile === 'invalid' || egress === 'invalid') return 'invalid';
+  const strings = (value: unknown): string[] | 'invalid' =>
+    value === undefined ? [] : Array.isArray(value) && value.every((item) => typeof item === 'string') ? value as string[] : 'invalid';
+  const blockUrls = strings(raw.blockUrls);
+  const allowTools = strings(raw.allowTools);
+  const denyTools = strings(raw.denyTools);
+  if (blockUrls === 'invalid' || allowTools === 'invalid' || denyTools === 'invalid') return 'invalid';
+  for (const pattern of blockUrls) { try { new RegExp(pattern, 'i'); } catch { return 'invalid'; } }
+  if (raw.blockMessage !== undefined && (typeof raw.blockMessage !== 'string' || !raw.blockMessage.trim())) return 'invalid';
+  if (raw.captchaVoters !== undefined && typeof raw.captchaVoters !== 'string') return 'invalid';
+  if (raw.maxCalls !== undefined && (typeof raw.maxCalls !== 'number' || !Number.isFinite(raw.maxCalls) || raw.maxCalls <= 0)) return 'invalid';
+  // A rule checkToolRule cannot name, a voter list parseVoterList cannot name, and `computer_use` (the
+  // desktop: never served here, a service has no desktop) are all the same 'invalid' at this door.
+  try {
+    for (const rule of allowTools) checkToolRule(rule, 'computer.allowTools');
+    for (const rule of denyTools) checkToolRule(rule, 'computer.denyTools');
+    if (typeof raw.captchaVoters === 'string') parseVoterList(raw.captchaVoters, 'computer.captchaVoters');
+  } catch { return 'invalid'; }
+  const fitted: ToolRules = { allow: allowTools, deny: denyTools };
+  if (computerToolNames(fitted).includes('computer_use' as never)) return 'invalid';
+  return {
+    ...(tab ? { tab } : {}),
+    ...(profile ? { profile } : {}),
+    ...(egress ? { egress } : {}),
+    ...(blockUrls.length ? { blockUrls } : {}),
+    ...(typeof raw.blockMessage === 'string' ? { blockMessage: raw.blockMessage } : {}),
+    ...(allowTools.length ? { allowTools } : {}),
+    ...(denyTools.length ? { denyTools } : {}),
+    ...(typeof raw.captchaVoters === 'string' ? { captchaVoters: raw.captchaVoters } : {}),
+    ...(raw.maxCalls !== undefined ? { maxCalls: Math.min(5000, Math.floor(raw.maxCalls as number)) } : {}),
   };
 }
 

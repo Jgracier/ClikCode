@@ -72,7 +72,7 @@ Errors: `{ "error": { "code", "message" } }` with a 4xx/5xx status.
   when the vendor is not waiting on anything; `400 invalid-choice` for a menu answer that is not
   one of its choices. The value is never logged.
 - `DELETE /v1/logins/:loginId` → cancels (the vendor's login is stopped) → same shape as GET.
-- `POST /v1/turns` `{ accountId, model?, system?, messages: [{ role, content }], mcp?: { url, headers }, maxTurns?, timeoutMs? }`
+- `POST /v1/turns` `{ accountId, model?, system?, messages: [{ role, content }], mcp?: { url, headers }, computer?: {...}, maxTurns?, timeoutMs? }`
   → `application/x-ndjson`, one event per line:
   - `{ type: 'text', text, replace? }` — appended text; `replace: true` (added) means the answer so
     far is replaced by `text`.
@@ -91,6 +91,19 @@ Errors: `{ "error": { "code", "message" } }` with a 4xx/5xx status.
   `messages` before the last are sent as the conversation, `system` as instructions, in one
   request; the conversation is not kept afterwards. `mcp` is the turn's only MCP server (named
   `platform`, HTTP transport, `headers` sent with every request); without it the turn has none.
+  `computer` mounts ClikCode's own computer tools (the same `browser_use`/`account_use` server
+  `clikcode agent run --computer` mounts: `clikcode computer mcp`) beside `mcp`, in one tab:
+  `{ tab?, profile?, egress?, blockUrls?, blockMessage?, allowTools?, denyTools?, captchaVoters?, maxCalls? }`.
+  The tab is the caller's when named, else this turn's own (`service-<turn id>`); `profile` is a separate
+  persistent browser profile (`shared` is the main one) the tab is moved into before the turn starts, and
+  its sign-ins persist on disk after it. `egress` names the way out; `blockUrls`/`blockMessage`,
+  `allowTools`/`denyTools` (tool-fittings rules; deny wins) and `captchaVoters` (a comma list of Gateway
+  voter models, or `none`) are the computer server's own options, and `maxCalls` its call budget (default
+  200, at most 5000, counted in this server alone). `computer_use` (the desktop) is refused — a service
+  has no desktop — and a wrong-shaped `computer` is a 400 before the turn starts. The captcha solver,
+  vault, profiles and egress are this install's own, exactly as a local `agent run --computer` has them;
+  which browser serves the tab (this machine's Chrome or Browser Use Cloud) is this install's
+  `browserProvider` setting, unchanged.
   `timeoutMs` defaults to 10 minutes, at most 60. `maxTurns` is accepted but not enforced:
   the vendors share no per-run step limit (bound a run with `timeoutMs`). The turn runs in Bypass (Auto where the vendor
   refuses Bypass, e.g. Claude Code as root) in an empty temporary folder. Closing the connection
@@ -101,6 +114,10 @@ Errors: `{ "error": { "code", "message" } }` with a 4xx/5xx status.
 - **Node** 22.12 or newer (`node:22-bookworm-slim` or `node:24-bookworm-slim`).
 - **System packages**: `ca-certificates`, `git`, `curl`, `bash`, and `script(1)` (Debian's
   `bsdutils`, already in the base image) — vendor sign-ins run down a pty through `script`.
+- **A browser** (for `computer` turns): Chrome/Edge on PATH, or Playwright's Chromium — the image
+  pre-installs it (`npx playwright-core install chromium` into the volume's cache, with its system
+  libraries), so the first computer turn does not wait on a download. Headless,
+  `--no-sandbox` (the container has no user namespace to offer Chrome).
 - **Build** (builder stage, from the repo at the wanted commit):
 
   ```sh
