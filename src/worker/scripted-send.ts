@@ -14,6 +14,9 @@ import { quiet, fallback } from '../runtime/lifecycle-log.js';
 import type Conf from 'conf';
 import { stdout as output } from 'node:process';
 import { WorkerClient } from './client.js';
+
+/** Waits between attempts to attach to the worker again (3 tries, then it is gone). */
+const REATTACH_WAITS_MS = [250, 250, 250] as const;
 import { takeConversation } from './registry.js';
 import { cancelOrigin, type TurnSender, type WorkerEvent } from './protocol.js';
 import { runSessionTurn } from '../turn/session-turn.js';
@@ -30,6 +33,7 @@ import { emitHarnessOutput } from '../harness/output.js';
 import { renderActivityLine } from '../harness/protocol/activity-line.js';
 import { turnCancelledError } from '../agent/cancellation.js';
 import { sleep } from '../runtime/sleep.js';
+import { reattachWorker } from './reattach.js';
 import { randomUUID } from 'node:crypto';
 import { COMPACTED, COMPACTING, isCompactRequest } from '../turn/compaction.js';
 
@@ -293,14 +297,16 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
       if (settled || reattaching) return;
       reattaching = true;
       void (async () => {
-        for (let attempt = 0; attempt < 3 && !settled; attempt += 1) {
-          const next = await WorkerClient.attachExisting(sessionId).catch(quiet('worker/scripted-send'));
-          if (settled) { next?.send({ type: 'detach' }); next?.close(); return; }
-          if (next) { follow(next); return; }
-          await sleep(250);
-        }
-        reattaching = false;
-        if (!settled) onGone();
+        let next: WorkerClient | undefined;
+        try {
+          next = await reattachWorker(
+            () => WorkerClient.attachExisting(sessionId).catch(quiet('worker/scripted-send')),
+            { waits: REATTACH_WAITS_MS, sleep, stop: () => settled },
+          );
+        } finally { reattaching = false; }
+        if (settled) { next?.send({ type: 'detach' }); next?.close(); return; }
+        if (next) { follow(next); return; }
+        onGone();
       })();
     };
     /** Carry on watching the same turn on `next`: it is told where the turn stands by its first snapshot. */
