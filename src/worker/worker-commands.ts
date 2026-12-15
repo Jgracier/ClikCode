@@ -145,8 +145,8 @@ export function createCommandHandler(ctx: WorkerContext) {
    * private prompt can be shown in. */
   const runComputerTool = (socket: Socket, command: Extract<ClientCommand, { type: 'computer-tool' }>, connection: ConnectionState): void => {
     // Once per call id: a caller that heard nothing in time asks again with the same id (computer-tool-calls.ts).
-    toolCalls.take(socket, command.id, signal => runSharedComputerTool({ observer, stateDir: stateDirectory(), homeDir: homedir(), tool: command.tool, args: command.args,
-      signal, windows: () => observer.attachedCount - (connection.attached ? 1 : 0) }));
+    toolCalls.take(socket, command.id, (signal, progress) => runSharedComputerTool({ observer, stateDir: stateDirectory(), homeDir: homedir(), tool: command.tool, args: command.args,
+      signal, progress, windows: () => observer.attachedCount - (connection.attached ? 1 : 0) }));
   };
 
   return Object.assign(async (socket: Socket, command: ClientCommand, connection: ConnectionState): Promise<void> => {

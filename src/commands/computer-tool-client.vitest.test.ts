@@ -126,6 +126,28 @@ describe('the computer tools\' connection to the worker', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  // A private prompt waits on a person, who may take longer than ten minutes: each progress note restarts the limit, so the call
+  // is given up only once it has gone silent.
+  it('keeps waiting on a call that keeps saying it is still working', async () => {
+    await worker('takes');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const given = call('browser_use');
+      const settled = given.catch((error: unknown) => error);
+      await vi.waitFor(() => expect(received).toHaveLength(1));
+      const id = (received[0] as { id: string }).id;
+      for (let i = 0; i < 3; i++) {
+        await vi.advanceTimersByTimeAsync(9 * 60_000);
+        connections[0]!.write(encodeFrame({ type: 'computer-tool-progress', id, note: 'waiting for the user' }));
+      }
+      await vi.advanceTimersByTimeAsync(9 * 60_000);
+      expect(received.some((command) => command.type === 'computer-tool-cancel')).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await settled).toMatchObject({ message: 'The tool did not finish in time.' });
+      await vi.waitFor(() => expect(received).toContainEqual({ type: 'computer-tool-cancel', id, token: 'tok' }));
+    } finally { vi.useRealTimers(); }
+  });
+
   it('tells the worker when the agent withdraws a taken call', async () => {
     await worker('takes');
     const withdraw = new AbortController();

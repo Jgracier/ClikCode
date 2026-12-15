@@ -257,7 +257,13 @@ export function createToolRunner(rt: TurnRuntime, runTurn: (input: AgentTurnInpu
       return { ...result, output: await retainToolOutput(result.output, toolOutputCap(rt.contextWindow, rt.profile.toolOutputBytes), input.stateDir, input.sessionId, call.id) };
     };
     if (!tool) {
-      return finish({ output: `Unknown tool "${call.name}". Available tools: ${visibleTools(rt.advertised(rt.items), session.plan.active).map((entry) => entry.name).join(', ')}.`, isError: true });
+      const names = visibleTools(rt.advertised(rt.items), session.plan.active).map((entry) => entry.name);
+      // A harness brings its own spelling for a tool that differs only by case (Claude's `Bash` for our
+      // `bash`): name the one it should call instead of listing everything and leaving it to guess.
+      const wanted = call.name.toLowerCase();
+      const twin = names.filter((name) => name.toLowerCase() === wanted);
+      const instead = twin.length === 1 ? ` Tool names are case-sensitive: call ${twin[0]} instead.` : '';
+      return finish({ output: `Unknown tool "${call.name}".${instead} Available tools: ${names.join(', ')}.`, isError: true });
     }
     if (call.skipped) return finish({ output: call.skipped, isError: true });
     if (call.argumentsError) {

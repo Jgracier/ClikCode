@@ -17,11 +17,11 @@ export class ToolCalls {
   /** Calls whose run has not finished. */
   private readonly running = new Set<Entry>();
   private readonly entries = new Map<string, Entry>();
-  constructor(private readonly send: (socket: Socket, event: { type: 'computer-tool-started'; id: string } | ({ type: 'computer-tool-result'; id: string } & ToolCallResult)) => void, private readonly keepMs = KEEP_MS) {}
+  constructor(private readonly send: (socket: Socket, event: { type: 'computer-tool-started'; id: string } | { type: 'computer-tool-progress'; id: string; note: string } | ({ type: 'computer-tool-result'; id: string } & ToolCallResult)) => void, private readonly keepMs = KEEP_MS) {}
 
   /** Runs `run` for `id` unless it already runs or ran; `socket` hears that it started and, when it ends, its result. The run is
    * stopped only when every socket waiting on it has closed. */
-  take(socket: Socket, id: string, run: (signal: AbortSignal) => Promise<ToolCallResult>): void {
+  take(socket: Socket, id: string, run: (signal: AbortSignal, progress: (note: string) => void) => Promise<ToolCallResult>): void {
     this.send(socket, { type: 'computer-tool-started', id });
     const known = this.entries.get(id);
     if (known) {
@@ -34,7 +34,7 @@ export class ToolCalls {
     const entry: Entry = { waiters: new Set(), controller: new AbortController(), ended: abandoned, abandon };
     this.entries.set(id, entry);
     this.wait(entry, socket);
-    const running = run(entry.controller.signal).catch((error: unknown) => ({ ok: false, output: error instanceof Error ? error.message : String(error) })).then((result) => {
+    const running = run(entry.controller.signal, (note) => this.progress(id, note)).catch((error: unknown) => ({ ok: false, output: error instanceof Error ? error.message : String(error) })).then((result) => {
       entry.result = result;
       for (const waiter of entry.waiters) if (!waiter.destroyed) this.send(waiter, { type: 'computer-tool-result', id, ...result });
       entry.waiters.clear();
@@ -44,6 +44,13 @@ export class ToolCalls {
     entry.ended = Promise.race([running, abandoned]);
     this.running.add(entry);
     void running.then(() => this.running.delete(entry));
+  }
+
+  /** Still running: every socket waiting on `id` is told why, so none of them treats the wait as a silent call. */
+  progress(id: string, note: string): void {
+    const entry = this.entries.get(id);
+    if (!entry || entry.result) return;
+    for (const waiter of entry.waiters) if (!waiter.destroyed) this.send(waiter, { type: 'computer-tool-progress', id, note });
   }
 
   /** `socket` no longer waits for call `id` (`computer-tool-cancel`): its own time limit passed, or its agent withdrew the
