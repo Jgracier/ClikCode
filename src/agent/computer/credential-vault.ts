@@ -660,3 +660,83 @@ export async function setSecretUrl(stateDir: string, name: string, url: string):
     await saveNamedSecretHeld(stateDir, saved, await readNamedSecret(stateDir, saved), { url: origin }, { legacy: true });
   });
 }
+
+// ── identity-named secrets ───────────────────────────────────────────────────
+/** What a credential is, as the second half of its name (`user@example.com/api-key`). */
+export const SECRET_KINDS = ['api-key', 'client-id', 'client-secret', 'access-token', 'refresh-token', 'password', 'signing-secret'] as const;
+export type SecretKind = typeof SECRET_KINDS[number];
+/** The name one credential has: the identity it belongs to, then its kind. Lowercased, as the file name is. */
+export function identitySecretName(identity: string, kind: SecretKind): string {
+  const who = identity.trim().toLowerCase().replace(/\s+/g, '');
+  if (!who || who.includes('/')) throw new CredentialError('An identity is an email address, a phone number or a handle: no slash, not empty.');
+  return `${who}/${kind}`;
+}
+/** An identity-named secret's identity and kind, or undefined for any other name (a vendor's `twilio/key`). */
+export function parseIdentitySecretName(name: string): { identity: string; kind: SecretKind } | undefined {
+  const slash = name.lastIndexOf('/');
+  if (slash < 0) return undefined;
+  const kind = name.slice(slash + 1).toLowerCase() as SecretKind;
+  if (!SECRET_KINDS.includes(kind)) return undefined;
+  return { identity: name.slice(0, slash).toLowerCase(), kind };
+}
+/** One credential, asked for by who it belongs to and what it is -- never by the vendor that saved it. */
+export async function readIdentitySecret(stateDir: string, identity: string, kind: SecretKind): Promise<string> {
+  return readNamedSecret(stateDir, identitySecretName(identity, kind));
+}
+export async function saveIdentitySecret(stateDir: string, identity: string, kind: SecretKind, value: string, meta: SecretInput = {}): Promise<string> {
+  const name = identitySecretName(identity, kind);
+  await saveNamedSecret(stateDir, name, value, meta);
+  return name;
+}
+
+/** One credential under several vendor names, migrated. */
+export interface SecretAlias { alias: string; canonical: string }
+/** What a migration did, for the record: aliases only, never a value. */
+export interface SecretMigration { kept: SecretAlias[]; conflicting: SecretAlias[]; renamed: SecretAlias[] }
+
+/**
+ * Gives every vendor-named copy of a credential its identity name, keeping one entry per identity+kind.
+ *
+ * `identityOf` says who an entry belongs to (from its name or its saved metadata) and `kindOf` what it is.
+ * Copies whose values are equal -- compared INSIDE the vault, decrypted there, never returned -- become one
+ * entry under the identity name, and the copies are kept under `aliases` in the record so an old name still
+ * resolves. Copies that disagree are NOT retired: the identity keeps the newest (the metadata's date), and
+ * each other copy is reported as a conflict for a person to settle. A dry run changes nothing.
+ */
+export async function migrateIdentitySecrets(
+  stateDir: string,
+  say: { identityOf: (entry: { name: string; meta?: SecretMeta }) => string | undefined; kindOf: (entry: { name: string; meta?: SecretMeta }) => SecretKind | undefined },
+  options: { dryRun?: boolean } = {},
+): Promise<SecretMigration> {
+  const result: SecretMigration = { kept: [], conflicting: [], renamed: [] };
+  await withVaultLock(stateDir, async () => {
+    const entries = await namedSecretInfo(stateDir);
+    const groups = new Map<string, { name: string; meta?: SecretMeta; value: string }[]>();
+    for (const entry of entries) {
+      if (parseIdentitySecretName(entry.name)) continue; // already identity-named
+      const identity = say.identityOf(entry);
+      const kind = say.kindOf(entry);
+      if (!identity || !kind) continue;
+      const key = identitySecretName(identity, kind);
+      let value: string;
+      try { value = await readNamedSecret(stateDir, entry.name); } catch { continue; } // unreadable: left alone, never treated as empty
+      const list = groups.get(key) ?? [];
+      list.push({ ...entry, value });
+      groups.set(key, list);
+    }
+    for (const [canonical, copies] of groups) {
+      const newest = [...copies].sort((a, b) => String(b.meta?.createdAt ?? '').localeCompare(String(a.meta?.createdAt ?? '')))[0]!;
+      const have = entries.find((entry) => entry.name.toLowerCase() === canonical) ? await readNamedSecret(stateDir, canonical).catch(() => undefined) : undefined;
+      const same = copies.filter((copy) => copy.value === newest.value && copy.name.toLowerCase() !== canonical);
+      const differ = copies.filter((copy) => copy.value !== newest.value);
+      for (const copy of same) result.kept.push({ alias: copy.name, canonical });
+      for (const copy of differ) result.conflicting.push({ alias: copy.name, canonical });
+      if (have !== newest.value) {
+        result.renamed.push({ alias: newest.name, canonical });
+        if (!options.dryRun) await saveNamedSecretHeld(stateDir, canonical, newest.value, { ...(newest.meta?.vendor ? { vendor: newest.meta.vendor } : {}), ...(newest.meta?.url ? { url: newest.meta.url } : {}), ...(newest.meta?.owner ? { owner: newest.meta.owner } : {}) }, { legacy: true });
+      }
+      if (!options.dryRun) for (const copy of same) await fs.unlink(secretFile(stateDir, copy.name).file).catch(quiet('agent/computer/credential-vault'));
+    }
+  });
+  return result;
+}
