@@ -9,7 +9,10 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 
 /** A turn the vendor allowed. */
-export function recordSuccessfulAccountTurn(account: AiHarnessAccount, model?: string): void {
+/** Whether this account's record changed, so the caller knows a write is owed: a turn that changed
+ * nothing (the usual case) needs none, and the turn's own checkpoint write already covers the rest. */
+export function recordSuccessfulAccountTurn(account: AiHarnessAccount, model?: string): boolean {
+  const before = JSON.stringify([account.disprovenWindows, account.quotaScopes, account.verification, account.quotaState, account.quotaExhaustedAt, account.quotaRetryAt, account.refusedModels]);
   // The vendor served this turn: any window its reading calls spent is not.
   const spent = vendorWindows(account).filter(windowSpent).map(windowKey);
   if (spent.length) account.disprovenWindows = [...new Set([...account.disprovenWindows ?? [], ...spent])];
@@ -21,6 +24,7 @@ export function recordSuccessfulAccountTurn(account: AiHarnessAccount, model?: s
   }
   account.verification = undefined;
   clearModelRefusal(account, model);
+  return JSON.stringify([account.disprovenWindows, account.quotaScopes, account.verification, account.quotaState, account.quotaExhaustedAt, account.quotaRetryAt, account.refusedModels]) !== before;
 }
 
 /** A free-plan refusal can arrive before the billing probe has named the

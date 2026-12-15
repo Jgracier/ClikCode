@@ -12,10 +12,10 @@ import { forgetNativeThread } from '../session/native-thread.js';
 import { nativeGeneratedTitle } from '../session/discovery/titles.js';
 import { emitHarnessOutput } from '../harness/output.js';
 import type { TurnUsage } from '../harness/protocol/turn-usage.js';
-import { recordQuotaRefusal, recordSuccessfulAccountTurn } from './account-outcome.js';
+import { recordQuotaRefusal } from './account-outcome.js';
 import { refusalEndingReply } from './account-evidence.js';
 import { settleHeldVendor } from './turn-steps.js';
-import { completeTurnCheckpoint } from './turn-journal.js';
+import { completeTurnCheckpoint, finishTurnCheckpoint } from './turn-journal.js';
 import { recordInvocation, showStopReason } from './turn-output.js';
 import { editAnswer } from './vendor-thread-takeup.js';
 import type { AttemptRecord } from './vendor-attempt.js';
@@ -94,7 +94,7 @@ export async function completeVendorTurn(ctx: VendorTurnContext, observer: Vendo
   }
   const usage = observer.usage() as TurnUsage | undefined;
   const tally = observer.contextTally();
-  const invocation = recordInvocation(state, { sessionId: session.id, accountId: ctx.account.id, provider: harness.provider, model: ctx.model, startedAt: ctx.startedAt, usage, context: tally });
+  const invocation = { sessionId: session.id, accountId: ctx.account.id, provider: harness.provider, model: ctx.model, startedAt: ctx.startedAt, usage, context: tally };
   // Auto-tune: this turn's signals, counted with the cut turns or the whole ones (turn/context-tune.ts).
   // Cut is any call that read less than the vendor's default would have: the shadow itself is reset
   // once it passes the vendor's trigger, so its state at the turn's end does not say.
@@ -108,13 +108,26 @@ export async function completeVendorTurn(ctx: VendorTurnContext, observer: Vendo
   // the prompt still ends as answered. That is the account spent, not served: recorded as a refusal, so
   // the next turn moves on -- recorded as a success it cleared the mark and set the 100% reading aside.
   const refusal = refusalEndingReply(session.pendingTurn?.response ?? result.text ?? '');
-  if (refusal) recordQuotaRefusal(state, ctx.account, new Error(refusal), Date.now(), ctx.model ?? undefined);
-  else recordSuccessfulAccountTurn(ctx.account, ctx.model ?? undefined);
-  showStopReason(prompter, usage?.stopReason);
-  const completedText = await completeTurnCheckpoint(session, ctx.checkpoint, result.text, {
-    ...(harness.titleSource === 'vendor'
-      ? { vendor: () => nativeGeneratedTitle(harness, session.nativeSessionId, session.workspace, environment) }
-      : {}),
+  // A refusal is the account spent, not served: held for the next turn, and written now since it is not a success.
+  if (refusal) {
+    recordQuotaRefusal(state, ctx.account, new Error(refusal), Date.now(), ctx.model ?? undefined);
+    recordInvocation(state, invocation);
+    showStopReason(prompter, usage?.stopReason);
+    const completed = await completeTurnCheckpoint(session, ctx.checkpoint, result.text, {
+      ...(harness.titleSource === 'vendor'
+        ? { vendor: () => nativeGeneratedTitle(harness, session.nativeSessionId, session.workspace, environment) }
+        : {}),
+    });
+    if (!prompter) emitHarnessOutput({ session, text: completed, usage: { attributedBy: harness.command, ...usage }, invocation, ...ctx.accounts.switched() });
+    return;
+  }
+  const completedText = await finishTurnCheckpoint({
+    state, session, checkpoint: ctx.checkpoint, account: ctx.account, model: ctx.model, prompter, invocation, response: result.text,
+    sources: {
+      ...(harness.titleSource === 'vendor'
+        ? { vendor: () => nativeGeneratedTitle(harness, session.nativeSessionId, session.workspace, environment) }
+        : {}),
+    },
   });
   // No write of its own: complete() wrote `state` whole (writeState), the invocation and the
   // account's outcome above with it; a failed write leaves the journal dirty for the turn's flush.
