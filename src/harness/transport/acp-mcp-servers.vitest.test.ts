@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acpMcpServer, ampMcpConfig, codexMcpLaunch, globalMcpServers, globalMcpServersForAcp, reachesBuiltInMcp, withTurnMcpServers } from './acp-mcp-servers.js';
+import { acpMcpServer, ampMcpConfig, codexMcpLaunch, globalMcpServers, globalMcpServersForAcp, mcpRemoteBridge, reachesBuiltInMcp, withTurnMcpServers } from './acp-mcp-servers.js';
 import { mcpOAuthFile } from '../../agent/mcp/oauth.js';
 
 describe('acpMcpServer', () => {
@@ -12,6 +12,18 @@ describe('acpMcpServer', () => {
     expect(acpMcpServer(spec, {})).toBeUndefined();
     expect(acpMcpServer(spec, { mcpCapabilities: { http: true } }))
       .toEqual({ type: 'http', name: 'r', url: 'https://x/mcp', headers: [{ name: 'A', value: 'b' }] });
+  });
+  it('carries a legacy-SSE server (mc-brain) over the stdio mcp-remote bridge to a harness without SSE', () => {
+    const spec = { name: 'mc-brain', transport: 'sse', url: 'http://localhost:4021/sse', headers: { 'X-Brain-Key': 'k' } } as const;
+    // A harness that takes SSE gets it natively, header and all.
+    expect(acpMcpServer(spec, { mcpCapabilities: { sse: true } }))
+      .toEqual({ type: 'sse', name: 'mc-brain', url: 'http://localhost:4021/sse', headers: [{ name: 'X-Brain-Key', value: 'k' }] });
+    // One that takes only streamable http gets the bridge: mcp-remote falls back
+    // to SSE itself, so the POST /sse "Cannot POST /sse" failure never happens.
+    const bridged = { name: 'mc-brain', command: 'mcp-remote', args: ['http://localhost:4021/sse', '--allow-http', '--header', 'X-Brain-Key:k'], env: [] };
+    expect(acpMcpServer(spec, { mcpCapabilities: { http: true } })).toEqual(bridged);
+    expect(acpMcpServer(spec, {})).toEqual(bridged);
+    expect(mcpRemoteBridge(spec)).toEqual({ name: 'mc-brain', transport: 'stdio', command: 'mcp-remote', args: bridged.args, env: {} });
   });
 });
 
@@ -97,7 +109,6 @@ describe('the global servers for Codex', () => {
   it('keeps header values off the command line, and leaves out what Codex cannot take', () => {
     const launch = codexMcpLaunch([
       { name: 'remote', transport: 'http', url: 'https://x.dev/mcp', headers: { Authorization: 'Bearer s3cret', 'X-Team': 't' } },
-      { name: 'legacy', transport: 'sse', url: 'https://x.dev/sse', headers: {} },
       { name: 'has.dot', transport: 'stdio', command: 'x', args: [], env: {} },
     ]);
     expect(launch.args).toEqual([
@@ -106,6 +117,18 @@ describe('the global servers for Codex', () => {
     ]);
     expect(launch.env).toEqual({ CLIKCODE_MCP_SECRET_0: 'Bearer s3cret', CLIKCODE_MCP_SECRET_1: 't' });
     expect(launch.args.join(' ')).not.toContain('s3cret');
+  });
+
+  it('carries a legacy-SSE server to Codex as the stdio mcp-remote bridge, never as a url', () => {
+    const launch = codexMcpLaunch([
+      { name: 'mc-brain', transport: 'sse', url: 'http://localhost:4021/sse', headers: { 'X-Brain-Key': 'k-9' } },
+    ]);
+    expect(launch.args).toEqual([
+      '-c', 'mcp_servers.mc-brain.command="mcp-remote"',
+      '-c', 'mcp_servers.mc-brain.args=["http://localhost:4021/sse","--allow-http","--header","X-Brain-Key:k-9"]',
+    ]);
+    expect(launch.env).toEqual({});
+    expect(launch.args.join(' ')).not.toContain('mcp_servers.mc-brain.url');
   });
 
   it('keeps a local server\'s secret variables off the command line: forwarded by name, unless that would clash', () => {
@@ -168,5 +191,10 @@ describe('the global servers for Amp', () => {
       { name: 'a', transport: 'stdio', command: 'npx', args: ['-y', 'x'], env: { K: 'v' } },
       { name: 'r', transport: 'http', url: 'https://x/mcp', headers: { Authorization: 'Bearer t' } },
     ])).toEqual({ a: { command: 'npx', args: ['-y', 'x'], env: { K: 'v' } }, r: { url: 'https://x/mcp', headers: { Authorization: 'Bearer t' } } });
+  });
+  it('carries a legacy-SSE server as the stdio bridge, never as a url', () => {
+    expect(ampMcpConfig([
+      { name: 'mc-brain', transport: 'sse', url: 'http://localhost:4021/sse', headers: { 'X-Brain-Key': 'k' } },
+    ])).toEqual({ 'mc-brain': { command: 'mcp-remote', args: ['http://localhost:4021/sse', '--allow-http', '--header', 'X-Brain-Key:k'] } });
   });
 });
