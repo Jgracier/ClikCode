@@ -226,6 +226,8 @@ export type WorkerEvent =
   | { type: 'computer-login-result'; id: string; ok: boolean; message: string }
   | { type: 'computer-login-started'; id: string }
   | { type: 'computer-tool-started'; id: string }
+  /** Still working, and why (a prompt waiting on a person): each one restarts the caller's silent-call limit. */
+  | { type: 'computer-tool-progress'; id: string; note: string }
   | { type: 'computer-tool-result'; id: string; ok: boolean; output: string }
   | { type: 'retire-declined'; reason: string }
   /** `live` is present exactly while a turn runs: a snapshot without it says

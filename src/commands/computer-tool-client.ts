@@ -45,7 +45,9 @@ async function callerSession(chat?: string): Promise<string> {
   return sessionId;
 }
 
-const TEN_MINUTES = 10 * 60_000;
+/** How long a call that is running but says nothing new may go before it is given up. Every progress note restarts it, so a call that keeps
+ * reporting (a person still answering a prompt) is never cut off, and one that has gone silent is. */
+const SILENT_LIMIT_MS = 10 * 60_000;
 /** How long a worker has to say it took a call. One from before tool calls
  * needed no attach says nothing at all. */
 const STARTED_MS = 5_000;
@@ -126,9 +128,9 @@ async function toolLine(sessionId: string): Promise<ToolLine> {
 
 type Outcome = { ok: boolean; output: string };
 
-/** Waits for one call's answer: taken within STARTED_MS, finished within ten minutes. A call given up once
- * taken (the ten minutes passed, or `signal`: the agent withdrew it) is given up in the worker too (`giveUp`):
- * a call still waiting there on a private prompt held the chat's finished turn open for ever. */
+/** Waits for one call's answer: taken within STARTED_MS, then given up only after SILENT_LIMIT_MS with no progress. A call given up (the limit
+ * passed, or `signal`: the agent withdrew it) is given up in the worker too (`giveUp`): a call still waiting there on a private prompt held
+ * the chat's finished turn open for ever. */
 function awaitCall(
   signal: AbortSignal | undefined,
   start: (call: Call) => () => void,
@@ -144,9 +146,9 @@ function awaitCall(
     forget = start({
       onClose: () => { done(); reject(new Error('The ClikCode chat disconnected.')); },
       onEvent: (event) => {
-        if (event.type === 'computer-tool-started') {
+        if (event.type === 'computer-tool-started' || event.type === 'computer-tool-progress') {
           clearTimeout(timer);
-          timer = setTimeout(() => { done(); giveUp(); reject(new Error('The tool did not finish in time.')); }, TEN_MINUTES);
+          timer = setTimeout(() => { done(); giveUp(); reject(new Error('The tool did not finish in time.')); }, SILENT_LIMIT_MS);
           return;
         }
         if (event.type !== 'computer-tool-result') return;

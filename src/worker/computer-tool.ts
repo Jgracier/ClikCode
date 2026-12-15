@@ -25,6 +25,8 @@ const NO_WINDOW = 'No chat window is open to show the prompt. Open this chat in 
 
 export async function runSharedComputerTool(input: {
   observer: TurnObserver; stateDir: string; homeDir: string; tool: string; args: Record<string, unknown>; signal: AbortSignal;
+  /** Says the call is still working (a prompt waiting on a person), so the caller does not take the wait for a silent call. */
+  progress?: (note: string) => void;
   /** Chat windows that can show a private prompt, the caller not counted. */
   windows: () => number;
 }): Promise<{ ok: boolean; output: string }> {
@@ -38,10 +40,17 @@ export async function runSharedComputerTool(input: {
     const problems = validateAgainstSchema(input.args, (always ? tool : (await latestTool(name)) ?? tool).parameters);
     if (problems.length) return { ok: false, output: `Invalid arguments: ${problems.join('; ')}` };
     const needWindow = (): void => { if (input.windows() < 1) throw new LoginError(NO_WINDOW); };
+    // A private prompt waits on a person, who may take their time: say so while the answer is still out.
+    const asking = <T>(what: string, ask: () => Promise<T>): Promise<T> => {
+      input.progress?.(`waiting for the user to answer ${what}`);
+      const beat = setInterval(() => input.progress?.(`waiting for the user to answer ${what}`), 60_000);
+      beat.unref?.();
+      return ask().finally(() => clearInterval(beat));
+    };
     const context: Partial<ToolContext> = {
       cwd: process.cwd(), stateDir: input.stateDir, homeDir: input.homeDir, signal: input.signal,
-      requestPrivateLogin: async (site, fields, signal) => { needWindow(); return askPrivateLogin(input.observer, site, fields, signal); },
-      requestPrivateSecret: async (name, hint, signal) => { needWindow(); return askPrivateSecret(input.observer, name, hint, signal); },
+      requestPrivateLogin: async (site, fields, signal) => { needWindow(); return asking('the sign-in prompt', () => askPrivateLogin(input.observer, site, fields, signal)); },
+      requestPrivateSecret: async (name, hint, signal) => { needWindow(); return asking(`${name}`, () => askPrivateSecret(input.observer, name, hint, signal)); },
       emitOutput: () => undefined,
     };
     const result = await tool.run(input.args, context as ToolContext);

@@ -263,6 +263,17 @@ describe('runAgentLoop', () => {
     expect(h.events.filter((event) => event.kind === 'tool-error').map((event) => event.id)).toEqual(['bad', 'nope']);
   });
 
+  it('names the tool a harness meant when only the letter case differs', async () => {
+    const h = harness([
+      { toolCalls: [{ id: 'case', name: 'Read_File', args: { path: 'package.json' } }] },
+      { text: 'ok' },
+    ]);
+    await runAgentLoop(h.input);
+    const results = h.client.requests[1].items.filter((item) => item.type === 'tool_result');
+    const output = results[0]?.type === 'tool_result' ? results[0].output : '';
+    expect(output).toMatch(/Unknown tool "Read_File"\. Tool names are case-sensitive: call read_file instead\./);
+  });
+
   it('gives calls that share an id distinct ids, so every result reaches its own call', async () => {
     await fs.writeFile(path.join(cwd, 'a.txt'), 'A\n');
     await fs.writeFile(path.join(cwd, 'b.txt'), 'B\n');
