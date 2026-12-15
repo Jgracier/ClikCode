@@ -47,6 +47,17 @@ describe('a chat following the start of the model it chose', () => {
     expect(texts().at(-1)).toMatch(/downloading 5\.0 of 155 GB/);
   });
 
+  it('ends the follow when the Gateway says the model is gone, instead of polling a 404 forever', async () => {
+    // Measured 2026-12-15: chats whose model had been released kept waking every 5 s and the Gateway
+    // answered 404 ~700/hour. `model_not_found` ends the follow once; a transport failure does not.
+    const reader = vi.fn(async (): Promise<OwnModelStatus> => { throw new Error('ClikDeploy Gateway wake: private-deployment:big is not one of your models'); });
+    restore = readOwnModelStartsWith(reader);
+    followOwnModelStart('chat', 'private-deployment:big');
+    await vi.advanceTimersByTimeAsync(START_FOLLOW_EVERY_MS * 4);
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(events.at(-1)).toEqual({ sessionId: 'chat', ended: { ok: false, text: 'private-deployment:big is not one of your models any more. Start it again from Hosted AI.' } });
+  });
+
   it('a chat that moves to another model stops following, and clears its row', async () => {
     const reader = vi.fn(async (): Promise<OwnModelStatus> => downloading(1));
     restore = readOwnModelStartsWith(reader);
