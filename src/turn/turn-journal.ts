@@ -486,11 +486,11 @@ export async function completeTurnCheckpoint(
 export async function finishTurnCheckpoint(input: {
   state: HarnessState; session: HarnessSession; checkpoint: DurableTurnCheckpoint;
   invocation: Parameters<typeof recordInvocation>[1];
-  account: AiHarnessAccount; model?: string | null; prompter?: TurnRunOptions['prompter'];
+  account?: AiHarnessAccount; model?: string | null; prompter?: TurnRunOptions['prompter'];
   response: string; sources?: { vendor?: () => Promise<string | undefined> };
 }): Promise<string> {
   recordInvocation(input.state, input.invocation);
-  recordSuccessfulAccountTurn(input.account, input.model ?? undefined);
+  if (input.account) recordSuccessfulAccountTurn(input.account, input.model ?? undefined);
   showStopReason(input.prompter, input.invocation.usage?.stopReason);
   return completeTurnCheckpoint(input.session, input.checkpoint, input.response, input.sources ?? {});
 }

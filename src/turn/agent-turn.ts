@@ -12,13 +12,12 @@ import { isModelStartPhase } from '../harness/protocol/turn-pace.js';
 import { agentTurnUsage, runAgentSessionTurn } from '../gateway/harness.js';
 import { turnStopReason, type TurnUsage } from '../harness/protocol/turn-usage.js';
 import { localModelTurnHooks } from '../commands/ai/local-model.js';
-import { completeTurnCheckpoint, startTurnCheckpoint } from './turn-journal.js';
+import { completeTurnCheckpoint, finishTurnCheckpoint, startTurnCheckpoint } from './turn-journal.js';
 import type { TurnRunOptions } from './session-turn.js';
 import type { HarnessSession, HarnessState } from '../session/model.js';
 import { emitHarnessOutput } from '../harness/output.js';
 import { prepareAttachments } from '../session/attachments.js';
 import { setPlanMode, unfinishedUsageRecorder } from './turn-steps.js';
-import { recordInvocation, showStopReason } from './turn-output.js';
 import { isTurnCancelled } from '../agent/cancellation.js';
 import { agentTurnFailureKind } from './failover.js';
 import { usageExhaustedMessage } from './usage-exhausted.js';
@@ -283,16 +282,19 @@ async function runAgentTurnOn(input: {
     const loopStop = turnStopReason(harnessTurn.stopReason);
     if (loopStop && loopStop !== 'completed') usage.stopReason = loopStop;
     usageRecorded = true;
-    const harnessInvocation = recordInvocation(state, {
+    const harnessInvocation = {
       sessionId: session.id, accountId: attributedTo, provider: session.provider ?? attributedTo,
       // The model that answered: for Automatic the session names none.
       model: (gatewayService ? session.reported?.model : undefined) ?? session.model, startedAt, usage,
       // Which context profile the agent ran under, so an evaluation can
       // attribute time and quality to it (agent/context-profile.ts).
       contextProfile: harnessTurn.contextProfile,
+    };
+    const completedText = await finishTurnCheckpoint({
+      state, session, checkpoint, invocation: harnessInvocation, prompter, response: harnessTurn.text,
+      // The account the turn ran on: the one the loop attributed it to.
+      account: state.accounts.find((item) => item.id === attributedTo),
     });
-    const completedText = await completeTurnCheckpoint(session, checkpoint, harnessTurn.text);
-    showStopReason(prompter, usage.stopReason);
     if (harnessTurn.stalled) diagnostic('turn.stalled-call', 'The agent stopped repeating a call that kept failing and explained instead.');
     if (!prompter) {
       emitHarnessOutput({
