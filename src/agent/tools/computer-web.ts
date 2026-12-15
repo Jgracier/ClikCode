@@ -56,7 +56,7 @@ import { connectEmail } from '../computer/email-consent.js';
 import { beginJournal, noteStep, recordVerified } from '../computer/recipe-recorder.js';
 import { chooseValue, labelledCandidates } from '../computer/read-value.js';
 import { whyBlank } from '../computer/why-blank.js';
-import { identitySecretName, secretKindOfName, deleteNamedSecret, saveIdentitySecret, saveNamedSecret, type SecretKind } from '../computer/credential-vault.js';
+import { identitySecretName, scopedIdentity, secretKindOfName, deleteNamedSecret, saveNamedSecret, type SecretKind } from '../computer/credential-vault.js';
 import { VENDOR_MFA_DESTINATION } from '../computer/secret-destinations.js';
 import { lintRecipe } from '../computer/recipe-tools.js';
 import { oauthConnect } from '../computer/oauth-consent.js';
@@ -1802,11 +1802,12 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       if (chosen.kind === 'value' && !args.secret_name && !/key|secret|token|password|api/i.test(label) && scrubSecrets(chosen.value) === chosen.value) return { output: `${label}: ${chosen.value}${chosen.alternatives ? ` (${chosen.alternatives} other candidate${chosen.alternatives === 1 ? '' : 's'} on the page; use a more exact label if this is not it)` : ''}\nTo send it on: send_to values {"name":"${chosen.value}"}.` };
       const origin = new URL(page.url()).origin;
       const ownerForValue = args.owner?.trim() || args.identity?.trim() || await profileEmail(ctx.stateDir).catch(() => undefined);
-      const kindForValue = (['api-key', 'client-id', 'client-secret', 'access-token', 'refresh-token', 'password', 'signing-secret'] as SecretKind[]).includes(args.secret_kind as SecretKind) ? (args.secret_kind as SecretKind) : secretKindOfName(args.secret_name ?? '') ?? secretKindOfName(label) ?? 'client-id';
+      const kindForValue = (['api-key', 'client-id', 'client-secret', 'access-token', 'refresh-token', 'password', 'signing-secret'] as SecretKind[]).includes(args.secret_kind as SecretKind) ? (args.secret_kind as SecretKind) : secretKindOfName(args.secret_name ?? '') ?? secretKindOfName(label) ?? secretKindOfName(`x/${label}`) ?? 'client-id';
       const legacyName = args.secret_name?.trim() || `${new URL(page.url()).hostname.replace(/^www\./, '')}/${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
-      const name = ownerForValue ? identitySecretName(ownerForValue, kindForValue) : legacyName;
-      if (ownerForValue && name !== legacyName) await saveIdentitySecret(ctx.stateDir, ownerForValue, kindForValue, chosen.value, { url: origin, page: (() => { const u = new URL(page.url()); return `${u.origin}${u.pathname}`; })(), vendor: args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, ''), owner: ownerForValue, aliases: [legacyName] });
-      else await saveNamedSecret(ctx.stateDir, name, chosen.value, { url: origin, page: (() => { const u = new URL(page.url()); return `${u.origin}${u.pathname}`; })(), vendor: args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, ''), owner: ownerForValue });
+      const vendorForValue = args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, '');
+      const scopedForValue = ownerForValue ? scopedIdentity(ownerForValue, { vendor: vendorForValue, url: origin }, legacyName) : undefined;
+      const name = scopedForValue ? identitySecretName(scopedForValue, kindForValue) : legacyName;
+      await saveNamedSecret(ctx.stateDir, name, chosen.value, { url: origin, page: (() => { const u = new URL(page.url()); return `${u.origin}${u.pathname}`; })(), vendor: vendorForValue, owner: ownerForValue, ...(name !== legacyName ? { aliases: [legacyName] } : {}) });
       return { output: `${label}: read (${chosen.value.length} characters) and saved as "${name}"; it is not shown. Pass it on with send_to values {"<name>":"secret:${name}"}, e.g. {"to":"clikdeploy-connection","with":{"integration":"..."},"values":{"app_id":"secret:${name}"}}.` };
     }
     case 'observe': {
@@ -1988,11 +1989,14 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       const triggerLabel = args.target && !placeholder ? (await controlName(page, args.target)) ?? (REF.test(args.target.trim()) ? undefined : args.target.trim()) : undefined;
       const ownerForSecret = args.owner?.trim() || args.identity?.trim() || await profileEmail(ctx.stateDir).catch(() => undefined);
       const kindForSecret = (['api-key', 'client-id', 'client-secret', 'access-token', 'refresh-token', 'password', 'signing-secret'] as SecretKind[]).includes(args.secret_kind as SecretKind) ? (args.secret_kind as SecretKind) : secretKindOfName(args.secret_name ?? '') ?? 'api-key';
-      const identityName = ownerForSecret ? identitySecretName(ownerForSecret, kindForSecret) : undefined;
-      const name = identityName ?? args.secret_name?.trim() ?? `${new URL(page.url()).hostname.replace(/^www\./, '')}/key`;
+      const vendorForSecret = args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, '');
+      const scopedForSecret = ownerForSecret ? scopedIdentity(ownerForSecret, { vendor: vendorForSecret, url: new URL(page.url()).origin }, args.secret_name?.trim()) : undefined;
+      const identityName = scopedForSecret ? identitySecretName(scopedForSecret, kindForSecret) : undefined;
+      const legacyName = args.secret_name?.trim() ?? `${new URL(page.url()).hostname.replace(/^www\./, '')}/key`;
+      const name = identityName ?? legacyName;
       // The clipboard is one thing and a Copy button only works in the focused tab: captures take turns, each in front.
       const { length, shape, via, check, sent, alreadySavedAs } = await inOrder('clipboard', async () => { await page.bringToFront().catch(quiet('agent/tools/computer-web')); return captureSecret({ ...(args.paste ? { paste: true } : {}), stateDir: ctx.stateDir, page, name, signal: ctx.signal,
-        meta: { url: new URL(page.url()).origin, vendor: args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, ''), owner: ownerForSecret, ...(args.env ? { env: args.env } : {}) },
+        meta: { url: new URL(page.url()).origin, vendor: vendorForSecret, owner: ownerForSecret, ...(name !== legacyName ? { aliases: [legacyName] } : {}), ...(args.env ? { env: args.env } : {}) },
         ...(plan?.length ? { sendTo: plan } : {}),
         readKnown: async (last) => {
           const wanted = args.target?.trim();

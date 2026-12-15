@@ -179,7 +179,7 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
       if (options.sync) return computer.computerVaultSync(options.sync);
       if (options.url) return computer.computerSecretUrl(options.url);
       if (options.audit) return computer.computerVaultAudit();
-      if ((options as { migrateIdentity?: boolean })['migrate-identity'] || (options as { migrateIdentity?: boolean }).migrateIdentity) return computer.computerSecretsMigrate({ dryRun: !Boolean((options as { apply?: boolean }).apply) && Boolean((options as { 'dry-run'?: boolean })['dry-run'] ?? true), owner: options.owner });
+      if ((options as { migrateIdentity?: boolean }).migrateIdentity) return computer.computerSecretsMigrate({ dryRun: !Boolean((options as { apply?: boolean }).apply), owner: options.owner });
       return computer.computerSecrets(options.delete, options.backfill ? { ...(options.owner ? { owner: options.owner } : {}) } : undefined,
         options.export || options.import ? { ...(options.export ? { export: options.export } : {}), ...(options.import ? { import: options.import } : {}), ...(options.overwrite ? { overwrite: true } : {}) } : undefined);
     });
