@@ -25,39 +25,37 @@ else say({ type: 'result', is_error: false, result: 'done by ' + model });
 `);
   await chmod(join(dir, 'claude'), 0o700);
   vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH}`);
-  const g = (model: string) => ({ kind: 'gateway' as const, model });
-  const run = (routes: ReturnType<typeof g>[]) => runHeadlessAgent({ prompt: 'fixture', servers: {}, maxCalls: 3, maxMs: 8_000, stallMs: 8_000, stateDir: dir, routes });
-  return { dir, g, run };
+  const run = (gatewayModel: string) => runHeadlessAgent({ prompt: 'fixture', servers: {}, maxCalls: 3, maxMs: 8_000, stallMs: 8_000, stateDir: dir, gatewayModel });
+  return { dir, run };
 }
 
-describe('moving a run between model routes', () => {
-  it('switches on a limit, logs why, and holds the limited route so the next run skips it', async () => {
-    const { g, run } = await fixture();
-    const first = await run([g('limited'), g('good')]);
-    expect(first).toMatchObject({ text: 'done by good', route: 'gateway:good' });
-    expect(first.switches).toMatchObject([{ from: 'gateway:limited', to: 'gateway:good', reason: 'limit' }]);
-    expect(first.switches![0]!.until).toBeDefined();
-    const second = await run([g('limited'), g('good')]);
-    expect(second).toMatchObject({ text: 'done by good', route: 'gateway:good' });
-    expect(second.switches).toBeUndefined();
+describe('one Gateway model per run, never another', () => {
+  it('answers on the pinned model', async () => {
+    const { run } = await fixture();
+    const result = await run('good');
+    expect(result).toMatchObject({ text: 'done by good', route: 'gateway:good', model: 'good' });
+    expect(result.error).toBeUndefined();
   });
-  it('switches on a model that is not served', async () => {
-    const { g, run } = await fixture();
-    expect((await run([g('gone'), g('good')])).switches).toMatchObject([{ from: 'gateway:gone', reason: 'not-served' }]);
+  it('a limit ends the run on that model, with its error', async () => {
+    const { run } = await fixture();
+    const result = await run('limited');
+    expect(result.route).toBe('gateway:limited');
+    expect(result.error).toContain('Gateway (limited)');
+    expect(result.text).not.toContain('done by');
+    expect(result.calls).toBe(0);
   });
-  it('never switches away from a real error', async () => {
-    const { g, run } = await fixture();
-    const result = await run([g('broken'), g('good')]);
-    expect(result.switches).toBeUndefined();
+  it('an unserved model ends the run on that model, never on another', async () => {
+    const { run } = await fixture();
+    const result = await run('gone');
+    expect(result.route).toBe('gateway:gone');
+    expect(result.error).toContain('Gateway (gone)');
+    expect(result.text).not.toContain('done by');
+  });
+  it('a real error ends the run on that model', async () => {
+    const { run } = await fixture();
+    const result = await run('broken');
     expect(result.route).toBe('gateway:broken');
     expect(result.error).toBeDefined();
     expect(result.text).not.toContain('done by');
-  });
-  it('says so when every route is at a limit, and does not run a weaker one', async () => {
-    const { g, run } = await fixture();
-    await run([g('limited')]);
-    const result = await run([g('limited')]);
-    expect(result.error).toContain('Every capable route is at a limit');
-    expect(result.calls).toBe(0);
   });
 });

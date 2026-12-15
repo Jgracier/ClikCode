@@ -152,7 +152,7 @@ export const modelHandlers = {
       if (!value || isLocalModelName(value)) return localModelCommand(session, value);
       // Not a model this computer runs, so a Gateway model: both are the Gateway provider (hosted-models/), and the chat moves
       // to it with the model. Checked against the Gateway's list first, so a typo changes nothing and keeps the local model.
-      // Automatic comes back as null; the word stays, and the Gateway branch below turns it into Automatic.
+      // Auto comes back as null; the word stays, and the Gateway branch below turns it into Auto.
       value = (trusted && !isAutomaticModelWord(value) ? value : await chooseGatewayModel(value)) ?? value;
       trusted = true;
       await releaseHeldLocalModel(session.id);
@@ -168,7 +168,7 @@ export const modelHandlers = {
           panel: 'models',
           // The model and its price only: which provider serves it is the Gateway's decision.
           models: models.map((model) => ({ model: model.id, label: gatewayModelLabel(model), price: gatewayModelDetail(model) })),
-          selected: session.model ?? 'Automatic',
+          selected: session.model ?? 'Auto',
         });
       }
       const selectedModel = trusted && !isAutomaticModelWord(value) ? value : await chooseGatewayModel(value);

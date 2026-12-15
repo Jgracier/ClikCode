@@ -58,7 +58,7 @@ export interface HarnessTurnObserver {
    * replacing the last one for that id. Without an id, one standalone thought. */
   onThought?: (text: string, id?: string) => void;
   /** The model the server says is answering, each time that changes: the
-   * Gateway's pick for Automatic, or the model chosen. */
+   * Gateway's pick for Auto, or the model chosen. */
   onServedModel?: (model: string) => void;
   /** Something about the turn the user should be told beside the answer: the
    * vendor substituting another model, compacting the conversation. */

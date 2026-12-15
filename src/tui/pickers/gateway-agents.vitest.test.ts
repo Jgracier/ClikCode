@@ -37,7 +37,7 @@ describe('Gateway agents in /model', () => {
     const agents = [{ id: 'silas', name: 'Silas' }, { id: 'cliknet', name: 'ClikNet' }];
     const rows = gatewayPickerRows(list, agents, 'gpt', 'silas');
     expect(rows.map((row) => row.label)).toEqual(['Hosted AI…', 'No agent', '✓ Silas', 'ClikNet', 'Agent default', 'gpt']);
-    expect(rows.map((row) => row.group)).toEqual(['Hosted AI', 'Your agents (remote)', 'Your agents (remote)', 'Your agents (remote)', 'Automatic', 'Other']);
+    expect(rows.map((row) => row.group)).toEqual(['Hosted AI', 'Your agents (remote)', 'Your agents (remote)', 'Your agents (remote)', 'Auto', 'Other']);
     expect(rows[2]!.value).toEqual({ kind: 'agent', id: 'silas' });
     expect(rows[5]!.value).toEqual({ kind: 'model', id: 'gpt' });
   });
@@ -48,7 +48,7 @@ describe('Gateway agents in /model', () => {
     expect(customer.some((row) => row.value.kind === 'subscriptions')).toBe(false);
     const on = gatewayPickerRows({ auto: null, models: [{ id: 'gpt' }], subscriptions: true }, agents, 'gpt');
     expect(on[0]).toMatchObject({ label: '✓ Use subscriptions', value: { kind: 'subscriptions' }, group: 'Gateway' });
-    expect(on.map((row) => row.group)).toEqual(['Gateway', 'Hosted AI', 'Your agents (remote)', 'Your agents (remote)', 'Automatic', 'Other']);
+    expect(on.map((row) => row.group)).toEqual(['Gateway', 'Hosted AI', 'Your agents (remote)', 'Your agents (remote)', 'Auto', 'Other']);
     const off = gatewayPickerRows({ auto: null, models: [{ id: 'gpt' }], subscriptions: false }, agents, 'gpt');
     expect(off[0]).toMatchObject({ label: '○ Use subscriptions', value: { kind: 'subscriptions' } });
   });
@@ -116,8 +116,8 @@ createdAt: now, updatedAt: now, status: 'active',
 });
 
 describe('the Gateway model picker groups by maker', () => {
-  it('lists each maker under its own heading, Automatic first', () => {
+  it('lists each maker under its own heading, Auto first', () => {
     const rows = gatewayPickerRows({ auto: null, models: [{ id: 'g', maker: 'openai' }, { id: 'c', maker: 'anthropic' }, { id: 'u' }] }, [], null);
-    expect(rows.map((row) => [row.label, row.group])).toEqual([['Hosted AI…', 'Hosted AI'], ['Automatic', 'Automatic'], ['c', 'Anthropic'], ['g', 'OpenAI'], ['u', 'Other']]);
+    expect(rows.map((row) => [row.label, row.group])).toEqual([['Hosted AI…', 'Hosted AI'], ['Auto', 'Auto'], ['c', 'Anthropic'], ['g', 'OpenAI'], ['u', 'Other']]);
   });
 });

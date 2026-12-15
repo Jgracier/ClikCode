@@ -37,8 +37,8 @@ export function sessionModelLabel(session: HarnessSession, model: string | null 
     const agent = session.gatewayAgentName ?? 'Agent';
     return model ? `${agent} · ${model}` : agent;
   }
-  // Automatic is "Automatic" everywhere: which model the Gateway routed to is its business, and it does not say.
-  if (session.route === 'gateway') return session.model ? gatewaySessionModelLabel(model ?? session.model) : 'Automatic';
+  // Auto is "Auto" everywhere: which model the Gateway routed to is its business, and it does not say.
+  if (session.route === 'gateway') return session.model ? gatewaySessionModelLabel(model ?? session.model) : 'Auto';
   return nativeModelLabel(session.nativeHarness, model);
 }
 

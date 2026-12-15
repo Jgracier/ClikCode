@@ -39,7 +39,7 @@ export function statusText(this: TerminalHarnessPrompter, width: number): string
   // a fabricated one is not.
   const rawModel = harness?.modelArgvPrefix ? session.reported?.model ?? session.model ?? undefined : undefined;
   // A Gateway conversation shows the model that answered, as a vendor's
-  // report of its own model is shown: the one chosen, or for Automatic the
+  // report of its own model is shown: the one chosen, or for Auto the
   // Gateway's pick, named once its first frame says which. ClikCode Local's
   // model is its engine's catalog entry, named by label.
   const model = session.route === 'clikcode-local' ? localModelLabel(session.model)

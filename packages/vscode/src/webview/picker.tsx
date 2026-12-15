@@ -119,7 +119,7 @@ export function ProviderModelPicker(props: { mode: 'provider' | 'model'; model: 
   };
 
   // An agent is a step, not the end: choosing one marks it and keeps the menu open for a model
-  // (or Automatic), which closes it — the terminal's /model. Choosing the marked agent clears it.
+  // (or Auto), which closes it — the terminal's /model. Choosing the marked agent clears it.
   const chooseAgent = (agentId: string): void => {
     const before = models;
     const { list, choice } = toggleAgent(models, agentId);

@@ -92,7 +92,7 @@ export async function interactiveModelPicker(rl: HarnessPrompter, id: string): P
     ...(catalog.connect?.length ? [{ label: 'Connect a provider…', detail: `· ${catalog.connect.length} more in ${harness?.displayName ?? 'this harness'}`, value: '__connect__' }] : []),
     { label: 'Enter a model ID…', value: '__custom__' },
   ];
-  // No synthetic "Automatic provider default" row. It resolved to nothing the
+  // No synthetic "Auto provider default" row. It resolved to nothing the
   // user could see -- it set session.model to null and left the real model
   // whatever the vendor happened to pick -- and it sat at the top of the list
   // looking like a choice. A model picker lists models.
@@ -267,10 +267,10 @@ export function gatewayPickerRows(list: GatewayModelList, agents: readonly Gatew
     ...subscriptions,
     { label: 'Hosted AI…', detail: '· run a model on this computer (free, works offline) or on a ClikDeploy GPU', value: { kind: 'hosted' as const }, group: 'Hosted AI' },
     ...agentRows,
-    { label: currentAgent ? 'Agent default' : 'Automatic', detail: currentAgent
+    { label: currentAgent ? 'Agent default' : 'Auto', detail: currentAgent
       ? `${current ? '' : '· current '}· use this agent's configured pin or router`
       : `${current ? '' : '· current '}· the Gateway chooses`,
-      value: { kind: 'model' as const, id: 'auto' }, group: 'Automatic' },
+      value: { kind: 'model' as const, id: 'auto' }, group: 'Auto' },
     ...gatewayModelsByMaker(list.models).map((model) => {
       const price = gatewayModelDetail(model);
       return {
@@ -389,7 +389,7 @@ export async function gatewayModelPicker(rl: HarnessPrompter, id: string, curren
  * `undefined` = the Gateway routes; `null` = back to the models. */
 async function chooseModelSource(rl: HarnessPrompter, model: GatewayModelList['models'][number]): Promise<string | undefined | null> {
   const picked = await chooseOption(rl, `Choose a source for ${gatewayModelLabel(model)}`, [
-    { label: 'Automatic', detail: '· the Gateway routes it', value: 'auto' },
+    { label: 'Auto', detail: '· the Gateway routes it', value: 'auto' },
     ...(model.sources ?? []).map((source) => ({ label: source.id, detail: `· ${source.access}${sourceFacts(source)}`, value: source.id })),
   ]);
   if (picked === undefined || picked === null) return null;

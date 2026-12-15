@@ -19,7 +19,7 @@ function sessionProvider(session: HarnessSession): { id?: string; name?: string 
 }
 
 export function sessionEvent(session: HarnessSession, account?: string): Extract<IdeEvent, { type: 'session' }> {
-  // Automatic is `auto` and reads "Automatic": the model the Gateway routed to is not shown.
+  // Auto is `auto` and reads "Auto": the model the Gateway routed to is not shown.
   const automatic = session.route === 'gateway' && !session.model && !session.gatewayAgentId;
   const model = automatic ? 'auto' : session.reported?.model ?? session.model ?? undefined;
   const label = model ? sessionModelLabel(session, model) : undefined;

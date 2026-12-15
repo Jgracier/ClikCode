@@ -105,7 +105,7 @@ interface GatewayModelPrice {
   charged: { inMTok: number; outMTok: number };
 }
 
-/** What the Gateway says about Automatic itself. Never which model it picks:
+/** What the Gateway says about Auto itself. Never which model it picks:
  * the Gateway does not say, and the client must not show or lean on it. */
 interface GatewayAutoFacts { contextWindow?: number; maxOutput?: number; vision?: boolean }
 
@@ -307,7 +307,7 @@ export async function gatewayModels(
 const GATEWAY_AUTO_MODEL = 'auto';
 
 /** OpenAI's model list, as the Gateway sends it, to the list ClikCode shows:
- * `auto` is not a row: it supplies the facts Automatic runs under. */
+ * `auto` is not a row: it supplies the facts Auto runs under. */
 export function fromOpenAIModelList(data: readonly unknown[]): GatewayModelList {
   let auto: GatewayAutoFacts | null = null;
   const models: GatewayModel[] = [];

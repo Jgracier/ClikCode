@@ -5,7 +5,7 @@
  * writes the conversation's model on it into `routeModels`; arriving at one
  * reads that back, and for a conversation that never ran there, the model
  * the most recently used conversation on that route had. `null` is a choice
- * too (the Gateway's Automatic), and is remembered as one. */
+ * too (the Gateway's Auto), and is remembered as one. */
 import type { HarnessSession, HarnessState } from './model.js';
 
 /** `gateway`, `clikcode-local`, or the vendor harness's command; undefined for a conversation on none. */
