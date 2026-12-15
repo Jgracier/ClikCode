@@ -89,6 +89,10 @@ async function holdAnchorPage(stateDir: string, context: BrowserContext): Promis
  * "SwiftShader" renderer, the classic headless-server tell, where EGL reports the real card (measured 2026-11-20: "AMD Radeon 780M"). */
 export function hostChromeArgs(options: { headless: boolean; virtualDisplay: boolean }): string[] {
   return ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', '--disable-blink-features=AutomationControlled', '--disable-features=FedCm',
+    // A container (`clikcode service` sets CLIKCODE_BROWSER_NO_SANDBOX in its image): no user namespace
+    // to offer Chrome one, and the container's own isolation is the sandbox. A person's machine never
+    // sets it, so their Chrome keeps its sandbox.
+    ...(process.env.CLIKCODE_BROWSER_NO_SANDBOX === '1' ? ['--no-sandbox'] : []),
     ...(options.headless ? ['--window-size=1440,900'] : []),
     ...(options.virtualDisplay && !options.headless ? ['--ozone-platform=x11', '--use-gl=angle', '--use-angle=gl-egl'] : [])];
 }

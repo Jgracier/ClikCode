@@ -42,6 +42,11 @@ export async function runService(config: Conf, signal: AbortSignal): Promise<voi
   // and every vendor takes its device or pasted-code sign-in (gateway/login/url.ts).
   // A ClikDeploy remote terminal forwards a browser callback's port; nothing forwards one to this service.
   for (const name of ['DISPLAY', 'WAYLAND_DISPLAY', 'CLIKDEPLOY_REMOTE_TERMINAL']) delete process.env[name];
+  // A service turn's computer has no display anywhere: headed is impossible, so the browser runs
+  // headless (the same no-display rule the browser host applies on a server, made explicit here so a
+  // stray DISPLAY in the environment can never make it try). An image may also set
+  // CLIKCODE_BROWSER_NO_SANDBOX=1 for its container (browser-host.ts).
+  if (!process.env.CLIKCODE_BROWSER_HEADLESS) process.env.CLIKCODE_BROWSER_HEADLESS = '1';
   const [{ createServiceServer }, { machineBackend }] = await Promise.all([import('../service/server.js'), import('../service/backend.js')]);
   const backend = machineBackend(config);
   const server = createServiceServer(backend, { token: settings.token, log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`) });
