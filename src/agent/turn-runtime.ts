@@ -4,7 +4,7 @@ import { quiet } from '../runtime/lifecycle-log.js';
 import os from 'node:os';
 import path from 'node:path';
 import { ConversationStore } from './conversation.js';
-import { buildSystemPrompt, environmentNote, needsEnvironmentNote } from './context.js';
+import { buildSystemPrompt, environmentNote, needsEnvironmentNote, repoRootOf } from './context.js';
 import { FileCheckpointStore, newTurnId } from './file-checkpoints.js';
 import { loadPermissionRules } from './permissions.js';
 import { type PathScope } from './security.js';
@@ -195,7 +195,8 @@ export async function openTurn(input: AgentTurnInput): Promise<{ rt: TurnRuntime
   // Date and git state ride on the user message, not the system prompt, so
   // the prompt prefix stays cacheable across turns (context.ts). A sub-agent
   // lives for one task and its short prompt already carries the date.
-  const environment = !input.subagent && needsEnvironmentNote(items) ? `${await abortable(environmentNote({ cwd }), signal)}\n\n` : '';
+  const environment = !input.subagent && needsEnvironmentNote(items)
+    ? `${await abortable(repoRootOf(cwd).then((repoRoot) => environmentNote({ cwd, repoRoot })), signal)}\n\n` : '';
   // The user's hooks (hooks.ts): context for a conversation's first turn, and
   // the prompt-submit hook, which may refuse the prompt or add to it. A
   // sub-agent's prompt is the parent's, already through them.
