@@ -143,7 +143,7 @@ async function runOnRoute(options: HeadlessAgentOptions, trace: { route?: string
         }); }, 1000);
         try {
           const environment = await isolatedHelperEnvironment(route.harness, account, dir);
-          const text = await catalogTurn({ harness: route.harness, model, prompt, dir, environment, servers,
+          const text = await catalogTurn({ harness: route.harness, model: model ?? '', prompt, dir, environment, servers,
             signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal });
           return { text: scrubSecrets(text), calls: await callsMade(activity), timedOut, stalled, harness: route.harness, account: account.label, model, ...told, ...extra() };
         } catch (error) {
