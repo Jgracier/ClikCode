@@ -1,5 +1,5 @@
 /** Hosted AI on ClikDeploy: its planner picks the runtime and GPU for a Hugging Face model and bills per hour. */
-import { deployPrivateModel, offeredModelSourceSignIn, quotePrivateModel, quoteSummary, searchDeployableModels, type DeployableModel, type PrivateModelQuote } from '../gateway/private-models.js';
+import { deployPrivateModel, offeredModelSourceSignIn, privateModelProviderOffers, quotePrivateModel, quoteSummary, searchDeployableModels, type DeployableModel, type PrivateModelQuote } from '../gateway/private-models.js';
 import type { HostedAdapter, HostedPlan, HostedRow, HostedSelection } from './types.js';
 
 function parameters(count: number | undefined): string {
@@ -48,11 +48,20 @@ export const clikdeploy: HostedAdapter = {
     }
     quoted.set(row.id, { quote, model });
     const summary = quoteSummary(model, quote);
+    const quantLabel = quote.quant?.label ?? null;
+    const sources = await privateModelProviderOffers(model, quantLabel, signal);
+    const providerOffers = sources.flatMap(({ provider, name, modelQuote }) => {
+      if (!provider || !name || modelQuote?.billing !== 'hourly' || !Number.isFinite(modelQuote.usdPerHour)) return [];
+      const ready = modelQuote.readySeconds;
+      const detail = [perHour(modelQuote.usdPerHour), modelQuote.machine, ready == null ? '' : `~${Math.ceil(ready / 60)} min to ready`].filter(Boolean).join(' · ');
+      return [{ name, detail, row: { ...row, placement: { provider, quantLabel } } }];
+    });
     return {
       title: summary.title,
       lines: summary.body.split('\n'),
       confirm: `Start · ${perHour(quote.pricePerHour)}`,
       costly: true,
+      ...(providerOffers.length ? { providerOffers } : {}),
       // The price, what it runs on, and the speed as the planner estimates it: what a choice between here and there turns on.
       summary: [perHour(quote.pricePerHour), quote.sku?.displayName, quote.throughput?.decodeTokensPerSec ? `~${Math.round(quote.throughput.decodeTokensPerSec)} tok/s` : '']
         .filter(Boolean).join(' · '),
@@ -62,7 +71,7 @@ export const clikdeploy: HostedAdapter = {
   async start(row): Promise<HostedSelection> {
     const shown = quoted.get(row.id) ?? { quote: await quotePrivateModel(row.id), model: models.get(row.id) ?? { sourceId: 'huggingface', modelId: row.id, displayName: row.label, gated: row.gated === true } };
     quoted.delete(row.id);
-    const deployment = await deployPrivateModel(shown.model, shown.quote);
+    const deployment = await deployPrivateModel(shown.model, shown.quote, row.placement);
     // The deployment just created, never its public model name: the create response establishes ownership.
     return { route: 'gateway', model: deployment.gatewayModelId, any: true };
   },

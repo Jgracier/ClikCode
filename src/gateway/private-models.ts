@@ -64,7 +64,7 @@ export async function request<T>(path: string, init: { method?: 'GET' | 'POST'; 
   } | undefined;
   if (!response.ok) {
     const message = typeof payload?.error === 'string' ? payload.error : payload?.error?.message ?? payload?.message;
-    throw new Error(message || `ClikDeploy model request failed (HTTP ${response.status})`);
+    throw Object.assign(new Error(message || `ClikDeploy model request failed (HTTP ${response.status})`), { status: response.status });
   }
   if (!payload || !('data' in payload)) throw new Error('ClikDeploy returned an invalid model response.');
   return payload.data as T;
@@ -82,14 +82,37 @@ export async function quotePrivateModel(modelId: string, signal?: AbortSignal): 
   return request<PrivateModelQuote>(`/api/models/resolve?${params}`, signal ? { signal } : {});
 }
 
-/** Create through the shared planner. Omitting gpuType lets ClikDeploy select compute. */
-export async function deployPrivateModel(model: DeployableModel, quote: PrivateModelQuote): Promise<{ id: string; modelId: string; status: string; gatewayModelId: string }> {
+interface ModelProviderOffer {
+  provider: string;
+  name: string;
+  modelQuote?: { machine: string; usdPerHour: number; readySeconds?: number; billing: 'hourly' | 'per-second' };
+}
+
+export async function privateModelProviderOffers(model: DeployableModel, quantLabel: string | null, signal?: AbortSignal): Promise<ModelProviderOffer[]> {
+  const params = new URLSearchParams({ hardware: 'gpu', billing: 'serverless', source: model.sourceId, modelId: model.modelId });
+  if (quantLabel) params.set('quant', quantLabel);
+  try {
+    const result = await request<{ sources: ModelProviderOffer[] }>(`/api/admin/compute/sources?${params}`, signal ? { signal } : {});
+    return Array.isArray(result?.sources) ? result.sources : [];
+  } catch (error) {
+    // A regular Gateway key is denied here. The automatic model quote is still available.
+    if (!(error instanceof Error && 'status' in error && [401, 403, 404].includes(Number(error.status)))) {
+      quiet('gateway/model-provider-offers')(error);
+    }
+    return [];
+  }
+}
+
+/** Create through the shared planner, with a provider restriction only when the operator chose one. */
+export async function deployPrivateModel(model: DeployableModel, quote: PrivateModelQuote, placement?: { provider: string; quantLabel: string | null }): Promise<{ id: string; modelId: string; status: string; gatewayModelId: string }> {
+  const quantLabel = placement ? placement.quantLabel : quote.quant?.label;
   const deployment = await request<{ id: string; modelId: string; status: string }>('/api/models/deployments', {
     method: 'POST',
     body: {
       sourceId: model.sourceId,
       modelId: model.modelId,
-      ...(quote.quant?.label ? { quantLabel: quote.quant.label } : {}),
+      ...(quantLabel ? { quantLabel } : {}),
+      ...(placement ? { provider: placement.provider } : {}),
     },
   });
   if (typeof deployment?.id !== 'string' || !deployment.id.trim()) {

@@ -7,6 +7,10 @@ vi.mock('../slash/handlers.js', () => ({ aiSessionCommand: vi.fn() }));
 // What ClikDeploy answers, and whether the user said to always start a GPU, are the test's to set.
 const cloud = vi.hoisted(() => ({ refuse: false, always: true, quoted: [] as string[], signIn: undefined as { sourceId: string; connectorId: string; name: string } | undefined, setAlways: undefined as unknown }));
 vi.mock('../../gateway/own-models.js', () => ({ alwaysStartOwnModels: () => cloud.always, setAlwaysStartOwnModels: () => undefined }));
+const placement = vi.hoisted(() => ({
+  offers: [] as Array<{ provider: string; name: string; modelQuote: { billing: string; usdPerHour: number; machine: string } }>,
+  deploy: vi.fn(async (..._args: unknown[]) => ({ id: 'dep-1', modelId: 'owner/model', status: 'LOADING', gatewayModelId: 'private-deployment:dep-1' })),
+}));
 const local = vi.hoisted(() => ({ choices: [] as Array<{ id: string; label: string; repo?: string; detail: string; brief?: string; fits: boolean; recommended: boolean; downloadBytes: number }> }));
 vi.mock('../../local-models/index.js', () => ({ localModelChoices: async () => local.choices }));
 const route = vi.hoisted(() => ({ selectProviderConversation: vi.fn(async () => 'moved') }));
@@ -22,10 +26,11 @@ vi.mock('../../gateway/private-models.js', () => ({
   },
   offeredModelSourceSignIn: async () => cloud.signIn,
   quoteSummary: () => ({ title: 'model on ClikDeploy', body: 'GPU: GPU' }),
-  deployPrivateModel: async () => ({ id: 'dep-1', modelId: 'owner/model', status: 'LOADING', gatewayModelId: 'private-deployment:dep-1' }),
+  privateModelProviderOffers: async () => placement.offers,
+  deployPrivateModel: placement.deploy,
 }));
 
-beforeEach(() => { cloud.signIn = undefined; cloud.refuse = false; cloud.always = true; cloud.quoted.length = 0; local.choices = []; vi.mocked(aiSessionCommand).mockClear(); route.selectProviderConversation.mockClear(); });
+beforeEach(() => { placement.offers = []; placement.deploy.mockClear(); cloud.signIn = undefined; cloud.refuse = false; cloud.always = true; cloud.quoted.length = 0; local.choices = []; vi.mocked(aiSessionCommand).mockClear(); route.selectProviderConversation.mockClear(); });
 
 it('selects the newly created private deployment without a model-list publication race', async () => {
   const select = vi.fn(async (_title, rows) => rows[0].value);
@@ -150,4 +155,17 @@ it('goes back to the list when the question is left with Esc, and starts nothing
   await interactiveHostedPicker({ select, panel: () => undefined } as never, 'gw');
   expect(asked).toEqual(['Hosted AI', 'Qwen3.5 4B', 'Hosted AI']);
   expect(aiSessionCommand).not.toHaveBeenCalled();
+});
+
+it('shows compatible provider offers even with automatic starting enabled and deploys the choice', async () => {
+  placement.offers = [
+    { provider: 'runpod', name: 'RunPod', modelQuote: { billing: 'hourly', usdPerHour: 0.44, machine: '1 GPU · 24 GB' } },
+    { provider: 'vast', name: 'Vast', modelQuote: { billing: 'hourly', usdPerHour: 0.38, machine: '1 GPU · 24 GB' } },
+  ];
+  const title = 'Where should owner/model run?';
+  const { asked, picker } = asking({ [title]: (rows) => rows.find((row) => row.label === 'Vast')!.value });
+  await interactiveHostedPicker(picker, 'gw');
+  expect(asked[1]!.rows.map((row) => row.label)).toEqual(['Auto · ClikDeploy', 'RunPod', 'Vast']);
+  expect(asked[1]!.rows[2]!.detail).toContain('$0.38/hour');
+  expect(placement.deploy.mock.calls[0]![2]).toEqual({ provider: 'vast', quantLabel: null });
 });

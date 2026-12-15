@@ -23,6 +23,8 @@ export interface HostedRow {
   /** The Hugging Face repo ClikDeploy can plan this model from. A model for this computer is a repo too (its GGUF weights), so the same
    * model can be priced to run on a GPU. */
   repo?: string;
+  /** Chosen from the model-specific ClikDeploy offers. The server authorizes and rechecks this pin. */
+  placement?: { provider: string; quantLabel: string | null };
 }
 
 /** What starting one takes, said before anything is spent or downloaded. */
@@ -43,6 +45,7 @@ export interface HostedPlan {
   /** The same model run somewhere else, offered beside this plan: a model that fits this computer can also run on ClikDeploy, priced
    * by its planner. Absent when it cannot (it does not fit here, the Gateway is not signed in, or it did not answer in time). */
   alternative?: { row: HostedRow; plan: HostedPlan };
+  providerOffers?: Array<{ name: string; detail: string; row: HostedRow }>;
 }
 
 /** Where the chat goes once the model is ready. */
