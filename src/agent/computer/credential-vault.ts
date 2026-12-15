@@ -688,22 +688,20 @@ export const SECRET_KINDS = ['api-key', 'client-id', 'client-secret', 'access-to
 export type SecretKind = typeof SECRET_KINDS[number];
 /** The explicit kind a legacy name's suffix means, when it means one. */
 export function secretKindOfName(name: string): SecretKind | undefined {
-  const suffix = name.trim().toLowerCase().split('/').slice(1).join('/');
-  if (!suffix) return undefined;
-  const alias: Record<string, SecretKind> = {
-    'api-key': 'api-key', apikey: 'api-key', api_key: 'api-key', 'secret-key': 'api-key', secret: 'api-key', key: 'api-key', 'api-token': 'access-token', 'access-token': 'access-token', 'auth-token': 'access-token', token: 'access-token',
-    'client-id': 'client-id', clientid: 'client-id', client_id: 'client-id', appid: 'client-id', 'app-id': 'client-id', 'api-key-id': 'client-id',
-    'client-secret': 'client-secret', clientsecret: 'client-secret', client_secret: 'client-secret', 'api-secret': 'client-secret', 'app-secret': 'client-secret', 'connectors-client-secret': 'client-secret',
-    'refresh-token': 'refresh-token', password: 'password', 'signing-secret': 'signing-secret',
-  };
-  if (alias[suffix]) return alias[suffix];
-  if (/(?:client[-_ ]?id|app[-_ ]?id|application[-_ ]?id)$/.test(suffix)) return 'client-id';
-  if (/(?:client[-_ ]?secret|api[-_ ]?secret|app[-_ ]?secret)$/.test(suffix)) return 'client-secret';
-  if (/signing/.test(suffix)) return 'signing-secret';
-  if (/refresh/.test(suffix)) return 'refresh-token';
-  if (/password|passwd/.test(suffix)) return 'password';
-  if (/access[-_ ]?token|auth[-_ ]?token|(^|[-_])token$/.test(suffix)) return 'access-token';
-  if (/api[-_ ]?key|(^|[-_])key$/.test(suffix)) return 'api-key';
+  const lower = name.trim().toLowerCase();
+  const suffix = lower.split('/').slice(1).join('/');
+  const hay = suffix || lower;
+  if (lower === 'sms-twilio/sid') return 'client-id';
+  if (/(client[-_ ]?secret|api[-_ ]?secret|app[-_ ]?secret|connectors-client-secret)/.test(hay)) return 'client-secret';
+  if (/(client[-_ ]?id|api[-_ ]?key[-_ ]?id|app[-_ ]?id|application[-_ ]?id)/.test(hay)) return 'client-id';
+  if (/signing/.test(hay)) return 'signing-secret';
+  if (/refresh/.test(hay)) return 'refresh-token';
+  if (/password|passwd/.test(hay)) return 'password';
+  if (/(access[-_ ]?token|auth[-_ ]?token|bearer|session[-_ ]?token)/.test(hay)) return 'access-token';
+  if (/(^|[-_])token($|[-_])/.test(hay)) return 'access-token';
+  if (/(api[-_ ]?key|secret[-_ ]?key|access[-_ ]?key|private[-_ ]?key|service[-_ ]?key|personal[-_ ]?api[-_ ]?key|webmaster[-_ ]?api[-_ ]?key|(^|[-_])key($|[-_]))/.test(hay)) return 'api-key';
+  if (hay === 'key' || hay === 'secret' || hay.endsWith('/key') || hay.endsWith('/secret')) return 'api-key';
+  if (/(^|[-_])secret($|[-_])/.test(hay)) return 'client-secret';
   return undefined;
 }
 /** The name one credential has: the identity it belongs to, then its kind. Lowercased, as the file name is. */
@@ -720,6 +718,35 @@ export function parseIdentitySecretName(name: string): { identity: string; kind:
   if (!SECRET_KINDS.includes(kind)) return undefined;
   return { identity: name.slice(0, slash).toLowerCase(), kind };
 }
+/** The account identity a vendor-scoped credential belongs to: owner at that vendor/site (`user@example.com@twilio.com`). */
+export function scopedIdentity(owner: string, meta?: { vendor?: string; url?: string }, name?: string): string | undefined {
+  const who = owner.trim().toLowerCase();
+  if (!who) return undefined;
+  let scope = (meta?.vendor ?? '').trim().toLowerCase();
+  if (!scope && meta?.url) {
+    try { scope = new URL(meta.url).hostname.replace(/^www\./, '').toLowerCase(); } catch { /* fall through to the name */ }
+  }
+  if (!scope && name) {
+    const first = name.split('/')[0]?.trim().toLowerCase() ?? '';
+    scope = first.replace(/^www\./, '');
+    // Strip connector prefixes repeatedly: twilio-twilio-voice-v1 -> twilio; app.netlify.com stays the host scope.
+    while (scope.includes('-') && !scope.includes('.')) {
+      const parts = scope.split('-');
+      if (parts.length > 1 && parts[0] === parts[1]) { scope = parts.slice(1).join('-'); continue; }
+      break;
+    }
+    scope = scope.replace(/-v\d+.*$/, '');
+  }
+  scope = scope.trim().toLowerCase();
+  if (!scope) return undefined;
+  if (/^[a-z0-9+._-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(who)) return `${who}@${scope}`;
+  return who;
+}
+/** The scoped canonical name for one credential (`owner@vendor/kind`), or undefined without an owner. */
+export function scopedSecretName(owner: string, meta: { vendor?: string; url?: string } | undefined, name: string | undefined, kind: SecretKind): string | undefined {
+  const identity = scopedIdentity(owner, meta, name);
+  return identity ? identitySecretName(identity, kind) : undefined;
+}
 /** One credential, asked for by who it belongs to and what it is -- never by the vendor that saved it. */
 export async function readIdentitySecret(stateDir: string, identity: string, kind: SecretKind): Promise<string> {
   return readNamedSecret(stateDir, identitySecretName(identity, kind));
@@ -728,6 +755,18 @@ export async function saveIdentitySecret(stateDir: string, identity: string, kin
   const name = identitySecretName(identity, kind);
   await saveNamedSecret(stateDir, name, value, meta);
   return name;
+}
+/** One vendor-scoped credential, asked for by owner, vendor/site and kind -- never by a connector name. */
+export async function readScopedSecret(stateDir: string, owner: string, meta: { vendor?: string; url?: string } | undefined, name: string | undefined, kind: SecretKind): Promise<string> {
+  const scoped = scopedSecretName(owner, meta, name, kind);
+  if (!scoped) throw new CredentialError('No owner is known for that credential.');
+  return readNamedSecret(stateDir, scoped);
+}
+export async function saveScopedSecret(stateDir: string, owner: string, meta: SecretInput, name: string | undefined, kind: SecretKind, value: string): Promise<string> {
+  const scoped = scopedSecretName(owner, meta, name, kind);
+  if (!scoped) throw new CredentialError('No owner is known for that credential.');
+  await saveNamedSecret(stateDir, scoped, value, { ...meta, owner, ...(name && name.toLowerCase() !== scoped ? { aliases: [name] } : {}) });
+  return scoped;
 }
 
 /** Who a legacy entry belongs to, for the default migration: its recorded owner, else the one profile email, else its Twilio number. */
@@ -755,13 +794,22 @@ export async function migrateVaultToIdentityNames(stateDir: string, options: { d
     const settings = JSON.parse(await fs.readFile(path.join(stateDir, 'computer', 'settings.json'), 'utf8')) as { smsTwilio?: { number?: string; account?: string } };
     twilio = settings.smsTwilio;
   } catch { /* no Twilio setting: those entries keep their names */ }
+  let profileOwner: string | undefined;
+  try {
+    const profiles = await readVaultRecords<{ label?: string; fields?: Record<string, string> }>(stateDir, 'profile');
+    const standard = (fields: Record<string, string> | undefined): number => fields ? Object.keys(fields).length : 0;
+    const ordered = [...profiles].sort((a, b) => Number((b.value.label ?? '').toLowerCase() === 'personal') - Number((a.value.label ?? '').toLowerCase() === 'personal') || standard(b.value.fields) - standard(a.value.fields));
+    profileOwner = ordered.map(({ value }) => value.fields?.sso_email || value.fields?.email).find(Boolean);
+  } catch { /* profiles unreadable: recorded owners and the fallback still apply */ }
   return migrateIdentitySecrets(stateDir, {
     identityOf: (entry) => {
-      if (entry.meta?.owner?.trim()) return entry.meta.owner.trim();
+      if (entry.meta?.owner?.trim()) return scopedIdentity(entry.meta.owner, entry.meta, entry.name);
       const lower = entry.name.toLowerCase();
       if (lower.startsWith('sms-twilio/') && twilio?.number) return lower.endsWith('/sid') ? twilio.account : twilio.number;
       if (lower.startsWith('sms-twilio/') && twilio?.account && lower.endsWith('/sid')) return twilio.account;
-      return options.fallbackOwner;
+      if (lower.startsWith('profile/') || lower.startsWith('email/')) return undefined;
+      const owner = profileOwner ?? options.fallbackOwner;
+      return owner ? scopedIdentity(owner, entry.meta, entry.name) : undefined;
     },
     kindOf: (entry) => entry.name.toLowerCase() === 'sms-twilio/sid' ? 'client-id' : secretKindOfName(entry.name),
   }, options);

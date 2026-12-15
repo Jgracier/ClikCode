@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { allSavedLogins, auditVault, markSecretRefused, migrateIdentitySecrets, namedSecretInfo, readNamedSecret, saveIdentitySecret, saveNamedSecret, readIdentitySecret, UNKNOWN_ACCOUNT, forgetSavedLogins, loginLabel, lockCredentialVault, removeSavedLogin, sameSite, saveLoginFields, savedLoginFields, savedLoginsForSite, setLoginRejected, siteKey } from './credential-vault.js';
+import { allSavedLogins, auditVault, markSecretRefused, migrateIdentitySecrets, migrateVaultToIdentityNames, scopedIdentity, namedSecretInfo, readNamedSecret, saveIdentitySecret, saveNamedSecret, readIdentitySecret, UNKNOWN_ACCOUNT, forgetSavedLogins, loginLabel, lockCredentialVault, removeSavedLogin, sameSite, saveLoginFields, savedLoginFields, savedLoginsForSite, setLoginRejected, siteKey } from './credential-vault.js';
 
 let dir = '';
 afterEach(async () => { if (dir) { lockCredentialVault(dir); await rm(dir, { recursive: true, force: true }); dir = ''; } });
@@ -221,6 +221,34 @@ describe('a secret is named by the identity it belongs to', () => {
     expect((await namedSecretInfo(dir)).map((entry) => entry.name).sort()).toEqual(['+15555550102/api-key', '+15555550102/auth-token']);
   });
 });
+
+
+  it('scopes the same owner per vendor so different vendors do not collide', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
+    expect(scopedIdentity('user@example.com', { vendor: 'twilio' }, 'twilio/key')).toBe('user@example.com@twilio');
+    await saveNamedSecret(dir, 'user@example.com@twilio/api-key', 'twilio-value', { vendor: 'twilio', url: 'https://twilio.com', owner: 'user@example.com' });
+    await saveNamedSecret(dir, 'user@example.com@groq/api-key', 'groq-value', { vendor: 'groq', url: 'https://groq.com', owner: 'user@example.com' });
+    expect(await readNamedSecret(dir, 'user@example.com@twilio/api-key')).toBe('twilio-value');
+    expect(await readNamedSecret(dir, 'user@example.com@groq/api-key')).toBe('groq-value');
+    expect((await namedSecretInfo(dir)).map((e) => e.name).sort()).toEqual(['user@example.com@groq/api-key', 'user@example.com@twilio/api-key']);
+  });
+
+  it('default migration keeps different vendors separate and folds only matching copies', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
+    const twilio = { vendor: 'twilio', url: 'https://twilio.com', owner: 'user@example.com' };
+    const groq = { vendor: 'groq', url: 'https://groq.com', owner: 'user@example.com' };
+    await saveNamedSecret(dir, 'twilio/key', 'twilio-value', twilio);
+    await saveNamedSecret(dir, 'twilio-twilio-voice-v1/key', 'twilio-value', twilio);
+    await saveNamedSecret(dir, 'groq/key', 'groq-value', groq);
+    const result = await migrateVaultToIdentityNames(dir, {});
+    expect(result.conflicting).toEqual([]);
+    expect(await readNamedSecret(dir, 'user@example.com@twilio/api-key')).toBe('twilio-value');
+    expect(await readNamedSecret(dir, 'user@example.com@groq/api-key')).toBe('groq-value');
+    expect(await readNamedSecret(dir, 'twilio/key')).toBe('twilio-value');
+    expect(await readNamedSecret(dir, 'groq/key')).toBe('groq-value');
+    expect(JSON.stringify(result)).not.toContain('twilio-value');
+    expect(JSON.stringify(result)).not.toContain('groq-value');
+  });
 
 describe('migrating vendor-named copies to identity names', () => {
   const say = {
