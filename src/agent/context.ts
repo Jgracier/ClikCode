@@ -18,6 +18,7 @@ import type { ConversationItem, TokenUsage } from './model-client.js';
 import { OUTPUT_CAPS, readDenyReason, resolvePath } from './security.js';
 import { CONVERSATION_TOOLS_NOTE } from '../search/tools.js';
 import { fallback } from '../runtime/lifecycle-log.js';
+import { estimateRequestTokens } from './context-view.js';
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
 const MEMORY_CAP_BYTES = 32 * 1024;
@@ -274,31 +275,14 @@ export async function environmentNote(input: { cwd: string; now?: Date; git?: Gi
 
 // ── token estimation ─────────────────────────────────────────────────────────
 
-function estimateTextTokens(text: string): number {
-  return Math.ceil(text.length / 4);
-}
-
-/** Tokens one image is taken to cost: about what a model charges for a
- * picture at the size it scales one to (~1.15 megapixels / 750). */
-const IMAGE_TOKENS = 1_600;
-
-function estimateItemTokens(item: ConversationItem): number {
-  switch (item.type) {
-    case 'text': return estimateTextTokens(item.text) + 4 + (item.images?.length ?? 0) * IMAGE_TOKENS;
-    case 'summary': return estimateTextTokens(item.text) + 4;
-    case 'reasoning': return estimateTextTokens(item.text) + estimateTextTokens(item.signature ?? item.redactedData ?? '') + 4;
-    case 'tool_call': return estimateTextTokens(item.name) + estimateTextTokens(JSON.stringify(item.args)) + 8;
-    case 'tool_result': return estimateTextTokens(item.output) + 8 + (item.images?.length ?? 0) * IMAGE_TOKENS;
-  }
-}
-
-/** Server-reported input size is authoritative when present (it already
- * includes the system prompt and tool schemas); chars/4 is the fallback. */
+/** The shared estimate (context-view.ts), plus what already ran in this turn when the provider's own count is
+ * older: the server's count is authoritative for the history it covered, and the rest is estimated the same way
+ * as everything else, so the gauge and the fit never disagree. */
 export function estimateContextTokens(system: string, items: readonly ConversationItem[], lastUsage?: TokenUsage, itemsSinceUsage: readonly ConversationItem[] = []): number {
   if (typeof lastUsage?.input === 'number' && lastUsage.input > 0) {
-    return lastUsage.input + (lastUsage.output ?? 0) + itemsSinceUsage.reduce((sum, item) => sum + estimateItemTokens(item), 0);
+    return lastUsage.input + (lastUsage.output ?? 0) + estimateRequestTokens('', itemsSinceUsage, []);
   }
-  return estimateTextTokens(system) + items.reduce((sum, item) => sum + estimateItemTokens(item), 0);
+  return estimateRequestTokens(system, items, []);
 }
 
 /** A small result page in bytes, scaled down for small windows. Full outputs
