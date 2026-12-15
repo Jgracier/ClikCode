@@ -89,6 +89,25 @@ describe('a turn request', () => {
   it('is read from its body', () => {
     expect(parseTurnRequest({ accountId: 'a', messages: [{ role: 'user', content: 'hi' }], timeoutMs: 10 ** 9, maxTurns: 3.7 }))
       .toEqual({ accountId: 'a', messages: [{ role: 'user', content: 'hi' }], timeoutMs: 3_600_000, maxTurns: 3 });
+    // The computer option rides beside mcp, read as given (maxCalls clamped to the server's own cap).
+    expect(parseTurnRequest({ accountId: 'a', messages: [{ role: 'user', content: 'hi' }], computer: { tab: 'agent-x', profile: 'vendor-x', egress: 'home', blockUrls: ['^https://login\\.'], allowTools: ['browser_use'], captchaVoters: 'gpt-4.1-mini', maxCalls: 99_999 } }))
+      .toEqual({ accountId: 'a', messages: [{ role: 'user', content: 'hi' }], computer: { tab: 'agent-x', profile: 'vendor-x', egress: 'home', blockUrls: ['^https://login\\.'], allowTools: ['browser_use'], captchaVoters: 'gpt-4.1-mini', maxCalls: 5000 } });
+    // Absent stays absent (the old shape), and an empty computer object is the defaults, not an error.
+    expect(parseTurnRequest({ accountId: 'a', messages: [{ role: 'user', content: 'hi' }], computer: {} }))
+      .toEqual({ accountId: 'a', messages: [{ role: 'user', content: 'hi' }], computer: {} });
+    // Present but wrong is refused at the door: a name the browser would refuse, a desktop tool, an
+    // uncompilable block pattern, a voter list that is not model names, an unnameable tool rule.
+    const bad = (computer: unknown) => parseTurnRequest({ accountId: 'a', messages: [{ role: 'user', content: 'hi' }], computer });
+    expect(bad({ profile: 'Bad_Name' })).toHaveProperty('error');
+    expect(bad({ egress: 'Bad Name' })).toHaveProperty('error');
+    expect(bad({ allowTools: ['computer_use'] })).toHaveProperty('error');
+    expect(bad({ allowTools: ['clikcode__*'] })).toHaveProperty('error');
+    expect(bad({ allowTools: ['mcp__clikcode__computer_use'] })).toHaveProperty('error');
+    expect(bad({ blockUrls: ['['] })).toHaveProperty('error');
+    expect(bad({ captchaVoters: 'not a model!' })).toHaveProperty('error');
+    expect(bad({ allowTools: ['bad rule!'] })).toHaveProperty('error');
+    expect(bad({ maxCalls: 0 })).toHaveProperty('error');
+    expect(bad('yes')).toHaveProperty('error');
     expect(parseTurnRequest({ messages: [] })).toEqual({ error: 'accountId is required' });
     expect(parseTurnRequest({ accountId: 'a', messages: [{ role: 'user', content: 1 }] })).toHaveProperty('error');
     expect(parseTurnRequest({ accountId: 'a', messages: [{ role: 'user', content: 'x' }], mcp: { url: 'https://x', headers: { a: 1 } } })).toHaveProperty('error');

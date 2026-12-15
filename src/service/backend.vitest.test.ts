@@ -128,10 +128,14 @@ describe('the machine backend', () => {
     const backend = machineBackend({} as Conf);
 
     const seen: { session?: unknown; prompt?: string; run?: TurnRunOptions } = {};
+    const { globalMcpServers } = await import('../harness/transport/acp-mcp-servers.js');
+    const seenServers: Array<{ name: string; transport: string }> = [];
     vendor.turn = async (id, prompt, run) => {
       seen.session = (await readState({ transcripts: [id] })).sessions.find((item) => item.id === id);
       seen.prompt = prompt;
       seen.run = run;
+      // What the turn's transports would be handed (withTurnMcpServers' store).
+      seenServers.push(...(await globalMcpServers('codex')).map((server) => ({ name: server.name, transport: server.transport })));
       run.prompter!.response('pong');
       run.prompter!.setTurnUsage({ input: 5, output: 1, stopReason: 'completed' });
     };
@@ -140,6 +144,8 @@ describe('the machine backend', () => {
     expect(events).toEqual([{ type: 'text', text: 'pong' }, { type: 'usage', inputTokens: 5, outputTokens: 1 }, { type: 'done', stopReason: 'completed' }]);
     expect(seen.session).toMatchObject({ accountId: 'acct', nativeHarness: 'codex', route: 'local', model: 'gpt-5', permissionMode: 'bypass' });
     expect(seen.run?.pinnedAccount).toBe(true);
+    // No computer asked for: no computer server (the old shape, unchanged).
+    expect(seenServers).toEqual([]);
     expect(seen.prompt).toContain('Be brief.');
     // Not kept: the caller holds its own conversation.
     expect((await readState()).sessions).toEqual([]);
@@ -162,6 +168,40 @@ describe('the machine backend', () => {
     const slow: TurnEvent[] = [];
     await backend.runTurn({ accountId: 'acct', messages: [{ role: 'user', content: 'ping' }], timeoutMs: 20 }, (event) => slow.push(event), new AbortController().signal);
     expect(slow).toEqual([{ type: 'error', reason: 'timeout', message: expect.any(String) }]);
+  });
+
+  it('mounts the computer server beside the platform one when the turn asks for it', async () => {
+    const profile = join(root, 'profiles', 'codex', 'acct');
+    await mkdir(profile, { recursive: true });
+    await writeFile(join(profile, 'auth.json'), codexAuth('person@example.com'));
+    const state = await readState();
+    state.accounts.push({ id: 'acct', provider: 'openai', label: 'person@example.com', authKind: 'vendor-cli', models: [], status: 'ready', credentialRef: 'native:codex', nativeProfile: { env: 'CODEX_HOME', path: profile } });
+    await writeState(state);
+    const backend = machineBackend({} as Conf);
+    const { globalMcpServers } = await import('../harness/transport/acp-mcp-servers.js');
+    let handed: Array<{ name: string; transport: string }> = [];
+    vendor.turn = async (_id, _prompt, run) => {
+      handed = (await globalMcpServers('codex')).map((server) => ({ name: server.name, transport: server.transport }));
+      run.prompter!.response('pong');
+      run.prompter!.setTurnUsage({ input: 1, output: 1, stopReason: 'completed' });
+    };
+    const events: TurnEvent[] = [];
+    await backend.runTurn({ accountId: 'acct', messages: [{ role: 'user', content: 'ping' }], mcp: { url: 'https://platform.example/mcp', headers: { 'X-API-Key': 'k' } }, computer: { tab: 'svc-test', maxCalls: 7 } }, (event) => events.push(event), new AbortController().signal);
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+    // Both servers, in one turn: the platform HTTP one and ClikCode's own computer one over stdio.
+    expect(handed).toEqual([{ name: 'platform', transport: 'http' }, { name: 'clikcode', transport: 'stdio' }]);
+    // And the computer server's own shape (its mount is the one `agent run --computer` uses).
+    const { computerServerSpec } = await import('./backend.js');
+    const spec = computerServerSpec({ tab: 'svc-test', maxCalls: 7, blockUrls: ['^https://x'], allowTools: ['browser_use'], captchaVoters: 'none' }, 'svc-test', 'sess-1');
+    expect(spec).toMatchObject({ name: 'clikcode', transport: 'stdio' });
+    expect(spec.args).toContain('computer');
+    expect(spec.args).toContain('--tab');
+    expect(spec.args).toContain('svc-test');
+    expect(spec.args).toContain('--max-calls');
+    expect(spec.args).toContain('--allow-tool');
+    expect(spec.args).toContain('--captcha-voters');
+    expect(spec.env).toMatchObject({ CLIKCODE_SESSION_ID: 'sess-1' });
+    expect(() => computerServerSpec({ allowTools: ['computer_use'] }, 'svc-test', 'sess-1')).toThrow(/no desktop/);
   });
 
   it('refuses a turn on an account that needs a sign-in without running it', async () => {
