@@ -23,17 +23,18 @@ export class ContextFitError extends Error {
  * (~1.15 megapixels / 750). The one figure for images everywhere. */
 export const IMAGE_TOKENS = 1_600;
 
-/** The request as one flat string: every byte the provider sees, counted once. */
-function requestText(system: string, items: readonly ConversationItem[], tools: readonly ToolSpec[]): string {
-  const parts: string[] = [system];
-  if (tools.length) parts.push(JSON.stringify(tools));
+/** Bytes of the request as the provider sees it, summed part by part: the same total as measuring one joined string,
+ * without building that string (the request can be megabytes, and this runs many times per fit). */
+function requestBytes(system: string, items: readonly ConversationItem[], tools: readonly ToolSpec[]): number {
+  let bytes = Buffer.byteLength(system) + 1;
+  if (tools.length) bytes += Buffer.byteLength(JSON.stringify(tools)) + 1;
   for (const item of items) {
     if (item.type === 'text' || item.type === 'tool_result') {
       const { images: _pictures, ...text } = item;
-      parts.push(JSON.stringify(text));
-    } else parts.push(JSON.stringify(item));
+      bytes += Buffer.byteLength(JSON.stringify(text)) + 1;
+    } else bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
   }
-  return parts.join('\n');
+  return bytes;
 }
 
 /** One estimate of a request's size, used wherever a request is measured (fitting, room for a reply, the gauge):
@@ -42,7 +43,7 @@ function requestText(system: string, items: readonly ConversationItem[], tools: 
  * not counted as text), and 32 for the request itself. A conservative fallback, not a tokenizer claim. */
 export function estimateRequestTokens(system: string, items: readonly ConversationItem[], tools: readonly ToolSpec[]): number {
   const images = items.reduce((n, item) => n + ((item.type === 'text' || item.type === 'tool_result') ? item.images?.length ?? 0 : 0), 0);
-  return Math.ceil(Buffer.byteLength(requestText(system, items, tools)) / 3)
+  return Math.ceil(requestBytes(system, items, tools) / 3)
     + items.length * 8 + tools.length * 8 + images * IMAGE_TOKENS + 32;
 }
 
@@ -303,20 +304,24 @@ export function fitContext(input: {
 
   let limit = Math.max(256, Math.min(4_096, Math.floor(window / (4 * scale))));
   let view = materialize(limit);
-  while ((cost(view.items, view.tools) > budget || view.items.length > maxItems) && limit > 256) {
+  // The cost of a view is one full read of it: kept from one check to the next instead of re-measured.
+  let tokens = cost(view.items, view.tools);
+  while ((tokens > budget || view.items.length > maxItems) && limit > 256) {
     limit = Math.max(256, Math.floor(limit / 2));
     view = materialize(limit);
+    tokens = cost(view.items, view.tools);
   }
   // Still over at the smallest excerpts: let go of the kept steps one at a time, least useful first (the assistant's own
   // narration, then the latest evidence, then the latest step). All of it stays retrievable with read_context. Only when
   // the request, the instructions and the tools alone do not fit is the turn refused.
   for (const group of [latestReply, latestEvidence, last]) {
-    if (!(cost(view.items, view.tools) > budget || view.items.length > maxItems)) break;
+    if (!(tokens > budget || view.items.length > maxItems)) break;
     if (!group || group.required || !selected.has(group)) continue;
     selected.delete(group);
     view = materialize(limit);
+    tokens = cost(view.items, view.tools);
   }
-  if (windowKnown && (cost(view.items, view.tools) > budget || view.items.length > maxItems)) throw new ContextFitError(cost(view.items, view.tools) + reserve, window);
+  if (windowKnown && (tokens > budget || view.items.length > maxItems)) throw new ContextFitError(tokens + reserve, window);
   // Incremental costs avoid serializing the whole selected history for
   // every candidate. The final request is materialized only once.
   let used = cost(view.items, view.tools);
