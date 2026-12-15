@@ -26,9 +26,40 @@ type HttpSpec = Extract<McpServerSpec, { transport: 'http' | 'sse' }>;
 
 const pairs = (record: Readonly<Record<string, string>>): Json[] => Object.entries(record).map(([name, value]) => ({ name, value }));
 
+/** The stdio bridge that carries a legacy SSE server to every harness: mcp-remote
+ * tries streamable HTTP first, falls back to the SSE pairing, and speaks stdio
+ * locally -- so a server only Codex's streamable-only client could not reach
+ * (its POST /sse gets "Cannot POST /sse") goes everywhere as stdio, headers
+ * attached by the bridge on its own requests. Command name only, resolved on
+ * PATH (the `mcp-remote` an `npx -y mcp-remote …` install already provides);
+ * `--allow-http` because the relayed mc-brain endpoint is plain http on
+ * localhost. */
+export function mcpRemoteBridge(spec: HttpSpec): Extract<McpServerSpec, { transport: 'stdio' }> {
+  return {
+    name: spec.name,
+    transport: 'stdio',
+    command: 'mcp-remote',
+    args: [
+      spec.url,
+      '--allow-http',
+      ...Object.entries(spec.headers).flatMap(([name, value]) => ['--header', `${name}:${value}`]),
+    ],
+    env: {},
+  };
+}
+
 /** One server in ACP's spelling; undefined when the harness cannot take its transport. */
 export function acpMcpServer(spec: McpServerSpec, capabilities: Json | undefined): Json | undefined {
   if (spec.transport === 'stdio') return { name: spec.name, command: spec.command, args: [...spec.args], env: pairs(spec.env) };
+  // mc-brain is SSE-only, but not every harness takes SSE: one that takes only
+  // http would POST to /sse and fail with a malformed response. Those harnesses
+  // get the same server over stdio through mcp-remote instead (all 74 tools,
+  // verified live on SER8) -- the header travels in the bridge's own args, never
+  // on the harness's launch line.
+  if (spec.transport === 'sse' && !capabilities?.mcpCapabilities?.sse) {
+    const bridge = mcpRemoteBridge(spec);
+    return { name: bridge.name, command: bridge.command, args: [...bridge.args], env: pairs(bridge.env) };
+  }
   if (!capabilities?.mcpCapabilities?.[spec.transport]) return undefined;
   return { type: spec.transport, name: spec.name, url: spec.url, headers: pairs(spec.headers) };
 }
@@ -151,7 +182,15 @@ const tomlKey = (key: string): string => (/^[A-Za-z0-9_-]+$/.test(key) ? key : J
  * either, where any `ps` reads it. Two cases stay in the `env` table instead: a name the
  * app-server already inherits with another value (forwarding would change Codex's own
  * environment), and a name another server needs with a different value. `inherited` is
- * the environment the app-server is started with. */
+ * the environment the app-server is started with.
+ *
+ * A legacy-SSE server (mc-brain: `type: "sse"`, `GET /sse` only) cannot be a
+ * Codex `url` server at all -- Codex has no SSE transport, so it POSTs and the
+ * server answers "Cannot POST /sse". Those go as the stdio `mcp-remote` bridge
+ * (`mcpRemoteBridge`), which falls back to SSE itself; the header value then
+ * sits in that bridge's args -- the same exposure as the user's own recorded
+ * `npx -y mcp-remote …` line, and only for SSE servers Codex could not take
+ * any other way. */
 const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH/i;
 export function codexMcpLaunch(servers: readonly McpServerSpec[], inherited: NodeJS.ProcessEnv = {}): { args: string[]; env: Record<string, string> } {
   const args: string[] = [];
@@ -173,6 +212,11 @@ export function codexMcpLaunch(servers: readonly McpServerSpec[], inherited: Nod
         ...(forwarded.length ? ['-c', `${prefix}.env_vars=[${forwarded.join(',')}]`] : []));
       continue;
     }
+    if (server.transport === 'sse') {
+      const bridge = mcpRemoteBridge(server);
+      args.push('-c', `${prefix}.command=${JSON.stringify(bridge.command)}`, '-c', `${prefix}.args=${JSON.stringify(bridge.args)}`);
+      continue;
+    }
     if (server.transport !== 'http') continue;
     args.push('-c', `${prefix}.url=${JSON.stringify(server.url)}`);
     const headers = Object.entries(server.headers).map(([header, value]) => {
@@ -189,7 +233,15 @@ export function codexMcpLaunch(servers: readonly McpServerSpec[], inherited: Nod
  * `{name: {command, args, env}}` or `{name: {url, headers}}`), which Amp merges
  * over its own settings for the one run. */
 export function ampMcpConfig(servers: readonly McpServerSpec[]): Record<string, Json> {
-  return Object.fromEntries(servers.map((server) => [server.name, server.transport === 'stdio'
-    ? { command: server.command, args: [...server.args], ...(Object.keys(server.env).length ? { env: { ...server.env } } : {}) }
-    : { url: server.url, ...(Object.keys(server.headers).length ? { headers: { ...server.headers } } : {}) }]));
+  return Object.fromEntries(servers.map((server): [string, Json] => {
+    // SSE-only servers reach Amp the same stdio way: its {url, headers} shape is
+    // streamable HTTP, which mc-brain does not speak.
+    if (server.transport === 'sse') {
+      const bridge = mcpRemoteBridge(server);
+      return [server.name, { command: bridge.command, args: [...bridge.args] }];
+    }
+    return [server.name, server.transport === 'stdio'
+      ? { command: server.command, args: [...server.args], ...(Object.keys(server.env).length ? { env: { ...server.env } } : {}) }
+      : { url: server.url, ...(Object.keys(server.headers).length ? { headers: { ...server.headers } } : {}) }];
+  }));
 }
