@@ -144,6 +144,14 @@ export async function interactiveModelPicker(rl: HarnessPrompter, id: string): P
  * - A model that fits this computer and nothing else: on disk, nothing is asked; to download, the size is asked once.
  * - A model that needs a GPU: only ClikDeploy's estimate, asked once (unless the user said to always start). */
 async function chooseWhereToRun(rl: HarnessPrompter, config: Conf, row: HostedRow, plan: HostedPlan): Promise<HostedRow | undefined> {
+  const cloud = plan.alternative ?? (row.target === 'clikdeploy' ? { row, plan } : undefined);
+  if (cloud?.plan.providerOffers?.length) {
+    return chooseOption(rl, `Where should ${row.label} run?`, [
+      ...(plan.alternative ? [{ label: 'Run on this computer', detail: `· ${plan.summary}`, value: row }] : []),
+      { label: 'Auto · ClikDeploy', detail: `· ${cloud.plan.summary}`, value: cloud.row },
+      ...cloud.plan.providerOffers.map((offer) => ({ label: offer.name, detail: `· ${offer.detail}`, value: offer.row })),
+    ]);
+  }
   if (plan.alternative) {
     return chooseOption(rl, row.label, [
       { label: 'Run on this computer', detail: `· ${plan.summary}`, value: row },

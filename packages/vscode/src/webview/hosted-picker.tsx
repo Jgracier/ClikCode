@@ -105,6 +105,8 @@ export function HostedPicker(props: { onBack: () => void; onClose: () => void; o
 
   if (step) {
     const { row, plan: shown, error, starting } = step;
+    const cloud = shown?.alternative ?? (shown && row.target === 'clikdeploy' ? { row, plan: shown } : undefined);
+    const offers = cloud?.plan.providerOffers;
     return (
       <Popover label="Start a hosted model" onClose={props.onClose} class="picker" id="hosted-plan">
         <div class="picker-head">
@@ -115,7 +117,20 @@ export function HostedPicker(props: { onBack: () => void; onClose: () => void; o
           {!shown && !error ? <div class="muted"><Spinner /> {row.target === 'clikdeploy' ? 'Asking ClikDeploy for a GPU and a price…' : 'Checking this computer…'}</div> : null}
           {shown && !shown.alternative ? <ul class="hosted-lines">{shown.lines.filter(Boolean).map((line, index) => <li key={index}>{line}</li>)}</ul> : null}
           {error ? <div class="picker-error">{error}</div> : null}
-          {shown?.alternative ? (
+          {cloud && offers?.length ? (
+            <div class="hosted-where">
+              {shown?.alternative ? <button type="button" disabled={starting} onClick={() => start(row)}>
+                <span class="where-label">Run on this computer</span><span class="where-detail">{shown.summary}</span>
+              </button> : null}
+              <button type="button" disabled={starting} onClick={() => start(cloud.row)}>
+                <span class="where-label">Auto · ClikDeploy</span><span class="where-detail">{cloud.plan.summary}</span>
+              </button>
+              {offers.map((offer) => <button key={offer.row.placement?.provider ?? offer.name} type="button" disabled={starting} onClick={() => start(offer.row)}>
+                <span class="where-label">{offer.name}</span><span class="where-detail">{offer.detail}</span>
+              </button>)}
+              {starting ? <div class="muted hosted-note">Starting…</div> : null}
+            </div>
+          ) : shown?.alternative ? (
             // Here, or there: each says what it takes, and choosing one is the consent.
             <div class="hosted-where">
               <button type="button" disabled={starting} onClick={() => start(row)}>
