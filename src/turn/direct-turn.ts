@@ -4,16 +4,15 @@ import { sessionTranscriptMessages } from './checkpoint.js';
 import { textTranscript } from './turn-activities.js';
 import { lifecycle } from '../runtime/lifecycle-log.js';
 import { liveCallsForSwitch } from './live-settings.js';
-import { startTurnCheckpoint, completeTurnCheckpoint, discardInterruptedTurn } from './turn-journal.js';
+import { startTurnCheckpoint, completeTurnCheckpoint, discardInterruptedTurn, finishTurnCheckpoint } from './turn-journal.js';
 import type { AccountTurnInput } from './session-turn.js';
 import { streamLocalAiTurn } from '../runtime/lazy-bridge.js';
 import { localApiKey } from '../gateway/credentials.js';
 import { switchAccountAfterFailure } from './account-switch.js';
 import { unfinishedUsageRecorder } from './turn-steps.js';
-import { recordSuccessfulAccountTurn } from './account-outcome.js';
 import { isTurnCancelled, turnCancelledError } from '../agent/cancellation.js';
 import { matchesDirectTurnModel, turnAccounts } from './account-routing.js';
-import { recordInvocation, turnSink } from './turn-output.js';
+import { turnSink } from './turn-output.js';
 import { emitHarnessOutput } from '../harness/output.js';
 import { withMoveNote, withRoleNote } from './resource-notes.js';
 import { withAccountSwitchNote } from './account-switch-note.js';
@@ -96,12 +95,11 @@ export async function sendDirectApiTurn(input: AccountTurnInput): Promise<'switc
       await switchAccountAfterFailure({ accounts, from: account, failure: error, signal, harness: 'direct' });
     }
   }
-  const invocation = recordInvocation(state, {
+  const invocation = {
     sessionId: session.id, accountId: account.id, provider: session.provider ?? account.provider, model, startedAt,
     usage: { input: turn.usage.inputTokens, output: turn.usage.outputTokens },
-  });
-  recordSuccessfulAccountTurn(account);
-  const completedText = await completeTurnCheckpoint(session, checkpoint, turn.text);
+  };
+  const completedText = await finishTurnCheckpoint({ state, session, checkpoint, account, model, prompter, invocation, response: turn.text });
   if (!prompter) emitHarnessOutput({ session, text: completedText, toolCalls: turn.toolCalls, usage: turn.usage, invocation, ...accounts.switched() });
   } finally {
     await checkpoint.flush();

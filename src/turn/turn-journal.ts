@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import { cloneData } from '../session/store/data.js';
 import { normalizeSessionTitle, titleFromFirstMessage } from '../session/title.js';
 import type { HarnessSession, HarnessState, OpenThought, TurnMark } from '../session/model.js';
+import type { AiHarnessAccount } from '../harness/definition.js';
 import type { HarnessActivityEvent } from '../harness/prompter.js';
 import type { LiveTurnSubmission } from './live-input.js';
 import type { TurnRunOptions } from './session-turn.js';
@@ -13,6 +14,8 @@ import { beginPendingTurn, consumeSessionTurn, discardPendingTurn, enqueueSessio
 import { MarkSequencer, readTurnMarks } from './turn-marks.js';
 import { readTurnActivities } from './turn-activities.js';
 import { modelStartWord } from '../harness/protocol/turn-pace.js';
+import { recordSuccessfulAccountTurn } from './account-outcome.js';
+import { recordInvocation, showStopReason } from './turn-output.js';
 
 /** Name a chat: the vendor's own title when it reports one, else the user's
  * first message. A /rename is the user's and is left alone; a name taken from
@@ -470,4 +473,24 @@ export async function completeTurnCheckpoint(
   await nameSession(session, sources);
   await checkpoint.complete(response);
   return response;
+}
+
+/** The end every turn shares, once it has answered: the account's outcome, the invocation
+ * record, the stop reason, and the checkpoint completed with the final text. Each route still
+ * decides what it records (its model, its context tally); this holds the order and the steps
+ * they were each repeating. Returns the completed text the route shows.
+ *
+ * `outcome` is recorded before the checkpoint completes, and the checkpoint's write carries
+ * that account change with the session, so a turn that changes nothing spends one write, not two.
+ */
+export async function finishTurnCheckpoint(input: {
+  state: HarnessState; session: HarnessSession; checkpoint: DurableTurnCheckpoint;
+  invocation: Parameters<typeof recordInvocation>[1];
+  account: AiHarnessAccount; model?: string | null; prompter?: TurnRunOptions['prompter'];
+  response: string; sources?: { vendor?: () => Promise<string | undefined> };
+}): Promise<string> {
+  recordInvocation(input.state, input.invocation);
+  recordSuccessfulAccountTurn(input.account, input.model ?? undefined);
+  showStopReason(input.prompter, input.invocation.usage?.stopReason);
+  return completeTurnCheckpoint(input.session, input.checkpoint, input.response, input.sources ?? {});
 }
