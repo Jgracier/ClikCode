@@ -8,7 +8,7 @@
  */
 import { elapsedWords, startingModelPhase } from '../agent/turn-model-step.js';
 import { quiet } from '../runtime/lifecycle-log.js';
-import { ownModelStatus, type OwnModelStart, type OwnModelStatus } from './own-models.js';
+import { ownModelStatus, wakeModelGone, type OwnModelStart, type OwnModelStatus } from './own-models.js';
 
 export const START_FOLLOW_EVERY_MS = 5_000;
 
@@ -35,7 +35,16 @@ function schedule(sessionId: string, follow: Follow): void {
 
 async function poll(sessionId: string, follow: Follow): Promise<void> {
   let status: OwnModelStatus | undefined;
-  try { status = await read(follow.model); } catch (error) { quiet('gateway/own-model-starts')(error); }
+  try { status = await read(follow.model); } catch (error) {
+    quiet('gateway/own-model-starts')(error);
+    // The Gateway no longer knows this model (deleted, or released outright): following it further
+    // only manufactures one 404 wake every poll, forever. End the follow, once, with what happened.
+    if (wakeModelGone(error) && follows.get(sessionId) === follow) {
+      follows.delete(sessionId);
+      say({ sessionId, ended: { ok: false, text: `${follow.model} is not one of your models any more. Start it again from Hosted AI.` } });
+      return;
+    }
+  }
   // Replaced or stopped while the reading was on its way.
   if (follows.get(sessionId) !== follow) return;
   if (status?.state === 'running') {

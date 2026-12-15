@@ -72,6 +72,16 @@ function startOf(raw: unknown): OwnModelStart | undefined {
   };
 }
 
+/** Whether a wake refusal is the Gateway saying the model is not one of the caller's own deployments
+ * (`model_not_found`, 404) -- as opposed to a transport or server failure. A caller polling a start
+ * stops on this: the model was deleted or stopped outright, so no later reading will ever name it, and
+ * polling it forever is how one chat made thousands of 404 wakes (measured 2026-12-15: 3,240 in 24h,
+ * ~700/hour from wake-following chats whose model had been released). */
+export function wakeModelGone(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /is not one of your models/i.test(message);
+}
+
 /** Start one of the user's own models now (a no-op when it is running or already on its way), and how its start is going. */
 export async function ownModelStatus(model: string, options: Options = {}): Promise<OwnModelStatus> {
   const result = await gatewayCall('/v1/models/wake', { method: 'POST', body: { model } }, options);
