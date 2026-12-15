@@ -19,17 +19,31 @@ export class ContextFitError extends Error {
 
 /** A conservative fallback, not a tokenizer claim. Full UTF-8 text and schemas
  * count; opaque image data is charged separately instead of as base64 text. */
-export function estimateRequestTokens(system: string, items: readonly ConversationItem[], tools: readonly ToolSpec[]): number {
-  let bytes = Buffer.byteLength(system) + Buffer.byteLength(JSON.stringify(tools));
-  let images = 0;
+/** Tokens one image is taken to cost: about what a model charges for a picture at the size it scales one to
+ * (~1.15 megapixels / 750). The one figure for images everywhere. */
+export const IMAGE_TOKENS = 1_600;
+
+/** The request as one flat string: every byte the provider sees, counted once. */
+function requestText(system: string, items: readonly ConversationItem[], tools: readonly ToolSpec[]): string {
+  const parts: string[] = [system];
+  if (tools.length) parts.push(JSON.stringify(tools));
   for (const item of items) {
     if (item.type === 'text' || item.type === 'tool_result') {
-      const { images: pictures, ...text } = item;
-      bytes += Buffer.byteLength(JSON.stringify(text));
-      images += pictures?.length ?? 0;
-    } else bytes += Buffer.byteLength(JSON.stringify(item));
+      const { images: _pictures, ...text } = item;
+      parts.push(JSON.stringify(text));
+    } else parts.push(JSON.stringify(item));
   }
-  return Math.ceil(bytes / 3) + items.length * 8 + tools.length * 8 + images * 1_600 + 32;
+  return parts.join('\n');
+}
+
+/** One estimate of a request's size, used wherever a request is measured (fitting, room for a reply, the gauge):
+ * three bytes per token over the whole request (the low side for code and JSON, where a token is often 3 or 4
+ * characters), 8 tokens per item and per tool for their framing, IMAGE_TOKENS per image (its data is opaque and
+ * not counted as text), and 32 for the request itself. A conservative fallback, not a tokenizer claim. */
+export function estimateRequestTokens(system: string, items: readonly ConversationItem[], tools: readonly ToolSpec[]): number {
+  const images = items.reduce((n, item) => n + ((item.type === 'text' || item.type === 'tool_result') ? item.images?.length ?? 0 : 0), 0);
+  return Math.ceil(Buffer.byteLength(requestText(system, items, tools)) / 3)
+    + items.length * 8 + tools.length * 8 + images * IMAGE_TOKENS + 32;
 }
 
 export function responseReserve(window: number, maximum?: number): number {
