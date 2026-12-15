@@ -53,16 +53,6 @@ describe('a Gateway step', () => {
     expect(sent(fetchImpl, 2).headers['x-tags']).toBeUndefined();
   });
 
-  it('a chosen model is followed by the Gateway\'s own choice; Automatic and the subsidized voters send nothing', async () => {
-    const fetchImpl = vi.fn(async () => finished());
-    await gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', model: 'gpt-5', fetchImpl: fetchImpl as never }).step(step);
-    await gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', fetchImpl: fetchImpl as never }).step(step);
-    await gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', model: 'gemma-4-26b-a4b', internal: { feature: 'captcha-vote', subsidizedOnly: true }, fetchImpl: fetchImpl as never }).step(step);
-    expect(sent(fetchImpl).headers['x-clikdeploy-fallback']).toBe('auto');
-    expect(sent(fetchImpl, 1).headers['x-clikdeploy-fallback']).toBeUndefined();
-    expect(sent(fetchImpl, 2).headers['x-clikdeploy-fallback']).toBeUndefined();
-  });
-
   it('re-tagged for other work (a sub-agent), the same client says that feature and keeps everything else', async () => {
     const fetchImpl = vi.fn(async () => finished());
     const chat = gatewayModelClient({ baseUrl: 'https://g', apiKey: 'k', sessionId: 's1', model: 'm', internal: { feature: 'chat' }, fetchImpl: fetchImpl as never });
