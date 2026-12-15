@@ -254,10 +254,11 @@ export function needsEnvironmentNote(items: readonly ConversationItem[], now: Da
 
 /** The volatile facts the system prompt deliberately leaves out, as of now.
  * Sent once per conversation (and again on a new day), on a user message. */
-export async function environmentNote(input: { cwd: string; now?: Date; git?: GitRunner }): Promise<string> {
+export async function environmentNote(input: { cwd: string; now?: Date; git?: GitRunner; repoRoot?: string }): Promise<string> {
   const git = input.git ?? runGit;
+  // The root the prompt already worked out is passed in: asking git again cost a fourth spawn for a value we had.
   const [rootRaw, branchRaw, statusRaw] = await Promise.all([
-    git(['rev-parse', '--show-toplevel'], input.cwd),
+    input.repoRoot !== undefined ? Promise.resolve(input.repoRoot) : git(['rev-parse', '--show-toplevel'], input.cwd),
     git(['rev-parse', '--abbrev-ref', 'HEAD'], input.cwd),
     git(['status', '--porcelain', '--untracked-files=normal'], input.cwd),
   ]);
@@ -271,6 +272,14 @@ export async function environmentNote(input: { cwd: string; now?: Date; git?: Gi
   }
   lines.push('</environment>');
   return lines.join('\n');
+}
+
+/** The repository root above `cwd`, when there is one: a walk of the parent folders, no git process. */
+export async function repoRootOf(cwd: string): Promise<string | undefined> {
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    try { await fs.stat(path.join(dir, '.git')); return dir; } catch { /* keep walking up */ }
+    if (path.dirname(dir) === dir) return undefined;
+  }
 }
 
 // ── token estimation ─────────────────────────────────────────────────────────
