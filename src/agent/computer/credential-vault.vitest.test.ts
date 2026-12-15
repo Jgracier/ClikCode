@@ -192,3 +192,23 @@ describe('vault writes and reads that survive each other', () => {
     } finally { lockCredentialVault(dir); await rm(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('a secret is named by the identity it belongs to', () => {
+  it('saves the same identity and kind twice as one entry holding the newer value', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
+    await saveNamedSecret(dir, 'user@example.com/api-key', 'first-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    await saveNamedSecret(dir, 'user@example.com/API-KEY', 'second-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    const names = await namedSecretInfo(dir);
+    expect(names.map((entry) => entry.name.toLowerCase()).filter((name) => name === 'user@example.com/api-key')).toEqual(['user@example.com/api-key']);
+    expect(await readNamedSecret(dir, 'user@example.com/api-key')).toBe('second-value');
+    // One file, not a twin: the name is the identity, so a second save is a rotation.
+    expect(await readdir(join(dir, 'computer/vault/secrets'))).toHaveLength(1);
+  });
+
+  it('takes an email address or a phone number as the identity, and names the kind', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
+    await saveNamedSecret(dir, '+15555550102/auth-token', 'token-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    await saveNamedSecret(dir, '+15555550102/api-key', 'key-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    expect((await namedSecretInfo(dir)).map((entry) => entry.name).sort()).toEqual(['+15555550102/api-key', '+15555550102/auth-token']);
+  });
+});

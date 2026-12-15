@@ -284,9 +284,11 @@ export async function removeSavedLogin(stateDir: string, id: string): Promise<bo
 /** Named secrets (API keys) captured from a page or pasted by the user. They
  * live beside the saved logins under the same key, and only the worker reads
  * them back: the agent works with the name alone. */
-const SECRET_NAME = /^[a-z0-9][a-z0-9._/-]{0,63}$/i;
+const SECRET_NAME = /^[a-z0-9+][a-z0-9._/@+-]{0,127}$/i;
+/** A secret's name is an identity and a kind (`user@example.com/api-key`, `+15555550102/auth-token`):
+ * an address or a number keeps its own characters, so the name says who it belongs to. */
 function secretFile(stateDir: string, name: string): { file: string; aad: string } {
-  if (!SECRET_NAME.test(name)) throw new CredentialError('A secret name uses letters, digits, dot, dash, underscore or slash, up to 64 characters.');
+  if (!SECRET_NAME.test(name)) throw new CredentialError('A secret name uses letters, digits, dot, dash, underscore, slash, @, + or - (an email address or phone number can be the identity), up to 128 characters.');
   const hash = createHash('sha256').update(name.toLowerCase()).digest('hex').slice(0, 32);
   return { file: path.join(vaultDir(stateDir), 'secrets', `${hash}.json`), aad: `secret:${hash}` };
 }
