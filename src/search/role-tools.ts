@@ -1,13 +1,14 @@
-/** The Orchestrator role's tools (session/roles.ts) on this machine: pass a message on to another chat, and stop one. Seeing and
- * reading chats are the conversation tools every chat has (search/tools.ts: active_conversations, read_conversation). Given only to
- * a chat holding the role, and each call checks the role again: a chat that let it go since its tool list was made is refused. */
+/** The Orchestrator role's tools (session/roles.ts) on this machine: pass a message on to another chat, stop one, and change what
+ * one runs on (its model, provider, roles). Seeing and reading chats are the conversation tools every chat has (search/tools.ts:
+ * active_conversations, read_conversation). Given only to a chat holding the role, and each call checks the role again: a chat
+ * that let it go since its tool list was made is refused. */
 import { hasRole } from '../session/roles.js';
 import { readState } from '../session/state/read.js';
 import { conversationGroups, conversationTitle, findConversation } from './conversations.js';
 
 interface RoleToolResult { text: string; isError?: boolean }
 export interface RoleTool {
-  name: 'message_conversation' | 'stop_conversation';
+  name: 'message_conversation' | 'stop_conversation' | 'configure_conversation';
   description: string;
   inputSchema: Record<string, unknown>;
   run(args: Record<string, unknown>, context: { currentSessionId?: string }): Promise<RoleToolResult>;
@@ -71,4 +72,67 @@ const stopTool: RoleTool = {
   },
 };
 
-export const ROLE_TOOLS: readonly RoleTool[] = [messageTool, stopTool];
+/** One setting of a chat, as the command that sets it. The commands do their own checks (a model the provider does
+ * not publish, a signed-out account) and the chat's next model call reads the result: nothing here re-decides them.
+ * A provider is `aiHarnessSelect`, the move the command line's own provider choice makes: `/provider` opens a picker. */
+const SETTINGS = {
+  model: 'model',
+  route: 'settings route',
+  roles: 'roles',
+} as const;
+
+const configureTool: RoleTool = {
+  name: 'configure_conversation',
+  description: 'Change what another of the user\'s chats on this machine runs on: its model, its provider (harness), its route (gateway or clikcode-local), or its roles. Leave a setting out to keep it. Answers with the chat\'s settings afterwards. What the user asked is applied as they asked it; a change the chat cannot take is refused with the reason.',
+  inputSchema: {
+    type: 'object', additionalProperties: false, required: ['id'],
+    properties: {
+      id: { type: 'string', description: 'The chat, by its id from active_conversations.' },
+      model: { type: 'string', description: 'The model, by name or id, as /model takes it. "auto" on the Gateway.' },
+      provider: { type: 'string', description: 'The provider (harness), by its command name, as /provider takes it: anthropic, openai, gemini, claude …' },
+      route: { type: 'string', enum: ['gateway', 'clikcode-local'], description: 'Where ClikCode\'s own agent runs it: the ClikDeploy Gateway, or ClikCode Local.' },
+      roles: { type: 'array', items: { type: 'string' }, description: 'The chat\'s roles, all of them; an empty list makes it a regular chat again.' },
+    },
+  },
+  async run(args, context) {
+    if (!(await holdsOrchestrator(context.currentSessionId))) return refuse();
+    const chat = await target(args.id, context.currentSessionId);
+    if (!('sessionId' in chat)) return chat;
+    const asked = Object.entries(SETTINGS).flatMap(([key, command]) => {
+      const value = args[key];
+      if (key === 'roles') {
+        if (!Array.isArray(value)) return [];
+        const roles = value.filter((role): role is string => typeof role === 'string' && role.trim() !== '').map((role) => role.trim()).join(',');
+        return [{ key, line: `/roles ${roles || 'none'}` }];
+      }
+      return typeof value === 'string' && value.trim() ? [{ key, line: `/${command} ${value.trim()}` }] : [];
+    });
+    if (!asked.length && typeof args.provider !== 'string') return { text: 'Say what to change: model, provider, route or roles.', isError: true };
+    const { aiSessionCommand } = await import('../tui/slash/handlers.js');
+    const said: string[] = [];
+    if (typeof args.provider === 'string' && args.provider.trim()) {
+      const provider = args.provider.trim();
+      try {
+        const { aiHarnessSelect } = await import('../commands/ai/harness.js');
+        // Signed out stays signed out: the chat's first turn asks, as a command-line send does.
+        await aiHarnessSelect(provider, chat.sessionId, { signIn: false });
+        said.push(`provider: ${provider}`);
+      } catch (error) {
+        said.push(`provider: not changed (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
+    for (const { key, line } of asked) {
+      try {
+        await aiSessionCommand(chat.sessionId, line);
+        said.push(`${key}: ${line.replace(/^\/(settings )?/, '')}`);
+      } catch (error) {
+        said.push(`${key}: not changed (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
+    const after = (await readState({ transcripts: [] })).sessions.find((item) => item.id === chat.sessionId);
+    const now = after ? `Now: provider ${after.provider ?? '—'}, model ${after.model ?? 'Auto'}, route ${after.route}, roles ${(after.roles ?? []).join(', ') || 'none'}.` : '';
+    return { text: `"${chat.title}": ${said.join('; ')}. ${now}`, ...(said.some((line) => line.includes('not changed')) ? { isError: true } : {}) };
+  },
+};
+
+export const ROLE_TOOLS: readonly RoleTool[] = [messageTool, stopTool, configureTool];

@@ -39,13 +39,20 @@ describe('completion updates', () => {
   it("gives ClikCode's agent the message and stop tools only in an Orchestrator chat, and checks the role on each call", async () => {
     const names = (tools: ReturnType<typeof defaultTools>): string[] => tools.map((tool) => tool.name).filter((name) => name.endsWith('_conversation'));
     expect(names(defaultTools())).toEqual(['read_conversation']);
-    expect(names(defaultTools(true))).toEqual(['read_conversation', 'message_conversation', 'stop_conversation']);
+    expect(names(defaultTools(true))).toEqual(['read_conversation', 'message_conversation', 'stop_conversation', 'configure_conversation']);
     const message = defaultTools(true).find((tool) => tool.name === 'message_conversation')!;
     expect(message.class).toBe('write');
+    const configure = defaultTools(true).find((tool) => tool.name === 'configure_conversation')!;
+    expect(configure.class).toBe('write');
+    const refusedChange = await configure.run({ id: 'orch-a-0001', model: 'x' }, { sessionId: 'plain-0003' } as ToolContext);
+    expect(refusedChange).toMatchObject({ isError: true });
+    expect(refusedChange.output).toContain('does not hold the Orchestrator role');
     const refused = await message.run({ id: 'orch-a-0001', message: 'hi' }, { sessionId: 'plain-0003' } as ToolContext);
     expect(refused).toMatchObject({ isError: true });
     expect(refused.output).toContain('does not hold the Orchestrator role');
     const self = await message.run({ id: 'orch-a-0001', message: 'hi' }, { sessionId: 'orch-a-0001' } as ToolContext);
     expect(self.output).toBe('That is this chat. Name another.');
+    const selfChange = await configure.run({ id: 'orch-a-0001', model: 'x' }, { sessionId: 'orch-a-0001' } as ToolContext);
+    expect(selfChange.output).toBe('That is this chat. Name another.');
   });
 });
