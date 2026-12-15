@@ -313,6 +313,8 @@ async function savedNameFor(stateDir: string, name: string): Promise<string | un
   const names = await namedSecretNames(stateDir);
   const exact = names.find(saved => saved.toLowerCase() === name.trim().toLowerCase());
   if (exact) return exact;
+  const alias = await aliasTarget(stateDir, name);
+  if (alias) return alias;
   const same = names.filter(saved => canonicalSecretName(saved) === canonicalSecretName(name));
   return same.length === 1 ? same[0] : undefined;
 }
@@ -323,7 +325,7 @@ async function nearNames(stateDir: string, name: string): Promise<string[]> {
 }
 
 /** What a secret is for and who owns it, kept beside the value so a long list of credentials can be audited and rotated. */
-type SecretMeta = { vendor?: string; owner?: string; env?: string; url?: string; /** The page a captured key was taken from (no query): where such a key is made. */ page?: string; createdAt: string; rotatedAt?: string;
+type SecretMeta = { vendor?: string; owner?: string; env?: string; url?: string; /** The page a captured key was taken from (no query): where such a key is made. */ page?: string; /** Old vendor names this entry replaced, newest first; reading one still finds this value. */ aliases?: string[]; createdAt: string; rotatedAt?: string;
   /** When its vendor refused this value (401, invalid or revoked): a capture that finds the same value again is told to make a new key. */
   refusedAt?: string };
 /** A website's base URL (https, or http for a local test page); nothing else, and never with a login in it. */
@@ -342,26 +344,28 @@ async function baseUrlFor(stateDir: string, name: string, given: string | undefi
   const sites = new Set((await readItems(stateDir).catch(fallback('agent/computer/credential-vault', []))).map(({ item }) => item.origin).filter(origin => new URL(origin).hostname.toLowerCase().replace(/[^a-z0-9]/g, '').includes(vendor)));
   return sites.size === 1 ? [...sites][0] : undefined;
 }
-type SecretInput = { vendor?: string; owner?: string; env?: string; url?: string; page?: string; refusedAt?: string };
+type SecretInput = { vendor?: string; owner?: string; env?: string; url?: string; page?: string; aliases?: string[]; refusedAt?: string };
 export async function saveNamedSecret(stateDir: string, name: string, value: string, meta: SecretInput = {}, options: { legacy?: boolean } = {}): Promise<void> {
   if (!value) throw new CredentialError('The secret is empty.');
   await withVaultLock(stateDir, () => saveNamedSecretHeld(stateDir, name, value, meta, options));
 }
 async function saveNamedSecretHeld(stateDir: string, name: string, value: string, meta: SecretInput, options: { legacy?: boolean; pin?: TokenPin }): Promise<void> {
-  // A spelling variant of a saved secret is that secret, rotated: no twin is made.
-  name = await savedNameFor(stateDir, name) ?? name;
+  // A recorded alias, else a spelling variant, is that secret, rotated: no twin is made.
+  name = await aliasTarget(stateDir, name) ?? await savedNameFor(stateDir, name) ?? name;
   const { file, aad } = secretFile(stateDir, name);
   const key = await vaultKey(stateDir, true);
   // A second save of the same name is a rotation: the first date stays, and what was given before stays unless given again.
-  let before: { value?: string; meta?: SecretMeta; pin?: TokenPin } = {};
+  let before: { name?: string; value?: string; meta?: SecretMeta; pin?: TokenPin } = {};
   try { before = JSON.parse(open(key, aad, await fs.readFile(file, 'utf8'))) as typeof before; } catch { /* fail-open-ok: a new secret */ }
   // A secret saved before records existed was made when its file was.
   if (before.value !== undefined && !before.meta) { const made = await fs.stat(file).then(info => info.mtime.toISOString(), fallback('agent/computer/credential-vault', undefined)); if (made) before.meta = { createdAt: made }; }
   const now = new Date().toISOString();
   const kept = (field: 'vendor' | 'owner' | 'env' | 'page'): Partial<SecretMeta> => { const v = meta[field]?.trim() || before.meta?.[field]; return v ? { [field]: v } : {}; };
-  const url = INTERNAL_SECRET.test(name) ? undefined : await baseUrlFor(stateDir, name, meta.url, before.meta?.url);
-  if (!url && !INTERNAL_SECRET.test(name) && !options.legacy) throw new CredentialError(`A saved key must say which site it is for: give its base URL (https://example.com) when saving "${name}".`);
-  const saved: SecretMeta = { ...kept('vendor'), ...kept('owner'), ...kept('env'), ...kept('page'), ...(url ? { url } : {}), createdAt: before.meta?.createdAt ?? now, ...(before.value !== undefined && before.value !== value ? { rotatedAt: now } : before.meta?.rotatedAt ? { rotatedAt: before.meta.rotatedAt } : {}) ,
+  const identityNamed = parseIdentitySecretName(name) !== undefined;
+  const url = INTERNAL_SECRET.test(name) || identityNamed ? (webOrigin(meta.url) ?? webOrigin(before.meta?.url)) : await baseUrlFor(stateDir, name, meta.url, before.meta?.url);
+  if (!url && !INTERNAL_SECRET.test(name) && !identityNamed && !options.legacy) throw new CredentialError(`A saved key must say which site it is for: give its base URL (https://example.com) when saving "${name}".`);
+  const aliases = [...new Set([...(meta.aliases ?? []), ...(before.meta?.aliases ?? [])].map((alias) => alias.trim().toLowerCase()).filter((alias) => alias && alias !== name.toLowerCase()))];
+  const saved: SecretMeta = { ...kept('vendor'), ...kept('owner'), ...kept('env'), ...kept('page'), ...(aliases.length ? { aliases } : {}), ...(url ? { url } : {}), createdAt: before.meta?.createdAt ?? now, ...(before.value !== undefined && before.value !== value ? { rotatedAt: now } : before.meta?.rotatedAt ? { rotatedAt: before.meta.rotatedAt } : {}) ,
     // A refusal belongs to the value: a rotation clears it, a save that keeps the value keeps it.
     ...(meta.refusedAt ? { refusedAt: meta.refusedAt } : before.value === value && before.meta?.refusedAt ? { refusedAt: before.meta.refusedAt } : {}) };
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -483,6 +487,19 @@ export async function namedSecretNames(stateDir: string): Promise<string[]> {
   return names.sort();
 }
 
+/** Every readable secret record by its stored name, with aliases. Values are never returned. */
+async function secretRecords(stateDir: string): Promise<{ name: string; meta?: SecretMeta }[]> {
+  return namedSecretInfo(stateDir);
+}
+/** The saved entry an alias means, when exactly one entry records it. Alias names are the recorded old spellings, not guesses. */
+async function aliasTarget(stateDir: string, name: string): Promise<string | undefined> {
+  const wanted = name.trim().toLowerCase();
+  if (!wanted) return undefined;
+  const hits = (await secretRecords(stateDir).catch(fallback('agent/computer/credential-vault', [] as { name: string; meta?: SecretMeta }[])))
+    .filter((entry) => (entry.meta?.aliases ?? []).some((alias) => alias.toLowerCase() === wanted));
+  return hits.length === 1 ? hits[0]!.name : undefined;
+}
+
 /** Removes the secret `name` means, read the way readNamedSecret reads it: the exact name, else the one saved secret with the same
  * canonical form ("acme/api-key" for a saved "acme/key"). Two or more candidates is no answer, and nothing is removed. */
 export async function deleteNamedSecret(stateDir: string, name: string): Promise<boolean> {
@@ -568,7 +585,9 @@ export async function mergeVault(stateDir: string, snapshot: VaultSnapshot): Pro
   return withVaultLock(stateDir, () => mergeVaultHeld(stateDir, snapshot));
 }
 async function mergeVaultHeld(stateDir: string, snapshot: VaultSnapshot): Promise<{ added: number; updated: number; same: number }> {
-  const mine = new Map((await namedSecretInfo(stateDir)).map(entry => [canonicalSecretName(entry.name), entry]));
+  const mineEntries = await namedSecretInfo(stateDir);
+  const mine = new Map(mineEntries.map(entry => [canonicalSecretName(entry.name), entry]));
+  const mineByName = new Map(mineEntries.map(entry => [entry.name.toLowerCase(), entry]));
   const stamp = (meta?: SecretMeta): string => meta?.rotatedAt ?? meta?.createdAt ?? '';
   let updated = 0, same = 0;
   const forLogins: VaultSnapshot = { v: 1, items: snapshot.items, secrets: [], records: snapshot.records };
@@ -576,12 +595,14 @@ async function mergeVaultHeld(stateDir: string, snapshot: VaultSnapshot): Promis
   let added = logins.added;
   same += logins.skipped;
   for (const secret of snapshot.secrets) {
-    const have = mine.get(canonicalSecretName(secret.name));
+    const identityName = parseIdentitySecretName(secret.name) ? secret.name.trim().toLowerCase() : undefined;
+    const have = (identityName ? mineByName.get(identityName) : undefined) ?? mine.get(canonicalSecretName(secret.name)) ?? (secret.meta?.aliases?.length ? mineByName.get((await aliasTarget(stateDir, secret.meta.aliases[0]!))?.toLowerCase() ?? '') : undefined);
     if (!have) { await saveNamedSecretHeld(stateDir, secret.name, secret.value, secret.meta ?? {}, { legacy: true }); await stampMeta(stateDir, secret.name, secret.meta); added++; continue; }
     if (stamp(secret.meta) > stamp(have.meta) && await readNamedSecret(stateDir, have.name) !== secret.value) { await saveNamedSecretHeld(stateDir, have.name, secret.value, secret.meta ?? {}, { legacy: true }); await stampMeta(stateDir, have.name, secret.meta); updated++; continue; }
     // The same key with a site, owner or vendor the other computer was missing: the record is filled in, the key is untouched.
     const fill = (['url', 'owner', 'vendor'] as const).filter(field => secret.meta?.[field] && !have.meta?.[field]);
-    if (fill.length) { await saveNamedSecretHeld(stateDir, have.name, await readNamedSecret(stateDir, have.name), Object.fromEntries(fill.map(field => [field, secret.meta![field]])), { legacy: true }); updated++; continue; }
+    const aliasFill = [...(secret.meta?.aliases ?? []), ...(have.meta?.aliases ?? []), secret.name].filter((alias) => alias.toLowerCase() !== have.name.toLowerCase());
+    if (fill.length || aliasFill.length) { await saveNamedSecretHeld(stateDir, have.name, await readNamedSecret(stateDir, have.name), { ...Object.fromEntries(fill.map(field => [field, secret.meta![field]])), ...(aliasFill.length ? { aliases: aliasFill } : {}) }, { legacy: true }); updated++; continue; }
     same++;
   }
   return { added, updated, same };
@@ -592,7 +613,7 @@ async function stampMeta(stateDir: string, name: string, meta: SecretMeta | unde
   const { file, aad } = secretFile(stateDir, name);
   const key = await vaultKey(stateDir, false);
   const record = JSON.parse(open(key, aad, await fs.readFile(file, 'utf8'))) as { meta?: SecretMeta };
-  record.meta = { ...record.meta, ...meta };
+  record.meta = { ...record.meta, ...meta, ...((meta.aliases || record.meta?.aliases) ? { aliases: [...new Set([...(meta.aliases ?? []), ...(record.meta?.aliases ?? [])])] } : {}) };
   await writeSealed(file, seal(key, aad, JSON.stringify(record)));
 }
 
@@ -665,6 +686,26 @@ export async function setSecretUrl(stateDir: string, name: string, url: string):
 /** What a credential is, as the second half of its name (`user@example.com/api-key`). */
 export const SECRET_KINDS = ['api-key', 'client-id', 'client-secret', 'access-token', 'refresh-token', 'password', 'signing-secret'] as const;
 export type SecretKind = typeof SECRET_KINDS[number];
+/** The explicit kind a legacy name's suffix means, when it means one. */
+export function secretKindOfName(name: string): SecretKind | undefined {
+  const suffix = name.trim().toLowerCase().split('/').slice(1).join('/');
+  if (!suffix) return undefined;
+  const alias: Record<string, SecretKind> = {
+    'api-key': 'api-key', apikey: 'api-key', api_key: 'api-key', 'secret-key': 'api-key', secret: 'api-key', key: 'api-key', 'api-token': 'access-token', 'access-token': 'access-token', 'auth-token': 'access-token', token: 'access-token',
+    'client-id': 'client-id', clientid: 'client-id', client_id: 'client-id', appid: 'client-id', 'app-id': 'client-id', 'api-key-id': 'client-id',
+    'client-secret': 'client-secret', clientsecret: 'client-secret', client_secret: 'client-secret', 'api-secret': 'client-secret', 'app-secret': 'client-secret', 'connectors-client-secret': 'client-secret',
+    'refresh-token': 'refresh-token', password: 'password', 'signing-secret': 'signing-secret',
+  };
+  if (alias[suffix]) return alias[suffix];
+  if (/(?:client[-_ ]?id|app[-_ ]?id|application[-_ ]?id)$/.test(suffix)) return 'client-id';
+  if (/(?:client[-_ ]?secret|api[-_ ]?secret|app[-_ ]?secret)$/.test(suffix)) return 'client-secret';
+  if (/signing/.test(suffix)) return 'signing-secret';
+  if (/refresh/.test(suffix)) return 'refresh-token';
+  if (/password|passwd/.test(suffix)) return 'password';
+  if (/access[-_ ]?token|auth[-_ ]?token|(^|[-_])token$/.test(suffix)) return 'access-token';
+  if (/api[-_ ]?key|(^|[-_])key$/.test(suffix)) return 'api-key';
+  return undefined;
+}
 /** The name one credential has: the identity it belongs to, then its kind. Lowercased, as the file name is. */
 export function identitySecretName(identity: string, kind: SecretKind): string {
   const who = identity.trim().toLowerCase().replace(/\s+/g, '');
@@ -689,6 +730,43 @@ export async function saveIdentitySecret(stateDir: string, identity: string, kin
   return name;
 }
 
+/** Who a legacy entry belongs to, for the default migration: its recorded owner, else the one profile email, else its Twilio number. */
+export async function defaultSecretIdentity(stateDir: string, entry: { name: string; meta?: SecretMeta }): Promise<string | undefined> {
+  if (entry.meta?.owner?.trim()) return entry.meta.owner.trim();
+  const lower = entry.name.toLowerCase();
+  if (lower.startsWith('sms-twilio/')) {
+    try {
+      const settings = JSON.parse(await fs.readFile(path.join(stateDir, 'computer', 'settings.json'), 'utf8').catch(() => '{}')) as { smsTwilio?: { number?: string; account?: string } };
+      const twilio = settings.smsTwilio;
+      if (twilio?.number) return lower.endsWith('/sid') ? twilio.account : twilio.number;
+    } catch { /* fall through */ }
+  }
+  if (lower.startsWith('email/')) {
+    // Legacy mailbox/client entries: identity is resolved by their consumers; the migration leaves them for alias resolution.
+    return undefined;
+  }
+  return undefined;
+}
+
+/** Runs the default identity migration: recorded owner wins, then a supplied fallback owner, then the Twilio number. */
+export async function migrateVaultToIdentityNames(stateDir: string, options: { dryRun?: boolean; fallbackOwner?: string } = {}): Promise<SecretMigration> {
+  let twilio: { number?: string; account?: string } | undefined;
+  try {
+    const settings = JSON.parse(await fs.readFile(path.join(stateDir, 'computer', 'settings.json'), 'utf8')) as { smsTwilio?: { number?: string; account?: string } };
+    twilio = settings.smsTwilio;
+  } catch { /* no Twilio setting: those entries keep their names */ }
+  return migrateIdentitySecrets(stateDir, {
+    identityOf: (entry) => {
+      if (entry.meta?.owner?.trim()) return entry.meta.owner.trim();
+      const lower = entry.name.toLowerCase();
+      if (lower.startsWith('sms-twilio/') && twilio?.number) return lower.endsWith('/sid') ? twilio.account : twilio.number;
+      if (lower.startsWith('sms-twilio/') && twilio?.account && lower.endsWith('/sid')) return twilio.account;
+      return options.fallbackOwner;
+    },
+    kindOf: (entry) => entry.name.toLowerCase() === 'sms-twilio/sid' ? 'client-id' : secretKindOfName(entry.name),
+  }, options);
+}
+
 /** One credential under several vendor names, migrated. */
 export interface SecretAlias { alias: string; canonical: string }
 /** What a migration did, for the record: aliases only, never a value. */
@@ -711,29 +789,51 @@ export async function migrateIdentitySecrets(
   const result: SecretMigration = { kept: [], conflicting: [], renamed: [] };
   await withVaultLock(stateDir, async () => {
     const entries = await namedSecretInfo(stateDir);
+    const byCanonical = new Map<string, { name: string; meta?: SecretMeta }>();
+    for (const entry of entries) {
+      const parsed = parseIdentitySecretName(entry.name);
+      if (parsed) byCanonical.set(entry.name.toLowerCase(), entry);
+    }
     const groups = new Map<string, { name: string; meta?: SecretMeta; value: string }[]>();
     for (const entry of entries) {
-      if (parseIdentitySecretName(entry.name)) continue; // already identity-named
+      if (parseIdentitySecretName(entry.name)) continue;
       const identity = say.identityOf(entry);
       const kind = say.kindOf(entry);
       if (!identity || !kind) continue;
-      const key = identitySecretName(identity, kind);
+      let key: string;
+      try { key = identitySecretName(identity, kind); } catch { continue; }
       let value: string;
-      try { value = await readNamedSecret(stateDir, entry.name); } catch { continue; } // unreadable: left alone, never treated as empty
+      try { value = await readNamedSecret(stateDir, entry.name); } catch { continue; }
       const list = groups.get(key) ?? [];
       list.push({ ...entry, value });
       groups.set(key, list);
     }
+    const stampOf = (meta?: SecretMeta): string => meta?.rotatedAt ?? meta?.createdAt ?? '';
     for (const [canonical, copies] of groups) {
-      const newest = [...copies].sort((a, b) => String(b.meta?.createdAt ?? '').localeCompare(String(a.meta?.createdAt ?? '')))[0]!;
-      const have = entries.find((entry) => entry.name.toLowerCase() === canonical) ? await readNamedSecret(stateDir, canonical).catch(() => undefined) : undefined;
-      const same = copies.filter((copy) => copy.value === newest.value && copy.name.toLowerCase() !== canonical);
+      const newest = [...copies].sort((a, b) => stampOf(b.meta).localeCompare(stampOf(a.meta)) || b.name.localeCompare(a.name))[0]!;
+      const existing = byCanonical.get(canonical);
+      let have: string | undefined;
+      if (existing) { try { have = await readNamedSecret(stateDir, existing.name); } catch { have = undefined; } }
+      const same = copies.filter((copy) => copy.value === newest.value);
       const differ = copies.filter((copy) => copy.value !== newest.value);
       for (const copy of same) result.kept.push({ alias: copy.name, canonical });
       for (const copy of differ) result.conflicting.push({ alias: copy.name, canonical });
       if (have !== newest.value) {
         result.renamed.push({ alias: newest.name, canonical });
-        if (!options.dryRun) await saveNamedSecretHeld(stateDir, canonical, newest.value, { ...(newest.meta?.vendor ? { vendor: newest.meta.vendor } : {}), ...(newest.meta?.url ? { url: newest.meta.url } : {}), ...(newest.meta?.owner ? { owner: newest.meta.owner } : {}) }, { legacy: true });
+        if (!options.dryRun) await saveNamedSecretHeld(stateDir, canonical, newest.value, {
+          ...(newest.meta?.vendor ? { vendor: newest.meta.vendor } : {}),
+          ...(newest.meta?.url ? { url: newest.meta.url } : {}),
+          ...(newest.meta?.owner ? { owner: newest.meta.owner } : {}),
+          ...(newest.meta?.env ? { env: newest.meta.env } : {}),
+          ...(newest.meta?.page ? { page: newest.meta.page } : {}),
+          aliases: [...same.map((copy) => copy.name), ...(existing?.meta?.aliases ?? [])],
+        }, { legacy: true });
+      } else if (!options.dryRun && existing) {
+        const wanted = [...new Set([...same.map((copy) => copy.name), ...(existing.meta?.aliases ?? [])].map((alias) => alias.toLowerCase()).filter((alias) => alias !== canonical))];
+        const current = (existing.meta?.aliases ?? []).map((alias) => alias.toLowerCase());
+        if (wanted.some((alias) => !current.includes(alias))) await saveNamedSecretHeld(stateDir, existing.name, newest.value, { aliases: wanted }, { legacy: true });
+      } else if (!options.dryRun && !existing) {
+        // Newest equals an absent canonical only when have was read as undefined above; handled by the branch above.
       }
       if (!options.dryRun) for (const copy of same) await fs.unlink(secretFile(stateDir, copy.name).file).catch(quiet('agent/computer/credential-vault'));
     }

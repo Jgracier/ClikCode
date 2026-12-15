@@ -1,7 +1,7 @@
 /** Sends a saved site login (the username and password an agent's sign-up made, or one the user saved) to the same destinations
  * `capture_secret` and `send_secret` send keys to. The worker reads the login and runs the destination's command: the password is the
  * destination's {{secret}} and the username fills its `username` slot, so neither passes through anything the model writes or reads. */
-import { savedLoginFields, savedLoginsForSite, saveNamedSecret, UNKNOWN_ACCOUNT } from '../computer/credential-vault.js';
+import { identitySecretName, savedLoginFields, savedLoginsForSite, saveNamedSecret, UNKNOWN_ACCOUNT } from '../computer/credential-vault.js';
 import { declaredAuthKind, declaredConnectionValues, destinationProblem, loadDestinations, normalizeSendTo, SAFE_VALUE, sendToDestinations, slotsOf, type Destination } from '../computer/secret-destinations.js';
 import { registerSecret, scrubSecrets } from '../computer/secret-scrubber.js';
 import type { ToolContext, ToolRunResult } from '../tool-contract.js';
@@ -51,9 +51,10 @@ export async function sendLogin(args: SendLoginArgs, ctx: Pick<ToolContext, 'sta
     registerSecret(password);
     const kept: string[] = [];
     if (args.secret_name) {
-      await saveNamedSecret(ctx.stateDir, args.secret_name, password, { url: new URL(url).origin });
-      await args.follow?.(args.secret_name);
-      kept.push(`The password is saved as the secret "${args.secret_name}"${args.follow ? ' and follows the sign-up on this page until it is done' : ''}.`);
+      const savedAs = args.secret_name;
+      await saveNamedSecret(ctx.stateDir, savedAs, password, { url: new URL(url).origin, ...(username ? { owner: username, aliases: [identitySecretName(username, 'password')] } : {}) });
+      await args.follow?.(savedAs);
+      kept.push(`The password is saved as the secret "${savedAs}"${args.follow ? ' and follows the sign-up on this page until it is done' : ''}.`);
     }
     if (!plan.length) return { output: `${kept[0]} It was not shown to you.` };
 

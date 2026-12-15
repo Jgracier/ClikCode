@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { allSavedLogins, auditVault, markSecretRefused, migrateIdentitySecrets, namedSecretInfo, readNamedSecret, saveNamedSecret, UNKNOWN_ACCOUNT, forgetSavedLogins, loginLabel, lockCredentialVault, removeSavedLogin, sameSite, saveLoginFields, savedLoginFields, savedLoginsForSite, setLoginRejected, siteKey } from './credential-vault.js';
+import { allSavedLogins, auditVault, markSecretRefused, migrateIdentitySecrets, namedSecretInfo, readNamedSecret, saveIdentitySecret, saveNamedSecret, readIdentitySecret, UNKNOWN_ACCOUNT, forgetSavedLogins, loginLabel, lockCredentialVault, removeSavedLogin, sameSite, saveLoginFields, savedLoginFields, savedLoginsForSite, setLoginRejected, siteKey } from './credential-vault.js';
 
 let dir = '';
 afterEach(async () => { if (dir) { lockCredentialVault(dir); await rm(dir, { recursive: true, force: true }); dir = ''; } });
@@ -205,6 +205,15 @@ describe('a secret is named by the identity it belongs to', () => {
     expect(await readdir(join(dir, 'computer/vault/secrets'))).toHaveLength(1);
   });
 
+  it('saveIdentitySecret twice leaves one entry with the newer value', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
+    await saveIdentitySecret(dir, 'user@example.com', 'api-key', 'first-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    await saveIdentitySecret(dir, 'user@example.com', 'api-key', 'second-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    expect((await namedSecretInfo(dir)).map((entry) => entry.name)).toEqual(['user@example.com/api-key']);
+    expect(await readIdentitySecret(dir, 'user@example.com', 'api-key')).toBe('second-value');
+    expect(await readdir(join(dir, 'computer/vault/secrets'))).toHaveLength(1);
+  });
+
   it('takes an email address or a phone number as the identity, and names the kind', async () => {
     dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
     await saveNamedSecret(dir, '+15555550102/auth-token', 'token-value', { vendor: 'acme', url: 'https://acme.example.com' });
@@ -229,6 +238,9 @@ describe('migrating vendor-named copies to identity names', () => {
     expect(result.kept.map((entry) => entry.alias).sort()).toEqual(['twilio-twilio-messaging-v1/key', 'twilio-twilio-voice-v1/key', 'twilio/key']);
     expect(result.conflicting).toEqual([]);
     expect(await readNamedSecret(dir, 'user@example.com/api-key')).toBe('same-value-123');
+    // Retired vendor names still resolve through the recorded alias, without recreating copies.
+    expect(await readNamedSecret(dir, 'twilio/key')).toBe('same-value-123');
+    expect(await readIdentitySecret(dir, 'user@example.com', 'api-key')).toBe('same-value-123');
     const names = (await namedSecretInfo(dir)).map((entry) => entry.name);
     expect(names.filter((name) => !name.includes('/api-key') || name.startsWith('gracierdigital'))).toEqual(['user@example.com/api-key']);
     // Nothing it returns carries a value.
