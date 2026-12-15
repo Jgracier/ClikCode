@@ -8,6 +8,7 @@ import { objectOrEmpty, updateJsonFile } from '../../session/store/json-file.js'
 import { verificationCode } from './email-code.js';
 import { computerSettingsPath, readComputerSettings } from './settings.js';
 import { check } from '../../runtime/lifecycle-log.js';
+import { identitySecretName, readIdentitySecret } from './credential-vault.js';
 
 const TARGET = /^(?:[A-Za-z0-9._-]{1,64}@)?[A-Za-z0-9._-]{1,253}$/;
 /** Apple's clock starts at 2001-01-01; macOS 10.13 and later count nanoseconds, older ones seconds. */
@@ -163,11 +164,10 @@ export function applyTwilioSetting(current: TwilioSms | undefined, setting: stri
 
 /** The texts the Twilio number received since `sinceUnixSeconds`, as rows like the Mac's (unix seconds, sender, text). */
 export async function askTwilio(stateDir: string, sms: TwilioSms, sinceUnixSeconds: number, signal?: AbortSignal, fetcher: typeof fetch = fetch, given?: { sid: string; key: string }): Promise<{ rows: string } | { error: string }> {
-  const { readNamedSecret } = await import('./credential-vault.js');
-  const keys = given ? { known: true as const, value: [given.sid, given.key] } : await check('agent/computer/sms-code', Promise.all([readNamedSecret(stateDir, TWILIO_SID_SECRET), readNamedSecret(stateDir, TWILIO_KEY_SECRET)]));
+  const keys = given ? { known: true as const, value: [given.sid, given.key] } : await check('agent/computer/sms-code', Promise.all([readIdentitySecret(stateDir, sms.account, 'client-id'), readIdentitySecret(stateDir, sms.number, 'api-key')]));
   if (!keys.known) return { error: `The Twilio API key to read ${sms.number}'s texts could not be read (${keys.reason}).` };
   const [sid, key] = keys.value;
-  if (!sid || !key) return { error: `No Twilio API key is saved to read ${sms.number}'s texts (vault names ${TWILIO_SID_SECRET} and ${TWILIO_KEY_SECRET}).` };
+  if (!sid || !key) return { error: `No Twilio API key is saved to read ${sms.number}'s texts (vault names ${identitySecretName(sms.number, 'api-key')} and ${identitySecretName(sms.account, 'client-id')}).` };
   // DateSent filters by day only: the day before covers a code sent just after midnight UTC; rows older than `since` are dropped here.
   const day = new Date((sinceUnixSeconds - 86_400) * 1000).toISOString().slice(0, 10);
   const rowsOf: Array<{ direction?: string; from?: string; body?: string; date_sent?: string | null; date_created?: string }> = [];

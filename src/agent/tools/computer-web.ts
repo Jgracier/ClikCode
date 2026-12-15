@@ -56,7 +56,7 @@ import { connectEmail } from '../computer/email-consent.js';
 import { beginJournal, noteStep, recordVerified } from '../computer/recipe-recorder.js';
 import { chooseValue, labelledCandidates } from '../computer/read-value.js';
 import { whyBlank } from '../computer/why-blank.js';
-import { deleteNamedSecret, saveNamedSecret } from '../computer/credential-vault.js';
+import { identitySecretName, secretKindOfName, deleteNamedSecret, saveIdentitySecret, saveNamedSecret, type SecretKind } from '../computer/credential-vault.js';
 import { VENDOR_MFA_DESTINATION } from '../computer/secret-destinations.js';
 import { lintRecipe } from '../computer/recipe-tools.js';
 import { oauthConnect } from '../computer/oauth-consent.js';
@@ -72,7 +72,7 @@ type WebArgs = {
   topic?: string;
   action: 'open' | 'close' | 'observe' | 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'upload' | 'steps' | 'login' | 'handoff' | 'show' | 'capture_secret' | 'capture_session' | 'send_secret' | 'send_login' | 'secrets' | 'accounts' | 'profile' | 'card' | 'open_email_link' | 'read_email_code' | 'read_sms_code' | 'email_connect' | 'oauth_connect' | 'notes' | 'recipe' | 'queue' | 'network' | 'network_record' | 'record' | 'read_value' | 'forget_login' | 'add_login' | 'cloud' | 'isolate' | 'human_check' | 'auth_code' | 'help' | 'hover' | 'drag' | PageAction | FilesEnvAction;
   tab?: string; at?: 'start' | 'end'; url?: string; host?: string; note?: string; recipe_op?: 'save' | 'get' | 'run' | 'list'; login_route?: string; key_page?: string; capture_hint?: string; target?: string; mfa_account?: string; text?: string; key?: string; direction?: ScrollDirection; steps?: Step[] | string; full?: boolean; find?: string; gone?: boolean; seconds?: number; accept_dialog?: boolean;
-  new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; site?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; resume?: string; secret_name?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; op?: 'start' | 'stop' | 'status'; out?: string; sign_out?: boolean; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
+  new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; site?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; resume?: string; secret_name?: string; secret_kind?: string; identity?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; op?: 'start' | 'stop' | 'status'; out?: string; sign_out?: boolean; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
 } & PageArgs & FilesEnvArgs;
 
 /** What was opened (host and path only: the rest of a mailed link is its token) and the other links by text. */
@@ -424,7 +424,9 @@ const WEB_PARAMETERS = { type: 'object', additionalProperties: true, required: [
     tasks: { type: 'boolean', description: 'queue: list the tasks (filter with task_status, task_reason) with a summary.' },
     task_status: { type: 'string' }, task_reason: { type: 'string' },
     method: { type: 'string', description: 'accounts: the provider an OAuth sign-in went through (google, github, microsoft) when recording one.' },
-    secret_name: { type: 'string', description: 'capture_secret, send_login: name to save it under (default: site + "/key").' },
+    secret_name: { type: 'string', description: 'capture_secret, send_login: name to save it under. Prefer identity + secret_kind (owner + kind); a bare name is kept as an alias/caller name.' },
+    secret_kind: { type: 'string', enum: ['api-key', 'client-id', 'client-secret', 'access-token', 'refresh-token', 'password', 'signing-secret'], description: 'capture_secret, read_value: what the credential is. With owner/identity it is saved as identity/kind.' },
+    identity: { type: 'string', description: 'capture_secret, read_value: the account identity it belongs to (email or phone). Defaults to owner, then the profile email.' },
     send_to: { ...SEND_TO_SCHEMA, description: 'capture_secret: ' + SEND_TO_HELP },
     ...FILES_ENV_PARAMETERS,
   } };
@@ -1799,8 +1801,12 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       // A short plain value is returned. An opaque id (it looks like a token to every filter) or any value with secret_name goes to the vault and comes back as a reference for send_to values.
       if (chosen.kind === 'value' && !args.secret_name && !/key|secret|token|password|api/i.test(label) && scrubSecrets(chosen.value) === chosen.value) return { output: `${label}: ${chosen.value}${chosen.alternatives ? ` (${chosen.alternatives} other candidate${chosen.alternatives === 1 ? '' : 's'} on the page; use a more exact label if this is not it)` : ''}\nTo send it on: send_to values {"name":"${chosen.value}"}.` };
       const origin = new URL(page.url()).origin;
-      const name = args.secret_name?.trim() || `${new URL(page.url()).hostname.replace(/^www\./, '')}/${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
-      await saveNamedSecret(ctx.stateDir, name, chosen.value, { url: origin, page: (() => { const u = new URL(page.url()); return `${u.origin}${u.pathname}`; })(), vendor: args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, ''), owner: args.owner ?? await profileEmail(ctx.stateDir) });
+      const ownerForValue = args.owner?.trim() || args.identity?.trim() || await profileEmail(ctx.stateDir).catch(() => undefined);
+      const kindForValue = (['api-key', 'client-id', 'client-secret', 'access-token', 'refresh-token', 'password', 'signing-secret'] as SecretKind[]).includes(args.secret_kind as SecretKind) ? (args.secret_kind as SecretKind) : secretKindOfName(args.secret_name ?? '') ?? secretKindOfName(label) ?? 'client-id';
+      const legacyName = args.secret_name?.trim() || `${new URL(page.url()).hostname.replace(/^www\./, '')}/${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+      const name = ownerForValue ? identitySecretName(ownerForValue, kindForValue) : legacyName;
+      if (ownerForValue && name !== legacyName) await saveIdentitySecret(ctx.stateDir, ownerForValue, kindForValue, chosen.value, { url: origin, page: (() => { const u = new URL(page.url()); return `${u.origin}${u.pathname}`; })(), vendor: args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, ''), owner: ownerForValue, aliases: [legacyName] });
+      else await saveNamedSecret(ctx.stateDir, name, chosen.value, { url: origin, page: (() => { const u = new URL(page.url()); return `${u.origin}${u.pathname}`; })(), vendor: args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, ''), owner: ownerForValue });
       return { output: `${label}: read (${chosen.value.length} characters) and saved as "${name}"; it is not shown. Pass it on with send_to values {"<name>":"secret:${name}"}, e.g. {"to":"clikdeploy-connection","with":{"integration":"..."},"values":{"app_id":"secret:${name}"}}.` };
     }
     case 'observe': {
@@ -1980,10 +1986,13 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       const qrKey = !!args.target && QR_TARGET.test(args.target.trim());
       const placeholder = !!args.target && (isSecretRef(args.target) || codeSet || qrKey);
       const triggerLabel = args.target && !placeholder ? (await controlName(page, args.target)) ?? (REF.test(args.target.trim()) ? undefined : args.target.trim()) : undefined;
-      const name = args.secret_name?.trim() || `${new URL(page.url()).hostname.replace(/^www\./, '')}/key`;
+      const ownerForSecret = args.owner?.trim() || args.identity?.trim() || await profileEmail(ctx.stateDir).catch(() => undefined);
+      const kindForSecret = (['api-key', 'client-id', 'client-secret', 'access-token', 'refresh-token', 'password', 'signing-secret'] as SecretKind[]).includes(args.secret_kind as SecretKind) ? (args.secret_kind as SecretKind) : secretKindOfName(args.secret_name ?? '') ?? 'api-key';
+      const identityName = ownerForSecret ? identitySecretName(ownerForSecret, kindForSecret) : undefined;
+      const name = identityName ?? args.secret_name?.trim() ?? `${new URL(page.url()).hostname.replace(/^www\./, '')}/key`;
       // The clipboard is one thing and a Copy button only works in the focused tab: captures take turns, each in front.
       const { length, shape, via, check, sent, alreadySavedAs } = await inOrder('clipboard', async () => { await page.bringToFront().catch(quiet('agent/tools/computer-web')); return captureSecret({ ...(args.paste ? { paste: true } : {}), stateDir: ctx.stateDir, page, name, signal: ctx.signal,
-        meta: { url: new URL(page.url()).origin, vendor: args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, ''), owner: args.owner ?? await profileEmail(ctx.stateDir), ...(args.env ? { env: args.env } : {}) },
+        meta: { url: new URL(page.url()).origin, vendor: args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, ''), owner: ownerForSecret, ...(args.env ? { env: args.env } : {}) },
         ...(plan?.length ? { sendTo: plan } : {}),
         readKnown: async (last) => {
           const wanted = args.target?.trim();

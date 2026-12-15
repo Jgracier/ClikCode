@@ -11,7 +11,7 @@ import http from 'node:http';
 import { claimMessage, isClaimed } from './email-consumed.js';
 import { vendorOf } from './parking.js';
 import { profileEmail } from './profiles.js';
-import { readNamedSecret, saveNamedSecret, deleteNamedSecret, namedSecretNames, savedLoginsForSite, CredentialError, UnreadableSecretError } from './credential-vault.js';
+import { identitySecretName, readIdentitySecret, readNamedSecret, saveIdentitySecret, deleteNamedSecret, namedSecretNames, savedLoginsForSite, CredentialError, UnreadableSecretError } from './credential-vault.js';
 import { sleep } from '../../runtime/sleep.js';
 
 export const EMAIL_TOKEN_SECRET = 'email/gmail';
@@ -36,10 +36,17 @@ async function emailClient(stateDir: string): Promise<Client> {
     const client = JSON.parse(await readNamedSecret(stateDir, EMAIL_CLIENT_SECRET)) as Partial<Client>;
     if (client.clientId && client.clientSecret) return { clientId: client.clientId, clientSecret: client.clientSecret };
   } catch { /* fail-open-ok: not saved as one JSON secret */ }
-  try { // or as two secrets, the way capture_secret saves what a console shows once
+  try { // or as two secrets, the way capture_secret saves what a console shows once (aliases resolve after migration)
     const clientId = await readNamedSecret(stateDir, `${EMAIL_CLIENT_SECRET}-id`), clientSecret = await readNamedSecret(stateDir, `${EMAIL_CLIENT_SECRET}-secret`);
     if (clientId && clientSecret) return { clientId, clientSecret };
   } catch { /* fail-open-ok: none saved */ }
+  const who = await profileEmail(stateDir).catch(() => undefined);
+  if (who) {
+    try {
+      const clientId = await readIdentitySecret(stateDir, who, 'client-id'), clientSecret = await readIdentitySecret(stateDir, who, 'client-secret');
+      if (clientId && clientSecret) return { clientId, clientSecret };
+    } catch { /* fail-open-ok: fall through to the environment */ }
+  }
   const clientId = process.env.CLIKCODE_GOOGLE_CLIENT_ID, clientSecret = process.env.CLIKCODE_GOOGLE_CLIENT_SECRET;
   if (clientId && clientSecret) return { clientId, clientSecret };
   throw new CredentialError(`No Google OAuth client is set up for email. Save a Desktop-app client as the secrets "${EMAIL_CLIENT_SECRET}-id" and "${EMAIL_CLIENT_SECRET}-secret" (or one JSON secret "${EMAIL_CLIENT_SECRET}") or set CLIKCODE_GOOGLE_CLIENT_ID and CLIKCODE_GOOGLE_CLIENT_SECRET.`);
@@ -60,7 +67,7 @@ async function readStored(stateDir: string, name: string): Promise<Stored | unde
   try { const s = JSON.parse(text) as Stored; return s.refreshToken && s.email ? s : undefined; } catch { return undefined; }
 }
 async function saveStored(stateDir: string, s: Stored): Promise<void> {
-  await saveNamedSecret(stateDir, mailboxSecretName(s.email), JSON.stringify(s), { vendor: 'gmail', owner: s.email, env: 'oauth' });
+  await saveIdentitySecret(stateDir, s.email, 'access-token', JSON.stringify(s), { vendor: 'gmail', owner: s.email, env: 'oauth', aliases: [mailboxSecretName(s.email)] });
 }
 
 /** The single-mailbox record of before (`email/gmail`) becomes one entry of the new shape, once. */
@@ -78,7 +85,7 @@ async function migrateLegacy(stateDir: string): Promise<void> {
 async function allStored(stateDir: string): Promise<Stored[]> {
   await migrateLegacy(stateDir);
   // Names that cannot be read stand as the error, not 'no mailbox is connected'.
-  const names = (await namedSecretNames(stateDir)).filter(name => name.toLowerCase().startsWith(MAILBOX_PREFIX));
+  const names = (await namedSecretNames(stateDir)).filter(name => name.toLowerCase().startsWith(MAILBOX_PREFIX) || /\/access-token$/i.test(name));
   const out: Stored[] = [];
   for (const name of names) { const s = await readStored(stateDir, name); if (s) out.push(s); }
   return out.sort((a, b) => a.email.localeCompare(b.email));
@@ -109,7 +116,7 @@ export async function disconnectEmail(stateDir: string, address?: string): Promi
   let removed = false;
   for (const s of all.filter(item => !address || norm(item.email) === norm(address))) {
     cached.delete(cacheKey(stateDir, s.email));
-    removed = await deleteNamedSecret(stateDir, mailboxSecretName(s.email)) || removed;
+    removed = await deleteNamedSecret(stateDir, identitySecretName(s.email, 'access-token')) || removed;
   }
   return removed;
 }

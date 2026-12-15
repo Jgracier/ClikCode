@@ -287,6 +287,20 @@ export async function computerLoginsRemove(site: string, account?: string): Prom
 }
 
 /** The vault's saved secrets, by name only: no chat or worker is needed to look at your own files. */
+export async function computerSecretsMigrate(options: { dryRun?: boolean; owner?: string } = {}): Promise<void> {
+  const { migrateVaultToIdentityNames } = await import('../agent/computer/credential-vault.js');
+  const result = await migrateVaultToIdentityNames(stateDirectory(), { dryRun: options.dryRun, fallbackOwner: options.owner });
+  if (isJsonDefaultMode()) return emitResult({ computer: { migrated: result, dryRun: Boolean(options.dryRun) } });
+  process.stdout.write(`${options.dryRun ? 'Dry run: ' : ''}kept ${result.kept.length} merged copie(s), renamed ${result.renamed.length}, left ${result.conflicting.length} conflicting copie(s). Values were compared inside the vault and are not shown.
+`);
+  for (const row of result.kept) process.stdout.write(`  kept ${row.alias} -> ${row.canonical}
+`);
+  for (const row of result.renamed) process.stdout.write(`  renamed ${row.alias} -> ${row.canonical}
+`);
+  for (const row of result.conflicting) process.stdout.write(`  conflict (left in place) ${row.alias} -> ${row.canonical}
+`);
+}
+
 export async function computerSecrets(remove?: string, backfill?: { owner?: string }, backup?: { export?: string; import?: string; overwrite?: boolean }): Promise<void> {
   if (backup?.export || backup?.import) return computerSecretsBackup(backup);
   const { deleteNamedSecret } = await import('../agent/computer/credential-vault.js');
