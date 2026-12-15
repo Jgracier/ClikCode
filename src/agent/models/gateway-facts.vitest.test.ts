@@ -67,7 +67,7 @@ describe('Gateway turn startup', () => {
     expect(client.contextHints?.contextWindow).toBe(32768);
   });
 
-  it('runs Automatic under the facts the Gateway lists for auto, never a named model\'s', async () => {
+  it('runs Auto under the facts the Gateway lists for auto, never a named model\'s', async () => {
     catalog.saved.mockResolvedValue({ auto: { contextWindow: 64_000, vision: true }, models: [{ id: 'other', contextWindow: 999_000 }] });
     const client = await modelClientForSession({ ...session(), model: null } as HarnessSession, { get: () => undefined } as never);
     expect(client.contextHints?.contextWindow).toBe(64_000);

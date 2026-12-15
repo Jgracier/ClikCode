@@ -40,7 +40,7 @@ async function toGateway(): Promise<void> {
 }
 
 describe('the model last used on a route', () => {
-  it('is back on the Gateway after a harness: the Gateway model, not Automatic', async () => {
+  it('is back on the Gateway after a harness: the Gateway model, not Auto', async () => {
     await chat({});
     await moveToProvider('s1', 'codex', { model: 'gpt-5' });
     expect((await only()).model).toBe('gpt-5');
@@ -75,7 +75,7 @@ describe('the model last used on a route', () => {
     expect(returned.nativeSessionId).toBe('codex-thread');
   });
 
-  it('remembers Automatic as a choice', async () => {
+  it('remembers Auto as a choice', async () => {
     await chat({ model: null });
     await moveToProvider('s1', 'codex', { model: 'gpt-5' });
     await toGateway();

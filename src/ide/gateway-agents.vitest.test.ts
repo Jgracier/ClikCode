@@ -53,7 +53,7 @@ describe('the Gateway model menu', () => {
     ]);
     expect(list.models.map((model) => model.id)).toEqual(['auto', 'model-a', 'model-b']);
     // The tier serving it, where the Gateway says (the super admin's list); a bare name where it does not.
-    expect(list.models.map((model) => model.label)).toEqual(['Automatic', 'model-a (subscription)', 'model-b']);
+    expect(list.models.map((model) => model.label)).toEqual(['Auto', 'model-a (subscription)', 'model-b']);
     expect(list.agentsError).toBeUndefined();
   });
 

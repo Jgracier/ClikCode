@@ -65,7 +65,7 @@ function gatewayErrorMessage(error: { status?: number; code?: string; message: s
   const hint = {
     insufficient_credits: `Run \`${command} gateway credit\` to add credit.`,
     rate_limit_exceeded: wait,
-    model_not_found: 'Pick another model with /model, or let the Gateway choose (Automatic).',
+    model_not_found: 'Pick another model with /model, or let the Gateway choose (Auto).',
     no_model_available: 'No model can take this request right now: try again shortly, or pick one with /model.',
     gateway_disabled: 'ClikDeploy Gateway is turned off for this account; switch provider with /model meanwhile.',
   }[error.code ?? (error.status === 402 ? 'insufficient_credits' : error.status === 429 ? 'rate_limit_exceeded' : '')];
@@ -118,7 +118,7 @@ export function gatewayModelClient(input: {
     ...(input.options && Object.keys(input.options).length ? { body: input.options } : {}),
     ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
   });
-  // A step waiting on the user's own model asks the Gateway how its start is going (not for Automatic: it picks the model).
+  // A step waiting on the user's own model asks the Gateway how its start is going (not for Auto: it picks the model).
   const model = input.model;
   if (model) client.startStatus = async () => (await import('../../gateway/own-models.js')).ownModelStatus(model, { timeoutMs: 4000 });
   // The same client for other work (a sub-agent): only what its calls are tagged for differs.
@@ -153,7 +153,7 @@ async function gatewayModelFacts(session: HarnessSession, config: Conf): Promise
       model = wanted ? list.models.find((entry) => entry.id === wanted) ?? list.models.find((entry) => sameGatewayModel(entry.id, wanted)) : undefined;
       auto = list.auto;
     }
-    // Automatic runs under the facts the Gateway lists for `auto`: never a named model.
+    // Auto runs under the facts the Gateway lists for `auto`: never a named model.
     const facts = id ? model : auto;
     return {
       ...(id ? { id } : {}),

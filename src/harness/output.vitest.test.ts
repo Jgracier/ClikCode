@@ -9,14 +9,14 @@ const gateway = (model: string | null, reported?: string): HarnessSession => ({
 } as HarnessSession);
 
 describe('the model a Gateway conversation is shown running', () => {
-  it('is Automatic, never the model the Gateway routed to, when the user chose none', () => {
-    expect(sessionModelLabel(gateway(null), 'qwen3.8-27b')).toBe('Automatic');
-    expect(sessionModelLabel(gateway(null))).toBe('Automatic');
+  it('is Auto, never the model the Gateway routed to, when the user chose none', () => {
+    expect(sessionModelLabel(gateway(null), 'qwen3.8-27b')).toBe('Auto');
+    expect(sessionModelLabel(gateway(null))).toBe('Auto');
     expect(sessionModelLabel(gateway('glm-5'), 'glm-5')).toBe('glm-5');
   });
 
   it('reaches the editor as the terminal names it', () => {
-    expect(sessionEvent(gateway(null, 'qwen3.8-27b')).modelLabel).toEqual({ model: 'auto', label: 'Automatic' });
+    expect(sessionEvent(gateway(null, 'qwen3.8-27b')).modelLabel).toEqual({ model: 'auto', label: 'Auto' });
     expect(sessionEvent(gateway('glm-5', 'glm-5')).modelLabel).toEqual({ model: 'glm-5', label: 'glm-5' });
   });
 });
@@ -33,7 +33,7 @@ createdAt: '', updatedAt: '', status: 'active' as const,
     expect(sessionModelLabel({ ...base, gatewayAgentId: 'a1', gatewayAgentName: 'Silas' }, null)).toBe('Silas');
   });
   it('a Gateway model conversation is unchanged', () => {
-    expect(sessionModelLabel({ ...base }, 'deepseek-v4.1-flash')).toBe('Automatic');
+    expect(sessionModelLabel({ ...base }, 'deepseek-v4.1-flash')).toBe('Auto');
   });
 });
 

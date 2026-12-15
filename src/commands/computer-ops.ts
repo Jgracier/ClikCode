@@ -32,8 +32,7 @@ async function toolRules(flags: { allowTool?: string[]; denyTool?: string[] }): 
   return { allow: (flags.allowTool ?? []).map(rule => checkToolRule(rule, 'allow-tool')), deny: (flags.denyTool ?? []).map(rule => checkToolRule(rule, 'deny-tool')) };
 }
 
-export interface AgentRunFlags { promptFile: string; systemPromptFile?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string; tab?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; mcpConfig?: string; maxCalls?: string; maxMinutes?: string; stallMinutes?: string; session?: string; account?: string; routes?: string; model?: string; recordFile?: string }
-import { parseRoutes } from '../agent/headless/route-plan.js';
+export interface AgentRunFlags { promptFile: string; systemPromptFile?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string; tab?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; mcpConfig?: string; maxCalls?: string; maxMinutes?: string; stallMinutes?: string; session?: string; account?: string; gatewayModel?: string; model?: string; recordFile?: string }
 export async function agentRun(flags: AgentRunFlags): Promise<void> {
   const { runHeadlessAgent } = await import('../agent/headless/run.js');
   const prompt = (await readText(flags.promptFile)).trim();
@@ -51,7 +50,6 @@ export async function agentRun(flags: AgentRunFlags): Promise<void> {
     if (!parsed.mcpServers || typeof parsed.mcpServers !== 'object') throw new Error('--mcp-config is a JSON file with {"mcpServers": {name: {command, args, env}}}.');
     servers = parsed.mcpServers;
   }
-  const routes = flags.routes ? parseRoutes(await readText(flags.routes)) : undefined;
   const { untilStopped } = await import('../cli/stop-signal.js');
   // Ctrl-C, SIGTERM or a closed terminal stop the agent and its tool servers (each tab closed), and the run's files are removed.
   const result = await untilStopped(signal => runHeadlessAgent({
@@ -67,7 +65,7 @@ export async function agentRun(flags: AgentRunFlags): Promise<void> {
     ...(flags.session ?? process.env.CLIKCODE_SESSION_ID ? { sessionId: flags.session ?? process.env.CLIKCODE_SESSION_ID } : {}),
     ...(flags.model ? { model: flags.model } : {}),
     ...(flags.recordFile ? { recordFile: flags.recordFile } : {}),
-    ...(routes ? { routes } : {}),
+    ...(flags.gatewayModel ? { gatewayModel: flags.gatewayModel } : {}),
   }));
   print(result);
   if (result.error) process.exitCode = 1;

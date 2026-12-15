@@ -125,7 +125,7 @@ export function applyGatewaySessionPolicy(session: HarnessSession, state?: Harne
   session.route = 'gateway';
   session.accountId = null;
   session.provider = 'gateway';
-  // Back on the Gateway: the model last used there (null = Automatic), not a default.
+  // Back on the Gateway: the model last used there (null = Auto), not a default.
   if (!keepModel) session.model = recallRouteModel(session, 'gateway', state) ?? null;
   if (!keepModel) delete session.gatewayAgentId;
   if (!keepModel) delete session.gatewayAgentThreadId;

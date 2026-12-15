@@ -214,13 +214,13 @@ async function runAgentTurnOn(input: {
         },
         // The model that answered, where a vendor's own report of its model
         // goes (vendor-cli-attempt.ts): the status line and the editor name it,
-        // and for Automatic it is the only place that says which model it was.
+        // and for Auto it is the only place that says which model it was.
         // The plan was approved: the chat leaves plan mode, saved with the turn.
         onPlanModeExit: () => setPlanMode(session, checkpoint, prompter, false),
         // The agent asked to plan and the user agreed: the chat stays in plan mode.
         onPlanModeEnter: () => setPlanMode(session, checkpoint, prompter, true),
         onServedModel: (served) => {
-          // Automatic stays Automatic: a Gateway that names its pick is not echoed back onto the chat.
+          // Auto stays Auto: a Gateway that names its pick is not echoed back onto the chat.
           if (!session.model && !session.gatewayAgentId) return;
           session.reported = { ...session.reported, at: new Date().toISOString(), model: served };
           checkpoint.touch();
@@ -284,7 +284,7 @@ async function runAgentTurnOn(input: {
     usageRecorded = true;
     const harnessInvocation = {
       sessionId: session.id, accountId: attributedTo, provider: session.provider ?? attributedTo,
-      // The model that answered: for Automatic the session names none.
+      // The model that answered: for Auto the session names none.
       model: (gatewayService ? session.reported?.model : undefined) ?? session.model, startedAt, usage,
       // Which context profile the agent ran under, so an evaluation can
       // attribute time and quality to it (agent/context-profile.ts).
