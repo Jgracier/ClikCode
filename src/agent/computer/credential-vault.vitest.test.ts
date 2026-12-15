@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { allSavedLogins, auditVault, markSecretRefused, namedSecretInfo, readNamedSecret, saveNamedSecret, UNKNOWN_ACCOUNT, forgetSavedLogins, loginLabel, lockCredentialVault, removeSavedLogin, sameSite, saveLoginFields, savedLoginFields, savedLoginsForSite, setLoginRejected, siteKey } from './credential-vault.js';
+import { allSavedLogins, auditVault, markSecretRefused, migrateIdentitySecrets, namedSecretInfo, readNamedSecret, saveNamedSecret, UNKNOWN_ACCOUNT, forgetSavedLogins, loginLabel, lockCredentialVault, removeSavedLogin, sameSite, saveLoginFields, savedLoginFields, savedLoginsForSite, setLoginRejected, siteKey } from './credential-vault.js';
 
 let dir = '';
 afterEach(async () => { if (dir) { lockCredentialVault(dir); await rm(dir, { recursive: true, force: true }); dir = ''; } });
@@ -210,5 +210,50 @@ describe('a secret is named by the identity it belongs to', () => {
     await saveNamedSecret(dir, '+18734578891/auth-token', 'token-value', { vendor: 'acme', url: 'https://acme.example.com' });
     await saveNamedSecret(dir, '+18734578891/api-key', 'key-value', { vendor: 'acme', url: 'https://acme.example.com' });
     expect((await namedSecretInfo(dir)).map((entry) => entry.name).sort()).toEqual(['+18734578891/api-key', '+18734578891/auth-token']);
+  });
+});
+
+describe('migrating vendor-named copies to identity names', () => {
+  const say = {
+    identityOf: (entry: { name: string; meta?: { owner?: string } }) => entry.meta?.owner,
+    kindOf: () => 'api-key' as const,
+  };
+  it('keeps one entry per identity+kind when the copies agree, retires the aliases, and never reports a value', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
+    const meta = { vendor: 'twilio', url: 'https://twilio.com', owner: 'gracierdigital@gmail.com' };
+    await saveNamedSecret(dir, 'twilio/key', 'same-value-123', meta);
+    await saveNamedSecret(dir, 'twilio-twilio-voice-v1/key', 'same-value-123', meta);
+    await saveNamedSecret(dir, 'twilio-twilio-messaging-v1/key', 'same-value-123', meta);
+    const result = await migrateIdentitySecrets(dir, say);
+    // Every vendor copy is merged (the one whose value was kept included: its value now lives under the identity name).
+    expect(result.kept.map((entry) => entry.alias).sort()).toEqual(['twilio-twilio-messaging-v1/key', 'twilio-twilio-voice-v1/key', 'twilio/key']);
+    expect(result.conflicting).toEqual([]);
+    expect(await readNamedSecret(dir, 'gracierdigital@gmail.com/api-key')).toBe('same-value-123');
+    const names = (await namedSecretInfo(dir)).map((entry) => entry.name);
+    expect(names.filter((name) => !name.includes('/api-key') || name.startsWith('gracierdigital'))).toEqual(['gracierdigital@gmail.com/api-key']);
+    // Nothing it returns carries a value.
+    expect(JSON.stringify(result)).not.toContain('same-value-123');
+  });
+
+  it('keeps the newest and reports a copy that disagrees instead of retiring it', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
+    const meta = { vendor: 'twilio', url: 'https://twilio.com', owner: 'gracierdigital@gmail.com' };
+    await saveNamedSecret(dir, 'twilio/key', 'older-value', meta);
+    await saveNamedSecret(dir, 'twilio-voice/key', 'newer-value', meta);
+    const result = await migrateIdentitySecrets(dir, say);
+    expect(result.conflicting.map((entry) => entry.alias)).toEqual(['twilio/key']);
+    expect(await readNamedSecret(dir, 'gracierdigital@gmail.com/api-key')).toBe('newer-value');
+    // The disagreeing copy is still there: nothing was lost.
+    expect(await readNamedSecret(dir, 'twilio/key')).toBe('older-value');
+  });
+
+  it('changes nothing in a dry run', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
+    const meta = { vendor: 'twilio', url: 'https://twilio.com', owner: 'gracierdigital@gmail.com' };
+    await saveNamedSecret(dir, 'twilio/key', 'same-value', meta);
+    const before = (await namedSecretInfo(dir)).map((entry) => entry.name);
+    const result = await migrateIdentitySecrets(dir, say, { dryRun: true });
+    expect(result.renamed.length).toBe(1);
+    expect((await namedSecretInfo(dir)).map((entry) => entry.name)).toEqual(before);
   });
 });
