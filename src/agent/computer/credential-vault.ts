@@ -862,26 +862,27 @@ export async function migrateIdentitySecrets(
       const existing = byCanonical.get(canonical);
       let have: string | undefined;
       if (existing) { try { have = await readNamedSecret(stateDir, existing.name); } catch { have = undefined; } }
-      const same = copies.filter((copy) => copy.value === newest.value);
-      const differ = copies.filter((copy) => copy.value !== newest.value);
+      // An existing canonical entry is the target: copies matching it retire, copies differing conflict and stay.
+      // Without one, the newest copy becomes it. This keeps a re-run a no-op instead of re-renaming leftovers.
+      const target = existing && have !== undefined ? have : newest.value;
+      const same = copies.filter((copy) => copy.value === target);
+      const differ = copies.filter((copy) => copy.value !== target);
       for (const copy of same) result.kept.push({ alias: copy.name, canonical });
       for (const copy of differ) result.conflicting.push({ alias: copy.name, canonical });
-      if (have !== newest.value) {
+      if (!existing) {
         result.renamed.push({ alias: newest.name, canonical });
-        if (!options.dryRun) await saveNamedSecretHeld(stateDir, canonical, newest.value, {
+        if (!options.dryRun) await saveNamedSecretHeld(stateDir, canonical, target, {
           ...(newest.meta?.vendor ? { vendor: newest.meta.vendor } : {}),
           ...(newest.meta?.url ? { url: newest.meta.url } : {}),
           ...(newest.meta?.owner ? { owner: newest.meta.owner } : {}),
           ...(newest.meta?.env ? { env: newest.meta.env } : {}),
           ...(newest.meta?.page ? { page: newest.meta.page } : {}),
-          aliases: [...same.map((copy) => copy.name), ...(existing?.meta?.aliases ?? [])],
+          aliases: same.map((copy) => copy.name),
         }, { legacy: true });
-      } else if (!options.dryRun && existing) {
+      } else if (!options.dryRun && have !== undefined) {
         const wanted = [...new Set([...same.map((copy) => copy.name), ...(existing.meta?.aliases ?? [])].map((alias) => alias.toLowerCase()).filter((alias) => alias !== canonical))];
         const current = (existing.meta?.aliases ?? []).map((alias) => alias.toLowerCase());
-        if (wanted.some((alias) => !current.includes(alias))) await saveNamedSecretHeld(stateDir, existing.name, newest.value, { aliases: wanted }, { legacy: true });
-      } else if (!options.dryRun && !existing) {
-        // Newest equals an absent canonical only when have was read as undefined above; handled by the branch above.
+        if (wanted.some((alias) => !current.includes(alias))) await saveNamedSecretHeld(stateDir, existing.name, target, { aliases: wanted }, { legacy: true });
       }
       if (!options.dryRun) for (const copy of same) await fs.unlink(secretFile(stateDir, copy.name).file).catch(quiet('agent/computer/credential-vault'));
     }
