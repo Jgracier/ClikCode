@@ -65,4 +65,58 @@ describe('DecisionModelClient.step', () => {
     expect(step.toolCalls).toEqual([]);
     expect(step.stopReason).toBe('completed');
   });
+
+  it('finish is an answer: the work is done, said as such, and the question always has two choices', async () => {
+    const fetchImpl = door({ model: 'jev-1', answers: [{ name: 'tool', type: 'choice', choice: 'finish' }], usage: {} });
+    const step = await client(fetchImpl).step(request());
+    expect(step.toolCalls).toEqual([]);
+    expect(step.text).toContain('judged the work done');
+    const sent = JSON.parse((fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1].body as string) as { questions: Array<{ name: string; choices?: unknown[] }> };
+    expect(sent.questions[0]!.choices!.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('opens a web address the request names: the browser tool is offered with a closed action and the address', async () => {
+    const fetchImpl = door({ model: 'jev-1', answers: [{ name: 'tool', type: 'choice', choice: 'browser_use' }, { name: 'arg_action', type: 'choice', choice: 'open' }], usage: {} });
+    const withBrowser = [...tools, { name: 'browser_use', description: 'Drive the browser.', parameters: { type: 'object', required: ['action'], properties: { action: { type: 'string' }, url: { type: 'string' }, target: { type: 'string' } } } }];
+    const step = await client(fetchImpl).step(request({
+      tools: withBrowser,
+      items: [{ type: 'text', role: 'user', text: 'Open https://example.com and tell me the heading' }],
+    }));
+    expect(step.toolCalls).toEqual([{ id: 'decision-browser_use', name: 'browser_use', args: { action: 'open', url: 'https://example.com' } }]);
+  });
+
+  it('clicks only an element the last page showed', async () => {
+    const fetchImpl = door({ model: 'jev-1', answers: [{ name: 'tool', type: 'choice', choice: 'browser_use' }, { name: 'arg_action', type: 'choice', choice: 'click' }, { name: 'arg_target', type: 'choice', choice: 'e9' }], usage: {} });
+    const withBrowser = [...tools, { name: 'browser_use', description: 'Drive the browser.', parameters: { type: 'object', required: ['action'], properties: { action: { type: 'string' }, target: { type: 'string' } } } }];
+    const step = await client(fetchImpl).step(request({
+      tools: withBrowser,
+      items: [
+        { type: 'text', role: 'user', text: 'Click More information' },
+        { type: 'tool_call', id: 'c1', name: 'browser_use', args: { action: 'open', url: 'https://example.com' } },
+        { type: 'tool_result', id: 'c1', name: 'browser_use', output: '- link "More information" [ref=e9]\n- heading "Example" [ref=e2]' },
+      ],
+    }));
+    expect(step.toolCalls[0]!.args).toEqual({ action: 'click', target: 'e9' });
+  });
+
+  it('a read-only tool whose text a list cannot offer gets it from the writer; one that runs commands never does', async () => {
+    const fetchImpl = door({ model: 'jev-1', answers: [{ name: 'tool', type: 'choice', choice: 'web_search' }], usage: {} });
+    const writer = vi.fn(async () => ({ query: 'example domain heading' }));
+    const make = () => new DecisionModelClient({ baseUrl: 'https://gw.test', apiKey: 'k', model: 'jev-1', fetchImpl, writer, writable: (name) => name === 'web_search' });
+    const step = await make().step(request({ items: [{ type: 'text', role: 'user', text: 'Search for the example domain heading' }] }));
+    expect(step.toolCalls).toEqual([{ id: 'decision-web_search', name: 'web_search', args: { query: 'example domain heading' } }]);
+    expect(writer).toHaveBeenCalledOnce();
+    // bash is not writable: not offered, so a model that names it anyway ends the turn.
+    const bashDoor = door({ model: 'jev-1', answers: [{ name: 'tool', type: 'choice', choice: 'bash' }], usage: {} });
+    const stepBash = await new DecisionModelClient({ baseUrl: 'https://gw.test', apiKey: 'k', model: 'jev-1', fetchImpl: bashDoor, writer, writable: (name) => name === 'web_search' }).step(request());
+    expect(stepBash.toolCalls).toEqual([]);
+    expect(writer).toHaveBeenCalledOnce();
+  });
+
+  it('says so when a written argument has no writer answer, rather than running a half call', async () => {
+    const fetchImpl = door({ model: 'jev-1', answers: [{ name: 'tool', type: 'choice', choice: 'web_search' }], usage: {} });
+    const step = await new DecisionModelClient({ baseUrl: 'https://gw.test', apiKey: 'k', model: 'jev-1', fetchImpl, writer: async () => undefined, writable: () => true }).step(request());
+    expect(step.toolCalls).toEqual([]);
+    expect(step.text).toContain('written');
+  });
 });
