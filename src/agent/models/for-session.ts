@@ -11,6 +11,8 @@ import { diagnostic, quiet } from '../../runtime/lifecycle-log.js';
 import type { ModelClient } from '../model-client.js';
 import { OpenAIModelClient } from './openai-client.js';
 import { DecisionModelClient } from './decisions-model-client.js';
+import { chatWriter, writableTools } from './decisions-writer.js';
+import { defaultTools } from '../tools/registry.js';
 import { gatewaySubscriptionsOn, subscriptionsHeader } from '../../gateway/subscriptions.js';
 import { STREAM_IDLE_TIMEOUT_MS } from './gateway-client.js';
 import { gatewayStepOptions } from '../../gateway/options.js';
@@ -185,9 +187,13 @@ export async function modelClientForSession(session: HarnessSession, config: Con
     // by the decisions door (decisions-model-client.ts). Only a named model
     // can be one; Automatic is always a chat model.
     if (decision && session.model) {
+      // Free text a decision cannot write (a query, an address in prose) comes from one small chat step on the
+      // Gateway's free capacity only, and only for tools that read or fetch (decisions-writer.ts).
+      const writer = gatewayModelClient({ baseUrl, apiKey, sessionId: session.id, subscriptions: gatewaySubscriptionsOn(config), internal: { feature: sessionGatewayFeature(), subsidizedOnly: true } });
       return new DecisionModelClient({
         baseUrl, apiKey, model: session.model, sessionId: session.id,
         feature: sessionGatewayFeature(),
+        writer: chatWriter(writer), writable: writableTools(defaultTools()),
       });
     }
     return gatewayModelClient({

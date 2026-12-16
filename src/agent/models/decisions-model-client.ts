@@ -13,7 +13,8 @@
  * the model's name on it, so a chat that picked a decision model hears why
  * it stopped instead of a fabricated answer. */
 import type { ConversationItem, ModelClient, ModelStepRequest, ModelStepResult, TokenUsage } from '../model-client.js';
-import { decisionFrameOfSpecs, readFrameAnswerOfSpecs, type FrameState } from '../tools/decision-frame.js';
+import { decisionFrameOfSpecs, readFrameAnswerOfSpecs, FRAME_FINISH, type FrameOptions, type FrameState } from '../tools/decision-frame.js';
+import type { ToolSpec } from '../model-client.js';
 import { answersByName, askDecision, type DecisionQuestionBody } from './decisions-client.js';
 import { gatewayFeatureHeaders } from '../../gateway/feature-tag.js';
 import { CLIKCODE_VERSION } from '../../version.js';
@@ -28,6 +29,10 @@ export interface DecisionModelClientOptions {
   /** Test seam and alternate transports. */
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Which of the step's tools a writer model may fill free-value arguments for (the registry's read and network tools). */
+  writable?: FrameOptions['writable'];
+  /** Writes the arguments a closed list could not offer, for the one tool the decision chose (decisions-writer.ts). Absent: such tools are not offered. */
+  writer?: (tool: ToolSpec, request: string, soFar: readonly string[], fixed: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown> | undefined>;
 }
 
 /** The newest user words in a step: the request the frame is made for. */
@@ -57,8 +62,12 @@ function knownValues(items: readonly ConversationItem[]): Record<string, string[
   const paths = new Set<string>();
   const shells = new Set<string>();
   const agents = new Set<string>();
+  const urls = new Set<string>();
+  const refs: string[] = [];
+  const urlLike = /https?:\/\/[^\s"'<>)\]]+|\b(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|ai|co|app|edu|gov)\b(?:\/[^\s"'<>)\]]*)?/gi;
   const pathLike = /[\w./-]+\.[a-z0-9]+/gi;
   const mention = (text: string) => {
+    for (const match of text.matchAll(urlLike)) urls.add(match[0].replace(/[.,;:]+$/, ''));
     for (const match of text.matchAll(pathLike)) {
       const value = match[0];
       if (value.includes('/') || /\.[a-z0-9]+$/i.test(value)) paths.add(value.replace(/^[@`'"]|[@`'",.:)\]]+$/g, ''));
@@ -72,12 +81,18 @@ function knownValues(items: readonly ConversationItem[]): Record<string, string[
         const id = item.args.agent_id ?? item.args.id;
         if (typeof id === 'string') agents.add(id);
       }
-    } else if (item.type === 'tool_result') mention(item.output);
+    } else if (item.type === 'tool_result') {
+      mention(item.output);
+      // The newest page's elements: a click may only choose one the page showed.
+      if (/\[ref=/.test(item.output)) { refs.length = 0; for (const match of item.output.matchAll(/\[ref=([a-z0-9]+)\]/g)) refs.push(match[1]!); }
+    }
   }
   return {
     ...(paths.size ? { path: [...paths].slice(0, 12) } : {}),
     ...(shells.size ? { shell: [...shells] } : {}),
     ...(agents.size ? { agent: [...agents] } : {}),
+    ...(urls.size ? { url: [...urls].slice(-12) } : {}),
+    ...(refs.length ? { target: refs.slice(0, 12) } : {}),
   };
 }
 
@@ -109,7 +124,8 @@ export class DecisionModelClient implements ModelClient {
 
   async step(request: ModelStepRequest): Promise<ModelStepResult> {
     const state = frameStateForStep(request);
-    const questions = decisionFrameOfSpecs(request.tools, state);
+    const frameOptions: FrameOptions = this.options.writer ? { writable: this.options.writable ?? (() => false) } : {};
+    const questions = decisionFrameOfSpecs(request.tools, state, frameOptions);
     const result = await askDecision(
       {
         baseUrl: this.options.baseUrl, apiKey: this.options.apiKey, model: this.options.model,
@@ -134,12 +150,22 @@ export class DecisionModelClient implements ModelClient {
     if (request.toolChoice === 'none') {
       return { text: '', toolCalls: [], stopReason: 'completed', usage, servedModel };
     }
-    const call = readFrameAnswerOfSpecs(request.tools, questions, state, answersByName(result.answers));
+    const answers = answersByName(result.answers);
+    let call = readFrameAnswerOfSpecs(request.tools, questions, state, answers, frameOptions);
+    if (call?.written?.length) {
+      const spec = request.tools.find((candidate) => candidate.name === call!.name);
+      const written = spec && this.options.writer ? await this.options.writer(spec, state.request, state.soFar ?? [], call.args, request.signal).catch(() => undefined) : undefined;
+      if (!written) {
+        return { text: `The decision model ${servedModel} chose ${call.name}, which needs ${call.written.join(', ')} written, and no writer model answered, so the turn ends here.`, toolCalls: [], stopReason: 'completed', usage, servedModel };
+      }
+      call = { name: call.name, args: { ...written, ...call.args } };
+    }
     if (!call) {
-      // No offered tool chosen (or the model refused): the turn ends. The
+      // No offered tool chosen, or finish (or the model refused): the turn ends. The
       // text names the model so the transcript says what decided this.
+      const finished = answers.tool?.choice === FRAME_FINISH;
       return {
-        text: `The decision model ${servedModel} chose no tool for this step, so the turn ends here.`,
+        text: finished ? `The decision model ${servedModel} judged the work done.` : `The decision model ${servedModel} chose no tool for this step, so the turn ends here.`,
         toolCalls: [], stopReason: 'completed', usage, servedModel,
       };
     }

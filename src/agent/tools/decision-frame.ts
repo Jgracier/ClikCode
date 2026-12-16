@@ -54,6 +54,8 @@ interface FrameTool { name: string; parameters: Record<string, unknown>; describ
  * distribution over them, and a long tail is worse than a short list of the
  * right ones. The Gateway's own bound is 400; this is far tighter on purpose. */
 export const FRAME_MAX_CHOICES = 24;
+/** The tool question's last choice: the model says the work is done. */
+export const FRAME_FINISH = 'finish';
 /** The most argument values offered for one argument. */
 export const FRAME_MAX_VALUES = 12;
 
@@ -96,7 +98,7 @@ const clip = (text: string, max: number): string => (text.length > max ? `${text
 function argsToName(tool: FrameTool, state: FrameState): string[] {
   const properties = propertiesOf(tool);
   const known = state.known ?? {};
-  return [...requiredOf(tool), ...Object.keys(properties).filter((name) => requiredOf(tool).includes(name) === false && (known[argumentKind(name, properties[name]!)]?.length ?? 0) > 0)];
+  return [...requiredOf(tool), ...Object.keys(properties).filter((name) => requiredOf(tool).includes(name) === false && ((known[argumentKind(name, properties[name]!)]?.length ?? 0) > 0 || `${tool.name}.${name}` in FRAME_CLOSED))];
 }
 
 /** The kind of value an argument draws from: a field name that is a path, a
@@ -106,6 +108,7 @@ function argumentKind(name: string, schema: PropertySchema): string {
   if (/^(path|paths|file|files|dir|directory|cwd)$/i.test(name)) return 'path';
   if (/^(shell_id|shell_ids|id)$/i.test(name)) return /shell/i.test(name) ? 'shell' : name;
   if (/agent/i.test(name)) return 'agent';
+  if (/^(url|uri|href|link|address|site|website)$/i.test(name)) return 'url';
   if (schema.type === 'string' && Array.isArray(schema.enum)) return name;
   return name;
 }
@@ -113,24 +116,52 @@ function argumentKind(name: string, schema: PropertySchema): string {
 /** The values a choice offers for one argument: the state's known values of
  * its kind, else its declared enum, else nothing (a free value the model
  * cannot choose: the tool is not offered when the argument is required). */
-function valuesFor(name: string, schema: PropertySchema, state: FrameState): string[] {
+function valuesFor(name: string, schema: PropertySchema, state: FrameState, tool?: string): string[] {
   const known = state.known?.[argumentKind(name, schema)] ?? [];
-  const values = known.length ? known : Array.isArray(schema.enum) ? schema.enum.filter((value): value is string => typeof value === 'string') : [];
+  const declared = Array.isArray(schema.enum) ? schema.enum.filter((value): value is string => typeof value === 'string') : (tool ? FRAME_CLOSED[`${tool}.${name}`] : undefined) ?? [];
+  const values = known.length ? known : declared;
   return values.slice(0, FRAME_MAX_VALUES);
 }
 
-/** The tools a frame can offer: one that needs a free value the state does not
- * offer cannot be chosen by a decision model, so it is left out rather than
- * offered as a choice whose call would fail. A tool with no required
- * arguments is always offerable. */
-function offerable(tool: FrameTool, state: FrameState): boolean {
+/** Closed value lists for arguments whose schema says only `string`, kept
+ * here rather than in the tool's schema so a chat model's declaration (and
+ * its tokens) is untouched: the browser's page actions that need no text of
+ * the model's own. The tool still validates every call it is given. */
+const FRAME_CLOSED: Readonly<Record<string, readonly string[]>> = {
+  'browser_use.action': ['open', 'observe', 'click', 'back', 'forward', 'reload', 'scroll', 'tabs', 'screenshot'],
+};
+
+/** What a frame may do beyond closed choices. `writable` names the tools whose
+ * free-value arguments a writer model may fill (read-only and network ones:
+ * a call that sends, spends, runs or deletes never takes a written argument).
+ * The same options go to the frame and to its reader, so a tool is offered
+ * exactly when its answer can be read back. */
+export interface FrameOptions { writable?: (toolName: string) => boolean }
+
+/** How one required argument is filled: from a closed list the frame offers
+ * (`closed`: one value or several), or by a writer (`written`). */
+type Fill = { kind: 'closed'; values: string[] } | { kind: 'written' };
+
+function fillOf(name: string, schema: PropertySchema | undefined, state: FrameState, tool?: string): Fill {
+  if (!schema) return { kind: 'closed', values: [] };
+  if (schema.type === 'array' || schema.type === 'object') return { kind: 'written' };
+  const values = valuesFor(name, schema, state, tool);
+  return values.length ? { kind: 'closed', values } : { kind: 'written' };
+}
+
+/** The required arguments a writer would have to fill for this tool. */
+function writtenArgs(tool: FrameTool, state: FrameState): string[] {
   const properties = propertiesOf(tool);
-  return requiredOf(tool).every((name) => {
-    const schema = properties[name];
-    if (!schema) return true;
-    if (schema.type === 'array' || schema.type === 'object') return true;
-    return valuesFor(name, schema, state).length > 0;
-  });
+  return requiredOf(tool).filter((name) => fillOf(name, properties[name], state, tool.name).kind === 'written');
+}
+
+/** The tools a frame can offer: a tool whose every required argument is a
+ * closed list the state offers, or whose remaining ones a writer may fill
+ * (options.writable). Anything else is left out rather than offered as a
+ * choice whose call would fail. */
+function offerable(tool: FrameTool, state: FrameState, options: FrameOptions): boolean {
+  const written = writtenArgs(tool, state);
+  return written.length === 0 || options.writable?.(tool.name) === true;
 }
 
 /** A ToolDefinition as a frame reads it: its label is the one line. */
@@ -146,10 +177,10 @@ function frameToolOfSpec(spec: ToolSpec): FrameTool {
 
 /** The tools, in the order they are offered: the caller's own order (the
  * registry's: core tools first), each choice already carrying its arguments. */
-function toolChoicesOf(tools: readonly FrameTool[], state: FrameState): FrameTool[] {
+function toolChoicesOf(tools: readonly FrameTool[], state: FrameState, options: FrameOptions): FrameTool[] {
   return tools
-    .filter((tool) => offerable(tool, state))
-    .slice(0, FRAME_MAX_CHOICES)
+    .filter((tool) => offerable(tool, state, options))
+    .slice(0, FRAME_MAX_CHOICES - 1)
     .map((tool) => {
       const needed = argsToName(tool, state);
       return needed.length ? { ...tool, describe: `${tool.describe} -- needs: ${needed.join(', ')}` } : tool;
@@ -158,12 +189,13 @@ function toolChoicesOf(tools: readonly FrameTool[], state: FrameState): FrameToo
 
 /** One frame over FrameTools: the tool choice, then an argument choice per
  * argument some offered tool needs. */
-function frameOf(tools: readonly FrameTool[], state: FrameState): FrameQuestion[] {
-  const choices = toolChoicesOf(tools, state);
+function frameOf(tools: readonly FrameTool[], state: FrameState, options: FrameOptions): FrameQuestion[] {
+  const choices = toolChoicesOf(tools, state, options);
   const questions: FrameQuestion[] = [{
     name: 'tool', type: 'choice',
-    instructions: `Which tool runs next for: ${clip(state.request, 600)}`,
-    choices: choices.map((choice) => ({ value: choice.name, description: clip(choice.describe, 300) })),
+    instructions: `Which tool runs next for: ${clip(state.request, 600)}. Answer finish when the work is done or no tool fits.`,
+    // `finish` is always a choice: the question never has fewer than two (the Gateway's floor), and "the work is done" is an answer the model gives, not a silence.
+    choices: [...choices.map((choice) => ({ value: choice.name, description: clip(choice.describe, 300) })), { value: FRAME_FINISH, description: 'The work is done, or no tool fits: end the turn' }],
   }];
   // One argument question per argument some offered tool requires, each over
   // the values the state makes possible for it. A tool's argument is answered
@@ -180,7 +212,7 @@ function frameOf(tools: readonly FrameTool[], state: FrameState): FrameQuestion[
     }
   }
   for (const [name, { schema, tools: users }] of seen) {
-    const values = valuesFor(name, schema, state);
+    const values = valuesFor(name, schema, state, users.find((user) => `${user}.${name}` in FRAME_CLOSED));
     if (values.length < 2) continue;
     questions.push({
       name: `arg_${name}`, type: 'choice',
@@ -193,59 +225,69 @@ function frameOf(tools: readonly FrameTool[], state: FrameState): FrameQuestion[
 
 /** The frame for one step over the registry's tools: the questions, in one
  * canonical request. */
-export function decisionFrame(tools: readonly ToolDefinition[], state: FrameState): FrameQuestion[] {
-  return frameOf(tools.map(frameToolOf), state);
+export function decisionFrame(tools: readonly ToolDefinition[], state: FrameState, options: FrameOptions = {}): FrameQuestion[] {
+  return frameOf(tools.map(frameToolOf), state, options);
 }
 
 /** The same frame over the specs a model step is given: what a decision
  * ModelClient builds from its request, so the loop and the frame agree. */
-export function decisionFrameOfSpecs(specs: readonly ToolSpec[], state: FrameState): FrameQuestion[] {
-  return frameOf(specs.map(frameToolOfSpec), state);
+export function decisionFrameOfSpecs(specs: readonly ToolSpec[], state: FrameState, options: FrameOptions = {}): FrameQuestion[] {
+  return frameOf(specs.map(frameToolOfSpec), state, options);
 }
 
 /** The answer to a frame, read back into the call it names: the tool and the
  * arguments chosen, or undefined when the answer refuses or names no offered
  * tool. Argument values are only taken from the question's own choices, so an
  * answer can never invent a path or an id the state did not offer. */
-export interface FramedCall { name: string; args: Record<string, unknown> }
+export interface FramedCall {
+  name: string;
+  args: Record<string, unknown>;
+  /** Required arguments no closed list offered: a writer fills these, then the call runs. */
+  written?: string[];
+}
 
 function readFrameAnswerOf(
   tools: readonly FrameTool[], questions: readonly FrameQuestion[], state: FrameState,
   answers: Readonly<Record<string, { choice?: string; probability?: number; type?: string }>>,
+  options: FrameOptions,
 ): FramedCall | undefined {
   const toolQuestion = questions.find((question) => question.name === 'tool');
   if (!toolQuestion || toolQuestion.type !== 'choice') return undefined;
   const chosenName = answers.tool?.choice;
-  if (!chosenName) return undefined;
+  if (!chosenName || chosenName === FRAME_FINISH) return undefined;
   const tool = tools.find((candidate) => candidate.name === chosenName);
   if (!tool || !toolQuestion.choices.some((choice) => choice.value === chosenName)) return undefined;
   const properties = propertiesOf(tool);
-  // A free-value argument (the command line, the text to write) has no question: the frame
-  // offers only closed choices, so a call that needs one is the model's own step, not a decision's.
-  if (requiredOf(tool).some((name) => properties[name] && valuesFor(name, properties[name]!, state).length < 2)) return undefined;
+  // The same rule that offered the tool: its written arguments need a writer.
+  const written = writtenArgs(tool, state);
+  if (written.length && options.writable?.(tool.name) !== true) return undefined;
   const args: Record<string, unknown> = {};
   for (const name of argsToName(tool, state)) {
-    const question = questions.find((candidate) => candidate.name === `arg_${name}`);
-    const value = answers[`arg_${name}`]?.choice;
-    if (!question || question.type !== 'choice' || value === undefined) continue;
-    if (!question.choices.some((choice) => choice.value === value)) continue;
     const schema = properties[name];
-    args[name] = schema?.type === 'integer' || schema?.type === 'number' ? Number(value) : schema?.type === 'boolean' ? value === 'true' : value;
+    const fill = fillOf(name, schema, state, tool.name);
+    if (fill.kind !== 'closed') continue;
+    // One value is no question: it is used. Several: the answer's, only if it is one the question offered.
+    const question = questions.find((candidate) => candidate.name === `arg_${name}`);
+    const chosen = fill.values.length === 1 ? fill.values[0] : question?.type === 'choice' && question.choices.some((choice) => choice.value === answers[`arg_${name}`]?.choice) ? answers[`arg_${name}`]?.choice : undefined;
+    if (chosen === undefined) continue;
+    args[name] = schema?.type === 'integer' || schema?.type === 'number' ? Number(chosen) : schema?.type === 'boolean' ? chosen === 'true' : chosen;
   }
-  return { name: chosenName, args };
+  return { name: chosenName, args, ...(written.length ? { written } : {}) };
 }
 
 export function readFrameAnswer(
   tools: readonly ToolDefinition[], questions: readonly FrameQuestion[], state: FrameState,
   answers: Readonly<Record<string, { choice?: string; probability?: number; type?: string }>>,
+  options: FrameOptions = {},
 ): FramedCall | undefined {
-  return readFrameAnswerOf(tools.map(frameToolOf), questions, state, answers);
+  return readFrameAnswerOf(tools.map(frameToolOf), questions, state, answers, options);
 }
 
 /** The same answer read back over the specs the step was given. */
 export function readFrameAnswerOfSpecs(
   specs: readonly ToolSpec[], questions: readonly FrameQuestion[], state: FrameState,
   answers: Readonly<Record<string, { choice?: string; probability?: number; type?: string }>>,
+  options: FrameOptions = {},
 ): FramedCall | undefined {
-  return readFrameAnswerOf(specs.map(frameToolOfSpec), questions, state, answers);
+  return readFrameAnswerOf(specs.map(frameToolOfSpec), questions, state, answers, options);
 }

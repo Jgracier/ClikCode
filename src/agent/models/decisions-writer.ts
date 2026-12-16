@@ -1,0 +1,28 @@
+/** THE WRITER A DECISION MODEL BORROWS FOR FREE TEXT. A decision model picks
+ * the tool and every argument a closed list can offer; it cannot write a
+ * search query or a command. For a tool that only reads or fetches, one small
+ * chat step writes just those arguments -- nothing else, and never for a tool
+ * that sends, spends, runs or deletes (`writableTools`). The call then goes
+ * through the same executor, permission rules and approvals as any other. */
+import type { ModelClient } from '../model-client.js';
+import type { ToolDefinition } from '../tool-contract.js';
+import type { DecisionModelClientOptions } from './decisions-model-client.js';
+
+/** The tool classes whose calls change nothing outside the conversation. */
+const WRITABLE_CLASSES: ReadonlySet<ToolDefinition['class']> = new Set(['read', 'network']);
+
+/** Which tools a writer may fill arguments for, from the registry's own classes: a tool the registry does not know (an MCP tool) is not one. */
+export function writableTools(tools: readonly ToolDefinition[]): (name: string) => boolean {
+  const byName = new Map(tools.map((tool) => [tool.name, tool.class]));
+  return (name) => { const kind = byName.get(name); return kind !== undefined && WRITABLE_CLASSES.has(kind); };
+}
+
+const SYSTEM = 'You fill in the arguments of one tool call. Call the tool once, with the arguments the request needs. Keep to what the request says; add nothing. Never answer in prose.';
+
+export function chatWriter(client: ModelClient): NonNullable<DecisionModelClientOptions['writer']> {
+  return async (tool, request, soFar, fixed, signal) => {
+    const text = [`Request: ${request}`, soFar.length ? `So far:\n${soFar.join('\n')}` : '', Object.keys(fixed).length ? `Already chosen: ${JSON.stringify(fixed)}` : ''].filter(Boolean).join('\n\n');
+    const step = await client.step({ system: SYSTEM, items: [{ type: 'text', role: 'user', text }], tools: [tool], onTextDelta: () => {}, ...(signal ? { signal } : {}) });
+    return step.toolCalls.find((call) => call.name === tool.name)?.args;
+  };
+}
