@@ -8,7 +8,7 @@
  * Whose sign-in: this MACHINE's (`clikdeploy login`, whose key reaches the person's own vault; else ClikCode's Gateway sign-in if the platform
  * lets it), never the key a canvas turn handed a chat: that one belongs to a model's turn, and the platform refuses it the vault anyway. */
 import { CLIKDEPLOY_CHAT_ENV, clikDeployConnectionCandidates, type ClikDeployConnection } from '../mcp/clikdeploy-session.js';
-import { namedSecretInfo, readNamedSecret } from './credential-vault.js';
+import { mergeVault, namedSecretInfo, readNamedSecret, snapshotVault, type VaultSnapshot } from './credential-vault.js';
 import { swallowed } from '../../runtime/lifecycle-log.js';
 
 /** Entries sent per request: the platform takes 500, and a few hundred keep one request small. */
@@ -19,10 +19,13 @@ const READ_MS = 4_000;
 /** A value read from the account is kept this long in memory only. */
 const HELD_MS = 60_000;
 
+export type AccountEntryType = 'secret' | 'login' | 'record';
 export interface AccountEntry {
+  /** Absent means a secret. */
+  type?: AccountEntryType;
   name: string; owner?: string; vendor?: string; env?: string; url?: string; page?: string; aliases?: string[]; createdAt: string; rotatedAt?: string; pushedAt: string;
 }
-export interface PushResult { sent: number; added: number; updated: number; same: number; older: string[]; account: string }
+export interface PushResult { sent: number; logins: number; records: number; added: number; updated: number; same: number; older: string[]; account: string }
 
 /** Why the account could not be used, in words for the person (never a key or a value). */
 export class AccountVaultError extends Error {
@@ -73,8 +76,8 @@ const dataOf = <T>(answer: { status: number; json: unknown }): T => {
   return (answer.json as { data: T }).data;
 };
 
-/** Push this computer's secrets to the account. `only` narrows to those names (any spelling that means one); `force` replaces a newer account value. */
-export async function pushSecrets(stateDir: string, options: { only?: readonly string[]; force?: boolean } = {}): Promise<PushResult> {
+/** Push this computer's vault to the account: its secrets, saved logins and records (profiles). `only` narrows to those secret names (any spelling that means one) and sends no logins or records; `force` replaces a newer account secret (a login or record the account has is never replaced). */
+export async function pushVault(stateDir: string, options: { only?: readonly string[]; force?: boolean } = {}): Promise<PushResult> {
   const info = await namedSecretInfo(stateDir);
   const wanted = options.only?.length ? new Set(options.only.map(name => name.trim().toLowerCase())) : undefined;
   const chosen = wanted ? info.filter(({ name, meta }) => wanted.has(name.toLowerCase()) || meta?.aliases?.some(alias => wanted.has(alias))) : info;
@@ -83,17 +86,33 @@ export async function pushSecrets(stateDir: string, options: { only?: readonly s
     const missing = [...wanted].filter(name => !found.has(name));
     if (missing.length) throw new AccountVaultError(`No secret named ${missing.map(name => `"${name}"`).join(', ')} is saved on this computer.`);
   }
-  const result: PushResult = { sent: 0, added: 0, updated: 0, same: 0, older: [], account: '' };
+  const result: PushResult = { sent: 0, logins: 0, records: 0, added: 0, updated: 0, same: 0, older: [], account: '' };
+  // Secrets are read one at a time as they are put in a request; logins and records come from the vault's own snapshot (held in this process, sent, dropped).
+  const others: Array<{ type: AccountEntryType; name: string; value: string }> = [];
+  if (!wanted) {
+    const snapshot = await snapshotVault(stateDir);
+    for (const { id, item } of snapshot.items) others.push({ type: 'login', name: id, value: JSON.stringify(item) });
+    for (const { folder, id, value } of snapshot.records) others.push({ type: 'record', name: `${folder}/${id}`, value: JSON.stringify(value) });
+  }
+  const send = async (entries: unknown[]): Promise<void> => {
+    const answer = await withSignIn('PUT', '/api/user/vault', { entries, ...(options.force ? { force: true } : {}) });
+    const data = dataOf<{ added: number; updated: number; same: number; older: string[] }>(answer);
+    result.account = answer.account;
+    result.sent += entries.length; result.added += data.added; result.updated += data.updated; result.same += data.same; result.older.push(...data.older);
+  };
   for (let start = 0; start < chosen.length; start += BATCH) {
     const entries: unknown[] = [];
     for (const { name, meta } of chosen.slice(start, start + BATCH)) {
       // The value is read here, put in the request, and goes no further: not into a variable that outlives this loop, a log or a message.
       entries.push({ name, value: await readNamedSecret(stateDir, name, { local: true }), ...(meta ? { owner: meta.owner, vendor: meta.vendor, env: meta.env, url: meta.url, page: meta.page, aliases: meta.aliases, createdAt: meta.createdAt, rotatedAt: meta.rotatedAt } : {}) });
     }
-    const answer = await withSignIn('PUT', '/api/user/vault', { entries, ...(options.force ? { force: true } : {}) });
-    const data = dataOf<{ added: number; updated: number; same: number; older: string[] }>(answer);
-    result.account = answer.account;
-    result.sent += entries.length; result.added += data.added; result.updated += data.updated; result.same += data.same; result.older.push(...data.older);
+    await send(entries);
+  }
+  for (let start = 0; start < others.length; start += BATCH) {
+    const part = others.slice(start, start + BATCH);
+    result.logins += part.filter(entry => entry.type === 'login').length;
+    result.records += part.filter(entry => entry.type === 'record').length;
+    await send(part);
   }
   return result;
 }
@@ -101,6 +120,23 @@ export async function pushSecrets(stateDir: string, options: { only?: readonly s
 /** The account's entries, by name and facts only. */
 export async function listAccountSecrets(): Promise<AccountEntry[]> {
   return dataOf<{ entries: AccountEntry[] }>(await withSignIn('GET', '/api/user/vault')).entries;
+}
+
+/** Bring the account's vault into this computer, the way two computers' vaults merge (credential-vault.ts mergeVault): what is missing here is
+ * added, a secret both have is the newer one, a login or record is added when missing and never replaced, and nothing is removed. Values go from
+ * the platform into this computer's vault file and nowhere else: not printed, not returned. */
+export async function pullVault(stateDir: string): Promise<{ added: number; updated: number; same: number; account: string }> {
+  const listed = await withSignIn('GET', '/api/user/vault');
+  const entries = dataOf<{ entries: AccountEntry[] }>(listed).entries;
+  const snapshot: VaultSnapshot = { v: 1, items: [], secrets: [], records: [] };
+  for (const entry of entries) {
+    const type = entry.type ?? 'secret';
+    const read = dataOf<{ value: string }>(await withSignIn('GET', `/api/user/vault/value?name=${encodeURIComponent(entry.name)}${type === 'secret' ? '' : `&type=${type}`}`));
+    if (type === 'login') snapshot.items.push({ id: entry.name, item: JSON.parse(read.value) });
+    else if (type === 'record') { const [folder, id] = entry.name.split('/'); snapshot.records.push({ folder: folder!, id: id!, value: JSON.parse(read.value) }); }
+    else snapshot.secrets.push({ name: entry.name, value: read.value, meta: { createdAt: entry.createdAt, ...(entry.rotatedAt ? { rotatedAt: entry.rotatedAt } : {}), ...(entry.owner ? { owner: entry.owner } : {}), ...(entry.vendor ? { vendor: entry.vendor } : {}), ...(entry.env ? { env: entry.env } : {}), ...(entry.url ? { url: entry.url } : {}), ...(entry.page ? { page: entry.page } : {}), ...(entry.aliases?.length ? { aliases: entry.aliases } : {}) } as never });
+  }
+  return { ...(await mergeVault(stateDir, snapshot)), account: listed.account };
 }
 
 /** Remove one entry from the account (this computer's own copy is untouched). */

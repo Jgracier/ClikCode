@@ -323,13 +323,22 @@ export async function computerSecrets(remove?: string, backfill?: { owner?: stri
   process.stdout.write(info.length ? `${info.map(({ name, meta }) => `  ${name}${meta ? `  (${[meta.vendor, meta.owner, meta.env, `saved ${meta.createdAt.slice(0, 10)}`, meta.rotatedAt ? `rotated ${meta.rotatedAt.slice(0, 10)}` : ''].filter(Boolean).join(', ')})` : ''}`).join('\n')}\n` : 'No secrets are saved.\n');
 }
 
-/** `--push`: this computer's secrets to the account vault. Counts only: no name's value, and no name unless it was left as the account had it. */
+/** `--push`: this computer's vault (secrets, saved logins, profiles) to the account vault. Counts only: no value, and no name unless it was left as the account had it. */
 export async function computerSecretsPush(options: { only?: string[]; force?: boolean } = {}): Promise<void> {
-  const { pushSecrets } = await import('../agent/computer/account-vault.js');
-  const result = await pushSecrets(stateDirectory(), options);
+  const { pushVault } = await import('../agent/computer/account-vault.js');
+  const result = await pushVault(stateDirectory(), options);
   if (isJsonDefaultMode()) return emitResult({ computer: { pushed: result } });
-  process.stdout.write(`Sent ${result.sent} secret${result.sent === 1 ? '' : 's'} to your account on ${result.account}: ${result.added} new, ${result.updated} updated, ${result.same} already there.\n`);
+  const secrets = result.sent - result.logins - result.records;
+  process.stdout.write(`Sent ${secrets} secret${secrets === 1 ? '' : 's'}, ${result.logins} login${result.logins === 1 ? '' : 's'} and ${result.records} record${result.records === 1 ? '' : 's'} to your account on ${result.account}: ${result.added} new, ${result.updated} updated, ${result.same} already there.\n`);
   if (result.older.length) process.stdout.write(`${result.older.length} left as the account has them (its value is newer; --force replaces it): ${result.older.join(', ')}\n`);
+}
+
+/** `--pull`: the account vault into this computer's (secrets: the newer wins; logins and profiles: added when missing). Counts only. */
+export async function computerSecretsPull(): Promise<void> {
+  const { pullVault } = await import('../agent/computer/account-vault.js');
+  const result = await pullVault(stateDirectory());
+  if (isJsonDefaultMode()) return emitResult({ computer: { pulled: result } });
+  process.stdout.write(`Brought your account vault from ${result.account} into this computer: ${result.added} new, ${result.updated} updated, ${result.same} already here.\n`);
 }
 
 /** `--account`: the account vault's names (never values); with a name to delete, removes that entry from the account only. */
@@ -342,8 +351,10 @@ export async function computerAccountSecrets(remove?: string): Promise<void> {
     return;
   }
   const entries = await account.listAccountSecrets();
-  if (isJsonDefaultMode()) return emitResult({ computer: { accountSecrets: entries.map(entry => entry.name), details: entries } });
-  process.stdout.write(entries.length ? `${entries.map(entry => `  ${entry.name}  (${[entry.vendor, entry.owner, `pushed ${entry.pushedAt.slice(0, 10)}`].filter(Boolean).join(', ')})`).join('\n')}\n` : 'Your account vault is empty.\n');
+  if (isJsonDefaultMode()) return emitResult({ computer: { accountSecrets: entries.filter(entry => (entry.type ?? 'secret') === 'secret').map(entry => entry.name), details: entries } });
+  const secrets = entries.filter(entry => (entry.type ?? 'secret') === 'secret');
+  const [logins, records] = [entries.filter(entry => entry.type === 'login').length, entries.filter(entry => entry.type === 'record').length];
+  process.stdout.write(entries.length ? `${secrets.map(entry => `  ${entry.name}  (${[entry.vendor, entry.owner, `pushed ${entry.pushedAt.slice(0, 10)}`].filter(Boolean).join(', ')})`).join('\n')}${secrets.length ? '\n' : ''}${logins || records ? `  plus ${logins} saved login${logins === 1 ? '' : 's'} and ${records} record${records === 1 ? '' : 's'}\n` : ''}` : 'Your account vault is empty.\n');
 }
 
 /** `--audit`: what is untidy in the vault, by name only. */
