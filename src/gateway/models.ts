@@ -33,6 +33,10 @@ export interface GatewayModelSource {
 
 interface GatewayModel {
   id: string;
+  /** A decision model (the Gateway's `type: 'decision'`): it takes typed
+   * questions over evidence, not a chat. Choosing one runs the agent loop
+   * through the decisions door (agent/models/decisions-model-client.ts). */
+  decision?: boolean;
   /** The lab that made it (`anthropic`, `meta`), as the Gateway names it; absent when unknown. Never who serves it. */
   maker?: string;
   contextWindow?: number;
@@ -70,7 +74,7 @@ const ACCESS = new Set<string>(['subscription', 'free', 'credit', 'paid']);
 export function gatewayModelLabel(model: GatewayModel): string {
   if (model.own?.modelId) return `${withoutFreeTag(model.own.modelId)} (Hosted AI)`;
   const name = withoutFreeTag(model.id);
-  return model.access && model.access !== 'paid' ? `${name} (${model.access})` : name;
+  return model.decision ? `${name} (decision)` : model.access && model.access !== 'paid' ? `${name} (${model.access})` : name;
 }
 
 const MAKER_NAMES: Readonly<Record<string, string>> = {
@@ -324,8 +328,9 @@ export function fromOpenAIModelList(data: readonly unknown[]): GatewayModelList 
       speech.push({ id: entry.id, ...(typeof entry.access === 'string' && ACCESS.has(entry.access) ? { access: entry.access as GatewayAccess } : {}) });
       continue;
     }
-    // Media and embedding models share this list; only chat models can run a conversation.
-    if (entry.type !== undefined && entry.type !== 'chat') continue;
+    // Media and embedding models share this list; chat models run a conversation, and decision models
+    // run the same loop through the decisions door. Everything else cannot run a turn here.
+    if (entry.type !== undefined && entry.type !== 'chat' && entry.type !== 'decision') continue;
     if (entry.id === GATEWAY_AUTO_MODEL) {
       const contextWindow = typeof entry.context_length === 'number' && entry.context_length > 0 ? entry.context_length : undefined;
       const maxOutput = typeof entry.max_output_tokens === 'number' && entry.max_output_tokens > 0 ? entry.max_output_tokens : undefined;
@@ -351,6 +356,7 @@ export function fromOpenAIModelList(data: readonly unknown[]): GatewayModelList 
     const charged = { inMTok: num('input_per_mtok'), outMTok: num('output_per_mtok') };
     models.push({
       id: entry.id,
+      ...(entry.type === 'decision' ? { decision: true } : {}),
       ...(typeof entry.owned_by === 'string' && entry.owned_by && entry.owned_by !== 'clikdeploy' ? { maker: entry.owned_by } : {}),
       ...(typeof entry.access === 'string' && ACCESS.has(entry.access) ? { access: entry.access as GatewayAccess } : {}),
       ...(Array.isArray(entry.sources)

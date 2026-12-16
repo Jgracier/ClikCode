@@ -26,6 +26,7 @@ const WIRE = {
       capabilities: { tools: true, vision: true, reasoning: true, json_output: true }, max_output_tokens: 64000, tokens_per_second: 71.3,
     },
     { id: 'text-embedding-3-small', object: 'model', created: 0, owned_by: 'openai', type: 'embedding', dimensions: 1536 },
+    { id: 'typesafe/jev-1', object: 'model', created: 0, owned_by: 'typesafe', type: 'decision' },
   ],
 };
 /** ...and the list ClikCode makes of it. */
@@ -35,6 +36,7 @@ const LIST = {
     { id: 'gpt-5.6-sol', maker: 'openai', contextWindow: 400_000, price: { full: { inMTok: 4, outMTok: 20 }, discountPercent: 25, charged: { inMTok: 3, outMTok: 15 } } },
     { id: 'qwen/qwen3.8-27b', maker: 'qwen', access: 'free', contextWindow: 131_072 },
     { id: 'claude-opus-5', maker: 'anthropic', vision: true, reasoning: true, maxOutput: 64000, tokensPerSecond: 71.3 },
+    { id: 'typesafe/jev-1', maker: 'typesafe', decision: true },
   ],
 };
 

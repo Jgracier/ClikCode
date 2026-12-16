@@ -10,6 +10,7 @@ import type Conf from 'conf';
 import { diagnostic, quiet } from '../../runtime/lifecycle-log.js';
 import type { ModelClient } from '../model-client.js';
 import { OpenAIModelClient } from './openai-client.js';
+import { DecisionModelClient } from './decisions-model-client.js';
 import { gatewaySubscriptionsOn, subscriptionsHeader } from '../../gateway/subscriptions.js';
 import { STREAM_IDLE_TIMEOUT_MS } from './gateway-client.js';
 import { gatewayStepOptions } from '../../gateway/options.js';
@@ -129,7 +130,7 @@ export function gatewayModelClient(input: {
 /** What the Gateway lists for the model this session will run (its pick, or
  * the Gateway's automatic one): its window, the most it writes in one answer,
  * and whether it takes images. */
-async function gatewayModelFacts(session: HarnessSession, config: Conf): Promise<{ id?: string; contextWindow?: number; maxOutput?: number; vision?: boolean; privateDeploymentId?: string }> {
+async function gatewayModelFacts(session: HarnessSession, config: Conf): Promise<{ id?: string; contextWindow?: number; maxOutput?: number; vision?: boolean; decision?: boolean; privateDeploymentId?: string }> {
   try {
     // Imported here: gateway/models.ts imports this module for gatewayConnection.
     const { savedGatewayModels, gatewayModels, sameGatewayModel } = await import('../../gateway/models.js');
@@ -160,6 +161,7 @@ async function gatewayModelFacts(session: HarnessSession, config: Conf): Promise
       ...(facts?.contextWindow ? { contextWindow: facts.contextWindow } : {}),
       ...(facts?.maxOutput ? { maxOutput: facts.maxOutput } : {}),
       ...(facts?.vision ? { vision: true } : {}),
+      ...(facts && 'decision' in facts && facts.decision ? { decision: true } : {}),
     };
   } catch {
     // fail-open-ok: the window only tunes the context profile, and without a
@@ -178,7 +180,16 @@ const LOCAL_MODEL_LABEL = 'The local model';
 export async function modelClientForSession(session: HarnessSession, config: Conf, local: LocalModelHooks = {}): Promise<ModelClient> {
   if (session.route === 'gateway') {
     const { baseUrl, apiKey } = gatewayConnection(config);
-    const { id: modelId, ...facts } = await gatewayModelFacts(session, config);
+    const { id: modelId, decision, ...facts } = await gatewayModelFacts(session, config);
+    // A decision model takes typed questions, not a chat: the same loop, fed
+    // by the decisions door (decisions-model-client.ts). Only a named model
+    // can be one; Automatic is always a chat model.
+    if (decision && session.model) {
+      return new DecisionModelClient({
+        baseUrl, apiKey, model: session.model, sessionId: session.id,
+        feature: sessionGatewayFeature(),
+      });
+    }
     return gatewayModelClient({
       baseUrl, apiKey, sessionId: session.id, ...(session.model ? { model: session.model } : {}), ...facts,
       options: gatewayStepOptions(session, modelId), subscriptions: gatewaySubscriptionsOn(config),
