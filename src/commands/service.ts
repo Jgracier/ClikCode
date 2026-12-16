@@ -10,8 +10,11 @@
  * shown to the caller (service/logins.ts), never opened here. */
 import type Conf from 'conf';
 import type { AddressInfo } from 'node:net';
+import { cp, mkdir, readdir } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { stateDirectory } from '../session/store/paths.js';
-import { lifecycle } from '../runtime/lifecycle-log.js';
+import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
 
 export const DEFAULT_SERVICE_PORT = 4050;
 /** Shorter than this is not a secret worth the name. */
@@ -31,6 +34,28 @@ export function serviceSettings(env: NodeJS.ProcessEnv = process.env): ServiceSe
   return { token, port, host };
 }
 
+/** Seed `$HOME/.cache/ms-playwright` from a bundled copy when the home has none.
+ *
+ * A container image pre-installs Chromium — but a pre-existing volume mounted over the image's home
+ * hides that seed forever (measured 2026-12-16: production's volume, created by the pre-Chromium image,
+ * had no ms-playwright while the image carried 719MB of it), and the first computer turn downloads
+ * Chromium at runtime instead. Seeding once at start closes that. When `PLAYWRIGHT_BROWSERS_PATH` is
+ * set (the image does), Playwright reads the browsers there directly and there is nothing to seed.
+ * Copying is best-effort: a failed copy leaves the browser host's own download path. */
+export async function seedBrowserCache(home: string = homedir(), sources: readonly string[] = ['/opt/ms-playwright', join(stateDirectory(), 'cache', 'ms-playwright')]): Promise<void> {
+  if (process.env.PLAYWRIGHT_BROWSERS_PATH?.trim()) return;
+  const target = join(home, '.cache', 'ms-playwright');
+  const has = async (dir: string): Promise<boolean> => { try { return (await readdir(dir)).length > 0; } catch { return false; } };
+  if (await has(target)) return;
+  for (const source of sources) {
+    if (!(await has(source))) continue;
+    await mkdir(join(target, '..'), { recursive: true });
+    await cp(source, target, { recursive: true }).catch(quiet('service/browser-cache-seed'));
+    lifecycle('service.browser-cache-seeded', {});
+    return;
+  }
+}
+
 export async function runService(config: Conf, signal: AbortSignal): Promise<void> {
   const settings = serviceSettings();
   if ('error' in settings) {
@@ -47,6 +72,7 @@ export async function runService(config: Conf, signal: AbortSignal): Promise<voi
   // stray DISPLAY in the environment can never make it try). An image may also set
   // CLIKCODE_BROWSER_NO_SANDBOX=1 for its container (browser-host.ts).
   if (!process.env.CLIKCODE_BROWSER_HEADLESS) process.env.CLIKCODE_BROWSER_HEADLESS = '1';
+  await seedBrowserCache();
   const [{ createServiceServer }, { machineBackend }] = await Promise.all([import('../service/server.js'), import('../service/backend.js')]);
   const backend = machineBackend(config);
   const server = createServiceServer(backend, { token: settings.token, log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`) });
