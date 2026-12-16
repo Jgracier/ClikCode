@@ -183,7 +183,12 @@ function toolChoicesOf(tools: readonly FrameTool[], state: FrameState, options: 
     .slice(0, FRAME_MAX_CHOICES - 1)
     .map((tool) => {
       const needed = argsToName(tool, state);
-      return needed.length ? { ...tool, describe: `${tool.describe} -- needs: ${needed.join(', ')}` } : tool;
+      // A closed choice names its few values: a model picks a tool by what it can reach (load_mcp_tools: server playwright).
+      const named = needed.map((name) => {
+        const values = fillOf(name, propertiesOf(tool)[name], state, tool.name);
+        return values.kind === 'closed' && values.values.length > 1 && values.values.length <= 8 ? `${name} (${values.values.join(' | ')})` : name;
+      });
+      return needed.length ? { ...tool, describe: `${tool.describe} -- needs: ${named.join(', ')}` } : tool;
     });
 }
 

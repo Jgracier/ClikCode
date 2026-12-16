@@ -11,7 +11,7 @@ import { diagnostic, quiet } from '../../runtime/lifecycle-log.js';
 import type { ModelClient } from '../model-client.js';
 import { OpenAIModelClient } from './openai-client.js';
 import { DecisionModelClient } from './decisions-model-client.js';
-import { chatWriter, writableTools } from './decisions-writer.js';
+import { chatFinisher, chatWriter, writableTools } from './decisions-writer.js';
 import { defaultTools } from '../tools/registry.js';
 import { gatewaySubscriptionsOn, subscriptionsHeader } from '../../gateway/subscriptions.js';
 import { STREAM_IDLE_TIMEOUT_MS } from './gateway-client.js';
@@ -193,7 +193,7 @@ export async function modelClientForSession(session: HarnessSession, config: Con
       return new DecisionModelClient({
         baseUrl, apiKey, model: session.model, sessionId: session.id,
         feature: sessionGatewayFeature(),
-        writer: chatWriter(writer), writable: writableTools(defaultTools()),
+        writer: chatWriter(writer), writable: writableTools(defaultTools()), finisher: chatFinisher(writer),
       });
     }
     return gatewayModelClient({

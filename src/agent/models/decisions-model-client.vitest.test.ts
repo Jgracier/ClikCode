@@ -119,4 +119,15 @@ describe('DecisionModelClient.step', () => {
     expect(step.toolCalls).toEqual([]);
     expect(step.text).toContain('written');
   });
+
+  it('the closing words of a finished turn come from the finisher, not from the decision model', async () => {
+    const fetchImpl = door({ model: 'jev-1', answers: [{ name: 'tool', type: 'choice', choice: 'finish' }], usage: {} });
+    const finisher = vi.fn(async (_request: ModelStepRequest) => ({ text: 'The heading is Example Domain.', toolCalls: [], stopReason: 'completed' as const, usage: {}, servedModel: 'chat-1' }));
+    const step = await new DecisionModelClient({ baseUrl: 'https://gw.test', apiKey: 'k', model: 'jev-1', fetchImpl, finisher }).step(request());
+    expect(step.text).toBe('The heading is Example Domain.');
+    expect(step.toolCalls).toEqual([]);
+    expect(finisher.mock.calls[0]![0].toolChoice).toBe('none');
+    // The decision model is still the one named as having served the step.
+    expect(step.servedModel).toBe('jev-1');
+  });
 });

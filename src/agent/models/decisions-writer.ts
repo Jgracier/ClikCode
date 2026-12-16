@@ -4,7 +4,7 @@
  * chat step writes just those arguments -- nothing else, and never for a tool
  * that sends, spends, runs or deletes (`writableTools`). The call then goes
  * through the same executor, permission rules and approvals as any other. */
-import type { ModelClient } from '../model-client.js';
+import type { ModelClient, ModelStepRequest, ModelStepResult } from '../model-client.js';
 import type { ToolDefinition } from '../tool-contract.js';
 import type { DecisionModelClientOptions } from './decisions-model-client.js';
 
@@ -25,4 +25,9 @@ export function chatWriter(client: ModelClient): NonNullable<DecisionModelClient
     const step = await client.step({ system: SYSTEM, items: [{ type: 'text', role: 'user', text }], tools: [tool], onTextDelta: () => {}, ...(signal ? { signal } : {}) });
     return step.toolCalls.find((call) => call.name === tool.name)?.args;
   };
+}
+
+/** The closing words of a turn the decision model finished: the same conversation, no tool, one chat step. */
+export function chatFinisher(client: ModelClient): (request: ModelStepRequest) => Promise<ModelStepResult> {
+  return (request) => client.step({ ...request, system: `${request.system}\n\nThe work is finished. Reply to the person now in plain words, from what the tools returned. Do not call a tool and do not write tool markup.`, toolChoice: 'none' });
 }
