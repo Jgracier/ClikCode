@@ -32,6 +32,8 @@ export interface DecisionModelClientOptions {
   /** Which of the step's tools a writer model may fill free-value arguments for (the registry's read and network tools). */
   writable?: FrameOptions['writable'];
   /** Writes the arguments a closed list could not offer, for the one tool the decision chose (decisions-writer.ts). Absent: such tools are not offered. */
+  /** Writes the turn's closing words once the decision is "finish": a decision model writes no prose, so the answer to the person comes from one chat step over the same conversation, no tools (decisions-writer.ts). Absent: the turn ends with a line naming who decided. */
+  finisher?: (request: ModelStepRequest) => Promise<ModelStepResult>;
   writer?: (tool: ToolSpec, request: string, soFar: readonly string[], fixed: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown> | undefined>;
 }
 
@@ -39,9 +41,16 @@ export interface DecisionModelClientOptions {
 function lastUserText(items: readonly ConversationItem[]): string {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!;
-    if (item.type === 'text' && item.role === 'user') return item.text;
+    if (item.type === 'text' && item.role === 'user') return userAsk(item.text);
   }
   return '';
+}
+
+/** What the person asked, without the notes ClikCode wraps around it (the date, the disk warning, a recalled
+ * excerpt): a decision model weighs a sentence, and those blocks are about the machine, not the task. */
+export function userAsk(text: string): string {
+  const stripped = text.replace(/<([a-z][a-z0-9_-]*)>[\s\S]*?<\/\1>/gi, ' ').replace(/\s+/g, ' ').trim();
+  return stripped || text.trim();
 }
 
 /** Short lines for what has happened: each earlier call with its arguments,
@@ -65,16 +74,17 @@ function knownValues(items: readonly ConversationItem[]): Record<string, string[
   const urls = new Set<string>();
   const refs: string[] = [];
   const urlLike = /https?:\/\/[^\s"'<>)\]]+|\b(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|ai|co|app|edu|gov)\b(?:\/[^\s"'<>)\]]*)?/gi;
-  const pathLike = /[\w./-]+\.[a-z0-9]+/gi;
+  const pathLike = /[\w./-]+\.[a-z][a-z0-9]{0,7}\b/gi;
   const mention = (text: string) => {
     for (const match of text.matchAll(urlLike)) urls.add(match[0].replace(/[.,;:]+$/, ''));
-    for (const match of text.matchAll(pathLike)) {
+    // An address is not also a file: paths are read from what is left once the addresses are taken out.
+    for (const match of text.replace(urlLike, ' ').matchAll(pathLike)) {
       const value = match[0];
       if (value.includes('/') || /\.[a-z0-9]+$/i.test(value)) paths.add(value.replace(/^[@`'"]|[@`'",.:)\]]+$/g, ''));
     }
   };
   for (const item of items) {
-    if (item.type === 'text') mention(item.text);
+    if (item.type === 'text') mention(item.role === 'user' ? userAsk(item.text) : item.text);
     else if (item.type === 'tool_call') {
       for (const value of Object.values(item.args)) if (typeof value === 'string') mention(value);
       if (item.name === 'agent' || item.name === 'list_agents') {
@@ -119,6 +129,17 @@ function wireQuestions(questions: ReturnType<typeof decisionFrameOfSpecs>): Deci
   return out;
 }
 
+/** The evidence as plain text. The Gateway's OpenAI shape takes `input` as a string (or typed messages), and a
+ * provider that reads it as messages (Google's) rejects a bare object: a string is valid on every wire. The system
+ * prompt is clipped: a decision model weighs a paragraph about the task, not the whole agent brief. */
+export function evidenceText(state: FrameState, system: string): string {
+  return [
+    `Request: ${state.request}`,
+    system.trim() ? `Agent brief: ${system.trim().replace(/\s+/g, ' ').slice(0, 600)}` : '',
+    state.soFar?.length ? `Done so far:\n${state.soFar.map((line) => `- ${line}`).join('\n')}` : 'Nothing has been done yet.',
+  ].filter(Boolean).join('\n\n');
+}
+
 export class DecisionModelClient implements ModelClient {
   constructor(private readonly options: DecisionModelClientOptions) {}
 
@@ -138,7 +159,7 @@ export class DecisionModelClient implements ModelClient {
         ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
       },
-      { request: state.request, system: request.system, soFar: state.soFar ?? [] },
+      evidenceText(state, request.system),
       wireQuestions(questions),
     );
     const usage: TokenUsage = {
@@ -164,6 +185,10 @@ export class DecisionModelClient implements ModelClient {
       // No offered tool chosen, or finish (or the model refused): the turn ends. The
       // text names the model so the transcript says what decided this.
       const finished = answers.tool?.choice === FRAME_FINISH;
+      if (this.options.finisher) {
+        const closing = await this.options.finisher({ ...request, toolChoice: 'none' }).catch(() => undefined);
+        if (closing?.text.trim()) return { ...closing, usage: { ...closing.usage, ...(usage.input !== undefined ? { input: (closing.usage?.input ?? 0) + usage.input } : {}) }, servedModel };
+      }
       return {
         text: finished ? `The decision model ${servedModel} judged the work done.` : `The decision model ${servedModel} chose no tool for this step, so the turn ends here.`,
         toolCalls: [], stopReason: 'completed', usage, servedModel,
