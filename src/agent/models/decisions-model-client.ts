@@ -1,0 +1,156 @@
+/** A DECISION MODEL AS A ModelClient: the same agent loop, a different step.
+ *
+ * One declaration, two renderings (agent/tools/decision-frame.ts): the loop
+ * hands every client the same step request (system, items, tools), and this
+ * client projects it into a frame — evidence and typed questions — asks the
+ * Gateway's decisions door, and reads the answer back into the one tool call
+ * the loop then runs through the same executor an LLM's call runs through.
+ *
+ * A decision model holds no conversation and writes no prose, so a step is
+ * always exactly one call or the end of the turn: no call read back means the
+ * work is done (stopReason 'completed', the loop's own done). Nothing is
+ * invented to fill a step the model refused: the refusal ends the turn with
+ * the model's name on it, so a chat that picked a decision model hears why
+ * it stopped instead of a fabricated answer. */
+import type { ConversationItem, ModelClient, ModelStepRequest, ModelStepResult, TokenUsage } from '../model-client.js';
+import { decisionFrameOfSpecs, readFrameAnswerOfSpecs, type FrameState } from '../tools/decision-frame.js';
+import { answersByName, askDecision, type DecisionQuestionBody } from './decisions-client.js';
+import { gatewayFeatureHeaders } from '../../gateway/feature-tag.js';
+import { CLIKCODE_VERSION } from '../../version.js';
+
+export interface DecisionModelClientOptions {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  sessionId?: string;
+  /** The feature these calls are tagged for (gateway/feature-tag.ts). */
+  feature?: string;
+  /** Test seam and alternate transports. */
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
+
+/** The newest user words in a step: the request the frame is made for. */
+function lastUserText(items: readonly ConversationItem[]): string {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    if (item.type === 'text' && item.role === 'user') return item.text;
+  }
+  return '';
+}
+
+/** Short lines for what has happened: each earlier call with its arguments,
+ * each result clipped. A decision model weighs a paragraph, not a transcript. */
+function soFarLines(items: readonly ConversationItem[]): string[] {
+  const lines: string[] = [];
+  for (const item of items) {
+    if (item.type === 'tool_call') lines.push(`${item.name}(${Object.entries(item.args).map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`).join(', ')})`);
+    else if (item.type === 'tool_result') lines.push(`${item.name} -> ${item.output.slice(0, 240).replace(/\s+/g, ' ').trim()}${item.isError ? ' (error)' : ''}`);
+    else if (item.type === 'summary') lines.push(item.text.slice(0, 240));
+  }
+  return lines.slice(-12);
+}
+
+/** The values a step makes possible, by the frame's kinds: paths its items
+ * already name (read, written, in results) — never a guess at the disk. */
+function knownValues(items: readonly ConversationItem[]): Record<string, string[]> {
+  const paths = new Set<string>();
+  const shells = new Set<string>();
+  const agents = new Set<string>();
+  const pathLike = /[\w./-]+\.[a-z0-9]+/gi;
+  const mention = (text: string) => {
+    for (const match of text.matchAll(pathLike)) {
+      const value = match[0];
+      if (value.includes('/') || /\.[a-z0-9]+$/i.test(value)) paths.add(value.replace(/^[@`'"]|[@`'",.:)\]]+$/g, ''));
+    }
+  };
+  for (const item of items) {
+    if (item.type === 'text') mention(item.text);
+    else if (item.type === 'tool_call') {
+      for (const value of Object.values(item.args)) if (typeof value === 'string') mention(value);
+      if (item.name === 'agent' || item.name === 'list_agents') {
+        const id = item.args.agent_id ?? item.args.id;
+        if (typeof id === 'string') agents.add(id);
+      }
+    } else if (item.type === 'tool_result') mention(item.output);
+  }
+  return {
+    ...(paths.size ? { path: [...paths].slice(0, 12) } : {}),
+    ...(shells.size ? { shell: [...shells] } : {}),
+    ...(agents.size ? { agent: [...agents] } : {}),
+  };
+}
+
+/** The evidence a decision is made over: the request, where the work is, and
+ * what has happened — the frame's own state, nothing more. */
+export function frameStateForStep(request: ModelStepRequest): FrameState {
+  const known = knownValues(request.items);
+  return {
+    request: lastUserText(request.items),
+    ...(known.path?.length ? {} : {}),
+    soFar: soFarLines(request.items),
+    known,
+  };
+}
+
+/** Frame questions in the door's own shape: the same questions, typed for the
+ * wire (a score question has no wire form here and is never asked). */
+function wireQuestions(questions: ReturnType<typeof decisionFrameOfSpecs>): DecisionQuestionBody[] {
+  const out: DecisionQuestionBody[] = [];
+  for (const question of questions) {
+    if (question.type === 'choice') out.push({ name: question.name, type: 'choice', ...(question.instructions ? { instructions: question.instructions } : {}), choices: question.choices });
+    else if (question.type === 'predicate') out.push({ name: question.name, type: 'predicate', instructions: question.instructions });
+  }
+  return out;
+}
+
+export class DecisionModelClient implements ModelClient {
+  constructor(private readonly options: DecisionModelClientOptions) {}
+
+  async step(request: ModelStepRequest): Promise<ModelStepResult> {
+    const state = frameStateForStep(request);
+    const questions = decisionFrameOfSpecs(request.tools, state);
+    const result = await askDecision(
+      {
+        baseUrl: this.options.baseUrl, apiKey: this.options.apiKey, model: this.options.model,
+        headers: {
+          ...gatewayFeatureHeaders(this.options.feature ?? 'chat'),
+          'x-client': `clikcode/${CLIKCODE_VERSION}`,
+          ...(this.options.sessionId ? { 'x-session-id': this.options.sessionId } : {}),
+        },
+        ...(this.options.fetchImpl ? { fetchImpl: this.options.fetchImpl } : {}),
+        ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
+        ...(request.signal ? { signal: request.signal } : {}),
+      },
+      { request: state.request, system: request.system, soFar: state.soFar ?? [] },
+      wireQuestions(questions),
+    );
+    const usage: TokenUsage = {
+      ...(result.usage.inputTokens !== undefined ? { input: result.usage.inputTokens } : {}),
+      ...(result.usage.outputTokens !== undefined ? { output: result.usage.outputTokens } : {}),
+      ...(result.usage.costUsd !== undefined ? { costMicroUsd: Math.round(result.usage.costUsd * 1_000_000) } : {}),
+    };
+    const servedModel = result.servedModel ?? this.options.model;
+    if (request.toolChoice === 'none') {
+      return { text: '', toolCalls: [], stopReason: 'completed', usage, servedModel };
+    }
+    const call = readFrameAnswerOfSpecs(request.tools, questions, state, answersByName(result.answers));
+    if (!call) {
+      // No offered tool chosen (or the model refused): the turn ends. The
+      // text names the model so the transcript says what decided this.
+      return {
+        text: `The decision model ${servedModel} chose no tool for this step, so the turn ends here.`,
+        toolCalls: [], stopReason: 'completed', usage, servedModel,
+      };
+    }
+    return {
+      text: '',
+      toolCalls: [{ id: `decision-${call.name}`, name: call.name, args: call.args }],
+      stopReason: 'tool_calls', usage, servedModel,
+    };
+  }
+
+  forFeature(feature: string): ModelClient {
+    return new DecisionModelClient({ ...this.options, feature });
+  }
+}
