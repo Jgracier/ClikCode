@@ -323,6 +323,29 @@ export async function computerSecrets(remove?: string, backfill?: { owner?: stri
   process.stdout.write(info.length ? `${info.map(({ name, meta }) => `  ${name}${meta ? `  (${[meta.vendor, meta.owner, meta.env, `saved ${meta.createdAt.slice(0, 10)}`, meta.rotatedAt ? `rotated ${meta.rotatedAt.slice(0, 10)}` : ''].filter(Boolean).join(', ')})` : ''}`).join('\n')}\n` : 'No secrets are saved.\n');
 }
 
+/** `--push`: this computer's secrets to the account vault. Counts only: no name's value, and no name unless it was left as the account had it. */
+export async function computerSecretsPush(options: { only?: string[]; force?: boolean } = {}): Promise<void> {
+  const { pushSecrets } = await import('../agent/computer/account-vault.js');
+  const result = await pushSecrets(stateDirectory(), options);
+  if (isJsonDefaultMode()) return emitResult({ computer: { pushed: result } });
+  process.stdout.write(`Sent ${result.sent} secret${result.sent === 1 ? '' : 's'} to your account on ${result.account}: ${result.added} new, ${result.updated} updated, ${result.same} already there.\n`);
+  if (result.older.length) process.stdout.write(`${result.older.length} left as the account has them (its value is newer; --force replaces it): ${result.older.join(', ')}\n`);
+}
+
+/** `--account`: the account vault's names (never values); with a name to delete, removes that entry from the account only. */
+export async function computerAccountSecrets(remove?: string): Promise<void> {
+  const account = await import('../agent/computer/account-vault.js');
+  if (remove) {
+    const removed = await account.removeAccountSecret(remove);
+    if (isJsonDefaultMode()) return emitResult({ computer: { accountRemoved: removed, name: remove } });
+    process.stdout.write(removed ? `Removed "${remove}" from your account vault (this computer's copy is untouched).\n` : `No secret named "${remove}" in your account vault.\n`);
+    return;
+  }
+  const entries = await account.listAccountSecrets();
+  if (isJsonDefaultMode()) return emitResult({ computer: { accountSecrets: entries.map(entry => entry.name), details: entries } });
+  process.stdout.write(entries.length ? `${entries.map(entry => `  ${entry.name}  (${[entry.vendor, entry.owner, `pushed ${entry.pushedAt.slice(0, 10)}`].filter(Boolean).join(', ')})`).join('\n')}\n` : 'Your account vault is empty.\n');
+}
+
 /** `--audit`: what is untidy in the vault, by name only. */
 export async function computerVaultAudit(): Promise<void> {
   const { auditVault } = await import('../agent/computer/credential-vault.js');
