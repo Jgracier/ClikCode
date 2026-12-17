@@ -53,5 +53,5 @@ export function mergeTools(base: readonly ToolDefinition[], extra: readonly Tool
 }
 
 export function toolSpecs(tools: readonly ToolDefinition[]): ToolSpec[] {
-  return tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
+  return tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters, ...(tool.loadable ? { loadable: tool.loadable } : {}) }));
 }

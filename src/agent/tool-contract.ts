@@ -94,6 +94,8 @@ export interface ToolDefinition<A = Record<string, unknown>> {
   /** Set on tools an MCP server provides: which server, and its own name for
    * the tool. Lets their schemas be deferred until loaded (mcp/deferred.ts). */
   mcp?: { server: string; tool: string; core?: true };
+  /** On a loader: the names it can load. Never sent to a chat model (its description stays short); a decision model, which cannot search, is shown them. */
+  loadable?: readonly string[];
   label(args: A): string;
   /** True when this call may run alongside the other concurrent calls of its
    * step although its class is not `read`: it touches nothing they can see

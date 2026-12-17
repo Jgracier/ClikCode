@@ -58,6 +58,8 @@ export interface ToolSpec {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
+  /** A loader's loadable names (ToolDefinition.loadable): read by decision models only. */
+  loadable?: readonly string[];
 }
 
 export interface ModelStepRequest {

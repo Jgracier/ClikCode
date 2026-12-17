@@ -38,7 +38,7 @@ const SYSTEM = 'You fill in the arguments of one tool call. Call the tool once, 
 
 export function chatWriter(client: ModelClient): NonNullable<DecisionModelClientOptions['writer']> {
   return async (tool, request, soFar, fixed, signal) => {
-    const text = [`Request: ${request}`, soFar.length ? `So far:\n${soFar.join('\n')}` : '', Object.keys(fixed).length ? `Already chosen: ${JSON.stringify(fixed)}` : ''].filter(Boolean).join('\n\n');
+    const text = [`Request: ${request}`, soFar.length ? `So far:\n${soFar.join('\n')}` : '', Object.keys(fixed).length ? `Already chosen: ${JSON.stringify(fixed)}` : '', tool.loadable?.length ? `Use only these names: ${tool.loadable.join(', ')}.` : ''].filter(Boolean).join('\n\n');
     // A free chat model sometimes answers in words instead of calling the tool: ask again, once, before giving up.
     for (let attempt = 0; attempt < 2; attempt++) {
       const step = await client.step({ system: SYSTEM, items: [{ type: 'text', role: 'user', text }], tools: [tool], onTextDelta: () => {}, ...(signal ? { signal } : {}) });

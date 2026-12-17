@@ -1,7 +1,7 @@
 /** The decision frame: one tool declaration, rendered as typed questions a
  * decision model answers, and read back into the call it names. */
 import { describe, expect, it } from 'vitest';
-import { decisionFrame, readFrameAnswer, type FrameState } from './decision-frame.js';
+import { decisionFrame, decisionFrameOfSpecs, readFrameAnswer, type FrameState } from './decision-frame.js';
 import { defaultTools } from './registry.js';
 import type { ToolDefinition } from '../tool-contract.js';
 
@@ -56,5 +56,13 @@ describe('the frame a decision model is asked', () => {
     if (path?.type !== 'choice') throw new Error('path is a choice question');
     expect(path.instructions).toMatch(/used by .*read_file/);
     expect(path.instructions).toMatch(/wait/);
+  });
+});
+
+describe('a loader that names what it can load', () => {
+  it('shows a decision model those names beside the loader, so it can ask for one', () => {
+    const questions = decisionFrameOfSpecs([{ name: 'load_tools', description: 'Load specialist tool schemas before using them. Pass names.', parameters: { type: 'object', properties: { tools: { type: 'array', items: { type: 'string' } } }, required: ['tools'] }, loadable: ['screenshot', 'web_fetch'] }], { request: 'take a screenshot' } as never, { writable: () => true });
+    const choice = (questions[0] as { choices: { value: string; description?: string | null }[] }).choices.find((c) => c.value === 'load_tools');
+    expect(choice?.description).toContain('Loadable: screenshot, web_fetch.');
   });
 });
