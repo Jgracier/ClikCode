@@ -338,7 +338,12 @@ export async function observeComputerPage(page: Page, acceptsImages: boolean, fu
     }
   }
   const snapshot = arrangeSnapshot(shown, full);
-  const output = `Page: ${displayUrl(page.url())}\n\n${snapshot}${hidden ? `\n\n[${hidden} key-like value${hidden === 1 ? '' : 's'} hidden. Use capture_secret to save it without reading it: target = the [secret:ref-N] placeholder, or the label beside it such as "API key".]` : ''}`;
+  const headings = snapshot.split('\n')
+    .flatMap(line => /^\s*- heading (.+?) \[level=1\](?: \[|:|$)/.exec(line)?.[1] ?? [])
+    .slice(0, 3)
+    .map(heading => `- ${heading.length > 160 ? `${heading.slice(0, 160)}…` : heading}`);
+  const headingSummary = headings.length ? `Page headings (level 1):\n${headings.join('\n')}\n\n` : '';
+  const output = `Page: ${displayUrl(page.url())}\n\n${headingSummary}${snapshot}${hidden ? `\n\n[${hidden} key-like value${hidden === 1 ? '' : 's'} hidden. Use capture_secret to save it without reading it: target = the [secret:ref-N] placeholder, or the label beside it such as "API key".]` : ''}`;
   if (!acceptsImages) return { output };
   // Text that cannot be read is not known to be clean: the picture is withheld.
   const visible = await check('agent/tools/computer-web', page.evaluate(visibleText));

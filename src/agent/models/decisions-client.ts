@@ -79,7 +79,11 @@ export function answersByName(answers: readonly DecisionAnswerBody[]): Record<st
 export async function askDecision(options: DecisionsOptions, input: unknown, questions: readonly DecisionQuestionBody[]): Promise<DecisionResult> {
   const base = options.baseUrl.replace(/\/+$/, '');
   const url = `${base.endsWith('/v1') ? base : `${base}/v1`}/decisions`;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
   let response: Response;
+  let body: { answers?: unknown; usage?: Record<string, unknown>; model?: unknown; error?: { message?: unknown; code?: unknown; type?: unknown } } | undefined;
   try {
     response = await (options.fetchImpl ?? fetch)(url, {
       method: 'POST',
@@ -89,13 +93,15 @@ export async function askDecision(options: DecisionsOptions, input: unknown, que
         ...options.headers,
       },
       body: JSON.stringify({ model: options.model, input, questions }),
-      signal: options.signal ?? AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      signal,
     });
+    body = await response.json().catch(() => undefined) as typeof body;
+    signal.throwIfAborted();
   } catch (error) {
     if (options.signal?.aborted) throw error;
+    if (deadline.aborted) throw new ModelClientError(`ClikDeploy Gateway decision request timed out after ${timeoutMs} ms.`, { kind: 'other' });
     throw new ModelClientError(`Could not reach ClikDeploy Gateway at ${options.baseUrl}: ${error instanceof Error ? error.message : String(error)}`, { kind: 'other' });
   }
-  const body = await response.json().catch(() => undefined) as { answers?: unknown; usage?: Record<string, unknown>; model?: unknown; error?: { message?: unknown; code?: unknown; type?: unknown } } | undefined;
   if (!response.ok) {
     const message = typeof body?.error?.message === 'string' ? body.error.message : `HTTP ${response.status}`;
     const code = typeof body?.error?.code === 'string' ? body.error.code : undefined;
