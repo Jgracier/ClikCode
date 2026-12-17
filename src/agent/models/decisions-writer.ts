@@ -17,7 +17,7 @@ const SEARCH_TOOL = /^mcp__.+__search_tools$/;
 const CALL_TOOL = /^mcp__.+__call_tool$/;
 
 /** What a decision model's written call_tool may run: a platform tool whose name says it only reads. Anything else is the person's to approve in a chat model's turn. */
-const READ_ONLY_TARGET = /^(list|get|read|search|describe|show|find|view|count|status)(_|$)/;
+const READ_ONLY_TARGET = /^(list|get|read|search|describe|show|find|view|count|status)(_|$)|_(read|list|get)$/;
 export function callToolAllowed(name: string, args: Record<string, unknown>): boolean {
   return !CALL_TOOL.test(name) || (typeof args.name === 'string' && READ_ONLY_TARGET.test(args.name));
 }
@@ -49,7 +49,13 @@ export function chatWriter(client: ModelClient): NonNullable<DecisionModelClient
   };
 }
 
-/** The closing words of a turn the decision model finished: the same conversation, no tool, one chat step. */
+/** The end of a turn the decision model called finished: the same conversation, one chat step. A chat model that sees the request is not
+ * answered yet makes the one tool call that is missing (a real call, run like any other); otherwise it replies in plain words from what
+ * the tools returned. When the loop asked for words only (`toolChoice: 'none'`), it never calls a tool. */
 export function chatFinisher(client: ModelClient): (request: ModelStepRequest) => Promise<ModelStepResult> {
-  return (request) => client.step({ ...request, system: `${request.system}\n\nThe work is finished. Reply to the person now in plain words, from what the tools returned. Do not call a tool and do not write tool markup.`, toolChoice: 'none' });
+  return (request) => client.step({
+    ...request,
+    system: `${request.system}\n\nA smaller model judged the work finished. If the person's request is not answered yet, call the one tool that answers it. If it is, reply to the person now in plain words, from what the tools returned, and do not write tool markup.`,
+    ...(request.toolChoice === 'none' ? { toolChoice: 'none' as const } : {}),
+  });
 }

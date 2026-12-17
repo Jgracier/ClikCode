@@ -20,6 +20,8 @@ describe('writableTools', () => {
 
   it('runs only read-named platform tools through call_tool', () => {
     expect(callToolAllowed('mcp__clikdeploy__call_tool', { name: 'list_apps' })).toBe(true);
+    expect(callToolAllowed('mcp__clikdeploy__call_tool', { name: 'apps_read' })).toBe(true);
+    expect(callToolAllowed('mcp__clikdeploy__call_tool', { name: 'apps_manage' })).toBe(false);
     expect(callToolAllowed('mcp__clikdeploy__call_tool', { name: 'delete_app' })).toBe(false);
     expect(callToolAllowed('bash', { command: 'ls' })).toBe(true);
   });
