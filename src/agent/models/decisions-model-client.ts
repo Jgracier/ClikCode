@@ -18,6 +18,7 @@ import type { ToolSpec } from '../model-client.js';
 import { answersByName, askDecision, type DecisionQuestionBody } from './decisions-client.js';
 import { gatewayFeatureHeaders } from '../../gateway/feature-tag.js';
 import { CLIKCODE_VERSION } from '../../version.js';
+import { callToolAllowed } from './decisions-writer.js';
 
 export interface DecisionModelClientOptions {
   baseUrl: string;
@@ -180,6 +181,9 @@ export class DecisionModelClient implements ModelClient {
         return { text: `The decision model ${servedModel} chose ${call.name}, which needs ${call.written.join(', ')} written, and no writer model answered, so the turn ends here.`, toolCalls: [], stopReason: 'completed', usage, servedModel };
       }
       call = { name: call.name, args: { ...written, ...call.args } };
+      if (!callToolAllowed(call.name, call.args)) {
+        return { text: `The decision model ${servedModel} chose to run ${String(call.args.name)} through ${call.name}. A decision model only runs platform tools that read, so that one is left for a chat model or for you.`, toolCalls: [], stopReason: 'completed', usage, servedModel };
+      }
     }
     if (!call) {
       // No offered tool chosen, or finish (or the model refused): the turn ends. The

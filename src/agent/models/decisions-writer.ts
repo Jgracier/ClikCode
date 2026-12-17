@@ -12,6 +12,13 @@ import { LOAD_TOOLS } from '../on-demand-tools.js';
 
 /** A server's `search_tools` (mcp__<server>__search_tools) only looks tools up. */
 const SEARCH_TOOL = /^mcp__.+__search_tools$/;
+const CALL_TOOL = /^mcp__.+__call_tool$/;
+
+/** What a decision model's written call_tool may run: a platform tool whose name says it only reads. Anything else is the person's to approve in a chat model's turn. */
+const READ_ONLY_TARGET = /^(list|get|read|search|describe|show|find|view|count|status)(_|$)/;
+export function callToolAllowed(name: string, args: Record<string, unknown>): boolean {
+  return !CALL_TOOL.test(name) || (typeof args.name === 'string' && READ_ONLY_TARGET.test(args.name));
+}
 
 /** The loaders only choose which tools are callable next step: they read nothing and change nothing, so a writer may name what to load. */
 const LOADERS: ReadonlySet<string> = new Set([LOAD_MCP_TOOLS, LOAD_TOOLS]);
@@ -22,7 +29,7 @@ const WRITABLE_CLASSES: ReadonlySet<ToolDefinition['class']> = new Set(['read', 
 /** Which tools a writer may fill arguments for, from the registry's own classes: a tool the registry does not know (an MCP tool) is not one. */
 export function writableTools(tools: readonly ToolDefinition[]): (name: string) => boolean {
   const byName = new Map(tools.map((tool) => [tool.name, tool.class]));
-  return (name) => { if (LOADERS.has(name) || SEARCH_TOOL.test(name)) return true; const kind = byName.get(name); return kind !== undefined && WRITABLE_CLASSES.has(kind); };
+  return (name) => { if (LOADERS.has(name) || SEARCH_TOOL.test(name) || CALL_TOOL.test(name)) return true; const kind = byName.get(name); return kind !== undefined && WRITABLE_CLASSES.has(kind); };
 }
 
 const SYSTEM = 'You fill in the arguments of one tool call. Call the tool once, with the arguments the request needs. Keep to what the request says; add nothing. Never answer in prose.';
@@ -30,8 +37,13 @@ const SYSTEM = 'You fill in the arguments of one tool call. Call the tool once, 
 export function chatWriter(client: ModelClient): NonNullable<DecisionModelClientOptions['writer']> {
   return async (tool, request, soFar, fixed, signal) => {
     const text = [`Request: ${request}`, soFar.length ? `So far:\n${soFar.join('\n')}` : '', Object.keys(fixed).length ? `Already chosen: ${JSON.stringify(fixed)}` : ''].filter(Boolean).join('\n\n');
-    const step = await client.step({ system: SYSTEM, items: [{ type: 'text', role: 'user', text }], tools: [tool], onTextDelta: () => {}, ...(signal ? { signal } : {}) });
-    return step.toolCalls.find((call) => call.name === tool.name)?.args;
+    // A free chat model sometimes answers in words instead of calling the tool: ask again, once, before giving up.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const step = await client.step({ system: SYSTEM, items: [{ type: 'text', role: 'user', text }], tools: [tool], onTextDelta: () => {}, ...(signal ? { signal } : {}) });
+      const args = step.toolCalls.find((call) => call.name === tool.name)?.args;
+      if (args) return args;
+    }
+    return undefined;
   };
 }
 
