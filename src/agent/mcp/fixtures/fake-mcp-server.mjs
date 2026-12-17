@@ -15,6 +15,10 @@ if (process.env.FAKE_MCP_FAIL_START || (process.env.FAKE_MCP_FAIL_IF && existsSy
 
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 
+// FAKE_MCP_SHRINK: the next tools/list leaves out a core tool and a non-core one, as a release that moved a pin set
+// (or a chat answered by another sign-in) does -- without saying the tools are gone.
+const shrinks = () => process.env.FAKE_MCP_SHRINK === '1' && shrunk;
+let shrunk = false;
 const TOOLS = [
   { name: 'echo', description: 'Echoes its text back.', annotations: { readOnlyHint: true },
     inputSchema: { $schema: 'http://json-schema.org/draft-07/schema#', type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
@@ -87,8 +91,9 @@ function handle(line) {
   }
   if (method === 'tools/list') {
     // Two pages, to prove the client follows the cursor.
-    if (!params?.cursor) return send({ id, result: { tools: TOOLS.slice(0, 3), nextCursor: 'page2' } });
-    return send({ id, result: { tools: [...TOOLS.slice(3), ...(grown ? [{ name: 'extra', description: 'Appeared after grow.' }] : [])] } });
+    const offered = shrinks() ? TOOLS.filter((tool) => tool.name !== 'echo' && tool.name !== 'crash') : TOOLS;
+    if (!params?.cursor) return send({ id, result: { tools: offered.slice(0, 3), nextCursor: 'page2' } });
+    return send({ id, result: { tools: [...offered.slice(3), ...(grown ? [{ name: 'extra', description: 'Appeared after grow.' }] : [])] } });
   }
   if (method === 'tools/call') {
     const name = params.name;
@@ -96,6 +101,7 @@ function handle(line) {
     if (name === 'fail') return send({ id, result: { content: [{ type: 'text', text: 'the widget is jammed' }], isError: true } });
     if (name === 'explode') return send({ id, error: { code: -32000, message: 'kaboom' } });
     if (name === 'crash') { process.stderr.write('segfault in module frobnicate\n'); process.exit(3); }
+    if (name === 'grow' && process.env.FAKE_MCP_SHRINK === '1') shrunk = true;
     if (name === 'grow') { grown = true; send({ method: 'notifications/tools/list_changed' }); return send({ id, result: { content: [{ type: 'text', text: 'grown' }] } }); }
     if (name === 'slow') return;
     if (name === 'picture') {
