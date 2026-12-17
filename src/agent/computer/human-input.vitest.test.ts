@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cursorPath, holdMs, pointInBox, typeLikeAPerson } from './human-input.js';
+import { approach, forgetScoredInput, inputIsScored, markInputScored, cursorPath, holdMs, pointInBox, typeLikeAPerson } from './human-input.js';
 
 const seeded = (seed = 7) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 
@@ -50,5 +50,31 @@ describe('human input', () => {
     expect(gaps).toHaveLength(11);
     expect(new Set(gaps.map(Math.round)).size).toBeGreaterThan(5);
     expect(Math.min(...gaps)).toBeGreaterThanOrEqual(35);
+  });
+});
+
+describe('pacing follows bot checks', () => {
+  const page = (url: string) => {
+    const moves: Array<[number, number]> = [];
+    const mouse = { move: async (x: number, y: number) => { moves.push([x, y]); } };
+    const target = { scrollIntoViewIfNeeded: async () => undefined, boundingBox: async () => ({ x: 100, y: 100, width: 80, height: 30 }) };
+    return { moves, target: target as never, page: { url: () => url, mouse, viewportSize: () => ({ width: 1200, height: 800 }) } as never };
+  };
+
+  it('goes straight to the spot (one move, no sleeps) on a host with no bot check, and glides once one was seen or `human` asks', async () => {
+    forgetScoredInput();
+    const slept: number[] = [];
+    const chance = { random: seeded(), sleep: async (ms: number) => { slept.push(ms); } };
+    const fast = page('https://plain.example/');
+    expect(await approach(fast.page, fast.target, undefined, chance)).toBeDefined();
+    expect(fast.moves).toHaveLength(1);
+    expect(slept).toEqual([]);
+    const asked = page('https://plain.example/');
+    await approach(asked.page, asked.target, undefined, chance, true);
+    expect(asked.moves.length).toBeGreaterThan(5);
+    markInputScored(fast.page);
+    expect(inputIsScored(page('https://plain.example/other').page)).toBe(true);
+    expect(inputIsScored(page('https://elsewhere.example/').page)).toBe(false);
+    forgetScoredInput();
   });
 });

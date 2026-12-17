@@ -9,7 +9,7 @@ import path from 'node:path';
 import { defineTool } from '../tool-contract.js';
 import { detectHumanCheck, passHumanCheck, type HumanCheckResult } from '../computer/human-check.js';
 import { quarantineComputerPages, keepComputerPagesActive, adoptPage, allTabs, arrivedPages, closeComputerPage, ownedPages, computerPage, moveTabToCloud, moveTabToLocal, moveTabFromProfile, moveTabToProfile, tabIsInCloud, openComputerPage, openNewComputerPage, recoverComputerPage, startComputerBrowser, tabProfile, targetIdOf, userControlGate } from '../computer/browser.js';
-import { checkKey, clickExtras, clickWith, closeTab, dragStep, fillTarget, hoverStep, listTabs, PAGE_ACTIONS, PAGE_DESCRIPTION, PAGE_PARAMETERS, pageAction, scrollStep, waitForState, withScreenshot, type PageAction, type PageArgs, type ScrollDirection, type StepExtras } from '../computer/page-control.js';
+import { checkKey, clickExtras, clickWith, closeTab, dragStep, fillTarget, hoverStep, listTabs, PAGE_ACTIONS, PAGE_DESCRIPTION, PAGE_PARAMETERS, pageAction, scrollStep, waitForState, WAIT_DEFAULT_S, withScreenshot, type PageAction, type PageArgs, type ScrollDirection, type StepExtras } from '../computer/page-control.js';
 import { COMPUTER_OFF, captchaSolvingAllowed, computerEnabled, generatedPasswordsAllowed, unattendedEnabled } from '../computer/settings.js';
 import { MAX_TOOL_IMAGE_BYTES, sniffImage } from '../images.js';
 import { findLabelledSecret, keyFieldValues, maskSensitive, sensitiveValues } from '../computer/sensitive-fields.js';
@@ -71,7 +71,7 @@ type WebArgs = {
   /** help: an action name, or "guide". */
   topic?: string;
   action: 'open' | 'close' | 'observe' | 'click' | 'fill' | 'choose' | 'press' | 'scroll' | 'wait' | 'upload' | 'steps' | 'login' | 'handoff' | 'show' | 'capture_secret' | 'capture_session' | 'send_secret' | 'send_login' | 'secrets' | 'accounts' | 'profile' | 'card' | 'open_email_link' | 'read_email_code' | 'read_sms_code' | 'email_connect' | 'oauth_connect' | 'notes' | 'recipe' | 'queue' | 'network' | 'network_record' | 'record' | 'read_value' | 'forget_login' | 'add_login' | 'cloud' | 'isolate' | 'human_check' | 'auth_code' | 'help' | 'hover' | 'drag' | PageAction | FilesEnvAction;
-  tab?: string; at?: 'start' | 'end'; url?: string; host?: string; note?: string; recipe_op?: 'save' | 'get' | 'run' | 'list'; login_route?: string; key_page?: string; capture_hint?: string; target?: string; mfa_account?: string; text?: string; key?: string; direction?: ScrollDirection; steps?: Step[] | string; full?: boolean; find?: string; gone?: boolean; seconds?: number; accept_dialog?: boolean;
+  tab?: string; at?: 'start' | 'end'; url?: string; host?: string; note?: string; recipe_op?: 'save' | 'get' | 'run' | 'list'; login_route?: string; key_page?: string; capture_hint?: string; target?: string; mfa_account?: string; text?: string; key?: string; direction?: ScrollDirection; steps?: Step[] | string; full?: boolean; find?: string; gone?: boolean; seconds?: number; human?: boolean; accept_dialog?: boolean;
   new_account?: boolean; method?: string; secret?: string; to?: string; with?: Record<string, string> | string; values?: Record<string, string> | string; ask?: boolean; from?: string; site?: string; subject?: string; link?: string; account?: number; address?: string; fields?: Record<string, string>; ask_fields?: Array<{ key: string; label: string; match?: string[]; optional?: boolean; format?: string; options?: string[]; secret?: boolean }>; custom?: Record<string, { label?: string; value: string; match?: string[] }>; label?: string; egress?: string; resume?: string; secret_name?: string; secret_kind?: string; identity?: string; vendor?: string; owner?: string; env?: string; task?: { vendor: string; kind?: string; status?: string; reason?: string; note?: string; owner?: string }; bodies?: boolean; op?: 'start' | 'stop' | 'status'; out?: string; sign_out?: boolean; why_blank?: boolean; tasks?: boolean; task_status?: string; task_reason?: string; paste?: boolean; send_to?: Destination[] | Destination | string;
 } & PageArgs & FilesEnvArgs;
 
@@ -350,18 +350,58 @@ export async function observeComputerPage(page: Page, acceptsImages: boolean, fu
   return { output, images: [{ mimeType: found.mimeType, data: bytes.toString('base64') }] };
 }
 
+/** How long the page must stay unchanged, and the longest settle waits, in milliseconds. After an address was loaded (its DOMContentLoaded
+ * already awaited) a shorter pair is enough; after a click or key the page may still be starting what it was asked to do. */
+const SETTLE = { action: { quietMs: 250, capMs: 1_500 }, loaded: { quietMs: 150, capMs: 1_000 } } as const;
+
 /** Wait for what an action started to land, so the view that follows is a finished page, not a spinner. */
-async function settle(page: Page): Promise<void> {
+async function settle(page: Page, after: keyof typeof SETTLE = 'action'): Promise<void> {
+  const { quietMs, capMs } = SETTLE[after];
   await page.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(quiet('agent/tools/computer-web'));
   // Quiet, not "network idle" (many sites never go idle): done once the page has stopped changing for a moment.
-  await page.evaluate(() => new Promise<void>(resolve => {
+  await page.evaluate(([quietFor, cap]) => new Promise<void>(resolve => {
     const g = globalThis as unknown as { document: object; MutationObserver: new (callback: () => void) => { observe(target: object, options: object): void; disconnect(): void }; setTimeout(callback: () => void, ms: number): number; clearTimeout(id: number): void };
-    let quiet = g.setTimeout(done, 250);
-    const watcher = new g.MutationObserver(() => { g.clearTimeout(quiet); quiet = g.setTimeout(done, 250); });
+    let quiet = g.setTimeout(done, quietFor);
+    const watcher = new g.MutationObserver(() => { g.clearTimeout(quiet); quiet = g.setTimeout(done, quietFor); });
     watcher.observe(g.document, { subtree: true, childList: true, attributes: true, characterData: true });
-    g.setTimeout(done, 1_500);
+    g.setTimeout(done, cap);
     function done(): void { watcher.disconnect(); resolve(); }
-  })).catch(quiet('agent/tools/computer-web')); // a navigation destroys the page being watched: the next look is a new page
+  }), [quietMs, capMs] as [number, number]).catch(quiet('agent/tools/computer-web')); // a navigation destroys the page being watched: the next look is a new page
+}
+
+/** A step whose page cannot be mid-change because of it: typing into a field, moving over an element, a key that submits nothing. */
+const QUIET_STEP = (step: Step): boolean => step.do === 'fill' || step.do === 'hover' || (step.do === 'press' && !/^(?:Enter|Return|Space| |NumpadEnter)$|\+(?:Enter|Return)$/i.test(step.key ?? 'Enter'));
+
+/** The recording's wait with no steps: ends when the page's network has been quiet for half a second, or after `seconds`, or on a stop. */
+async function quietNetwork(page: Page, seconds: number, signal?: AbortSignal): Promise<void> {
+  throwIfStopped(signal);
+  let onAbort = (): void => undefined;
+  const stopped = new Promise<never>((_resolve, reject) => { onAbort = () => reject(new StoppedError()); });
+  stopped.catch(quiet('agent/tools/computer-web'));
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try { await Promise.race([page.waitForLoadState('networkidle', { timeout: seconds * 1000 }).catch(quiet('agent/tools/computer-web')), stopped]); }
+  finally { signal?.removeEventListener('abort', onAbort); }
+}
+
+/** Whether two addresses are the same page: equal once a bare origin's trailing slash is ignored. A browser error page is never "the same". */
+export function sameAddress(current: string, wanted: string): boolean {
+  if (!/^https?:/i.test(current)) return false;
+  const norm = (url: string): string => { try { const parsed = new URL(url); return `${parsed.origin}${parsed.pathname === '/' ? '' : parsed.pathname}${parsed.search}${parsed.hash}`; } catch { /* fallback-ok: compare: an unparsable address is not the same */ return `\0${url}`; } };
+  return norm(current) === norm(wanted);
+}
+
+/** The longest a sign-in click waits for its window to open. */
+const POPUP_WAIT_MS = 4_000;
+
+/** Waits for the window a sign-in button opens, and no longer: the page itself moving on (an address change in its main frame) or closing
+ * means no window is coming. Listeners are removed whichever way it ends. */
+async function popupOrNavigation(page: Page, ms: number): Promise<void> {
+  await new Promise<void>(resolve => {
+    const done = (): void => { clearTimeout(timer); page.off('popup', done); page.off('framenavigated', moved); page.off('close', done); resolve(); };
+    const moved = (frame: unknown): void => { if (frame === page.mainFrame()) done(); };
+    const timer = setTimeout(done, ms);
+    page.on('popup', done); page.on('framenavigated', moved); page.on('close', done);
+  });
 }
 
 const ACTION_LIST = ALL_ACTION_NAMES.join(' · ');
@@ -369,7 +409,8 @@ const ACTION_LIST = ALL_ACTION_NAMES.join(' · ');
 const WEB_PARAMETERS = { type: 'object', additionalProperties: true, required: ['action'], properties: {
     action: { type: 'string', description: ACTION_LIST },
     tab: { type: 'string', description: 'Name of your own tab. Agents working in parallel each pass a different name on every call, so they never share, read or navigate each other\'s page. Leave out when you are the only one using the browser.' },
-    at: { type: 'string', enum: ['start', 'end'], description: 'click: click the left (start) or right (end) edge of the element instead of its middle, for a checkbox whose label has a link in the middle.' },
+    at: { type: 'string', enum: ['start', 'end'], description: 'click: left (start) or right (end) edge instead of the middle, for a checkbox whose label holds a link.' },
+    human: { type: 'boolean' },
     url: { type: 'string', description: 'open: the website address. wait with until url: text the address must contain (or /regex/).' },
     host: { type: 'string', description: 'notes: the site (default: the open page\'s).' },
     note: { type: 'string', description: 'notes: a step, address or gotcha worth knowing the next time this task is done on the site. Leave out to read the saved notes. Never a key or password.' },
@@ -381,7 +422,7 @@ const WEB_PARAMETERS = { type: 'object', additionalProperties: true, required: [
     mfa_account: { type: 'string', description: 'auth_code: the vendor account whose authenticator seed is stored in ClikDeploy, e.g. "aws/root". Store the seed first with capture_secret to clikdeploy-vendor-mfa; only the rolling code comes back.' },
     text: { type: 'string', description: 'fill: the text. Leave it out for what only the user knows (name, address, phone, a password): the user is asked privately, once for all such fields in the call, and you are not shown the answer. wait: the words to wait for.' },
     gone: { type: 'boolean', description: 'wait: wait for the text to disappear instead of appear.' },
-    seconds: { type: 'number', description: 'wait: how long to wait at most (default 30, up to 120). read_email_code, open_email_link: how long to wait for the email to arrive when a mailbox is connected (default 90).' },
+    seconds: { type: 'number', description: 'wait: most seconds (default 15, max 120). read_email_code, open_email_link: how long to wait for the email to arrive when a mailbox is connected (default 90).' },
     find: { type: 'string', description: 'observe: show only the lines that mention these words.' },
     key: { type: 'string', description: 'press: one key or combination: Enter, Escape, Tab, ArrowDown, a single character (/ . a or a space), or modifiers joined with + (Control+a, Meta+k, Shift+Tab).' },
     direction: { type: 'string', enum: ['up', 'down', 'left', 'right', 'top', 'bottom'], description: 'scroll: which way (default down); top and bottom go to the edge. With a target, scrolls inside that element; a target alone is scrolled into view.' },
@@ -389,7 +430,7 @@ const WEB_PARAMETERS = { type: 'object', additionalProperties: true, required: [
     steps: { type: ['array', 'string'], description: 'steps: what to do, in order, e.g. [{do:"fill", target:"e4", text:"My key"}, {do:"click", target:"e9"}].',
       items: { type: 'object', additionalProperties: false, required: ['do'], properties: {
         do: { type: 'string', enum: ['click', 'fill', 'choose', 'press', 'scroll', 'wait', 'upload', 'hover', 'drag'] }, target: { type: 'string' }, text: { type: 'string' }, key: { type: 'string' }, direction: { type: 'string', enum: ['up', 'down', 'left', 'right', 'top', 'bottom'] },
-        button: { type: 'string', enum: ['left', 'right', 'middle'] }, count: { type: 'integer' }, modifiers: { type: ['array', 'string'], items: { type: 'string' } }, x: { type: 'number' }, y: { type: 'number' }, to_x: { type: 'number' }, to_y: { type: 'number' }, to_target: { type: 'string' }, amount: { type: 'number' }, until: { type: 'string', enum: ['text', 'network_idle', 'visible', 'hidden', 'enabled', 'disabled', 'url'] }, selector: { type: 'string' }, url: { type: 'string' }, accept_dialog: { type: 'boolean' }, at: { type: 'string', enum: ['start', 'end'], description: 'click: click the left (start) or right (end) edge of the element instead of its middle, for a checkbox whose label has a link in the middle.' }, gone: { type: 'boolean' }, seconds: { type: 'number' },
+        button: { type: 'string', enum: ['left', 'right', 'middle'] }, count: { type: 'integer' }, modifiers: { type: ['array', 'string'], items: { type: 'string' } }, x: { type: 'number' }, y: { type: 'number' }, to_x: { type: 'number' }, to_y: { type: 'number' }, to_target: { type: 'string' }, human: { type: 'boolean' }, amount: { type: 'number' }, until: { type: 'string', enum: ['text', 'network_idle', 'visible', 'hidden', 'enabled', 'disabled', 'url'] }, selector: { type: 'string' }, url: { type: 'string' }, accept_dialog: { type: 'boolean' }, at: { type: 'string', enum: ['start', 'end'], description: 'click: click the left (start) or right (end) edge of the element instead of its middle, for a checkbox whose label has a link in the middle.' }, gone: { type: 'boolean' }, seconds: { type: 'number' },
       } } },
     full: { type: 'boolean', description: 'observe: include the header and footer and a longer view.' },
     accept_dialog: { type: 'boolean', description: 'click: answer yes to a browser confirm dialog the click raises ("delete this token?"). Default: declined and reported.' },
@@ -467,7 +508,7 @@ export const computerWebTool = defineTool<WebArgs>({
       case 'screenshot': return 'Take a screenshot';
       case 'console': return 'Read the console';
       case 'scroll': return `Scroll ${args.direction ?? 'down'}`;
-      case 'wait': return `Wait for ${args.text ? `"${args.text}"` : `${args.seconds ?? 30}s`}`;
+      case 'wait': return `Wait for ${args.text ? `"${args.text}"` : `${args.seconds ?? WAIT_DEFAULT_S}s`}`;
       case 'steps': return `${stepList(args)?.length ?? 0} steps on the page`;
       case 'login': return 'Sign in';
       case 'handoff': return 'Hand off to the user';
@@ -808,7 +849,7 @@ const SHARED_TEXT: Record<ToolKind, Record<string, string>> = {
     action: 'What to do. help lists every action with an example.',
     target: 'A [ref=…] from the page (e5, or f1e2 inside a frame) or the visible text of the control. For hover, drag, scroll, screenshot, evaluate and wait: the element to use.',
     text: 'fill, choose: the text or option. Leave it out for what only the user knows. wait: the words. upload: a file detail (logo_file) or an absolute path. switch: words of a tab\'s title or address. dialog: a prompt\'s answer.',
-    seconds: 'wait, network: the most to wait or record (default 30, up to 120).',
+    seconds: 'wait, network: the most to wait or record (default 15, up to 120).',
     steps: 'steps, network: what to do, in order, e.g. [{do:"fill", target:"e4", text:"My key"}, {do:"click", target:"e9"}]. do is click, fill, choose, press, scroll, wait, upload, hover or drag; the rest of a step is that action\'s own arguments.',
   },
   account: {
@@ -978,6 +1019,9 @@ export async function approvedFile(ctx: ToolContext | undefined, name: string | 
 /** What one step did. `halt` means the steps after it must not run: they were written for a page that is not there yet. */
 type StepOutcome = string | { note: string; halt: true };
 
+/** How often a text wait looks through the page's frames as well as its own words, in milliseconds. */
+const WAIT_SLICE_MS = 5_000;
+
 /** Long jobs (an API being enabled, a resource being created) finish on their own: wait for words to
  * appear (or go) instead of looking again and again. Gives up with the page as it is, and says so. */
 async function waitOn(page: Page, step: Step, signal?: AbortSignal): Promise<StepOutcome> {
@@ -985,7 +1029,7 @@ async function waitOn(page: Page, step: Step, signal?: AbortSignal): Promise<Ste
     const done = await waitForState(page, step, { locate, displayUrl, signal });
     return done.halt ? { note: done.note, halt: true } : done.note;
   }
-  const seconds = Math.min(Math.max(Math.floor(step.seconds ?? 30), 1), 120);
+  const seconds = Math.min(Math.max(Math.floor(step.seconds ?? WAIT_DEFAULT_S), 1), 120);
   const text = step.text?.trim();
   // A stop ends the wait at once: it holds the chat's call queue for up to two minutes.
   const pause = (ms: number): Promise<void> => sleep(ms, signal, () => new StoppedError());
@@ -993,12 +1037,24 @@ async function waitOn(page: Page, step: Step, signal?: AbortSignal): Promise<Ste
   const deadline = Date.now() + seconds * 1000;
   // A view that cannot be read is neither: never "Gone" because the read failed.
   let unread: string | undefined;
+  const wanted = text.toLowerCase();
   while (Date.now() < deadline) {
     throwIfStopped(signal);
+    // The page watches its own words (text, labels, field values) every quarter second; a full accessibility snapshot, the only view that
+    // also reaches into frames, is taken when that sees a change that matters and at most once per slice otherwise.
+    const slice = Math.min(deadline - Date.now(), WAIT_SLICE_MS);
+    const seen = await page.waitForFunction(([needle, gone]) => {
+      const doc = (globalThis as unknown as { document: { body: { innerText: string } | null; querySelectorAll(selector: string): ArrayLike<{ value?: string; getAttribute(name: string): string | null }> } }).document;
+      const words = `${doc.body?.innerText ?? ''}\n${Array.from(doc.querySelectorAll('[aria-label], input, textarea')).map(el => `${el.value ?? ''} ${el.getAttribute('aria-label') ?? ''}`).join('\n')}`.toLowerCase();
+      return words.includes(needle as string) !== gone;
+    }, [wanted, step.gone === true] as [string, boolean], { timeout: Math.max(slice, 50), polling: 250 }).then(() => true, () => false); // fallback-ok: probe: a timeout is "not yet"; the snapshot decides
+    throwIfStopped(signal);
+    // Found by words in the page's own document is final; "gone" there may still be inside a frame, so the snapshot confirms it.
+    if (seen && step.gone !== true) return `Appeared: "${text}".`;
     const view: Check<string> = await check('agent/tools/computer-web', page.ariaSnapshot({ mode: 'ai', timeout: 8_000 } as never) as Promise<string>);
     unread = view.known ? undefined : view.reason;
-    if (view.known && view.value.toLowerCase().includes(text.toLowerCase()) !== (step.gone === true)) return `${step.gone ? 'Gone' : 'Appeared'}: "${text}".`;
-    await pause(1_000);
+    if (view.known && view.value.toLowerCase().includes(wanted) !== (step.gone === true)) return `${step.gone ? 'Gone' : 'Appeared'}: "${text}".`;
+    if (seen) await pause(500); // the page's words say done and the snapshot (frames) disagrees: look again shortly, not in a tight loop
   }
   if (unread) return { note: `Could not read the page after ${seconds}s (${unread.split('\n')[0]!.slice(0, 160)}): not known whether it shows "${text}".`, halt: true };
   // Not an error: the page simply is not there yet. What it shows now is the answer.
@@ -1044,7 +1100,7 @@ async function doStep(page: Page, step: Step, ctx?: ToolContext): Promise<StepOu
     }
     case 'fill': {
       if (typeof step.text !== 'string') throw new Error('Fill needs text.');
-      return fillTarget(page, await locate(page, step.target), step.text, step.target);
+      return fillTarget(page, await locate(page, step.target), step.text, step.target, step.human);
     }
     case 'choose': {
       if (!step.text) throw new Error('Choose needs the option text.');
@@ -1509,13 +1565,14 @@ export async function runSteps(page: Page, steps: readonly Step[], ctx: ToolCont
       }
       if (typeof done === 'string') notes.push(done); else { notes.push(done.note); halted = true; }
       // A sign-in button often fetches before it opens its window: give it a moment to show up.
-      if (step.do === 'click' && !arrivedPages(ctx.stateDir, tab, false).length && SIGN_IN_CLICK.test(`${before?.label ?? ''} ${step.target ?? ''}`)) await current.waitForEvent('popup', { timeout: 4_000 }).catch(quiet('agent/tools/computer-web'));
+      if (step.do === 'click' && !arrivedPages(ctx.stateDir, tab, false).length && SIGN_IN_CLICK.test(`${before?.label ?? ''} ${step.target ?? ''}`)) await popupOrNavigation(current, POPUP_WAIT_MS);
       // A box the step raised holds the page: nothing can be read from it until the agent answers.
       if (step.do === 'press' || step.do === 'choose' || step.do === 'upload') await current.waitForTimeout(150);
       const waiting = pendingDialogNote(current);
       if (waiting) { notes.push(waiting); halted = true; }
       else {
-        await settle(current);
+        // A fill, hover or key that is not Enter/Space sends nothing and loads nothing: there is nothing to wait for.
+        if (!QUIET_STEP(step)) await settle(current);
         notes.push(...await downloadNotes(current));
         // "This account already exists": nothing was made, so the account's saved login is put back and the agent is sent to sign in.
         // Read only after a step that can send the form: a fill never gets the site's answer.
@@ -1574,6 +1631,9 @@ export async function runSteps(page: Page, steps: readonly Step[], ctx: ToolCont
   return { output: `${notes.join('\n')}\n\n${view.output}${problems.length ? `\n\nOn the form: ${problems.join('; ')}.` : ''}` };
 }
 
+/** Words that mark a page as a sign-in or sign-up (its address or the controls in the observation). */
+const SIGN_IN_LOOKING = /\b(?:pass(?:word|code)|sign[ -]?(?:in|up|on)|log[ -]?(?:in|on)|register|create (?:an |your )?account|continue with|signup|login)\b/i;
+
 /** What a Google sign-in page needs decided, said where the agent is already looking. The account is the
  * profile's `sso_email` (the one every site was signed up with, so a returning site finds its account); a
  * consent screen asking for more than a sign-in needs is flagged, because "Continue" there hands a site
@@ -1582,6 +1642,8 @@ export async function withSignInHints(result: ToolRunResult, page: Page, stateDi
   let url: URL;
   try { url = new URL(page.url()); } catch { /* fallback-ok: display: no sign-in hint for a page that is not a URL */ return result; }
   if (url.hostname !== 'accounts.google.com') {
+    // Only a page that looks like a sign-in is read for its text: the observation already shown carries the control names, so the 20 kB read is skipped elsewhere.
+    if (!SIGN_IN_LOOKING.test(`${url.pathname} ${result.output}`)) return result;
     // A sign-in or sign-up page: say which way in to take (Google, else GitHub, else the profile's email and password).
     const text = await page.evaluate(() => (globalThis as unknown as { document: { body: { innerText: string } } }).document.body.innerText.slice(0, 20_000)).catch(fallback('agent/tools/computer-web', ''));
     const form = /\be-?mail\b/i.test(text) && /\bpassword\b/i.test(text);
@@ -1705,7 +1767,7 @@ async function listRecipesFor(stateDir: string, url: string): Promise<string> {
 /** The pointer, scroll and wait options of a call, as a step carries them. */
 function stepExtras(args: WebArgs): StepExtras {
   const out: StepExtras = {};
-  for (const name of ['button', 'count', 'modifiers', 'x', 'y', 'to_x', 'to_y', 'to_target', 'amount', 'until', 'selector', 'url'] as const) if (args[name] !== undefined) Object.assign(out, { [name]: args[name] });
+  for (const name of ['button', 'count', 'modifiers', 'x', 'y', 'to_x', 'to_y', 'to_target', 'amount', 'until', 'selector', 'url', 'human'] as const) if (args[name] !== undefined) Object.assign(out, { [name]: args[name] });
   return out;
 }
 
@@ -1738,9 +1800,11 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       const authNote = args.http_auth ? await applyHttpAuth(page, webAddress(args.url), args, ctx) : undefined;
       // An address that is a file download does not navigate: the file is saved and reported instead.
       // Leaving the page was asked for, so a "leave this page?" box is accepted.
-      const { result: isDownload } = await withDialogs(page, true, () => withNetworkRetry(() => page.goto(webAddress(args.url), { waitUntil: 'domcontentloaded', timeout: 30_000 })).then(() => false, async error => { if (error instanceof Error && /Download is starting/i.test(error.message)) return true; throw await navigationError(page, error); }), 0);
+      // The tab is already on this address: it is shown as it is, not loaded again (reload is its own action). A sign-in for the address is applied by a load.
+      const alreadyThere = !args.http_auth && sameAddress(page.url(), webAddress(args.url));
+      const { result: isDownload } = alreadyThere ? { result: false } : await withDialogs(page, true, () => withNetworkRetry(() => page.goto(webAddress(args.url), { waitUntil: 'domcontentloaded', timeout: 30_000 })).then(() => false, async error => { if (error instanceof Error && /Download is starting/i.test(error.message)) return true; throw await navigationError(page, error); }), 0);
       if (isDownload) { const got = await downloadNotes(page, 30_000, true); return { output: got.length ? got.join('\n') : 'The address is a file download, but nothing was saved.' }; }
-      await settle(page);
+      await settle(page, 'loaded');
       await settleSignup(ctx.stateDir, page);
       beginJournal(journalKey(ctx.stateDir, args.tab), page.url());
       const seen = await observeComputerPage(page, ctx.acceptsImages === true);
@@ -1827,7 +1891,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       // shows the real endpoint, method and answer shape when documentation is thin. Header values are never shown.
       const list = stepList(args);
       const { recordNetwork, describeCalls } = await import('../computer/network-capture.js');
-      const { result, calls, dropped } = await recordNetwork(page, async () => Array.isArray(list) && list.length ? runSteps(page, list, ctx, args.tab, args.label) : (await sleep((args.seconds ?? 5) * 1000, ctx.signal, () => new StoppedError()), undefined), { ...(args.find ? { find: args.find } : {}), ...(args.bodies ? { bodies: true } : {}) });
+      const { result, calls, dropped } = await recordNetwork(page, async () => Array.isArray(list) && list.length ? runSteps(page, list, ctx, args.tab, args.label) : (await quietNetwork(page, args.seconds ?? 5, ctx.signal), undefined), { ...(args.find ? { find: args.find } : {}), ...(args.bodies ? { bodies: true } : {}) });
       return { output: `${result?.output ? `${result.output}\n\n` : ''}${describeCalls(calls, dropped, args.bodies === true)}`, ...(result?.isError ? { isError: true } : {}) };
     }
     case 'open_email_link': {
