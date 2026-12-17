@@ -172,7 +172,7 @@ function frameToolOf(tool: ToolDefinition): FrameTool {
 /** A ToolSpec as a frame reads it: the declaration a step was given carries no
  * label, so its description's first sentence is the one line. */
 function frameToolOfSpec(spec: ToolSpec): FrameTool {
-  return { name: spec.name, parameters: spec.parameters, describe: firstSentence(spec.description) };
+  return { name: spec.name, parameters: spec.parameters, describe: spec.loadable?.length ? `${firstSentence(spec.description)} Loadable: ${spec.loadable.join(', ')}.` : firstSentence(spec.description) };
 }
 
 /** The tools, in the order they are offered: the caller's own order (the
@@ -200,7 +200,7 @@ function frameOf(tools: readonly FrameTool[], state: FrameState, options: FrameO
     name: 'tool', type: 'choice',
     instructions: `Which tool runs next for: ${clip(state.request, 600)}. Answer finish when the work is done or no tool fits.`,
     // `finish` is always a choice: the question never has fewer than two (the Gateway's floor), and "the work is done" is an answer the model gives, not a silence.
-    choices: [...choices.map((choice) => ({ value: choice.name, description: clip(choice.describe, 300) })), { value: FRAME_FINISH, description: 'The work is done, or no tool fits: end the turn' }],
+    choices: [...choices.map((choice) => ({ value: choice.name, description: clip(choice.describe, 700) })), { value: FRAME_FINISH, description: 'The work is done, or no tool fits: end the turn' }],
   }];
   // One argument question per argument some offered tool requires, each over
   // the values the state makes possible for it. A tool's argument is answered

@@ -16,7 +16,7 @@ export function exposeSpecialists(tools: readonly ToolDefinition[], smallWindow 
   if (!deferred.length) return { all: [...tools], advertised: (_items: readonly ConversationItem[]) => [...tools] };
   const names = new Set(deferred.map((tool) => tool.name));
   const loader = defineTool<{ tools: string[] }>({
-    name: LOAD_TOOLS, class: 'meta',
+    name: LOAD_TOOLS, class: 'meta', loadable: [...names],
     description: 'Load specialist tool schemas before using them. Pass the exact names; tool search finds them by what they do. All loaded tools retain their normal permissions.',
     // No enum: the set of loaded tools grows during a turn (load_mcp_tools adds MCP tools), and an enum frozen at
     // turn start would refuse a tool that was loaded a step earlier. A name is checked here, when it is loaded.
