@@ -130,4 +130,13 @@ describe('DecisionModelClient.step', () => {
     // The decision model is still the one named as having served the step.
     expect(step.servedModel).toBe('jev-1');
   });
+
+  it('a finisher that writes a tool call as text is never shown or streamed', async () => {
+    const fetchImpl = door({ model: 'jev-1', answers: [{ name: 'tool', type: 'choice', choice: 'finish' }], usage: {} });
+    const streamed: string[] = [];
+    const finisher = vi.fn(async (held: ModelStepRequest) => { held.onTextDelta('<tool_call>{"name": "bash", "arguments": "{}"}</tool_call>'); return { text: '<tool_call>{"name": "bash", "arguments": "{}"}</tool_call>', toolCalls: [], stopReason: 'completed' as const, usage: {}, servedModel: 'chat-1' }; });
+    const step = await new DecisionModelClient({ baseUrl: 'https://gw.test', apiKey: 'k', model: 'jev-1', fetchImpl, finisher }).step(request({ onTextDelta: (t) => streamed.push(t) }));
+    expect(streamed).toEqual([]);
+    expect(step.text).not.toContain('tool_call');
+  });
 });

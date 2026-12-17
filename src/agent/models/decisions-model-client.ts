@@ -190,11 +190,17 @@ export class DecisionModelClient implements ModelClient {
       // text names the model so the transcript says what decided this.
       const finished = answers.tool?.choice === FRAME_FINISH;
       if (this.options.finisher) {
-        const closing = await this.options.finisher({ ...request, toolChoice: 'none' }).catch(() => undefined);
-        if (closing?.text.trim() && !/<tool_call>|<function_call|"name"\s*:\s*"mcp__/.test(closing.text)) return { ...closing, usage: { ...closing.usage, ...(usage.input !== undefined ? { input: (closing.usage?.input ?? 0) + usage.input } : {}) }, servedModel };
+        // Held back, not streamed: a chat model asked to close a turn that needed an untaken tool writes the call as text, and that must never reach the person.
+        const { onTextDelta, onReasoningDelta: _thoughts, ...held } = request;
+        const closing = await this.options.finisher({ ...held, onTextDelta: () => {}, toolChoice: 'none' }).catch(() => undefined);
+        if (closing?.text.trim() && !/<tool_call>|<function_call|"name"\s*:\s*"[a-z_]+"\s*,\s*"arguments"/.test(closing.text)) {
+          onTextDelta?.(closing.text);
+          return { ...closing, usage: { ...closing.usage, ...(usage.input !== undefined ? { input: (closing.usage?.input ?? 0) + usage.input } : {}) }, servedModel };
+        }
       }
       return {
-        text: finished ? `The decision model ${servedModel} judged the work done.` : `The decision model ${servedModel} chose no tool for this step, so the turn ends here.`,
+        text: finished && !state.soFar?.length ? `The decision model ${servedModel} ran no tool for this request. A decision model cannot run shell commands or change files (those need written arguments); pick a chat model for them.`
+          : finished ? `The decision model ${servedModel} judged the work done.` : `The decision model ${servedModel} chose no tool for this step, so the turn ends here.`,
         toolCalls: [], stopReason: 'completed', usage, servedModel,
       };
     }
