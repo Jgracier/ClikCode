@@ -145,6 +145,11 @@ export class DecisionModelClient implements ModelClient {
   constructor(private readonly options: DecisionModelClientOptions) {}
 
   async step(request: ModelStepRequest): Promise<ModelStepResult> {
+    if (request.toolChoice === 'none') {
+      // The loop asks for words, not a tool (the end of the work, or a budget): a decision model writes none, so the finisher does, and the door is not asked.
+      const closing = await this.closing(request, {}, this.options.model);
+      return closing ?? { text: '', toolCalls: [], stopReason: 'completed', usage: {}, servedModel: this.options.model };
+    }
     const state = frameStateForStep(request);
     const frameOptions: FrameOptions = this.options.writer ? { writable: this.options.writable ?? (() => false) } : {};
     const questions = decisionFrameOfSpecs(request.tools, state, frameOptions);
@@ -169,9 +174,6 @@ export class DecisionModelClient implements ModelClient {
       ...(result.usage.costUsd !== undefined ? { costMicroUsd: Math.round(result.usage.costUsd * 1_000_000) } : {}),
     };
     const servedModel = result.servedModel ?? this.options.model;
-    if (request.toolChoice === 'none') {
-      return { text: '', toolCalls: [], stopReason: 'completed', usage, servedModel };
-    }
     const answers = answersByName(result.answers);
     let call = readFrameAnswerOfSpecs(request.tools, questions, state, answers, frameOptions);
     if (call?.written?.length) {
@@ -189,17 +191,10 @@ export class DecisionModelClient implements ModelClient {
       // No offered tool chosen, or finish (or the model refused): the turn ends. The
       // text names the model so the transcript says what decided this.
       const finished = answers.tool?.choice === FRAME_FINISH;
-      if (this.options.finisher) {
-        // Held back, not streamed: a chat model asked to close a turn that needed an untaken tool writes the call as text, and that must never reach the person.
-        const { onTextDelta, onReasoningDelta: _thoughts, ...held } = request;
-        const closing = await this.options.finisher({ ...held, onTextDelta: () => {}, toolChoice: 'none' }).catch(() => undefined);
-        if (closing?.text.trim() && !/<tool_call>|<function_call|"name"\s*:\s*"[a-z_]+"\s*,\s*"arguments"/.test(closing.text)) {
-          onTextDelta?.(closing.text);
-          return { ...closing, usage: { ...closing.usage, ...(usage.input !== undefined ? { input: (closing.usage?.input ?? 0) + usage.input } : {}) }, servedModel };
-        }
-      }
+      const closing = await this.closing(request, usage, servedModel);
+      if (closing) return closing;
       return {
-        text: finished && !state.soFar?.length ? `The decision model ${servedModel} ran no tool for this request. A decision model cannot run shell commands or change files (those need written arguments); pick a chat model for them.`
+        text: finished && !state.soFar?.length ? `The decision model ${servedModel} ran no tool for this request. The decision model picked finish at its first step.`
           : finished ? `The decision model ${servedModel} judged the work done.` : `The decision model ${servedModel} chose no tool for this step, so the turn ends here.`,
         toolCalls: [], stopReason: 'completed', usage, servedModel,
       };
@@ -209,6 +204,16 @@ export class DecisionModelClient implements ModelClient {
       toolCalls: [{ id: `decision-${call.name}`, name: call.name, args: call.args }],
       stopReason: 'tool_calls', usage, servedModel,
     };
+  }
+
+  /** The closing words of a turn, from the finisher (a chat model): held back while it writes, shown only when they are words and not a tool call written as text. */
+  private async closing(request: ModelStepRequest, usage: TokenUsage, servedModel: string): Promise<ModelStepResult | undefined> {
+    if (!this.options.finisher) return undefined;
+    const { onTextDelta, onReasoningDelta: _thoughts, ...held } = request;
+    const closing = await this.options.finisher({ ...held, onTextDelta: () => {}, toolChoice: 'none' }).catch(() => undefined);
+    if (!closing?.text.trim() || /<tool_call>|<function_call|"name"\s*:\s*"[a-z_]+"\s*,\s*"arguments"/.test(closing.text)) return undefined;
+    onTextDelta?.(closing.text);
+    return { ...closing, usage: { ...closing.usage, ...(usage.input !== undefined ? { input: (closing.usage?.input ?? 0) + usage.input } : {}) }, servedModel };
   }
 
   forFeature(feature: string): ModelClient {
