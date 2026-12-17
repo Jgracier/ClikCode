@@ -1,9 +1,11 @@
 /** THE WRITER A DECISION MODEL BORROWS FOR FREE TEXT. A decision model picks
  * the tool and every argument a closed list can offer; it cannot write a
- * search query or a command. For a tool that only reads or fetches, one small
- * chat step writes just those arguments -- nothing else, and never for a tool
- * that sends, spends, runs or deletes (`writableTools`). The call then goes
- * through the same executor, permission rules and approvals as any other. */
+ * search query or a command. For a tool that reads, fetches, edits or runs,
+ * one small chat step writes just those arguments -- nothing else
+ * (`writableTools`; the owner chose this for every permission mode, bypass
+ * included). Platform tools run through call_tool stay limited to ones that
+ * read (`callToolAllowed`). The call goes through the same executor and
+ * permission rules as any other. */
 import type { ModelClient, ModelStepRequest, ModelStepResult } from '../model-client.js';
 import type { ToolDefinition } from '../tool-contract.js';
 import type { DecisionModelClientOptions } from './decisions-model-client.js';
@@ -24,7 +26,7 @@ export function callToolAllowed(name: string, args: Record<string, unknown>): bo
 const LOADERS: ReadonlySet<string> = new Set([LOAD_MCP_TOOLS, LOAD_TOOLS]);
 
 /** The tool classes whose calls change nothing outside the conversation. */
-const WRITABLE_CLASSES: ReadonlySet<ToolDefinition['class']> = new Set(['read', 'network']);
+const WRITABLE_CLASSES: ReadonlySet<ToolDefinition['class']> = new Set(['read', 'network', 'write', 'exec']);
 
 /** Which tools a writer may fill arguments for, from the registry's own classes: a tool the registry does not know (an MCP tool) is not one. */
 export function writableTools(tools: readonly ToolDefinition[]): (name: string) => boolean {
