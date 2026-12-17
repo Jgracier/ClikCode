@@ -9,8 +9,30 @@
  * itself; a read that succeeds forgets only its own failures. */
 export const STALL_LIMIT = 3;
 
+/** Failed calls in a row, whatever their arguments, with no successful write or command in between: the agent is
+ * retrying variations of calls that cannot work (a fetch of a repo that is not there, a path that does not exist),
+ * and every variation resets the per-call count above. MEASURED 2026-12-17: a sub-agent spent 375 calls over
+ * three hours so, failing on a git fetch and an edit of a file it never read.
+ *
+ * A shell command counts half: a build or a test that fails while the agent fixes it is normal work, and a
+ * command can succeed without printing anything. Its streak alone reaches this limit only after many more calls
+ * than a run of reads and edits that each fail. */
+export const FAIL_STREAK_LIMIT = 12;
+
 export class StallGuard {
   private readonly failures = new Map<string, number>();
+  private streak = 0;
+
+  /** One step's calls: true when the streak of failures with nothing succeeding in between has reached
+   * FAIL_STREAK_LIMIT. A successful write or command starts it over; a successful read does not, because a read
+   * that works does not change what the next call does. */
+  recordStreak(outcomes: readonly { failed: boolean; mayChangeState: boolean; isShell: boolean }[]): boolean {
+    for (const outcome of outcomes) {
+      if (!outcome.failed) { if (outcome.mayChangeState) this.streak = 0; continue; }
+      this.streak += outcome.isShell ? 0.5 : 1;
+    }
+    return this.streak >= FAIL_STREAK_LIMIT;
+  }
 
   /** Record one call's outcome. True when this call has now failed `STALL_LIMIT`
    * times in a row with identical arguments and nothing changed in between. */

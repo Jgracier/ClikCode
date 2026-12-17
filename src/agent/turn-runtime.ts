@@ -95,6 +95,9 @@ export interface TurnRuntime {
   /** The call that has just repeated its result most often this step, until the loop has told the model. */
   repeatedCall: { call: ModelToolCall; times: number } | undefined;
   stalledCall: ModelToolCall | undefined;
+  /** Set with stalledCall when the failures were many different calls, not one repeated: there is no single
+   * call to name in the message to the model. */
+  stalledStreak?: boolean;
   stepRetries: number;
   retryWaitedSeconds: number;
   /** The Gateway's last reading of the user's own model starting. */
