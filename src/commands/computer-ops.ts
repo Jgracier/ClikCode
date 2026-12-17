@@ -333,7 +333,7 @@ export async function computerSecretRename(from: string, to: string): Promise<vo
   // and removing the old name would then delete the key itself.
   if (vault.canonicalSecretName(from) === vault.canonicalSecretName(to)) throw new Error(`"${from}" and "${to}" already name the same secret; nothing to rename.`);
   const dir = stateDirectory();
-  const info = (await vault.namedSecretInfo(dir)).find(item => item.name === from);
+  const info = await vault.namedSecretRecord(dir, from);
   // One that is saved but cannot be read is an error, not 'nothing to rename'.
   const value = info ? await vault.readNamedSecret(dir, from) : '';
   if (!value) return print({ renamed: false, from, to });

@@ -491,6 +491,8 @@ export const computerWebTool = defineTool<WebArgs>({
     const profileAlias = (args as { profile?: unknown }).profile;
     if (typeof profileAlias === 'string' && profileAlias && !args.label) args.label = profileAlias;
     if (args.action === 'handoff' || args.action === 'show') return liveViewAction(args, hostCtx).catch((error: unknown) => ({ output: error instanceof Error ? error.message : String(error), isError: true }));
+    // Listing what the vault holds touches no tab: it does not wait behind a slow sign-in or email wait on the same tab.
+    if (args.action === 'secrets' || (args.action === 'accounts' && !args.method)) return runBody(args, hostCtx, () => undefined);
     return runInOrder(args, hostCtx);
   },
 });
@@ -537,6 +539,7 @@ async function runBody(args: WebArgs, hostCtx: ToolContext, hold: Parameters<Par
         }
         const words = (args.target ?? '').toLowerCase().split(/\s+/).filter(Boolean);
         const found = (await allSavedLogins(ctx.stateDir)).filter(login => words.every(word => `${login.name} ${login.baseUrl}`.toLowerCase().includes(word)));
+        if (found.length && !words.length) return { output: `${found.length} saved sign-in${found.length === 1 ? '' : 's'}; none listed without a filter. Put the site or account words in target (for example target "acme") to list the matching ones.` };
         if (!found.length) return { output: words.length ? `No saved sign-in matches "${args.target}".` : 'No sign-ins are saved yet.' };
         const lines = found.slice(0, 150).map(login => `${login.name}  ${login.baseUrl}  ${login.method === 'password' ? 'password' : `via ${login.method}`}  ${login.label}${login.complete ? '' : '  (incomplete)'}`);
         return { output: `${found.length} saved sign-in${found.length === 1 ? '' : 's'}${found.length > lines.length ? `, first ${lines.length}; add words to target to narrow` : ''}. Passwords are never shown; login signs in with one.\n${lines.join('\n')}` };
@@ -545,6 +548,7 @@ async function runBody(args: WebArgs, hostCtx: ToolContext, hold: Parameters<Par
         const { namedSecretInfo } = await import('../computer/credential-vault.js');
         const words = (args.target ?? '').toLowerCase().split(/\s+/).filter(Boolean);
         const found = (await namedSecretInfo(ctx.stateDir)).filter(({ name }) => words.every(word => name.toLowerCase().includes(word)));
+        if (found.length && !words.length) return { output: `${found.length} saved key${found.length === 1 ? '' : 's'}; none listed without a filter. Put the vendor, site or key-name words in target (for example target "acme") to list the matching ones.` };
         if (!found.length) return { output: words.length ? `No saved key matches "${args.target}". Capture one with capture_secret.` : 'No keys are saved yet. Capture one with capture_secret.' };
         const shown = found.slice(0, 150).map(({ name, meta }) => `${name}${meta ? `  ${meta.url ?? 'no site recorded'}  (saved ${meta.createdAt.slice(0, 10)}${meta.rotatedAt ? `, rotated ${meta.rotatedAt.slice(0, 10)}` : ''})` : ''}`);
         return { output: `${found.length} saved key${found.length === 1 ? '' : 's'}${found.length > shown.length ? `, first ${shown.length}; add words to target to narrow` : ''}. Values are never shown; send one on with send_secret.\n${shown.join('\n')}` };

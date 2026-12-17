@@ -201,6 +201,29 @@ export function loginLabel(fields: Readonly<Record<string, string>>): string {
   return values.join(' · ') || 'Saved login';
 }
 
+const keyFingerprint = (key: Buffer): string => createHash('sha256').update(key).digest('hex').slice(0, 16);
+/** Decrypted records of one vault directory, kept per process and re-read only for a file whose stat (mtime, size, inode) changed, so a
+ * listing of thousands of entries stats them and opens nothing it already holds. The vault key is part of the entry: a new key re-opens all. */
+const recordCache = new Map<string, Map<string, { sig: string; keyId: string; value: unknown }>>();
+async function cachedRecords<T>(dir: string, keyId: string, files: string[], parse: (file: string, text: string) => T): Promise<Map<string, T | undefined>> {
+  const held = recordCache.get(dir) ?? new Map();
+  const next = new Map<string, { sig: string; keyId: string; value: unknown }>();
+  const out = new Map<string, T | undefined>();
+  for (const file of files) {
+    const stat = await fs.stat(path.join(dir, file)).catch(() => undefined);
+    if (!stat) continue;
+    const sig = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+    const was = held.get(file);
+    if (was && was.sig === sig && was.keyId === keyId) { next.set(file, was); out.set(file, was.value as T | undefined); continue; }
+    let value: T | undefined;
+    try { value = parse(file, await fs.readFile(path.join(dir, file), 'utf8')); } catch (error) { swallowed('agent/computer/credential-vault', error); }
+    next.set(file, { sig, keyId, value });
+    out.set(file, value);
+  }
+  recordCache.set(dir, next);
+  return out;
+}
+
 /** Saved logins that could not be opened on the last read (a damaged or foreign file), by id: skipped, never fatal, and said in the audit. */
 const unreadableItems = new Map<string, Set<string>>();
 export const unreadableLoginIds = (stateDir: string): string[] => [...(unreadableItems.get(stateDir) ?? [])].sort();
@@ -217,12 +240,13 @@ async function readItems(stateDir: string): Promise<{ id: string; item: Item }[]
   const key = await vaultKey(stateDir, false);
   const items: { id: string; item: Item }[] = [];
   const unreadable = new Set<string>();
-  for (const file of files) {
+  const valid = files.filter(file => { const id = file.replace(/\.json$/, ''); return /^[0-9a-f-]{36}$/i.test(id) && file === `${id}.json`; });
+  // One damaged entry must not hide every other login: it is skipped and reported (auditVault), never shown.
+  const opened = await cachedRecords(dir, keyFingerprint(key), valid, (file, text) => JSON.parse(open(key, `item:${file.replace(/\.json$/, '')}`, text)) as Item);
+  for (const file of valid) {
     const id = file.replace(/\.json$/, '');
-    if (!/^[0-9a-f-]{36}$/i.test(id) || file !== `${id}.json`) continue;
-    // One damaged entry must not hide every other login: it is skipped and reported (auditVault), never shown.
-    try { items.push({ id, item: JSON.parse(open(key, `item:${id}`, await fs.readFile(path.join(dir, file), 'utf8'))) as Item }); }
-    catch (error) { unreadable.add(id); swallowed('agent/computer/credential-vault', error); }
+    const item = opened.get(file);
+    if (item) items.push({ id, item }); else unreadable.add(id);
   }
   if (unreadable.size) unreadableItems.set(stateDir, unreadable); else unreadableItems.delete(stateDir);
   return items;
@@ -447,12 +471,23 @@ export async function namedSecretInfo(stateDir: string): Promise<{ name: string;
   let files: string[];
   try { files = await fs.readdir(dir); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw new CredentialError(`The vault's ${path.basename(dir)} could not be read.`); }
   const key = await vaultKey(stateDir, false);
+  const records = files.filter(isRecordFile);
+  // An unreadable file is skipped, never shown.
+  const opened = await cachedRecords(dir, keyFingerprint(key), records, (file, text) => JSON.parse(open(key, `secret:${file.replace(/\.json$/, '')}`, text)) as { name: string; meta?: SecretMeta });
   const out: { name: string; meta?: SecretMeta }[] = [];
-  for (const file of files.filter(isRecordFile)) {
-    try { const { name, meta } = JSON.parse(open(key, `secret:${file.replace(/\.json$/, '')}`, await fs.readFile(path.join(dir, file), 'utf8'))) as { name: string; meta?: SecretMeta }; out.push({ name, ...(meta ? { meta } : {}) }); }
-    catch (error) { /* an unreadable file is skipped, never shown */ swallowed('agent/computer/credential-vault', error); }
-  }
+  for (const record of opened.values()) if (record) out.push({ name: record.name, ...(record.meta ? { meta: record.meta } : {}) });
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+/** One saved secret's name and record, reading only its own file (never the value out of this module); undefined when none is saved under exactly that name. */
+export async function namedSecretRecord(stateDir: string, name: string): Promise<{ name: string; meta?: SecretMeta } | undefined> {
+  let target: { file: string; aad: string };
+  try { target = secretFile(stateDir, name); } catch { return undefined; } // fallback-ok: a name no file can have is not saved
+  const text = await fs.readFile(target.file, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw new CredentialError(`"${name}" could not be read (${error.code ?? error.message}).`); });
+  if (text === undefined) return undefined;
+  try {
+    const { name: saved, meta } = JSON.parse(open(await vaultKey(stateDir, false), target.aad, text)) as { name: string; meta?: SecretMeta };
+    return saved === name ? { name: saved, ...(meta ? { meta } : {}) } : undefined;
+  } catch (error) { swallowed('agent/computer/credential-vault', error); return undefined; }
 }
 /** The value saved under a name, here first and, when it is not saved on this computer, in the person's account vault (account-vault.ts: this
  * computer asks, the platform never reads a computer). `local: true` reads this computer's file only (what a push sends up). */
