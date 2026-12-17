@@ -13,7 +13,7 @@ import type { ConversationItem, AgentTurnInput, AgentTurnResult, ModelToolCall }
 import type { SubagentCall, ToolContext, ToolDefinition, ToolRunResult } from './tool-contract.js';
 import { recordUsage } from './usage.js';
 import { createSubagentRunner } from './subagent.js';
-import { REPEAT_CHECKED, REPEAT_NOTE_AT, REPEAT_STOP_AT, STALL_LIMIT } from './stall.js';
+import { FAIL_STREAK_LIMIT, REPEAT_CHECKED, REPEAT_NOTE_AT, REPEAT_STOP_AT, STALL_LIMIT } from './stall.js';
 import type { AiHarnessPermissionMode } from '../harness/definition.js';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { firstErrorLine } from '../turn/tool-log.js';
@@ -383,6 +383,13 @@ export async function runToolCalls(rt: TurnRuntime, runner: ToolRunner, calls: r
       if (times >= REPEAT_NOTE_AT && (!rt.repeatedCall || times > rt.repeatedCall.times)) rt.repeatedCall = { call, times };
     }
   }
+  // Many different calls failing in a row is the same dead end as one call failing three times: the per-call
+  // guard above never sees it, because each variation is a new key.
+  if (rt.stall.recordStreak(outcomes.map(({ call, result: outcome }) => ({
+    failed: Boolean(outcome.isError),
+    mayChangeState: ['write', 'exec'].includes(tools.find((candidate) => candidate.name === currentToolName(call.name))?.class ?? ''),
+    isShell: SHELL_TOOLS.has(currentToolName(call.name)),
+  })))) rt.stalledStreak = true;
   const repeated = rt.repeatedCall;
   rt.repeatedCall = undefined;
   if (repeated && repeated.times >= REPEAT_STOP_AT) {
@@ -398,6 +405,8 @@ export async function runToolCalls(rt: TurnRuntime, runner: ToolRunner, calls: r
   }
   if (rt.stalledCall) {
     await rt.append({ type: 'text', role: 'user', text: `[harness] The call ${rt.stalledCall.name}(${JSON.stringify(rt.stalledCall.args).slice(0, 400)}) has now failed ${STALL_LIMIT} times in a row with identical arguments and nothing changed in between. Repeating it will not work. Tools are disabled for this reply: explain to the user what you were trying to do, what is failing, and what you need from them.` });
+  } else if (rt.stalledStreak) {
+    await rt.append({ type: 'text', role: 'user', text: `[harness] Your last ${FAIL_STREAK_LIMIT} calls have failed one after another and none of them changed anything on disk or in a repository. Trying more variations will not work either. Tools are disabled for this reply: explain what you were trying to do, what keeps failing (quote the exact error), and what you need from the user or which different approach you would take.` });
   }
   return undefined;
 }

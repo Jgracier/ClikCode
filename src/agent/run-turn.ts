@@ -28,7 +28,7 @@ export async function runAgentLoop(input: AgentTurnInput): Promise<AgentTurnResu
       if (rt.modelStartingSince === undefined) await deliverPending(rt);
       applyLivePlan(rt);
       const system = rt.session.plan.active ? `${rt.baseSystem}\n\n${PLAN_MODE_INSTRUCTIONS}` : rt.baseSystem;
-      const finalOnly = rt.stalledCall !== undefined;
+      const finalOnly = rt.stalledCall !== undefined || rt.stalledStreak === true;
       if (rt.modelStartingSince === undefined) input.onPhase?.('thinking');
       rt.shownCalls.clear();
       const stepped = await abortable(Promise.resolve(input.modelClientForStep?.()), signal);
