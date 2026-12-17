@@ -50,6 +50,9 @@ interface ServerState {
   connecting?: Promise<void>;
   /** Set by `notifications/tools/list_changed`; the next turn re-lists. */
   stale?: boolean;
+  /** Tools this chat holds that a later listing left out, with the definition last served. A tool a chat was given stays
+   * available for the whole chat; a held name the server no longer offers at all (switched off, retired) is dropped. */
+  held?: Map<string, McpToolInfo>;
   failure?: {
     message: string; at: number;
     /** Needs a sign-in only the user can start: retried only once the stored
@@ -71,6 +74,27 @@ function withinWait(ready: Promise<void>, waitMs: number | undefined): Promise<v
   let timer: NodeJS.Timeout | undefined;
   const waited = new Promise<void>((resolve) => { timer = setTimeout(resolve, waitMs); });
   return Promise.race([ready, waited]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * A listing that no longer carries a tool this chat holds keeps it, with the definition last served, in front of the newly
+ * listed ones: the chat remembers what it was given (agent/mcp/held-tools.ts), so a re-listing -- a restarted proxy, an
+ * expired turn key answered by another sign-in, a release that moved a pin set -- never takes one back. Held tools are the
+ * server's core: the ones the chat was given directly. A name the server does not offer at all this time is a tool switched
+ * off or retired, and is dropped (the platform still decides: a call of it is refused on its own).
+ */
+function heldAcrossListings(state: ServerState, listed: McpToolInfo[]): McpToolInfo[] {
+  const now = new Map(listed.map((info) => [info.name, info]));
+  const held = state.held ?? new Map<string, McpToolInfo>();
+  const kept = new Map<string, McpToolInfo>();
+  for (const [name, info] of held) {
+    const current = now.get(name);
+    if (current) kept.set(name, current);
+    else if (state.spec.core?.includes(name)) kept.set(name, info);
+  }
+  for (const info of listed) if (state.spec.core?.includes(info.name)) kept.set(info.name, info);
+  state.held = kept;
+  return [...kept.values(), ...listed.filter((info) => !kept.has(info.name))];
 }
 
 function firstLine(error: unknown): string {
@@ -219,7 +243,7 @@ export class McpManager {
         state.client = client;
       }
       state.stale = false;
-      state.tools = await state.client.listTools(this.timeouts.connectMs);
+      state.tools = heldAcrossListings(state, await state.client.listTools(this.timeouts.connectMs));
       if (state.retired) { await this.stop(state); return; }
       state.failure = undefined;
       lifecycle('mcp.ready', { server: state.spec.name, tools: state.tools?.length ?? 0, ms: Date.now() - started });

@@ -231,6 +231,19 @@ describe('a stdio server', () => {
     expect(Number(await readFile(pidFile, 'utf8'))).toBe(pid);
   });
 
+  it('keeps a core tool a later listing left out, and drops one it no longer offers', async () => {
+    // The chat holds `echo` (core) and `crash` (not core); the server then lists neither -- a release that moved a pin set, or
+    // another sign-in answering an expired turn key. The held core tool stays available; a non-core one just goes.
+    const mcp = manager([{ ...fake('fake', { FAKE_MCP_SHRINK: '1' }), core: ['echo'] }]);
+    const { tools } = await mcp.toolset();
+    expect(tools.some((tool) => tool.name === 'mcp__fake__echo')).toBe(true);
+    await find(tools, 'mcp__fake__grow').run({}, ctx());
+    const again = await mcp.toolset();
+    expect(again.tools.some((tool) => tool.name === 'mcp__fake__echo')).toBe(true);
+    expect((await find(again.tools, 'mcp__fake__echo').run({ text: 'still here' }, ctx())).output).toMatch(/^echo: still here/);
+    expect(again.tools.some((tool) => tool.name === 'mcp__fake__crash')).toBe(false);
+  });
+
   it('reconnects on a call when the server died after its tools were listed', async () => {
     const pidFile = join(dir, 'pid');
     const { tools } = await manager([fake('fake', { FAKE_MCP_PID_FILE: pidFile })]).toolset();
