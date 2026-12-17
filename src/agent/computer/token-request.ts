@@ -4,7 +4,7 @@
  * shown. Used by `clikcode computer token call` and by a destination that delivers a captured key as a request made with such a token
  * (secret-destinations.ts `request`), so a key can reach a service under the service's own credential for this computer rather than
  * the signed-in person's. */
-import { namedSecretInfo, pinnedToken } from './credential-vault.js';
+import { namedSecretRecord, pinnedToken } from './credential-vault.js';
 import { registerSecret, scrubSecrets } from './secret-scrubber.js';
 
 export type TokenRequest = { path: string; method?: string; headers?: readonly string[] | Readonly<Record<string, string>>; body?: string; timeoutMs?: number; signal?: AbortSignal };
@@ -14,7 +14,7 @@ const METHODS = /^(GET|POST|PUT|PATCH|DELETE)$/;
 
 /** Throws, in words, when the token is not one made here for one https site, or the request would leave that site. */
 export async function tokenRequest(stateDir: string, name: string, request: TokenRequest): Promise<TokenAnswer> {
-  const info = (await namedSecretInfo(stateDir)).find(item => item.name === name);
+  const info = await namedSecretRecord(stateDir, name);
   if (!info) throw new Error(`No saved token named "${name}".`);
   // Only a token made here for one site, sent only to the origin pinned when it was made. The record's url and vendor tag are not
   // trusted: a later setSecretUrl, a merge from another computer or any save of a secret can change them.
