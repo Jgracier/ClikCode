@@ -25,7 +25,7 @@ vi.mock('../agent/mcp/manager.js', () => ({ releaseMcp: vi.fn(async () => undefi
 vi.mock('../harness/transport/native/held-vendor.js', () => ({ hasHeldVendorProcess: () => false, stopHeldVendorProcess: vi.fn(async () => undefined) }));
 const vendor = vi.hoisted(() => ({ running: false, reaped: [] as Array<{ command: { pid: number; label: string }; reason: string; kill: { how: string } }>, calls: [] as string[] }));
 vi.mock('../turn/vendor-process.js', () => ({
-  persistentWorkRunning: async () => vendor.running, closePersistentTransport: vi.fn(async () => { vendor.calls.push('close'); }),
+  persistentWorkRunning: async () => vendor.running, closePersistentTransport: vi.fn(async () => { vendor.calls.push('close'); }), leavePersistentTransport: vi.fn(async () => { vendor.calls.push('leave'); }),
   reapPersistentCommands: vi.fn(async (_id: string, which: string, reason: string) => { vendor.calls.push(`reap:${which}:${reason}`); return vendor.reaped; }),
 }));
 const logged = vi.hoisted(() => [] as Array<[string, Record<string, unknown>]>);
@@ -199,7 +199,7 @@ describe('a Stop that fails while stopping vendor work', () => {
     ctx.vendorBackground = { ...ctx.vendorBackground, busy: true } as never;
     const { closePersistentTransport } = await import('../turn/vendor-process.js');
     vi.mocked(closePersistentTransport).mockRejectedValueOnce(new Error('vendor gone'));
-    await expect(send({ type: 'cancel', restoreDraft: false })).rejects.toThrow('vendor gone');
+    await expect(send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger: 'stop-command' } })).rejects.toThrow('vendor gone');
     expect(alice.events.map((event) => event.type)).toEqual(['stopping', 'stop-done']);
   });
 });
@@ -218,6 +218,9 @@ describe('a Stop the turn does not honour', () => {
     expect(ctx.turnRunning).toBe(false);
     expect(types().filter((type) => type === 'waiting-stop')).toHaveLength(1);
     expect(types().filter((type) => type === 'stopping')).toHaveLength(1);
+    // The forced end leaves what the vendor process runs (a server) running; it is not closed under it.
+    expect(vendor.calls).toContain('leave');
+    expect(vendor.calls).not.toContain('close');
   });
 
   it('closes the stopped turn\'s checkpoint before the stop is settled, so the turn running on writes nothing', async () => {
@@ -351,11 +354,21 @@ describe('a prompt that reaches a worker that is being replaced', () => {
 });
 
 describe('a Stop while only vendor background work runs', () => {
-  it('ends the background commands by pid before closing the vendor, and says which', async () => {
+  it.each(['esc', 'ctrl-c', 'editor-stop'] as const)('%s leaves servers and background commands running', async (trigger) => {
+    vendor.running = true;
+    vendor.reaped = [{ command: { pid: 41, label: 'node server.js' }, reason: 'stopped by the user', kill: { how: 'group' } }];
+    const { send, alice } = build();
+    await send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger } });
+    expect(vendor.calls).toEqual([]);
+    expect(alice.events).toContainEqual({ type: 'stop-done', nothing: true });
+    expect(alice.events.map((event) => JSON.stringify(event)).join('')).toContain('/stop');
+  });
+
+  it('/stop ends the background commands by pid before closing the vendor, and says which', async () => {
     vendor.running = true;
     vendor.reaped = [{ command: { pid: 3555608, label: 'node scripts/pre-push-related.mjs --all' }, reason: 'stopped by the user', kill: { how: 'group' } }];
     const { send, alice } = build();
-    await send({ type: 'cancel', restoreDraft: false });
+    await send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger: 'stop-command' } });
     expect(vendor.calls).toEqual(['reap:all:stopped by the user', 'close']);
     expect(logged).toContainEqual(['worker.cancel', expect.objectContaining({ stopped: 'vendor background work', killed: '3555608 (group) node scripts/pre-push-related.mjs --all' })]);
     const said = alice.events.map((event) => JSON.stringify(event)).join('\n');
@@ -366,7 +379,7 @@ describe('a Stop while only vendor background work runs', () => {
   it('says nothing about commands when none ran', async () => {
     vendor.running = true;
     const { send, alice } = build();
-    await send({ type: 'cancel', restoreDraft: false });
+    await send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger: 'stop-command' } });
     expect(logged.at(-1)).toEqual(['worker.cancel', expect.objectContaining({ killed: 'no commands' })]);
     expect(alice.events.map((event) => JSON.stringify(event)).join('')).not.toContain('Stopped ');
   });

@@ -10,7 +10,7 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { consumeSessionTurn, enqueueSessionTurn } from '../turn/checkpoint.js';
 import { deliverTyped, typedSettings } from '../turn/send-mode.js';
-import { closePersistentTransport, persistentWorkRunning, reapPersistentCommands } from '../turn/vendor-process.js';
+import { closePersistentTransport, leavePersistentTransport, persistentWorkRunning, reapPersistentCommands } from '../turn/vendor-process.js';
 import { hasHeldVendorProcess, stopHeldVendorProcess } from '../harness/transport/native/held-vendor.js';
 import { sendEvent } from './broadcast-observer.js';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
@@ -25,6 +25,12 @@ import type { WorkerContext } from './worker-context.js';
  * Stop the user pressed; processes with their own wind-down (a vendor child's 2s cancel settle,
  * a held process's exit wait) have ended by then. */
 const HARD_STOP_AFTER_MS = 8000;
+
+/** The one Stop that ends background commands and servers: the user's `/stop`. Esc, Ctrl+C and an editor's button
+ * stop the turn and leave what the chat started running. */
+function stopsBackgroundWork(command: { origin?: CancelOrigin }): boolean {
+  return command.origin?.trigger === 'stop-command';
+}
 
 /** A Stop that is the user's own plain key. A script's abort signal or a programmatic stop is a decision already made. */
 function stopHoldsForAgents(command: { origin?: CancelOrigin }): boolean {
@@ -123,7 +129,10 @@ export function createLiveCommands(ctx: WorkerContext) {
   const hardStop = async (command: { origin?: CancelOrigin } = {}): Promise<void> => {
     lifecycle('worker.cancel', { ...originFields(command), stopped: 'forced' });
     observer.rejectPendingRequests();
-    await Promise.allSettled([closePersistentTransport(sessionId), stopHeldVendorProcess(sessionId)]);
+    // Only `/stop` ends the work the vendor process runs. A forced end of the turn leaves the process to the retired
+    // set, where a server it started keeps running and its end is still told.
+    const leave = stopsBackgroundWork(command) ? closePersistentTransport(sessionId) : leavePersistentTransport(sessionId);
+    await Promise.allSettled([leave, stopHeldVendorProcess(sessionId)]);
     ctx.forceStop?.();
   };
 
@@ -211,6 +220,13 @@ export function createLiveCommands(ctx: WorkerContext) {
       return;
     }
     if (ctx.vendorBackground.busy || await persistentWorkRunning(sessionId)) {
+      if (!stopsBackgroundWork(command)) {
+        // Esc and Ctrl+C end the chat's turn, never a server or command it started: only `/stop` does.
+        lifecycle('worker.cancel', { ...originFields(command), stopped: 'nothing (background work left running)' });
+        note('Background commands and servers keep running. Type /stop to end them.');
+        sendEvent(socket, { type: 'stop-done', nothing: true });
+        return;
+      }
       cancelOwnFollowUps();
       announceStopping(undefined);
       try {

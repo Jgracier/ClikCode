@@ -14,7 +14,7 @@ export type SlashGroup =
  * tables are typed `Record<SlashHandlerKey, …>` and a missing or extra handler
  * is a compile error as well as a parity-test failure. */
 export const SLASH_HANDLER_KEYS = [
-  'help', 'status', 'new', 'redraw', 'exit', 'restart', 'compact', 'context', 'export', 'history', 'hindsight', 'copy', 'select', 'changes',
+  'help', 'status', 'new', 'redraw', 'exit', 'stop', 'restart', 'compact', 'context', 'export', 'history', 'hindsight', 'copy', 'select', 'changes',
   'review', 'init', 'memory', 'diff', 'cwd', 'add-dir', 'mention',
   'provider', 'accounts', 'machine', 'login', 'logout', 'gateway',
   'model', 'hostedModels', 'effort', 'fast', 'roles', 'permissions', 'sandbox', 'computer', 'browsers', 'send', 'options', 'capabilities', 'settings',
@@ -148,6 +148,7 @@ export const SLASH_COMMANDS: readonly SlashCommandEntry[] = [
   entry('select', 'Conversation', "hand the mouse to the terminal's own selection (drag-to-copy works without it)"),
   entry('redraw', 'Conversation', 'repaint the screen'),
   entry('exit', 'Conversation', 'save and leave', { aliases: ['quit'] }),
+  entry('stop', 'Conversation', 'end this chat\'s turn and the servers and background commands it started (Esc and Ctrl+C leave them running)'),
   entry('restart', 'Info', 'switch this window to the newest installed ClikCode; the chat stays and what is running keeps running'),
 
   entry('review', 'Workspace', 'review uncommitted changes (the provider\'s own /review where it has one)', { argHint: '[focus]', availability: ownOrNative('review') }),

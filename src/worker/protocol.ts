@@ -22,7 +22,7 @@ import { swallowed } from '../runtime/lifecycle-log.js';
 export interface AgentSummary { id: string; label: string; status: string; startedAt: number; branch?: string }
 
 /** Which key or signal asked for a Stop. */
-export type CancelTrigger = 'esc' | 'ctrl-c' | 'sign-in-esc' | 'editor-stop' | 'abort-signal' | 'programmatic';
+export type CancelTrigger = 'esc' | 'ctrl-c' | 'sign-in-esc' | 'editor-stop' | 'abort-signal' | 'programmatic' | 'stop-command';
 /** Who asked for a Stop: the client kind and its pid, and the trigger. */
 export interface CancelOrigin { client: 'window' | 'bridge' | 'scripted' | 'editor'; pid?: number; trigger: CancelTrigger }
 

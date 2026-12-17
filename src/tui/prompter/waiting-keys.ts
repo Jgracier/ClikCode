@@ -8,6 +8,7 @@ import { waitingEnterAction, waitingInputAction } from '../input-decoder.js';
 import { SWIPE_ROWS } from '../modes.js';
 import type { TerminalHarnessPrompter } from '../prompter.js';
 import type { ArrowSource } from '../swipe-arrows.js';
+import { EXIT_CONFIRM_MS } from './state.js';
 
 export function onWaitingKey(this: TerminalHarnessPrompter, key: string): void {
   const turn = this.turn;
@@ -133,6 +134,13 @@ function waitingKey(this: TerminalHarnessPrompter, turn: NonNullable<TerminalHar
     if (turn.early) turn.early.interrupt = { restoreDraft, trigger: 'esc' };
     turn.cancel?.(restoreDraft, 'esc');
   } else if (action === 'stop') {
+    // Ctrl+C stops the chat at once; a second press while it is stopping (or just after) closes ClikCode. The worker
+    // keeps the chat's servers and background commands either way: only `/stop` ends them.
+    if (key === '\u0003' && !stopWithApproval) {
+      if (this.waitingExitArmedAt && Date.now() - this.waitingExitArmedAt <= EXIT_CONFIRM_MS) { this.waitingExitArmedAt = 0; this.clearTransientNotice(); this.submitWaiting('/exit'); return; }
+      this.waitingExitArmedAt = Date.now();
+      this.showTransientNotice('Press Ctrl+C again to close ClikCode', EXIT_CONFIRM_MS);
+    }
     if (stoppedHere) return;
     // A conversation turn shows "stopping" when its worker says so
     // (turnStopping); any other wait (a download, a shell) is this window's own.
