@@ -126,7 +126,8 @@ describe('DecisionModelClient.step', () => {
     const step = await new DecisionModelClient({ baseUrl: 'https://gw.test', apiKey: 'k', model: 'jev-1', fetchImpl, finisher }).step(request());
     expect(step.text).toBe('The heading is Example Domain.');
     expect(step.toolCalls).toEqual([]);
-    expect(finisher.mock.calls[0]![0].toolChoice).toBe('none');
+    // The turn is not over for the loop, so the finisher may still make a missing call: it is not held to words.
+    expect(finisher.mock.calls[0]![0].toolChoice).toBeUndefined();
     // The decision model is still the one named as having served the step.
     expect(step.servedModel).toBe('jev-1');
   });
@@ -138,5 +139,20 @@ describe('DecisionModelClient.step', () => {
     const step = await new DecisionModelClient({ baseUrl: 'https://gw.test', apiKey: 'k', model: 'jev-1', fetchImpl, finisher }).step(request({ onTextDelta: (t) => streamed.push(t) }));
     expect(streamed).toEqual([]);
     expect(step.text).not.toContain('tool_call');
+  });
+
+  it('a finisher that finds the work unfinished makes the missing call, and it runs like any other', async () => {
+    const fetchImpl = door({ model: 'jev-1', answers: [{ name: 'tool', type: 'choice', choice: 'finish' }], usage: {} });
+    const finisher = vi.fn(async (_request: ModelStepRequest) => ({ text: '', toolCalls: [{ id: 'f1', name: 'read_file', args: { path: 'src/client.ts' } }], stopReason: 'tool_calls' as const, usage: {}, servedModel: 'chat-1' }));
+    const step = await new DecisionModelClient({ baseUrl: 'https://gw.test', apiKey: 'k', model: 'jev-1', fetchImpl, finisher }).step(request());
+    expect(step.toolCalls).toEqual([{ id: 'f1', name: 'read_file', args: { path: 'src/client.ts' } }]);
+    expect(step.stopReason).toBe('tool_calls');
+  });
+
+  it('when the loop asks for words only, the finisher is held to words', async () => {
+    const finisher = vi.fn(async (_request: ModelStepRequest) => ({ text: 'Done.', toolCalls: [{ id: 'f1', name: 'read_file', args: {} }], stopReason: 'completed' as const, usage: {}, servedModel: 'chat-1' }));
+    const step = await new DecisionModelClient({ baseUrl: 'https://gw.test', apiKey: 'k', model: 'jev-1', fetchImpl: door({}), finisher }).step(request({ toolChoice: 'none' }));
+    expect(finisher.mock.calls[0]![0].toolChoice).toBe('none');
+    expect(step.toolCalls).toEqual([]);
   });
 });
