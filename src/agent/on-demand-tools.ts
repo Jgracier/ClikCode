@@ -3,7 +3,7 @@
 import { defineTool, type ToolDefinition } from './tool-contract.js';
 import type { ConversationItem } from './model-client.js';
 
-const LOAD_TOOLS = 'load_tools';
+export const LOAD_TOOLS = 'load_tools';
 /** Always in the prompt. The ClikDeploy step-up among them: a chat refused for its code must always be able to ask for it (a small
  * window starts from read_context alone, and the loader names the step-up among what it loads). */
 export const CORE_TOOLS = new Set(['clikdeploy_step_up', 'read_file', 'grep', 'glob', 'bash', 'apply_patch', 'edit_file', 'write_file', 'ask_user', 'skill', 'read_context', 'list_dir', 'multi_edit', 'todo_write', 'enter_plan_mode', 'exit_plan_mode', 'notebook_edit']);
