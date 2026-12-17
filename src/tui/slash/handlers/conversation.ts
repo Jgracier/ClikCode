@@ -25,6 +25,7 @@ import { shownSummary } from '../../../session/conversation-summary.js';
 import { textTranscript } from '../../../turn/turn-activities.js';
 import { newConversation } from '../../../commands/ai/conversations.js';
 import { aiSessionClose, aiSessionLeave } from '../../../commands/ai/sessions.js';
+import { stopChatAndWork } from '../../../worker/chat-deliver.js';
 import { capabilitiesText } from '../capabilities-text.js';
 import { compactConversation } from '../compact.js';
 import { sessionHarness, slashExtrasFor } from '../context.js';
@@ -272,4 +273,8 @@ export const conversationHandlers = {
   redraw: async () => emitHarnessOutput({ panel: 'redraw', text: 'Nothing to repaint outside the interactive session.' }),
   restart: async () => emitHarnessOutput({ panel: 'restart', text: 'There is no window to restart outside the interactive session.' }),
   exit: async ({ id }) => aiSessionLeave(id),
+  stop: async ({ id }) => {
+    const stopped = await stopChatAndWork(id);
+    return emitHarnessOutput({ panel: 'stop', text: stopped ? 'Stopping this chat and what it started running.' : 'This chat has nothing running.' });
+  },
 } satisfies Partial<Record<SlashHandlerKey, HeadlessSlashHandler>>;

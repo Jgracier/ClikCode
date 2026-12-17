@@ -209,6 +209,8 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
   pickerOverlay: string[] = [];
   /** The command menu's chosen row while a turn runs (waiting-keys.ts). */
   waitingPaletteSelected = 0;
+  /** When Ctrl+C last stopped a running chat: a second press within EXIT_CONFIRM_MS closes ClikCode. */
+  waitingExitArmedAt = 0;
   /** Runs a bare picker command (`/model`, `/effort` …) typed mid-turn, here and now: its picker opens over the running turn,
    * which keeps streaming, and its choice applies at the turn's next model call. Set by the interactive loop. */
   pickDuringTurn?: (line: string) => Promise<void>;

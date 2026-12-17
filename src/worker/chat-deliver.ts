@@ -51,3 +51,17 @@ export async function stopChat(sessionId: string): Promise<boolean> {
     client.close();
   }
 }
+
+/** `/stop`: end chat `sessionId`'s turn AND the servers and background commands it started. The only way a chat's own work is ended
+ * from the chat: Esc and Ctrl+C stop the turn and leave it running. False: the chat has no worker running. */
+export async function stopChatAndWork(sessionId: string): Promise<boolean> {
+  const client = await WorkerClient.attachExisting(sessionId).catch(quiet('worker/chat-deliver'));
+  if (!client) return false;
+  try {
+    client.send({ type: 'cancel', restoreDraft: false, origin: cancelOrigin('window', 'stop-command') });
+    return true;
+  } finally {
+    client.send({ type: 'detach' });
+    client.close();
+  }
+}
