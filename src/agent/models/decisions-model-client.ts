@@ -110,7 +110,10 @@ function knownValues(items: readonly ConversationItem[]): Record<string, string[
 /** The evidence a decision is made over: the request, where the work is, and
  * what has happened — the frame's own state, nothing more. */
 export function frameStateForStep(request: ModelStepRequest): FrameState {
-  const known = knownValues(request.items);
+  const known: Record<string, readonly string[]> = { ...knownValues(request.items) };
+  // What a loader can load is a closed list for its `tools` argument.
+  const loadable = request.tools.find((tool) => tool.loadable?.length)?.loadable;
+  if (loadable) known.loadable = loadable;
   return {
     request: lastUserText(request.items),
     ...(known.path?.length ? {} : {}),

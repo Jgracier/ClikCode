@@ -56,6 +56,8 @@ interface FrameTool { name: string; parameters: Record<string, unknown>; describ
 export const FRAME_MAX_CHOICES = 24;
 /** The tool question's last choice: the model says the work is done. */
 export const FRAME_FINISH = 'finish';
+/** The deferred-tool loader (on-demand-tools.ts LOAD_TOOLS): its `tools` argument is chosen from what it can load. */
+const LOADER = 'load_tools';
 /** The most argument values offered for one argument. */
 export const FRAME_MAX_VALUES = 12;
 
@@ -117,10 +119,10 @@ function argumentKind(name: string, schema: PropertySchema): string {
  * its kind, else its declared enum, else nothing (a free value the model
  * cannot choose: the tool is not offered when the argument is required). */
 function valuesFor(name: string, schema: PropertySchema, state: FrameState, tool?: string): string[] {
-  const known = state.known?.[argumentKind(name, schema)] ?? [];
+  const known = tool === LOADER && name === 'tools' ? state.known?.loadable ?? [] : state.known?.[argumentKind(name, schema)] ?? [];
   const declared = Array.isArray(schema.enum) ? schema.enum.filter((value): value is string => typeof value === 'string') : (tool ? FRAME_CLOSED[`${tool}.${name}`] : undefined) ?? [];
   const values = known.length ? known : declared;
-  return values.slice(0, FRAME_MAX_VALUES);
+  return values.slice(0, tool === LOADER && name === 'tools' && known.length ? FRAME_MAX_CHOICES : FRAME_MAX_VALUES);
 }
 
 /** Closed value lists for arguments whose schema says only `string`, kept
@@ -144,6 +146,8 @@ type Fill = { kind: 'closed'; values: string[] } | { kind: 'written' };
 
 function fillOf(name: string, schema: PropertySchema | undefined, state: FrameState, tool?: string): Fill {
   if (!schema) return { kind: 'closed', values: [] };
+  // The loader's `tools`: the names it can load are in the state (known.loadable), so one is chosen, not written.
+  if (schema.type === 'array' && tool === LOADER && name === 'tools' && (state.known?.loadable?.length ?? 0) > 0) return { kind: 'closed', values: valuesFor(name, { type: 'string' }, state, tool) };
   if (schema.type === 'array' || schema.type === 'object') return { kind: 'written' };
   const values = valuesFor(name, schema, state, tool);
   return values.length ? { kind: 'closed', values } : { kind: 'written' };
@@ -192,6 +196,34 @@ function toolChoicesOf(tools: readonly FrameTool[], state: FrameState, options: 
     });
 }
 
+/** The argument questions a frame asks. One per argument name when every tool that needs it draws from the same values; when
+ * two tools name the same argument but offer different values (`action` of the step-up and of computer_use) each tool's own
+ * values get their own question, so an answer is always one the chosen tool offered. */
+interface ArgGroup { question: string; name: string; schema: PropertySchema; values: string[]; tools: string[] }
+function argGroups(choices: readonly FrameTool[], state: FrameState): ArgGroup[] {
+  const byName = new Map<string, Array<{ tool: string; schema: PropertySchema; values: string[] }>>();
+  for (const tool of choices) {
+    const properties = propertiesOf(tool);
+    for (const name of argsToName(tool, state)) {
+      const schema = properties[name];
+      if (!schema) continue;
+      const values = valuesFor(name, schema, state, tool.name);
+      byName.set(name, [...(byName.get(name) ?? []), { tool: tool.name, schema, values }]);
+    }
+  }
+  const groups: ArgGroup[] = [];
+  for (const [name, users] of byName) {
+    const same = users.every((user) => user.values.join('\u0000') === users[0]!.values.join('\u0000'));
+    if (same) groups.push({ question: `arg_${name}`, name, schema: users[0]!.schema, values: users[0]!.values, tools: users.map((user) => user.tool) });
+    else for (const user of users) groups.push({ question: `arg_${name}__${user.tool}`, name, schema: user.schema, values: user.values, tools: [user.tool] });
+  }
+  return groups;
+}
+/** The question that answers one tool's argument. */
+function questionOf(choices: readonly FrameTool[], state: FrameState, tool: string, name: string): string {
+  return argGroups(choices, state).find((group) => group.name === name && group.tools.includes(tool))?.question ?? `arg_${name}`;
+}
+
 /** One frame over FrameTools: the tool choice, then an argument choice per
  * argument some offered tool needs. */
 function frameOf(tools: readonly FrameTool[], state: FrameState, options: FrameOptions): FrameQuestion[] {
@@ -205,24 +237,12 @@ function frameOf(tools: readonly FrameTool[], state: FrameState, options: FrameO
   // One argument question per argument some offered tool requires, each over
   // the values the state makes possible for it. A tool's argument is answered
   // only when that tool is chosen; the reader takes the ones it needs.
-  const seen = new Map<string, { schema: PropertySchema; tools: string[] }>();
-  for (const tool of choices) {
-    const properties = propertiesOf(tool);
-    for (const name of argsToName(tool, state)) {
-      const schema = properties[name];
-      if (!schema) continue;
-      const entry = seen.get(name);
-      if (entry) entry.tools.push(tool.name);
-      else seen.set(name, { schema, tools: [tool.name] });
-    }
-  }
-  for (const [name, { schema, tools: users }] of seen) {
-    const values = valuesFor(name, schema, state, users.find((user) => `${user}.${name}` in FRAME_CLOSED));
-    if (values.length < 2) continue;
+  for (const group of argGroups(choices, state)) {
+    if (group.values.length < 2) continue;
     questions.push({
-      name: `arg_${name}`, type: 'choice',
-      instructions: `For ${name}${typeof schema.description === 'string' ? ` (${schema.description})` : ''}, used by ${users.join(', ')}`,
-      choices: values.map((value) => ({ value })),
+      name: group.question, type: 'choice',
+      instructions: `For ${group.name}${typeof group.schema.description === 'string' ? ` (${group.schema.description})` : ''}, used by ${group.tools.join(', ')}`,
+      choices: group.values.map((value) => ({ value })),
     });
   }
   return questions;
@@ -262,6 +282,7 @@ function readFrameAnswerOf(
   if (!chosenName || chosenName === FRAME_FINISH) return undefined;
   const tool = tools.find((candidate) => candidate.name === chosenName);
   if (!tool || !toolQuestion.choices.some((choice) => choice.value === chosenName)) return undefined;
+  const offered = toolChoicesOf(tools, state, options);
   const properties = propertiesOf(tool);
   // The same rule that offered the tool: its written arguments need a writer.
   const written = writtenArgs(tool, state);
@@ -272,10 +293,11 @@ function readFrameAnswerOf(
     const fill = fillOf(name, schema, state, tool.name);
     if (fill.kind !== 'closed') continue;
     // One value is no question: it is used. Several: the answer's, only if it is one the question offered.
-    const question = questions.find((candidate) => candidate.name === `arg_${name}`);
-    const chosen = fill.values.length === 1 ? fill.values[0] : question?.type === 'choice' && question.choices.some((choice) => choice.value === answers[`arg_${name}`]?.choice) ? answers[`arg_${name}`]?.choice : undefined;
+    const qname = questionOf(offered, state, tool.name, name);
+    const question = questions.find((candidate) => candidate.name === qname);
+    const chosen = fill.values.length === 1 ? fill.values[0] : question?.type === 'choice' && question.choices.some((choice) => choice.value === answers[qname]?.choice) && fill.values.includes(answers[qname]!.choice!) ? answers[qname]?.choice : undefined;
     if (chosen === undefined) continue;
-    args[name] = schema?.type === 'integer' || schema?.type === 'number' ? Number(chosen) : schema?.type === 'boolean' ? chosen === 'true' : chosen;
+    args[name] = schema?.type === 'array' ? [chosen] : schema?.type === 'integer' || schema?.type === 'number' ? Number(chosen) : schema?.type === 'boolean' ? chosen === 'true' : chosen;
   }
   return { name: chosenName, args, ...(written.length ? { written } : {}) };
 }
