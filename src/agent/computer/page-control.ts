@@ -4,7 +4,7 @@
 import { check, fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { sleep } from '../../runtime/sleep.js';
 import { StoppedError } from './stopped.js';
-import { approach, glideTo, holdMs, typeLikeAPerson } from './human-input.js';
+import { approach, glideTo, holdMs, inputIsScored, typeLikeAPerson } from './human-input.js';
 import type { ElementHandle, Frame, Locator, Page } from 'playwright-core';
 import type { ToolRunResult } from '../tool-contract.js';
 import { MAX_TOOL_IMAGE_BYTES, sniffImage } from '../images.js';
@@ -22,7 +22,7 @@ type MouseButton = 'left' | 'right' | 'middle';
 
 /** What a step can carry beyond the original click/fill/choose/press/scroll/wait/upload fields. */
 export type StepExtras = {
-  button?: MouseButton; count?: number; modifiers?: string[] | string; x?: number; y?: number; to_x?: number; to_y?: number; to_target?: string;
+  button?: MouseButton; count?: number; modifiers?: string[] | string; x?: number; y?: number; to_x?: number; to_y?: number; to_target?: string; human?: boolean;
   amount?: number; until?: 'text' | 'network_idle' | 'visible' | 'hidden' | 'enabled' | 'disabled' | 'url'; selector?: string; url?: string;
 };
 export type PageArgs = StepExtras & { index?: number; expression?: string; with_screenshot?: boolean; level?: string; limit?: number; clear?: boolean; new_tab?: boolean };
@@ -99,7 +99,7 @@ export async function clickWith(page: Page, target: Locator | undefined, step: S
   const extras = clickExtras(step) ?? { button: 'left' as const, clickCount: 1, modifiers: [] };
   const at = step.x !== undefined || step.y !== undefined ? { x: num(step.x, 'x'), y: num(step.y, 'y') } : undefined;
   if (target) {
-    const spot = await approach(page, target, at);
+    const spot = await approach(page, target, at, undefined, step.human);
     await target.click({ button: extras.button, clickCount: extras.clickCount, ...(extras.modifiers.length ? { modifiers: extras.modifiers as never } : {}), ...(spot ?? at ? { position: spot ?? at } : {}), delay: holdMs(), timeout: 6_000 });
     return;
   }
@@ -111,7 +111,7 @@ export async function clickWith(page: Page, target: Locator | undefined, step: S
 export async function hoverStep(page: Page, target: Locator | undefined, step: StepExtras): Promise<void> {
   if (target) {
     const given = step.x !== undefined && step.y !== undefined ? { x: num(step.x, 'x'), y: num(step.y, 'y') } : undefined;
-    const spot = await approach(page, target, given);
+    const spot = await approach(page, target, given, undefined, step.human);
     await target.hover({ timeout: 6_000, ...(spot ?? given ? { position: spot ?? given } : {}) });
     return;
   }
@@ -199,12 +199,17 @@ export async function scrollStep(page: Page, target: Locator | undefined, step: 
 
 // ---------------------------------------------------------------------------------------------------- wait
 
+/** How long a network_idle wait with no seconds given lasts at most. */
+const NETWORK_IDLE_BOUND_S = 8;
+/** How long a wait lasts when the call gives no seconds. */
+export const WAIT_DEFAULT_S = 15;
+
 /** `target`/`selector` state, a URL change, or network idle. Polled, so a page that rebuilds itself is still found. Not an error on timeout: the page as it is, is the answer. */
 export async function waitForState(page: Page, step: StepExtras & { target?: string; seconds?: number }, deps: Pick<PageDeps, 'locate' | 'displayUrl'> & { signal?: AbortSignal | undefined }): Promise<{ note: string; halt?: true }> {
   // A stop ends the wait at once (a wait is up to two minutes of the call queue).
   const pause = (ms: number): Promise<void> => sleep(ms, deps.signal, () => new StoppedError());
   if (deps.signal?.aborted) throw new StoppedError();
-  const seconds = Math.min(Math.max(Math.floor(step.seconds ?? 30), 1), 120);
+  const seconds = Math.min(Math.max(Math.floor(step.seconds ?? WAIT_DEFAULT_S), 1), 120);
   const deadline = Date.now() + seconds * 1000;
   const until = step.until ?? (step.url !== undefined ? 'url' : undefined);
   if (until === 'network_idle') {
@@ -212,8 +217,14 @@ export async function waitForState(page: Page, step: StepExtras & { target?: str
     const stopped = new Promise<never>((_resolve, reject) => { onAbort = () => reject(new StoppedError()); });
     stopped.catch(quiet('agent/computer/page-control'));
     deps.signal?.addEventListener('abort', onAbort, { once: true });
-    try { await Promise.race([page.waitForLoadState('networkidle', { timeout: seconds * 1000 }), stopped]); return { note: 'The network is idle.' }; }
-    catch (error) { if (error instanceof StoppedError) throw error; return { note: `The network was still busy after ${seconds}s.`, halt: true }; }
+    // Without seconds a page that polls (it never goes idle) is not waited on for the whole default: a short bound, then on.
+    const asked = step.seconds !== undefined;
+    const boundS = asked ? seconds : Math.min(seconds, NETWORK_IDLE_BOUND_S);
+    try { await Promise.race([page.waitForLoadState('networkidle', { timeout: boundS * 1000 }), stopped]); return { note: 'The network is idle.' }; }
+    catch (error) {
+      if (error instanceof StoppedError) throw error;
+      return asked ? { note: `The network was still busy after ${seconds}s.`, halt: true } : { note: `The network was still busy after ${boundS}s (a page that polls never goes idle); carrying on with the page as it is.` };
+    }
     finally { deps.signal?.removeEventListener('abort', onAbort); }
   }
   if (until === 'url') {
@@ -317,7 +328,7 @@ const MAX_FILL = 100_000;
 /** Put `text` into a field in the way that field takes it: a dropdown by its label, a date by its machine format, a rich-text editor by
  * insertion (a line break is Shift+Enter, so a chat box does not send), a short plain box key by key (forms that check each press), and a
  * long text at once. Returns the words for the step result. */
-export async function fillTarget(page: Page, target: Locator, text: string, name: string | undefined): Promise<string> {
+export async function fillTarget(page: Page, target: Locator, text: string, name: string | undefined, human?: boolean): Promise<string> {
   if (typeof text !== 'string' || text.length > MAX_FILL) throw new Error(`Fill needs text of at most ${MAX_FILL.toLocaleString('en-US')} characters.`);
   const kind = await target.evaluate(element => {
     const el = element as unknown as { tagName: string; type?: string; isContentEditable?: boolean };
@@ -353,9 +364,10 @@ export async function fillTarget(page: Page, target: Locator, text: string, name
     else if (text.trim() && !shown) throw new Error(`The editor ${name ?? ''} did not take the text.`.replace('  ', ' '));
     return `Wrote ${text.length} characters into the editor ${name}.`;
   }
-  // Typing, not setting a value: forms that check each key press (a phone box, an enabled Continue) only see real input.
-  if (text.length <= 200 && kind.tag !== 'TEXTAREA') {
-    await approach(page, target);
+  // Typed key by key only where a bot check has appeared on this host (or the call asks): ~185 ms a character otherwise buys nothing.
+  // Playwright's fill sends the input events a form's own checks (an enabled Continue) listen to.
+  if (text.length <= 200 && kind.tag !== 'TEXTAREA' && inputIsScored(page, human)) {
+    await approach(page, target, undefined, undefined, human);
     await target.fill('', { timeout: 10_000 });
     // Typing can change the accessible tree (formatted payment fields do this).
     // Keep the actual node: resolving its old snapshot reference again can wait

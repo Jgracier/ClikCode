@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approvedFile, inOrder, requiredNoValue, withSignInHints, verificationCode, arrangeSnapshot, changedLines, collapseOptions, displayUrl, computerWebTool, findInSnapshot } from './computer-web.js';
+import { sameAddress, approvedFile, inOrder, requiredNoValue, withSignInHints, verificationCode, arrangeSnapshot, changedLines, collapseOptions, displayUrl, computerWebTool, findInSnapshot } from './computer-web.js';
 
 describe('arrangeSnapshot', () => {
   const longMiddle = Array.from({ length: 900 }, (_, index) => `    - link "Item number ${index} of the long list" [ref=e${100 + index}]`).join('\n');
@@ -519,4 +519,26 @@ it('redacts URL credentials and short tokens in fragments and query parameters',
   const shown = displayUrl('https://user:private@a.test/callback?refresh_token=short&api-key=abc&limit=5#access_token=small');
   expect(shown).not.toMatch(/user|private|short|abc|small/);
   expect(shown).toContain('limit=5');
+});
+
+describe('browser speed', () => {
+  it('reads a page\'s text for sign-in hints only when the page looks like a sign-in', async () => {
+    let reads = 0;
+    const page = (url: string, text: string): never => ({ url: () => url, evaluate: async () => { reads++; return text; } }) as never;
+    const plain = { output: 'Page: pricing\nlink "Docs"' };
+    expect(await withSignInHints(plain, page('https://example.com/pricing', 'Pricing'), '/tmp')).toBe(plain);
+    expect(reads).toBe(0);
+    const form = { output: 'textbox "Password"\nbutton "Sign in"' };
+    const out = await withSignInHints(form, page('https://example.com/x', 'Continue with Google'), '/tmp');
+    expect(reads).toBe(1);
+    expect(out.output).toContain('Google');
+  });
+
+  it('treats the same address (a bare origin with or without its slash) as the page already shown, an error page never', () => {
+    expect(sameAddress('https://example.com/', 'https://example.com')).toBe(true);
+    expect(sameAddress('https://example.com/a?b=1', 'https://example.com/a?b=1')).toBe(true);
+    expect(sameAddress('https://example.com/a', 'https://example.com/b')).toBe(false);
+    expect(sameAddress('chrome-error://chromewebdata/', 'chrome-error://chromewebdata/')).toBe(false);
+    expect(sameAddress('about:blank', 'https://example.com')).toBe(false);
+  });
 });

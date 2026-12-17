@@ -11,7 +11,7 @@
 import type { Frame, Page } from 'playwright-core';
 import { awsWafState } from './human-check-awswaf.js';
 import { sleep as realSleep } from '../../runtime/sleep.js';
-import { glideMouse, holdMs } from './human-input.js';
+import { glideMouse, holdMs, markInputScored } from './human-input.js';
 import { askingStopped, DEAD_QUESTIONS, newMeter, type AskOptions } from './captcha-model.js';
 import { arkoseAudio, playArkose } from './human-check-arkose.js';
 import { GEETEST_STATE, geetestStep } from './human-check-geetest.js';
@@ -311,6 +311,7 @@ export async function detectHumanCheck(page: Page): Promise<DetectedCheck | unde
   const looked = await lookForCheck(page);
   // A page that cannot be read is not one with no check on it.
   if (!looked.known) throw new Error(`The page could not be read for a human check (${looked.reason.slice(0, 160)}).`);
+  if (looked.value) markInputScored(page); // a site that shows a check may score input: pace it like a hand's from here on
   return looked.value;
 }
 
@@ -352,6 +353,7 @@ async function pressOnce(page: Page, deps: { sleep?: (ms: number) => Promise<voi
   if (up) return { outcome: 'puzzle', widget: up.widget };
   const found = await findCheckbox(page);
   if (!found) return { outcome: 'none' };
+  markInputScored(page);
   if (await humanCheckAnswered(page)) return { outcome: 'cleared', widget: found.widget };
   // The press as a hand makes it: a moment on the page first, a curved glide with time between its points to a spot on the box that
   // differs each run, and a button held down for a moment. It was a fixed spot reached by a straight line of eight moves sent back to
@@ -359,13 +361,13 @@ async function pressOnce(page: Page, deps: { sleep?: (ms: number) => Promise<voi
   const random = deps.random ?? Math.random;
   if (found.widget === 'recaptcha') await forgetRecaptchaMemory(page);
   const x = found.box.x + Math.min(30, found.box.width * 0.15) + (random() - 0.5) * 8, y = found.box.y + found.box.height / 2 + (random() - 0.5) * 8;
-  await sleep(300 + random() * 700);
+  await sleep(150 + random() * 350);
   await glideMouse(page.mouse, { x, y }, { random, sleep }, page.viewportSize?.() ?? undefined);
   await sleep(90 + random() * 260);
   await page.mouse.down();
   try { await sleep(holdMs({ random })); } finally { await page.mouse.up(); }
-  for (let waited = 0; waited < (deps.waitMs ?? 12_000); waited += 500) {
-    await sleep(500);
+  for (let waited = 0; waited < (deps.waitMs ?? 12_000); waited += 250) {
+    await sleep(250);
     if (await findPuzzle(page)) return { outcome: 'puzzle', widget: found.widget };
     if (await humanCheckAnswered(page)) return { outcome: 'cleared', widget: found.widget };
     // A whole-page check ("Just a moment…") lets the visitor through by moving on or removing itself. A missing box is not that by

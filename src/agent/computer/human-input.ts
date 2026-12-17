@@ -9,6 +9,15 @@ type Point = { x: number; y: number };
 export type Chance = { random: () => number; sleep: (ms: number) => Promise<void> };
 const LIVE: Chance = { random: Math.random, sleep: realSleep };
 
+/** Hosts where a bot check has appeared in this process. Only there is input paced like a hand's (curved glide, held keys, a key at a time):
+ * everywhere else a click goes straight to its spot and a fill sets the text, because the pacing cost seconds per step and nothing there
+ * scored it. A call can ask for the slow way too (`human: true`). */
+const scoredHosts = new Set<string>();
+const hostOf = (page: Pick<Page, 'url'>): string | undefined => { try { return new URL(page.url()).hostname || undefined; } catch { return undefined; } }; // fallback-ok: display: no host for a page that is not a URL
+export function markInputScored(page: Pick<Page, 'url'>): void { const host = hostOf(page); if (host) scoredHosts.add(host); }
+export function inputIsScored(page: Pick<Page, 'url'>, human?: boolean): boolean { const host = hostOf(page); return human === true || (host !== undefined && scoredHosts.has(host)); }
+export function forgetScoredInput(): void { scoredHosts.clear(); }
+
 /** Where each tab's cursor was left (by its mouse), so the next move starts there instead of at the corner. */
 const cursorAt = new WeakMap<object, Point>();
 
@@ -60,13 +69,15 @@ export async function glideMouse(mouse: Pick<Page['mouse'], 'move'>, to: Point, 
 
 /** Brings the cursor over the element and returns the spot (relative to the element) a click should land on, or undefined when the
  * element has no box on screen (Playwright's own click then finds its way, or fails as it would have). */
-export async function approach(page: Page, target: Locator, position?: Point, chance: Chance = LIVE): Promise<Point | undefined> {
+export async function approach(page: Page, target: Locator, position?: Point, chance: Chance = LIVE, human?: boolean): Promise<Point | undefined> {
   try {
     await target.scrollIntoViewIfNeeded({ timeout: 3_000 });
     const box = await target.boundingBox({ timeout: 3_000 });
     if (!box || box.width < 1 || box.height < 1) return undefined;
     const spot = position ?? pointInBox(box, chance);
-    await glideTo(page, { x: box.x + spot.x, y: box.y + spot.y }, chance);
+    const to = { x: box.x + spot.x, y: box.y + spot.y };
+    if (!inputIsScored(page, human)) { await page.mouse.move(to.x, to.y); cursorAt.set(page.mouse, to); return spot; }
+    await glideTo(page, to, chance);
     await chance.sleep(40 + chance.random() * 160);
     return spot;
   } catch { return undefined; } // fallback-ok: no box: Playwright's own click finds its way or fails as it would have
