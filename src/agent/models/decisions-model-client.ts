@@ -187,7 +187,7 @@ export class DecisionModelClient implements ModelClient {
       const finished = answers.tool?.choice === FRAME_FINISH;
       if (this.options.finisher) {
         const closing = await this.options.finisher({ ...request, toolChoice: 'none' }).catch(() => undefined);
-        if (closing?.text.trim()) return { ...closing, usage: { ...closing.usage, ...(usage.input !== undefined ? { input: (closing.usage?.input ?? 0) + usage.input } : {}) }, servedModel };
+        if (closing?.text.trim() && !/<tool_call>|<function_call|"name"\s*:\s*"mcp__/.test(closing.text)) return { ...closing, usage: { ...closing.usage, ...(usage.input !== undefined ? { input: (closing.usage?.input ?? 0) + usage.input } : {}) }, servedModel };
       }
       return {
         text: finished ? `The decision model ${servedModel} judged the work done.` : `The decision model ${servedModel} chose no tool for this step, so the turn ends here.`,
