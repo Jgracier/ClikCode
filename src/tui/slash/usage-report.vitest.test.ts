@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AiHarnessAccount } from '../../harness/definition.js';
 import type { HarnessSession, HarnessState } from '../../session/model.js';
-import { conversationCost, usageDays, usageReport, usageReportAll } from './usage-report.js';
+import { conversationCost, usageDays, usagePeriodText, usageReport, usageReportAll } from './usage-report.js';
 import { capInvocations, STATE_ROLLUPS } from '../../session/state/invocations.js';
 
 const NOW = Date.parse('2026-09-21T12:00:00');
@@ -167,6 +167,19 @@ describe('/usage all', () => {
     };
     const days = usageDays(folded, NOW);
     expect(days[1]).toMatchObject({ day: '2026-09-20', turns: 3, tokens: 33, unknownCostTurns: 3 });
+  });
+});
+
+describe('usage period cost rates', () => {
+  it('shows blended effective cost only over tokens whose calls reported cost', () => {
+    const invocations: HarnessState['invocations'] = [
+      { id: 'priced', accountId: 'full', provider: 'anthropic', sessionId: 'chat', at: new Date(NOW).toISOString(), inputTokens: 100, outputTokens: 0, costUsd: 0.01, latencyMs: 1 },
+      { id: 'unknown', accountId: 'full', provider: 'anthropic', sessionId: 'chat', at: new Date(NOW).toISOString(), inputTokens: 900, outputTokens: 0, latencyMs: 1 },
+    ];
+    const text = usagePeriodText(state([account('full')], invocations), 'day', { providerName: () => 'Claude Code' });
+    expect(text).toContain('$0.01+');
+    expect(text).toContain('$100.0000/M blended');
+    expect(text).not.toContain('$10.0000/M blended');
   });
 });
 

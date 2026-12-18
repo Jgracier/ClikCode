@@ -20,6 +20,8 @@ export interface UsagePeriodRow {
   costUsd: number;
   /** Turns whose cost was reported. */
   costTurns: number;
+  /** Tokens from turns whose cost was reported; used as the denominator for effective cost rates. */
+  pricedTokens: number;
   /** Turns carrying context readings, and their tokens: the part the comparison is measured on. */
   measuredTurns: number;
   measuredTokens: number;
@@ -54,7 +56,7 @@ export function usageByPeriod(
     const id = `${key}\0${accountId}`;
     let found = rows.get(id);
     if (!found) {
-      found = { period: key, accountId, provider, turns: 0, tokens: 0, costUsd: 0, costTurns: 0, measuredTurns: 0, measuredTokens: 0, withoutTuneTokens: 0 };
+      found = { period: key, accountId, provider, turns: 0, tokens: 0, costUsd: 0, costTurns: 0, pricedTokens: 0, measuredTurns: 0, measuredTokens: 0, withoutTuneTokens: 0 };
       rows.set(id, found);
     }
     return found;
@@ -67,7 +69,7 @@ export function usageByPeriod(
     const tokens = invocationTokenCount(invocation);
     target.turns += 1;
     target.tokens += tokens;
-    if (invocation.costUsd !== undefined) { target.costUsd += invocation.costUsd; target.costTurns += 1; }
+    if (invocation.costUsd !== undefined) { target.costUsd += invocation.costUsd; target.costTurns += 1; target.pricedTokens += tokens; }
     if (invocation.contextCalls) {
       target.measuredTurns += 1;
       target.measuredTokens += tokens;

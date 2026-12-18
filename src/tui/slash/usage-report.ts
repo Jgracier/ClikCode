@@ -318,7 +318,8 @@ export function usagePeriodText(state: HarnessState, period: UsagePeriod, option
     const head = [key, `${compactCount(total)} tokens`, savingText(inPeriod)].filter(Boolean).join(' · ');
     return [head, ...inPeriod.map((row) => {
       const cost = row.costTurns ? (row.costTurns < row.turns ? `${dollars(row.costUsd)}+` : dollars(row.costUsd)) : '';
-      return `  ${compactCount(row.tokens).padStart(width)}  ${[accountName(state, row.accountId, name, row), `${row.turns} ${row.turns === 1 ? 'turn' : 'turns'}`, cost, savingText([row])].filter(Boolean).join(' · ')}`;
+      const rate = row.pricedTokens > 0 ? blendedRate(row.costUsd / row.pricedTokens * 1_000_000) : '';
+      return `  ${compactCount(row.tokens).padStart(width)}  ${[accountName(state, row.accountId, name, row), `${row.turns} ${row.turns === 1 ? 'turn' : 'turns'}`, cost, rate, savingText([row])].filter(Boolean).join(' · ')}`;
     })].join('\n');
   }).join('\n\n');
 }
