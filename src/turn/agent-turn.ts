@@ -1,9 +1,9 @@
 /** ClikCode's own agent turn, using Gateway or a local model for inference. */
 import { diagnostic } from '../runtime/lifecycle-log.js';
-import { agentMcpServer, gatewayAgentSession, type GatewayAgentSession } from '../gateway/agent-session.js';
+import { agentMcpServer, gatewayAgentSession, gatewayRunLifecycle, type GatewayAgentSession, type GatewayRunOutcome } from '../gateway/agent-session.js';
 import type Conf from 'conf';
 import { routeMcpServers } from '../gateway/mcp.js';
-import { modelClientForSession, type LocalModelHooks } from '../agent/models/for-session.js';
+import { gatewayConnection, modelClientForSession, type LocalModelHooks } from '../agent/models/for-session.js';
 import { sessionSandboxMode } from '../agent/sandbox.js';
 import { isClikCodeAgent, isGatewayService } from '../session/route.js';
 import { LiveSettings } from './live-settings.js';
@@ -83,17 +83,46 @@ export async function runAgentTurn(input: {
   const { prompter } = input.run;
   const local = input.session.route === 'clikcode-local'
     ? localModelTurnHooks(input.session.id, prompter?.phase ? (label) => prompter.phase!(label) : undefined) : undefined;
-  try { return await runAgentTurnOn(input, local); } finally { await local?.release(); }
+  try {
+    const { config, session, signal } = input;
+    const agentId = session.route === 'gateway' ? session.gatewayAgentId : undefined;
+    if (!agentId || !input.prompt.trim()) return await runAgentTurnOn(input, local);
+
+    const connection = gatewayConnection(config);
+    const agent = await gatewayAgentSession(config, { ...session, gatewayAgentId: agentId }, signal, connection);
+    const { runId } = agent;
+    const controller = new AbortController();
+    const turnSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    let checking = false;
+    const watch = setInterval(() => {
+      if (checking || turnSignal.aborted) return;
+      checking = true;
+      void gatewayRunLifecycle(connection, agentId, { statusRunId: runId }, turnSignal)
+        .then((stopped) => { if (stopped) controller.abort(); })
+        .catch((error: unknown) => { if (!turnSignal.aborted) diagnostic('turn.gateway-run-status', String(error)); })
+        .finally(() => { checking = false; });
+    }, 8_000);
+    let outcome: GatewayRunOutcome = 'failed';
+    try {
+      const result = await runAgentTurnOn({ ...input, signal: turnSignal }, local, agent);
+      outcome = result || turnSignal.aborted ? 'cancelled' : 'succeeded';
+      return result;
+    } catch (error) {
+      if (turnSignal.aborted || isTurnCancelled(error)) outcome = 'cancelled';
+      throw error;
+    } finally {
+      clearInterval(watch);
+      controller.abort();
+      await gatewayRunLifecycle(connection, agentId, { finish: { id: runId, outcome } })
+        .catch((error: unknown) => diagnostic('turn.gateway-run-finish', String(error)));
+    }
+  } finally { await local?.release(); }
 }
 
 async function runAgentTurnOn(input: {
   config: Conf; state: HarnessState; session: HarnessSession; prompt: string; signal?: AbortSignal; run: TurnRunOptions;
-}, local: ReturnType<typeof localModelTurnHooks> | undefined): Promise<'continue' | 'resend' | void> {
+}, local: ReturnType<typeof localModelTurnHooks> | undefined, agent?: GatewayAgentSession): Promise<'continue' | 'resend' | void> {
   const { config, state, session, prompt, signal, run } = input;
-  // A Gateway agent runs HERE, as ClikCode's own agent: the Gateway is the intelligence, the agent adds
-  // its instructions and its platform tools, ClikCode is the harness (gateway/agent-session.ts).
-  const agentId = session.route === 'gateway' ? session.gatewayAgentId : undefined;
-  const agent: GatewayAgentSession | undefined = agentId ? await gatewayAgentSession(config, { ...session, gatewayAgentId: agentId }, signal) : undefined;
   const prompter = run.prompter;
   const liveSettings = run.liveSettings ?? new LiveSettings(session);
   const gatewayService = isGatewayService(session);

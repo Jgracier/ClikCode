@@ -18,6 +18,7 @@ export interface GatewayAgentSession {
   agent: { id: string; handle: string; name: string };
   /** The agent's identity, charter and run facts. */
   system: string;
+  runId?: string;
   /** The model the agent runs on, as the Gateway names it; null = the Gateway chooses. */
   model: string | null;
   effort: string | null;
@@ -27,14 +28,15 @@ export interface GatewayAgentSession {
 
 /** The agent for this turn. Every ClikDeploy the Gateway runs on serves this route (prod answered
  * POST /v1/agents/{id}/session on 2026-10-10); a server without it cannot run the agent here. */
-export async function gatewayAgentSession(config: Conf, session: HarnessSession & { gatewayAgentId: string }, signal?: AbortSignal): Promise<GatewayAgentSession> {
+export async function gatewayAgentSession(config: Conf, session: HarnessSession & { gatewayAgentId: string }, signal?: AbortSignal, connection = gatewayConnection(config)): Promise<GatewayAgentSession & { runId: string }> {
   const agentId = session.gatewayAgentId;
-  const { baseUrl, apiKey } = gatewayConnection(config);
+  const { baseUrl, apiKey } = connection;
   const response = await fetch(`${baseUrl}/v1/agents/${encodeURIComponent(agentId)}/session`, {
     method: 'POST',
     ...(signal ? { signal } : {}),
     headers: { authorization: `Bearer ${apiKey}`, accept: 'application/json', 'content-type': 'application/json', 'user-agent': CLIKCODE_USER_AGENT },
     body: JSON.stringify({
+      recordRun: true,
       // The session's own choices win over the agent's, as they do for every turn the agent takes.
       ...(session.model ? { model: session.model } : {}),
       ...(session.permissionMode ? { permissionMode: session.permissionMode } : {}),
@@ -52,7 +54,27 @@ export async function gatewayAgentSession(config: Conf, session: HarnessSession 
     return {};
   }) as GatewayAgentSession & { error?: unknown };
   if (!response.ok) throw new Error(gatewayErrorMessage(body) ?? `The Gateway agent could not be started (${response.status}).`);
-  return body;
+  if (!body.runId) throw new Error('This Gateway server does not record ClikCode agent runs.');
+  return { ...body, runId: body.runId };
+}
+
+export type GatewayRunOutcome = 'succeeded' | 'failed' | 'cancelled';
+
+export async function gatewayRunLifecycle(
+  connection: ReturnType<typeof gatewayConnection>, agentId: string,
+  operation: { statusRunId: string } | { finish: { id: string; outcome: GatewayRunOutcome } },
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const timeout = AbortSignal.timeout(5_000);
+  const response = await fetch(`${connection.baseUrl}/v1/agents/${encodeURIComponent(agentId)}/session`, {
+    method: 'POST',
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    headers: { authorization: `Bearer ${connection.apiKey}`, 'content-type': 'application/json', 'user-agent': CLIKCODE_USER_AGENT },
+    body: JSON.stringify(operation),
+  });
+  if (!response.ok) throw new Error(`Gateway agent run update failed (${response.status}).`);
+  const body = await response.json() as { stopped?: boolean };
+  return body.stopped === true;
 }
 
 /** The agent's tools as an MCP server beside ClikCode's own: its whole grant, its chat core always loaded. */
