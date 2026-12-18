@@ -32,9 +32,11 @@ export interface DecisionModelClientOptions {
   timeoutMs?: number;
   /** Which of the step's tools a writer model may fill free-value arguments for (the registry's read and network tools). */
   writable?: FrameOptions['writable'];
-  /** Writes the arguments a closed list could not offer, for the one tool the decision chose (decisions-writer.ts). Absent: such tools are not offered. */
-  /** Writes the turn's closing words once the decision is "finish": a decision model writes no prose, so the answer to the person comes from one chat step over the same conversation, no tools (decisions-writer.ts). Absent: the turn ends with a line naming who decided. */
+  /** The finisher can read images from the conversation and tool results. */
+  acceptsImages?: boolean;
+  /** Answers the user or requests the remaining tool call when the decision model finishes. */
   finisher?: (request: ModelStepRequest) => Promise<ModelStepResult>;
+  /** Writes free-form arguments for the tool the decision model chose. */
   writer?: (tool: ToolSpec, request: string, soFar: readonly string[], fixed: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown> | undefined>;
 }
 
@@ -145,7 +147,11 @@ export function evidenceText(state: FrameState, system: string): string {
 }
 
 export class DecisionModelClient implements ModelClient {
-  constructor(private readonly options: DecisionModelClientOptions) {}
+  readonly acceptsImages: boolean;
+
+  constructor(private readonly options: DecisionModelClientOptions) {
+    this.acceptsImages = options.acceptsImages === true && options.finisher !== undefined;
+  }
 
   async step(request: ModelStepRequest): Promise<ModelStepResult> {
     if (request.toolChoice === 'none') {
