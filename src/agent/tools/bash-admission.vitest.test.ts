@@ -18,13 +18,13 @@ let ctx: ToolContext;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'clikcode-admission-'));
   ctx = {
-    cwd: dir, addDirs: [], sessionId: 'admission', turnId: 't', stateDir: dir, homeDir: dir,
-    checkpoints: {} as ToolContext['checkpoints'], session: sessionState(dir, 'admission'),
+    cwd: dir, addDirs: [], sessionId: 'admission', turnId: 't', stateDir: join(dir, 'state'), homeDir: dir,
+    checkpoints: {} as ToolContext['checkpoints'], session: sessionState(join(dir, 'state'), 'admission'),
   } as ToolContext;
   vi.mocked(admitResourceWorkload).mockRejectedValue(new ResourceBusyError('io', 25));
 });
 afterEach(async () => {
-  disposeSessionState(dir, ctx.session.sessionId);
+  disposeSessionState(ctx.stateDir, ctx.session.sessionId);
   await rm(dir, { recursive: true, force: true });
   vi.clearAllMocks();
 });
@@ -36,8 +36,8 @@ it.each([false, true])('does not launch a deferred command (background=%s)', asy
   expect(ctx.session.shells.size).toBe(0);
 });
 
-it('keeps diagnostics available during resource pressure', async () => {
-  const result = await bashTool.run({ command: 'pwd', sandbox: false }, ctx);
+it.each(['pwd', 'cd . && pwd'])('keeps %s available during resource pressure', async command => {
+  const result = await bashTool.run({ command, sandbox: false }, ctx);
   expect(result.isError).toBeFalsy();
   expect(admitResourceWorkload).not.toHaveBeenCalled();
 });

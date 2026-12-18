@@ -12,7 +12,7 @@ import { pidIsAlive } from '../../session/store/locks.js';
 import { stripAnsi } from '../../tui/render/width.js';
 import { atomicWriteFile } from '../../session/store/files.js';
 import { laneDir } from './browser-lane.js';
-import { admitResourceWorkload } from '../../worker/resource-admission.js';
+import { admitResourceWorkload, ResourceBusyError } from '../../worker/resource-admission.js';
 
 /** Chrome first; Edge (same engine, preinstalled on Windows) when Chrome is not installed. */
 export const BROWSER_CHANNELS = ['chrome', 'msedge'] as const;
@@ -74,7 +74,7 @@ export function remoteSession(env: NodeJS.ProcessEnv = process.env): boolean {
 
 // ── what the detached host is doing ─────────────────────────────────────────
 
-type HostStatus = { pid: number; state: 'starting' | 'installing' | 'running' | 'failed'; text?: string };
+type HostStatus = { pid: number; state: 'starting' | 'installing' | 'running' | 'failed'; text?: string; pressure?: { resource: ResourceBusyError['resource']; percent: number } };
 export const installMarkerFile = (stateDir: string): string => path.join(stateDir, 'computer', 'chromium-install.json');
 export const hostStatusFile = (stateDir: string, lane?: string): string => path.join(laneDir(stateDir, lane), 'host-status.json');
 
@@ -163,4 +163,9 @@ export function noBrowserMessage(why: string): string {
 /** What the worker tells the agent while the host is fetching Chromium. */
 export function installingMessage(status: HostStatus): string {
   return `Neither Chrome nor Edge is installed, so ClikCode is downloading its own Chromium (a few hundred MB, once). Progress: ${status.text ?? 'starting'}. This takes a few minutes: wait, then open the page again.`;
+}
+
+export function browserHostFailure(status: HostStatus): Error {
+  const pressure = status.pressure;
+  return pressure ? new ResourceBusyError(pressure.resource, pressure.percent) : new Error(status.text);
 }

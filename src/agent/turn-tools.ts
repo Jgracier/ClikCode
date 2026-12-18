@@ -1,3 +1,4 @@
+import { ResourceBusyError, resourceBusyResult } from '../worker/resource-admission.js';
 import { retainToolOutput } from './tool-output.js';
 /** Running a step's tool calls: validation, hooks, the permission decision and
  * its approval, the tool itself under the turn's abort, and the results' record. */
@@ -205,7 +206,8 @@ export function createToolRunner(rt: TurnRuntime, runTurn: (input: AgentTurnInpu
         ? rt.mutate(invoke) : invoke(), signal);
     } catch (error) {
       if (isTurnCancelled(error) || signal?.aborted) throw turnCancelledError();
-      result = { output: error instanceof Error ? error.message : String(error), isError: true };
+      result = error instanceof ResourceBusyError ? resourceBusyResult(error)
+        : { output: error instanceof Error ? error.message : String(error), isError: true };
     } finally {
       alert.dispose();
       rt.callsOpen--;
@@ -370,7 +372,8 @@ export async function runToolCalls(rt: TurnRuntime, runner: ToolRunner, calls: r
     return rt.result({ stopReason: 'completed' });
   }
 
-  for (const { call, result: outcome } of outcomes) {
+  const executed = outcomes.filter(({ result }) => result.structuredContent?.code !== 'RESOURCE_BUSY' || result.structuredContent.started !== false);
+  for (const { call, result: outcome } of executed) {
     const toolClass = tools.find((candidate) => candidate.name === currentToolName(call.name))?.class;
     const stalled = rt.stall.record(`${call.name}\0${stableStringify(call.args)}`, {
       failed: Boolean(outcome.isError),
@@ -385,7 +388,7 @@ export async function runToolCalls(rt: TurnRuntime, runner: ToolRunner, calls: r
   }
   // Many different calls failing in a row is the same dead end as one call failing three times: the per-call
   // guard above never sees it, because each variation is a new key.
-  if (rt.stall.recordStreak(outcomes.map(({ call, result: outcome }) => ({
+  if (rt.stall.recordStreak(executed.map(({ call, result: outcome }) => ({
     failed: Boolean(outcome.isError),
     mayChangeState: ['write', 'exec'].includes(tools.find((candidate) => candidate.name === currentToolName(call.name))?.class ?? ''),
     isShell: SHELL_TOOLS.has(currentToolName(call.name)),

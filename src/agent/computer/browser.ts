@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { computerHostFile, computerProfile, processRunning, profileChromePid, VIRTUAL_DISPLAY_ENV } from './browser-host.js';
-import { desktopSession, hostStatusFile, installingMessage, liveHostStatus, readHostStatus } from './browser-launch.js';
+import { browserHostFailure, desktopSession, hostStatusFile, installingMessage, liveHostStatus, readHostStatus } from './browser-launch.js';
 import { browserHostLaunch } from './browser-host-scope.js';
 import { allLanes, browserLane, LANE_ENV, laneDir, laneUnit, withLane } from './browser-lane.js';
 import { sharedState } from './shared-state.js';
@@ -184,7 +184,7 @@ async function startLeased(stateDir: string, signal: AbortSignal): Promise<Conne
       // The host says why it could not start (no browser installed and none could be fetched), or that it is fetching one.
       const status = await readHostStatus(stateDir);
       if (status?.state === 'installing') throw new Error(installingMessage(status));
-      if (status?.state === 'failed' && status.text) throw new Error(status.text);
+      if (status?.state === 'failed' && status.text) throw browserHostFailure(status);
       // systemd-run could not make the unit (a name still in use, no user manager): start the host plainly, once.
       const exited = child.exitCode !== null && (child.exitCode !== 0 || !own?.detachesAtOnce);
       if (scoped && (startupError || exited) && !status) {
@@ -196,7 +196,7 @@ async function startLeased(stateDir: string, signal: AbortSignal): Promise<Conne
       await sleep(200);
     }
     const last = await readHostStatus(stateDir);
-    if (last?.state === 'failed' && last.text) throw new Error(last.text);
+    if (last?.state === 'failed' && last.text) throw browserHostFailure(last);
     throw new Error('ClikCode could not start its browser. Check that Chrome or Edge is installed and the desktop is available.');
 }
 
@@ -218,7 +218,7 @@ async function startHost(stateDir: string): Promise<Connected> {
       if (result) return result;
       const status = await readHostStatus(stateDir);
       if (status?.state === 'installing') throw new Error(installingMessage(status));
-      if (status?.state === 'failed' && status.text) throw new Error(status.text);
+      if (status?.state === 'failed' && status.text) throw browserHostFailure(status);
       signal.throwIfAborted();
       await sleep(200);
     }

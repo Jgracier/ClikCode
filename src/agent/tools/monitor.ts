@@ -8,14 +8,14 @@
  * Bounded on every side: a deadline (default 5 minutes; `persistent` lifts it),
  * a cap on the lines it may ever deliver, and a cap on one message. Whatever
  * ends it says so in the message the model gets. */
-import { classifyCommand } from '../command-classifier.js';
+import { classifyCommand, commandNeedsAdmission } from '../command-classifier.js';
 import { redactSecrets } from '../security.js';
 import { queueShellNotification } from '../session-state.js';
 import { defineTool, type ToolContext } from '../tool-contract.js';
 import { formatToolRow } from '../../harness/protocol/tools.js';
 import { scopeOf } from './fs-helpers.js';
 import { spawnBackgroundShell, stopBackgroundShell } from './bash.js';
-import { admitResourceWorkload, ResourceBusyError } from '../../worker/resource-admission.js';
+import { admitResourceWorkload, ResourceBusyError, resourceBusyResult } from '../../worker/resource-admission.js';
 
 interface MonitorArgs { command: string; description: string; timeout_ms?: number; persistent?: boolean }
 
@@ -51,13 +51,12 @@ export const monitorTool = defineTool<MonitorArgs>({
     const tier = classifyCommand(args.command, scopeOf(ctx));
     if (tier.tier === 'deny') return { output: `Refused: ${tier.reason}. This command is never run.`, isError: true };
     if (ctx.signal?.aborted) return { output: 'The turn was cancelled; no monitor was started.', isError: true };
-    try { await admitResourceWorkload('command'); }
-    catch (error) {
-      if (error instanceof ResourceBusyError) return {
-        output: error.message, isError: true,
-        structuredContent: { code: error.code, retryAfterMs: error.retryAfterMs, resource: error.resource, started: false },
-      };
-      throw error;
+    if (commandNeedsAdmission(args.command, scopeOf(ctx))) {
+      try { await admitResourceWorkload('command', ctx.signal); }
+      catch (error) {
+        if (error instanceof ResourceBusyError) return resourceBusyResult(error);
+        throw error;
+      }
     }
     if (ctx.signal?.aborted) return { output: 'The turn was cancelled; no monitor was started.', isError: true };
     const feed = lineFeed(args.description, ctx);
