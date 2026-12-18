@@ -1,3 +1,4 @@
+import { ResourceBusyError } from '../../worker/resource-admission.js';
 /** Detached owner of ClikCode's Chrome profile. Workers connect over local CDP. */
 import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import fs from 'node:fs/promises';
@@ -261,7 +262,10 @@ export async function runComputerHost(stateDir: string): Promise<void> {
     }
   } catch (error) {
     // The worker that started this process cannot see its output: leave the reason where it will look.
-    await writeHostStatus(stateDir, { pid: process.pid, state: 'failed', text: error instanceof Error ? error.message : String(error) });
+    await writeHostStatus(stateDir, {
+      pid: process.pid, state: 'failed', text: error instanceof Error ? error.message : String(error),
+      ...(error instanceof ResourceBusyError ? { pressure: { resource: error.resource, percent: error.percent } } : {}),
+    });
     throw error;
   }
   leaveDialogsToWorkers(context);

@@ -186,3 +186,14 @@ export function commandIsReadOnly(command: string, scope?: PathScope): boolean {
   if (!text || /…|\.\.\.$/.test(text)) return false;
   return classifyCommand(text, scope).tier === 'safe';
 }
+
+/** Admission also recognizes a literal leading directory change. This does
+ * not grant shell permissions, which still use the original command. */
+export function commandNeedsAdmission(command: string, scope: PathScope): boolean {
+  if (classifyCommand(command, scope).tier === 'safe') return false;
+  const prefix = /^cd[ 	]+(?:--[ 	]+)?([./a-zA-Z0-9_][./a-zA-Z0-9_-]*)[ 	]*&&[ 	]*(.+)$/.exec(command.trim());
+  if (!prefix) return true;
+  const target = resolvePath(prefix[1]!, scope);
+  if (!target.confined || readDenyReason(target, scope)) return true;
+  return classifyCommand(prefix[2]!, { ...scope, cwd: target.real }).tier !== 'safe';
+}

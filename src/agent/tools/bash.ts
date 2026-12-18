@@ -5,7 +5,7 @@ import { createWriteStream, existsSync, type WriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { killProcessTreePortable, spawnPortable } from '../../harness/transport/spawn.js';
-import { classifyCommand } from '../command-classifier.js';
+import { classifyCommand, commandNeedsAdmission } from '../command-classifier.js';
 import { OUTPUT_CAPS, redactSecrets, scrubEnvironment, toolOutputDir } from '../security.js';
 import { queueShellNotification, type BackgroundShell } from '../session-state.js';
 import { turnCancelledError } from '../cancellation.js';
@@ -15,7 +15,7 @@ import { formatToolRow } from '../../harness/protocol/tools.js';
 import { sandboxCommand, sandboxDenialHint, sandboxMissingNotice } from '../sandbox.js';
 import { describeShellChanges, shellChangesSince, snapshotBeforeShell, type ShellChanges, type ShellSnapshot } from '../shell-changes.js';
 import { sleep } from '../../runtime/sleep.js';
-import { admitResourceWorkload, ResourceBusyError } from '../../worker/resource-admission.js';
+import { admitResourceWorkload, ResourceBusyError, resourceBusyResult } from '../../worker/resource-admission.js';
 
 interface BashArgs { command: string; timeout_ms?: number; run_in_background?: boolean; description?: string; sandbox?: boolean; resource_recovery?: boolean }
 
@@ -219,13 +219,10 @@ export const bashTool = defineTool<BashArgs>({
     if (tier.tier === 'deny') return { output: `Refused: ${tier.reason}. This command is never run.`, isError: true };
     if (ctx.signal?.aborted) throw turnCancelledError();
     // Read-only diagnostics remain available when launches are deferred.
-    if (tier.tier !== 'safe' && !args.resource_recovery) {
-      try { await admitResourceWorkload('command'); }
+    if (!args.resource_recovery && commandNeedsAdmission(args.command, scopeOf(ctx))) {
+      try { await admitResourceWorkload('command', ctx.signal); }
       catch (error) {
-        if (error instanceof ResourceBusyError) return {
-          output: error.message, isError: true,
-          structuredContent: { code: error.code, retryAfterMs: error.retryAfterMs, resource: error.resource, started: false },
-        };
+        if (error instanceof ResourceBusyError) return resourceBusyResult(error);
         throw error;
       }
       if (ctx.signal?.aborted) throw turnCancelledError();

@@ -345,6 +345,22 @@ describe('runAgentLoop', () => {
     expect(h.events.filter((event) => event.kind === 'tool-start')).toHaveLength(3);
   });
 
+  it('keeps tools available after repeated resource deferrals', async () => {
+    const deferred = defineTool({
+      name: 'deferred_command', class: 'exec', description: 'deferred launch',
+      parameters: { type: 'object' }, label: () => 'deferred launch',
+      async run() {
+        return { output: 'Host pressure', isError: true, structuredContent: { code: 'RESOURCE_BUSY', started: false } };
+      },
+    });
+    const h = harness([
+      ...Array.from({ length: 13 }, () => ({ toolCalls: [{ name: deferred.name, args: {} }] })),
+      { text: 'Waiting for the host.' },
+    ], { tools: [deferred], permissionMode: 'bypass' });
+    expect(await runAgentLoop(h.input)).toMatchObject({ steps: 14, text: 'Waiting for the host.' });
+    expect(h.client.requests.every((request) => request.toolChoice !== 'none')).toBe(true);
+  });
+
   it('is not a stall when work happened between the failures: edit, rerun, edit, rerun is the normal loop', async () => {
     const failing = { name: 'read_file', args: { path: 'out.txt' } };
     const write = (n: number) => ({ name: 'write_file', args: { path: `fix${n}.txt`, content: `${n}\n` } });
