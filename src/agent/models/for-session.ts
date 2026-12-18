@@ -189,11 +189,11 @@ export async function modelClientForSession(session: HarnessSession, config: Con
     if (decision && session.model) {
       // Free text a decision cannot write (a query, an address in prose) comes from one small chat step on the
       // Gateway's free capacity only, and only for tools that read or fetch (decisions-writer.ts).
-      const writer = gatewayModelClient({ baseUrl, apiKey, sessionId: session.id, subscriptions: gatewaySubscriptionsOn(config), internal: { feature: sessionGatewayFeature(), subsidizedOnly: true } });
+      const writer = gatewayModelClient({ baseUrl, apiKey, sessionId: session.id, vision: true, subscriptions: gatewaySubscriptionsOn(config), internal: { feature: sessionGatewayFeature(), subsidizedOnly: true } });
       return new DecisionModelClient({
         baseUrl, apiKey, model: session.model, sessionId: session.id,
         feature: sessionGatewayFeature(),
-        writer: chatWriter(writer), writable: writableTools(defaultTools()), finisher: chatFinisher(writer),
+        acceptsImages: writer.acceptsImages, writer: chatWriter(writer), writable: writableTools(defaultTools()), finisher: chatFinisher(writer),
       });
     }
     return gatewayModelClient({

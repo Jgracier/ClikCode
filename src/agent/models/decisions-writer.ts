@@ -55,7 +55,7 @@ export function chatWriter(client: ModelClient): NonNullable<DecisionModelClient
 export function chatFinisher(client: ModelClient): (request: ModelStepRequest) => Promise<ModelStepResult> {
   return (request) => client.step({
     ...request,
-    system: `${request.system}\n\nA smaller model judged the work finished. If the person's request is not answered yet, call the one tool that answers it. If it is, reply to the person now in plain words, from what the tools returned, and do not write tool markup.`,
+    system: `${request.system}\n\nA smaller model judged the work finished. If the person's request is not answered yet, call the one tool that answers it. If it is, reply to the person now in plain words, from what the tools returned. Only report details supported by the tool results or images. If you cannot verify a requested detail, say so. Do not write tool markup.`,
     ...(request.toolChoice === 'none' ? { toolChoice: 'none' as const } : {}),
   });
 }
