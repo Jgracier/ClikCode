@@ -26,12 +26,16 @@ interface UsageReportTotals {
   totalTokens: number;
   costUsd: number;
   costKnown: boolean;
+  /** Tokens from invocations whose cost was actually reported. */
+  pricedTokens: number;
+  /** Observed cost blended across input, output and cache tokens; never presented as a side-specific rate. */
+  effectiveUsdPerMillion: number | undefined;
   /** Only the turns that carry a split; absent when none does. */
   breakdown?: { meteredUsd: number; gpuUsd: number };
 }
 
 function sumInvocations(invocations: readonly Invocation[]): UsageReportTotals {
-  return invocations.reduce<UsageReportTotals>((total, invocation) => ({
+  const result = invocations.reduce<UsageReportTotals>((total, invocation) => ({
     accounts: total.accounts,
     turns: total.turns + (invocation.kind === 'maintenance' ? 0 : 1),
     maintenance: total.maintenance + (invocation.kind === 'maintenance' ? 1 : 0),
@@ -42,11 +46,17 @@ function sumInvocations(invocations: readonly Invocation[]): UsageReportTotals {
     totalTokens: total.totalTokens + invocationTokenCount(invocation),
     costUsd: total.costUsd + (invocation.costUsd ?? 0),
     costKnown: total.costKnown || invocation.costUsd !== undefined,
+    pricedTokens: total.pricedTokens + (invocation.costUsd !== undefined ? invocationTokenCount(invocation) : 0),
+    effectiveUsdPerMillion: undefined,
     ...(invocation.costBreakdown || total.breakdown ? { breakdown: {
       meteredUsd: (total.breakdown?.meteredUsd ?? 0) + (invocation.costBreakdown?.meteredUsd ?? 0),
       gpuUsd: (total.breakdown?.gpuUsd ?? 0) + (invocation.costBreakdown?.gpuUsd ?? 0),
     } } : {}),
-  }), { accounts: 0, turns: 0, maintenance: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0, costUsd: 0, costKnown: false });
+  }), { accounts: 0, turns: 0, maintenance: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0, costUsd: 0, costKnown: false, pricedTokens: 0, effectiveUsdPerMillion: undefined });
+  result.effectiveUsdPerMillion = result.costKnown && result.pricedTokens > 0
+    ? Math.round((result.costUsd / result.pricedTokens) * 1_000_000 * 10_000) / 10_000
+    : undefined;
+  return result;
 }
 
 function allowance(account: AiHarnessAccount, state: HarnessState, now: number): { label: string; reset?: string } {
@@ -66,7 +76,7 @@ function accountLines(account: AiHarnessAccount, state: HarnessState, session: H
   const quota = allowance(account, state, now);
   const name = account.id === session.accountId ? `${account.label} · current` : account.label;
   const figures = [tokenFigure(totals.totalTokens), ...(totals.maintenance ? [`${totals.maintenance} cache refresh${totals.maintenance === 1 ? '' : 'es'}`] : [])];
-  if (totals.costKnown) figures.push(dollars(totals.costUsd));
+  if (totals.costKnown) figures.push(dollars(totals.costUsd), ...(totals.effectiveUsdPerMillion !== undefined ? [blendedRate(totals.effectiveUsdPerMillion)] : []));
   const shown = figures.filter(Boolean);
   return [
     `  ${name}`,
@@ -80,6 +90,10 @@ function accountLines(account: AiHarnessAccount, state: HarnessState, session: H
  * the figure out, never a bare `0` that reads as nothing used. */
 function tokenFigure(tokens: number): string {
   return tokens ? `${compactCount(tokens)} tokens` : '';
+}
+
+function blendedRate(rate: number): string {
+  return `$${rate.toFixed(4)}/M blended`;
 }
 
 function splitLines(totals: UsageReportTotals, cacheWithinInput: boolean): string[] {
@@ -132,7 +146,7 @@ export function usageReport(
   const conversation = sumInvocations(state.invocations.filter((item) => item.sessionId === session.id));
   const chatBits = [`${conversation.turns} ${conversation.turns === 1 ? 'turn' : 'turns'}`, ...(conversation.maintenance ? [`${conversation.maintenance} cache refresh${conversation.maintenance === 1 ? '' : 'es'}`] : []), ...(conversation.totalTokens ? [tokenFigure(conversation.totalTokens)] : [])];
   const cost = conversationCost(state, session.id);
-  if (cost !== undefined) chatBits.push(dollars(cost), ...costSplitParts(conversation.breakdown));
+  if (cost !== undefined) chatBits.push(dollars(cost), ...(conversation.effectiveUsdPerMillion !== undefined ? [blendedRate(conversation.effectiveUsdPerMillion)] : []), ...costSplitParts(conversation.breakdown));
   const lines = [
     providerName,
     '',
@@ -140,7 +154,9 @@ export function usageReport(
     '',
     ...(accounts.length === 1 ? [] : [`  ${totals.accounts} accounts · ${totals.turns} ${totals.turns === 1 ? 'turn' : 'turns'}${totals.maintenance ? ` · ${totals.maintenance} cache refresh${totals.maintenance === 1 ? '' : 'es'}` : ''}`]),
     ...splitLines(totals, providerInvocations.some((item) => item.provider === 'openai') && providerInvocations.every((item) => item.provider === 'openai')),
-    ...(totals.costKnown && accounts.length !== 1 ? [`  ${dollars(totals.costUsd)}`] : []),
+    ...(totals.effectiveUsdPerMillion !== undefined
+      ? [`  Reported cost · ${dollars(totals.costUsd)} · ${blendedRate(totals.effectiveUsdPerMillion)} (input, output and cache combined)`]
+      : totals.costKnown && accounts.length !== 1 ? [`  ${dollars(totals.costUsd)}`] : []),
     '',
     `  This chat · ${chatBits.join(' · ')}`,
   ];
