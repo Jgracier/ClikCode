@@ -12,6 +12,7 @@
  * invented to fill a step the model refused: the refusal ends the turn with
  * the model's name on it, so a chat that picked a decision model hears why
  * it stopped instead of a fabricated answer. */
+import { randomUUID } from 'node:crypto';
 import type { ConversationItem, ModelClient, ModelStepRequest, ModelStepResult, TokenUsage } from '../model-client.js';
 import { decisionFrameOfSpecs, readFrameAnswerOfSpecs, FRAME_FINISH, type FrameOptions, type FrameState } from '../tools/decision-frame.js';
 import type { ToolSpec } from '../model-client.js';
@@ -210,7 +211,7 @@ export class DecisionModelClient implements ModelClient {
     }
     return {
       text: '',
-      toolCalls: [{ id: `decision-${call.name}`, name: call.name, args: call.args }],
+      toolCalls: [{ id: `decision-${randomUUID()}`, name: call.name, args: call.args }],
       stopReason: 'tool_calls', usage, servedModel,
     };
   }
