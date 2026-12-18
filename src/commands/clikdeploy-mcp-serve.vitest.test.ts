@@ -195,6 +195,12 @@ describe('a chat keeps the ClikDeploy tools it was given', () => {
     await call(proxy, 'clikdeploy_call_tool', { name: 'some_pinned_extra', arguments: {} });
     const asked = String(seen.find((entry) => entry.method === 'tools/call')!.headers['x-clikdeploy-held-tools']).split(',');
     expect(asked).toEqual(expect.arrayContaining(['list_apps', 'some_pinned_extra']));
+    // A direct call to a held tool (not through call_tool) names it too: the platform's search-mode surface registers only its
+    // pinned tools, so without the header a held tool the chat was told it has is unknown when it calls one.
+    seen.length = 0;
+    await call(proxy, 'clikdeploy_some_pinned_extra', {});
+    const direct = String(seen.find((entry) => entry.method === 'tools/call')!.headers['x-clikdeploy-held-tools']).split(',');
+    expect(direct).toEqual(expect.arrayContaining(['list_apps', 'some_pinned_extra']));
   });
 
   it('keeps nothing for a session with no chat', async () => {
