@@ -188,6 +188,15 @@ describe('a chat keeps the ClikDeploy tools it was given', () => {
     expect(String(seen.find((entry) => entry.method === 'tools/list')!.headers['x-clikdeploy-held-tools']).split(',')).toContain('deploy_app');
   });
 
+  it('names what the chat holds on a call too, so a held tool is still in the call surface after a pin-set move', async () => {
+    const proxy = createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined, chat: 'chat-4' });
+    await list(proxy);
+    seen.length = 0;
+    await call(proxy, 'clikdeploy_call_tool', { name: 'some_pinned_extra', arguments: {} });
+    const asked = String(seen.find((entry) => entry.method === 'tools/call')!.headers['x-clikdeploy-held-tools']).split(',');
+    expect(asked).toEqual(expect.arrayContaining(['list_apps', 'some_pinned_extra']));
+  });
+
   it('keeps nothing for a session with no chat', async () => {
     const proxy = createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined });
     await list(proxy);

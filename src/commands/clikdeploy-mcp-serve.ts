@@ -139,6 +139,13 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
   /** search_tools and call_tool are always there: a platform that left one out still gets the stable name. */
   const withStable = (core: Json[]): Json[] => [...core, ...FALLBACK_TOOLS.filter((fallback) => !core.some((tool) => tool.name === fallback.name))];
 
+  /** The tools this chat holds, named to the platform so a release that moved its pin sets keeps them (list and call alike). */
+  function nameHeld(headers: Record<string, string>): void {
+    const kept = readHeldTools(chat).clikdeploy;
+    const holds = [...new Set([...(kept?.tools ?? []).map((tool) => String(tool.name)), ...(kept?.used ?? [])])];
+    if (holds.length) headers[HELD_TOOLS_HEADER] = holds.join(','); else delete headers[HELD_TOOLS_HEADER];
+  }
+
   async function listTools(): Promise<Json[]> {
     const kept = readHeldTools(chat).clikdeploy;
     try {
@@ -146,8 +153,7 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
       await prepare(headers, connection);
       // The chat says what it holds, so the platform keeps each such tool its surface still serves: a release that moved its pin sets
       // does not take a tool the chat already has.
-      const holds = [...new Set([...(kept?.tools ?? []).map((tool) => String(tool.name)), ...(kept?.used ?? [])])];
-      if (holds.length) headers[HELD_TOOLS_HEADER] = holds.join(','); else delete headers[HELD_TOOLS_HEADER];
+      nameHeld(headers);
       const listed = await transport.request('tools/list', {}, { timeoutMs: LIST_WAIT_MS }).finally(() => { delete headers[HELD_TOOLS_HEADER]; });
       // The key the chat was handed answered for it before and does not now (it expired between turns, or was revoked with the turn):
       // the machine's sign-in would list another identity's tools, so the chat keeps what it was given.
@@ -187,7 +193,10 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
       try {
         const opened = await open();
         await prepare(opened.headers, opened.connection);
-        const result = await opened.transport.request('tools/call', { name, arguments: args }, { timeoutMs: CALL_WAIT_MS });
+        // A call names what the chat holds too: the platform resolves a held tool into the call surface, so a tool the chat was
+        // told it holds is still there when it calls one after a release moved the pin sets.
+        nameHeld(opened.headers);
+        const result = await opened.transport.request('tools/call', { name, arguments: args }, { timeoutMs: CALL_WAIT_MS }).finally(() => { delete opened.headers[HELD_TOOLS_HEADER]; });
         if (result?.isError !== true) await noteUsed(name, args);
         return result;
       } catch (error) {
