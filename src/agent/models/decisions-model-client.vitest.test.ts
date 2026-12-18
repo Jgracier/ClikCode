@@ -39,10 +39,12 @@ describe('DecisionModelClient.step', () => {
       usage: { input_tokens: 120, cost: 0.0012 },
     });
     const step = await client(fetchImpl).step(request());
-    expect(step.toolCalls).toEqual([{ id: 'decision-read_file', name: 'read_file', args: { path: 'src/client.ts' } }]);
+    expect(step.toolCalls).toEqual([{ id: expect.stringMatching(/^decision-/), name: 'read_file', args: { path: 'src/client.ts' } }]);
     expect(step.stopReason).toBe('tool_calls');
     expect(step.usage).toEqual({ input: 120, costMicroUsd: 1200 });
     expect(step.servedModel).toBe('jev-1');
+    const repeated = await client(fetchImpl).step(request());
+    expect(repeated.toolCalls[0]!.id).not.toBe(step.toolCalls[0]!.id);
     const sent = JSON.parse((fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1].body as string) as { model: string; questions: Array<{ name: string; type: string }> };
     expect(sent.model).toBe('jev-1');
     expect(sent.questions[0]).toMatchObject({ name: 'tool', type: 'choice' });
@@ -82,7 +84,7 @@ describe('DecisionModelClient.step', () => {
       tools: withBrowser,
       items: [{ type: 'text', role: 'user', text: 'Open https://example.com and tell me the heading' }],
     }));
-    expect(step.toolCalls).toEqual([{ id: 'decision-browser_use', name: 'browser_use', args: { action: 'open', url: 'https://example.com' } }]);
+    expect(step.toolCalls).toEqual([{ id: expect.stringMatching(/^decision-/), name: 'browser_use', args: { action: 'open', url: 'https://example.com' } }]);
   });
 
   it('clicks only an element the last page showed', async () => {
@@ -104,7 +106,7 @@ describe('DecisionModelClient.step', () => {
     const writer = vi.fn(async () => ({ query: 'example domain heading' }));
     const make = () => new DecisionModelClient({ baseUrl: 'https://gw.test', apiKey: 'k', model: 'jev-1', fetchImpl, writer, writable: (name) => name === 'web_search' });
     const step = await make().step(request({ items: [{ type: 'text', role: 'user', text: 'Search for the example domain heading' }] }));
-    expect(step.toolCalls).toEqual([{ id: 'decision-web_search', name: 'web_search', args: { query: 'example domain heading' } }]);
+    expect(step.toolCalls).toEqual([{ id: expect.stringMatching(/^decision-/), name: 'web_search', args: { query: 'example domain heading' } }]);
     expect(writer).toHaveBeenCalledOnce();
     // bash is not writable: not offered, so a model that names it anyway ends the turn.
     const bashDoor = door({ model: 'jev-1', answers: [{ name: 'tool', type: 'choice', choice: 'bash' }], usage: {} });
