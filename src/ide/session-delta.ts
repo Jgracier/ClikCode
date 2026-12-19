@@ -34,7 +34,7 @@ function sessionOf(event: IdeEvent): HarnessSession | undefined {
 
 /** `event` with `session` in place of the one it carried, and `messagesFrom` set or removed. */
 function withSession(event: IdeEvent, session: HarnessSession, messagesFrom: number | undefined): IdeEvent {
-  const { messagesFrom: _dropped, ...rest } = event as IdeEvent & { messagesFrom?: number };
+  const { messagesFrom: _dropped, messagesCut: _cut, ...rest } = event as IdeEvent & { messagesFrom?: number; messagesCut?: boolean };
   const from = messagesFrom === undefined ? {} : { messagesFrom };
   if (rest.type === 'session') return { ...rest, session, ...from };
   if (rest.type === 'worker' && rest.event.type === 'snapshot') return { ...rest, event: { ...rest.event, session }, ...from };
@@ -164,9 +164,17 @@ export class SessionDeltaSender {
  * and each event made whole again -- the shape every event had before. */
 export class SessionDeltaReceiver {
   private held: { sessionId: string; messages: Messages; gen?: string } | undefined;
+  private tailSize: number | undefined;
+
+  /** Bound the transcript a scrolling client retains; the bridge can still send ordinary append deltas. */
+  tail(n: number): void { this.tailSize = Number.isInteger(n) && n > 0 ? n : undefined; }
+
+  private bounded(messages: Messages): Messages {
+    return this.tailSize === undefined || messages.length <= this.tailSize ? messages : messages.slice(-this.tailSize);
+  }
 
   /** The conversation kept from last time: what the next `open` says it holds. */
-  preload(sessionId: string, messages: Messages, gen?: string): void { this.held = { sessionId, messages: [...messages], ...(gen ? { gen } : {}) }; }
+  preload(sessionId: string, messages: Messages, gen?: string): void { this.held = { sessionId, messages: this.bounded([...messages]), ...(gen ? { gen } : {}) }; }
 
   /** The log generation the machine said for the chat held (an `open`'s answer). */
   generation(sessionId: string, gen: string | undefined): void {
@@ -185,17 +193,23 @@ export class SessionDeltaReceiver {
     const session = sessionOf(event);
     if (!session) return event;
     const from = (event as { messagesFrom?: number }).messagesFrom;
+    if ((event as { messagesCut?: boolean }).messagesCut) {
+      const messages = this.bounded([...(session.messages ?? [])]);
+      this.held = { sessionId: session.id, messages };
+      return withSession(event, { ...session, messages }, undefined);
+    }
     if (from === undefined) {
       // Whole: nothing of what was held is kept, its generation with it (the `open`'s answer says the new one).
-      this.held = session.messages ? { sessionId: session.id, messages: [...session.messages] } : undefined;
-      return event;
+      const messages = session.messages ? this.bounded([...session.messages]) : undefined;
+      this.held = messages ? { sessionId: session.id, messages } : undefined;
+      return messages && messages.length !== session.messages?.length ? withSession(event, { ...session, messages }, undefined) : event;
     }
     // The bridge sends a delta only on top of what it sent this client last;
     // a client holding anything else is a bug, and the tail alone is the most
     // it can show.
     const same = this.held?.sessionId === session.id ? this.held : undefined;
-    const messages = [...(same?.messages ?? []).slice(0, from), ...(session.messages ?? [])];
+    const messages = this.bounded([...(same?.messages ?? []).slice(0, from), ...(session.messages ?? [])]);
     this.held = { sessionId: session.id, messages, ...(same?.gen ? { gen: same.gen } : {}) };
-    return withSession(event, { ...session, messages: [...messages] }, undefined);
+    return withSession(event, { ...session, messages }, undefined);
   }
 }
