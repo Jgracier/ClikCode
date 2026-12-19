@@ -26,8 +26,7 @@ import { messageOf, TurnFailed, WorkerRetiring } from './bridge-support.js';
 import { createSlashHost } from './bridge-slash-host.js';
 import type { BridgeHost } from './bridge-host.js';
 import { sleep } from '../runtime/sleep.js';
-
-const RETIRING_RETRY_MS = [150, 300, 600, 1_200, 2_400] as const;
+import { reattachWaitFor, REATTACH_WAITS_MS } from '../worker/reattach.js';
 
 export class BridgeTurns {
   /** The same-provider retry after running out: once per interrupted turn. */
@@ -254,9 +253,11 @@ export class BridgeTurns {
         });
         return;
       } catch (error) {
-        if (error instanceof WorkerRetiring && attempt < RETIRING_RETRY_MS.length) {
+        // The same ladder the attach retries use (worker/reattach.ts), read one try at a time: the
+        // wait after the last rung is not taken, so a worker that never comes back is reported, not waited on for ever.
+        if (error instanceof WorkerRetiring && attempt < REATTACH_WAITS_MS.length) {
           this.host.link.detach();
-          await sleep(RETIRING_RETRY_MS[attempt]);
+          await sleep(reattachWaitFor(attempt));
           current = await this.host.link.workerFor(targetId);
           continue;
         }

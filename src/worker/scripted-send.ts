@@ -15,8 +15,6 @@ import type Conf from 'conf';
 import { stdout as output } from 'node:process';
 import { WorkerClient } from './client.js';
 
-/** Waits between attempts to attach to the worker again (3 tries, then it is gone). */
-const REATTACH_WAITS_MS = [250, 250, 250] as const;
 import { takeConversation } from './registry.js';
 import { cancelOrigin, type TurnSender, type WorkerEvent } from './protocol.js';
 import { runSessionTurn } from '../turn/session-turn.js';
@@ -301,7 +299,7 @@ function turnThroughWorker(firstClient: WorkerClient, sessionId: string, text: s
         try {
           next = await reattachWorker(
             () => WorkerClient.attachExisting(sessionId).catch(quiet('worker/scripted-send')),
-            { waits: REATTACH_WAITS_MS, sleep, stop: () => settled },
+            { sleep, stop: () => settled },
           );
         } finally { reattaching = false; }
         if (settled) { next?.send({ type: 'detach' }); next?.close(); return; }
