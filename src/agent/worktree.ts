@@ -22,6 +22,43 @@ export interface AgentWorktree {
   base: string;
   /** The repository's own work tree, where git runs once the checkout is gone. */
   repo: string;
+  /** Whether the parent's dependency install was safe to reuse. */
+  /** Older persisted worktree records predate dependency provisioning. */
+  dependencies?: 'shared' | 'separate';
+}
+
+/** Inputs that define a repo-root JavaScript dependency install. Only share
+ * node_modules when the fresh checkout and parent have exactly the same inputs. */
+const DEPENDENCY_INPUTS = [
+  'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc',
+  'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'bun.lock', 'bun.lockb',
+] as const;
+
+async function equalFile(a: string, b: string): Promise<boolean> {
+  const [left, right] = await Promise.all([
+    fs.readFile(a).catch((error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? null : Promise.reject(error)),
+    fs.readFile(b).catch((error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? null : Promise.reject(error)),
+  ]);
+  if (left === null || right === null) return left === right;
+  return left.equals(right);
+}
+
+async function shareDependencies(repo: string, root: string): Promise<boolean> {
+  const source = path.join(repo, 'node_modules');
+  const target = path.join(root, 'node_modules');
+  const installed = await fs.stat(source).then((info) => info.isDirectory(), () => false);
+  if (!installed || !await fs.stat(path.join(repo, 'package.json')).then(() => true, () => false)) return false;
+  for (const file of DEPENDENCY_INPUTS) {
+    if (!await equalFile(path.join(repo, file), path.join(root, file))) return false;
+  }
+  try {
+    await fs.symlink(await fs.realpath(source), target, process.platform === 'win32' ? 'junction' : 'dir');
+    return true;
+  } catch {
+    // Sharing is an optimization. A permission or filesystem limitation leaves
+    // a clean worktree where the agent can install its own dependencies.
+    return false;
+  }
 }
 
 function git(args: readonly string[], cwd: string): Promise<string> {
@@ -99,7 +136,8 @@ export async function createAgentWorktree(cwd: string, label = 'agent'): Promise
   // An untracked subdirectory is not in the checkout; the agent still starts there.
   const agentCwd = path.join(root, relative);
   await fs.mkdir(agentCwd, { recursive: true });
-  return { root, cwd: agentCwd, branch, base, repo: top };
+  const dependencies = await shareDependencies(top, root) ? 'shared' : 'separate';
+  return { root, cwd: agentCwd, branch, base, repo: top, dependencies };
 }
 
 /** Commits what the agent left uncommitted onto its branch, removes the

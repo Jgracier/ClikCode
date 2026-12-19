@@ -65,6 +65,9 @@ function worktreeNote(worktree: AgentWorktree, parentCwd: string): string {
     '# Isolated worktree',
     `You work in your own git worktree at ${worktree.cwd}, on branch ${worktree.branch}, checked out from HEAD. That is your working directory, not ${parentCwd}: edit files and run commands only there.`,
     'Uncommitted changes in the parent\'s working tree are not in it. Whatever you leave uncommitted is committed to your branch when you finish.',
+    worktree.dependencies === 'shared'
+      ? 'The worktree reuses the parent node_modules because the package manifests and lockfiles match. Do not change dependencies through the shared install; if dependency inputs change, install them from this worktree.'
+      : 'The parent dependency install was not safe to reuse, so this worktree has no node_modules link. Before running project checks, install dependencies here with the repository\'s package manager.',
   ].join('\n');
 }
 
