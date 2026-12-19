@@ -30,6 +30,7 @@ import type { HarnessSession, HarnessState } from '../session/model.js';
 import { GATEWAY_LABEL, isClikCodeAgent, isGatewayService } from '../session/route.js';
 import { isClikCodeNotice } from '../session/clikcode-notice.js';
 import { conversationPreview, transcriptWasLoaded } from '../session/list-facts.js';
+import { titleFromFirstMessage } from '../session/title.js';
 import { compareProviders, isBlankConversation, sessionPermissionModes } from '../session/options.js';
 import { accountRow, accountUsage, effortChoices, GATEWAY_ID, harnessCanAddAccount, providerRows, usageWindows } from '../session/picker-rows.js';
 import { livePendingTurns, liveWorkers } from '../session/liveness.js';
@@ -134,8 +135,10 @@ export async function conversationList(state: HarnessState, currentId: string | 
     // The last thing the user asked. While a turn runs that is its request, which joins the messages (and the row) only when it ends.
     const running = row.pending?.automatic || isClikCodeNotice(row.pending?.prompt ?? '') ? '' : (row.pending?.prompt ?? '').replace(/\s+/g, ' ').trim();
     const last = running || conversationPreview(latest, 140);
+    // The name, or the same title the session itself would take from its first message (session/title.ts): short and on a word boundary.
+    // The preview is the last thing asked, not a name, so it is only a fallback for a chat with no user message at all.
     const titled = latest.name?.replace(/\s+\(from [^)]+\)$/i, '').trim()
-      || (opened ? messages.find((message) => message.role === 'user')?.content.replace(/\s+/g, ' ').trim().slice(0, 80) : latest.listPreview)
+      || titleFromFirstMessage(opened ? messages.find((message) => message.role === 'user')?.content ?? '' : latest.listPreview ?? '')
       || 'Untitled chat';
     const harness = latest.nativeHarness ? localHarnessForCommand(latest.nativeHarness) : undefined;
     return {

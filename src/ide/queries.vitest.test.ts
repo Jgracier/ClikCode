@@ -75,7 +75,8 @@ describe('the conversation list', () => {
     // Both are older than 24 hours, so Past by recency: handoff (Sep 5) then other (Sep 4).
     expect(rows.map((row) => row.id)).toEqual(['handoff', 'other']);
     expect(rows[0]).toMatchObject({ title: 'Login bug', messages: 2, preview: 'fix it', current: false });
-    expect(rows[1]).toMatchObject({ current: true, activity: 'idle', title: 'write tests for the parser', provider: 'Codex' });
+    // No name: the one title rule takes the first message's first words (session/title.ts), not the whole line.
+    expect(rows[1]).toMatchObject({ current: true, activity: 'idle', title: 'write tests for the', provider: 'Codex' });
   });
 
   it('puts generating first, then Active (24h), then Past', async () => {
