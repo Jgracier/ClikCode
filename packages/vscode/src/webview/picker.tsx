@@ -9,6 +9,8 @@ import { post, request, uid } from './bus';
 import { modelLabel, titleCase } from './format';
 import { dollars } from '../../../../src/harness/protocol/format';
 import { SEND_MODE_DETAIL, SEND_MODES } from '../../../../src/turn/send-mode';
+import { ROLES, type RoleId } from '../../../../src/session/roles';
+import { setRoleEnabled } from '../../../../src/session/roles-setting';
 import { accountUsageText, outOfUsageText } from '../../../../src/harness/accounts/usage-reading';
 import { Icon, KeyList, Loading, Popover, Spinner, Switch, useSlowWait, type ListRow } from './ui';
 import { HostedPicker } from './hosted-picker';
@@ -283,8 +285,8 @@ export function ModeMenu(props: { model: ChatModel; onClose: () => void; onError
     ),
   }));
   return (
-    <Popover label="Permissions" onClose={props.onClose} class="menu" id="mode-menu">
-      <div class="menu-title">Permissions</div>
+    <Popover label="Chat settings" onClose={props.onClose} class="menu" id="mode-menu">
+      <div class="menu-title">Chat settings</div>
       <KeyList rows={rows} label="Permissions" onEscape={props.onClose} />
       {settings?.plan !== undefined ? (
         <label class="menu-switch"><span><Icon name="list-tree" /> Plan mode <span class="muted">Read-only: plan, change nothing</span></span>
@@ -303,6 +305,13 @@ export function ModeMenu(props: { model: ChatModel; onClose: () => void; onError
         <label class="menu-switch"><span><Icon name="zap" /> Fast <span class="muted">Fastest provider, not cheapest</span></span>
           <Switch checked={settings.fast} label="Fast" onChange={(on) => set({ kind: 'fast', on })} /></label>
       ) : null}
+      {settings?.roles?.choices.map((role) => {
+        const definition = ROLES[role as RoleId];
+        if (!definition) return null;
+        const enabled = settings.roles!.current.includes(role);
+        return <label class="menu-switch" key={role}><span><Icon name="messages-square" /> {definition.label} <span class="muted">{definition.summary}</span></span>
+          <Switch checked={enabled} label={definition.label} onChange={(on) => set({ kind: 'roles', roles: setRoleEnabled(settings.roles!.current, definition.id, on) })} /></label>;
+      })}
     </Popover>
   );
 }

@@ -31,11 +31,11 @@ export interface ComposerHandle {
 }
 
 
-/** The composer's own menu for a typed command: /permissions opens the mode
- * menu, /machine the machine chip's. Undefined: the command is sent. */
+/** The composer's own menu for a typed command: /permissions and /roles open
+ * chat settings, /machine the machine chip's. Undefined: the command is sent. */
 export function commandMenu(text: string): Menu | undefined {
   const command = text.trim();
-  if (/^\/permissions?$/i.test(command)) return 'mode';
+  if (/^\/(?:permissions?|roles)$/i.test(command)) return 'mode';
   if (/^\/machine$/i.test(command)) return 'machines';
   return undefined;
 }

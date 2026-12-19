@@ -19,7 +19,7 @@ import { applyClikCodeAgentSessionPolicy, applyFreshLocalSessionPolicy } from '.
 import { aiSettingsClearProvider, aiSettingsSetGlobal, aiSettingsSetProvider } from '../../../commands/ai/settings.js';
 import { cliThreadTransport } from '../../../harness/transport/select.js';
 import { type HeadlessSlashHandler, saveSettings } from './shared.js';
-import { applyRolesArgument, rolesText } from '../../../session/roles-setting.js';
+import { applyRolesArgument, rolesText, setRoleEnabled } from '../../../session/roles-setting.js';
 
 export const settingsHandlers = {
   permissions: async ({ state, session, words }) => {
@@ -106,6 +106,15 @@ export const settingsHandlers = {
     if (!session.roles.length) delete session.roles;
     await saveSettings(state, session);
     return emitHarnessOutput({ panel: 'settings-updated', roles: session.roles ?? [], text: rolesText(session.roles) });
+  },
+  role: async ({ state, session, words }) => {
+    const value = words[0]?.toLowerCase();
+    if (words.length > 1 || (value && value !== 'on' && value !== 'off')) throw new Error('usage: /role [on|off]');
+    const enabled = value ? value === 'on' : !session.roles?.includes('orchestrator');
+    session.roles = setRoleEnabled(session.roles, 'orchestrator', enabled);
+    if (!session.roles.length) delete session.roles;
+    await saveSettings(state, session);
+    return emitHarnessOutput({ panel: 'settings-updated', roles: session.roles ?? [], text: `Orchestrator is ${enabled ? 'on' : 'off'} for this chat. ${rolesText(session.roles)}` });
   },
   send: async ({ state, words }) => {
     if (!words[0]) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { finishedNotice, hasRole, parseRoles, receivesCompletionUpdates, roleInstructions, turnResult } from './roles.js';
-import { applyRolesArgument, rolesText } from './roles-setting.js';
+import { applyRolesArgument, rolesText, setRoleEnabled } from './roles-setting.js';
 
 describe('chat roles', () => {
   it('keeps only known roles, once each; anything else is a regular chat', () => {
@@ -23,6 +23,11 @@ describe('chat roles', () => {
     expect(() => applyRolesArgument([], 'pilot')).toThrow('No role "pilot"');
     expect(rolesText([])).toContain('none (a regular chat)');
     expect(rolesText(['orchestrator'])).toContain('Roles: Orchestrator');
+  });
+
+  it('toggles one role without clearing the others', () => {
+    expect(setRoleEnabled([], 'orchestrator', true)).toEqual(['orchestrator']);
+    expect(setRoleEnabled(['orchestrator'], 'orchestrator', false)).toEqual([]);
   });
 
   it('reads a finished turn from what it said', () => {

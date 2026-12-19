@@ -38,6 +38,11 @@ describe('slash registry', () => {
     expect(resolveSlashCommand('redraw')?.handlerKey).toBe('redraw');
   });
 
+  it('makes /role the one-enter Orchestrator toggle', () => {
+    expect(resolveSlashCommand('role')?.handlerKey).toBe('role');
+    expect(resolveSlashCommand('roles')?.handlerKey).toBe('roles');
+  });
+
   it('says a harness has no model selector before any picker opens', () => {
     const model = resolveSlashCommand('model')!;
     expect(model.availability(session(), harness())).toEqual({ available: true });

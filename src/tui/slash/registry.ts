@@ -49,7 +49,7 @@ function groupRank(group: PaletteGroup): number {
  * real ones: otherwise the top of the list flips between headers and prints
  * "Settings" twice. */
 export const SLASH_PALETTE_PINNED: readonly string[] = [
-  'resume', 'provider', 'account', 'model', 'hosted', 'machine', 'new', 'permissions', 'settings', 'sessions', 'status', 'help',
+  'resume', 'provider', 'account', 'model', 'hosted', 'machine', 'new', 'role', 'permissions', 'settings', 'sessions', 'status', 'help',
 ];
 
 const BY_NAME: ReadonlyMap<string, SlashCommandEntry> = new Map(

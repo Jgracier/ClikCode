@@ -321,6 +321,8 @@ describe('typing a setting the composer has a menu for', () => {
     expect(commandMenu(' /Machine ')).toBe('machines');
     expect(commandMenu('/permission')).toBe('mode');
     expect(commandMenu('/permissions')).toBe('mode');
+    expect(commandMenu('/role')).toBeUndefined();
+    expect(commandMenu('/roles')).toBe('mode');
     expect(commandMenu('/machines are cool')).toBeUndefined();
     expect(commandMenu('/model')).toBeUndefined();
   });

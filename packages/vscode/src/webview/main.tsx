@@ -128,7 +128,7 @@ function MoreMenu({ model, onClose, onMenu }: { model: ChatModel; onClose: () =>
   const rows: ListRow[] = [
     heading('Chat'),
     item('accounts', 'account', 'Accounts & usage', () => onMenu('accounts')),
-    item('settings', 'settings-gear', 'Chat settings', () => post({ type: 'send', text: '/settings', id: uid() })),
+    item('settings', 'settings-gear', 'Chat settings', () => onMenu('mode')),
     ...(model.route === 'local' && model.harness
       ? [item('tools', 'plug', 'MCP servers & tools', () => post({ type: 'send', text: '/settings tools', id: uid() }))] : []),
     item('commands', 'symbol-namespace', 'All commands', () => post({ type: 'send', text: '/help', id: uid() }), '/'),

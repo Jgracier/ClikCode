@@ -20,9 +20,16 @@ export function applyRolesArgument(current: unknown, argument: string): RoleId[]
   return parseRoles(words.map(known));
 }
 
+/** Turn one known role on or off without changing any other roles. */
+export function setRoleEnabled(current: unknown, role: RoleId, enabled: boolean): RoleId[] {
+  const roles = new Set(parseRoles(current));
+  if (enabled) roles.add(role); else roles.delete(role);
+  return parseRoles([...roles]);
+}
+
 /** The roles a chat holds, and the ones there are, as one line each. */
 export function rolesText(current: unknown): string {
   const held = parseRoles(current);
   const now = held.length ? `Roles: ${held.map((id) => ROLES[id].label).join(', ')}` : 'Roles: none (a regular chat)';
-  return [now, ...ROLE_IDS.map((id) => `  ${held.includes(id) ? '●' : '○'} ${id} — ${ROLES[id].summary}`), '/roles <role>[,<role>] sets them, +<role> or -<role> changes one, none clears them.'].join('\n');
+  return [now, ...ROLE_IDS.map((id) => `  ${held.includes(id) ? '●' : '○'} ${id} — ${ROLES[id].summary}`), '/role toggles Orchestrator on or off; /roles <role>[,<role>] sets roles; none clears them.'].join('\n');
 }
