@@ -453,7 +453,7 @@ async function acceptsKey(
   route: AiHarnessKeyRoute, key: string, providers: Readonly<Record<AiKeyProviderId, AiKeyProvider>>, signal: AbortSignal,
 ): Promise<'accepted' | 'rejected' | 'unknown'> {
   const provider = 'provider' in route ? providers[route.provider] : undefined;
-  const auth = provider?.header ? { [provider.header]: key } : { authorization: `Bearer ${key}` };
+  const auth: Record<string, string> = provider?.header ? { [provider.header]: key } : { authorization: `Bearer ${key}` };
   try {
     const response = provider
       ? await fetch(provider.probe, { headers: { ...auth, ...provider.headers }, signal })
