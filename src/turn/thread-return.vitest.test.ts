@@ -29,9 +29,11 @@ describe('returning to a vendor thread', () => {
     expect(session.nativeSessionId).toBe('claude-thread');
     expect(session.nativeThreadAccountId).toBe('claude-a');
     expect(session.nativeThreads?.claude).toBeUndefined();
-    const prompt = returnPrompt(session, session.messages!, through!, 'third request', 48 * 1024);
+    const prompt = returnPrompt(session, session.messages!, through!, 'third request');
     expect(prompt).toContain('second request');
     expect(prompt).toContain('second answer');
+    expect(prompt).toContain('<message role="user">\nsecond request\n</message>');
+    expect(prompt).toContain('<message role="assistant">\nsecond answer\n</message>');
     expect(prompt).not.toContain('first request');
     expect(prompt).not.toContain('first answer');
     expect(prompt).toContain('<current_request>\nthird request\n</current_request>');
@@ -46,7 +48,7 @@ describe('returning to a vendor thread', () => {
     // Back on Claude: its thread holds turn 1; it is sent 2 and 3 and nothing else.
     let through = restoreNativeThread(session, 'claude');
     expect(through).toBe(2);
-    let prompt = returnPrompt(session, session.messages!, through!, 'request 4', 48 * 1024);
+    let prompt = returnPrompt(session, session.messages!, through!, 'request 4');
     expect(prompt).toContain('request 2');
     expect(prompt).toContain('answer 3');
     // The thread now holds 2 and 3 and 4; Claude answers 4 itself, then leaves again.
@@ -56,7 +58,7 @@ describe('returning to a vendor thread', () => {
     leaveProvider(session); go('claude', 'anthropic');
     through = restoreNativeThread(session, 'claude');
     expect(through).toBe(8);
-    prompt = returnPrompt(session, session.messages!, through!, 'request 7', 48 * 1024);
+    prompt = returnPrompt(session, session.messages!, through!, 'request 7');
     expect(prompt).toContain('request 5');
     expect(prompt).toContain('answer 6');
     expect(prompt).not.toContain('request 4');
@@ -76,5 +78,21 @@ describe('returning to a vendor thread', () => {
     leaveProvider(session);
     session.workspace = '/other';
     expect(restoreNativeThread(session, 'claude')).toBeUndefined();
+  });
+
+  it('appends the exact missed dialogue without a turn-count summary or condensed answers', () => {
+    const session = chat();
+    leaveProvider(session);
+    session.nativeHarness = 'codex';
+    session.provider = 'openai';
+    session.messages!.push({ role: 'user', content: 'second request' }, { role: 'assistant', content: 'First sentence. The exact middle detail. Final sentence.' });
+    leaveProvider(session);
+    session.nativeHarness = 'claude';
+    session.provider = 'anthropic';
+    const through = restoreNativeThread(session, 'claude')!;
+    const prompt = returnPrompt(session, session.messages!, through, 'third request');
+    expect(prompt).toContain('The exact middle detail.');
+    expect(prompt).not.toContain('This chat has');
+    expect(prompt).not.toContain('condensed="true"');
   });
 });

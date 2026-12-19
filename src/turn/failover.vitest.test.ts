@@ -5,8 +5,8 @@ import { transferPrompt } from './transfer.js';
 import { canonicalRecord } from '../session/canonical.js';
 import type { HarnessSession } from '../session/model.js';
 
-const failoverPrompt = (messages: HarnessSession['messages'], request: string, maxBytes?: number): string =>
-  transferPrompt(canonicalRecord({ id: 's', messages } as HarnessSession), request, maxBytes ? { maxBytes } : {});
+const failoverPrompt = (messages: HarnessSession['messages'], request: string): string =>
+  transferPrompt(canonicalRecord({ id: 's', messages } as HarnessSession), request);
 
 describe('ClikCode account failover', () => {
   it("treats Codex's 'model is not supported with a ChatGPT account' as this account's refusal, so another account is tried", () => {
@@ -74,18 +74,15 @@ describe('ClikCode account failover', () => {
     expect(prompt).toContain('now run the focused test');
   });
 
-  it('keeps every request but retells only what fits, condensing older answers', () => {
+  it('replays every request and answer exactly, without a summary or turn-count text', () => {
     const messages = Array.from({ length: 60 }, (_, index) => ({
       role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
       content: index % 2 === 0 ? `request-${index}` : `answer-${index} begins here. ${'Then a middle step. '.repeat(100)}answer-${index} ends here.`,
     }));
-    const prompt = failoverPrompt(messages, 'continue', 16 * 1024);
-    expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(16 * 1024);
-    for (let index = 0; index < 60; index += 2) expect(prompt).toContain(`${index / 2 + 1}. request-${index}`);
-    // The newest answer whole, older ones by their first and last sentences.
+    const prompt = failoverPrompt(messages, 'continue');
+    for (let index = 0; index < 60; index += 2) expect(prompt).toContain(`request-${index}`);
     expect(prompt).toContain(messages[59]!.content);
-    expect(prompt).toContain('answer-41 begins here. … answer-41 ends here.');
-    expect(prompt).not.toContain('Then a middle step. Then a middle step. Then a middle step. answer-41');
+    expect(prompt).not.toMatch(/away from this conversation|\d+ messages?; they are sent|condensed="true"/i);
   });
 });
 

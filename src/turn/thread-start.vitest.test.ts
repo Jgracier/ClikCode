@@ -5,7 +5,7 @@ import type { AiLocalHarnessDefinition } from '../harness/definition.js';
 import type { HarnessSession } from '../session/model.js';
 import { canonicalRecord } from '../session/canonical.js';
 import type { NativeThreadWriteContext, NativeThreadWriter } from '../session/discovery/stores.js';
-import { carriedLine, fitRecord, nativeThreadBudget, rememberStatelessRoute, startConversationThread, type ThreadStartInput } from './thread-start.js';
+import { fitRecord, nativeThreadBudget, rememberStatelessRoute, startConversationThread, type ThreadStartInput } from './thread-start.js';
 import { failoverPromptRequest } from './failover-prompt.js';
 
 const harness = { command: 'fake', provider: 'fake', displayName: 'Fake' } as AiLocalHarnessDefinition;
@@ -39,7 +39,7 @@ describe('startConversationThread', () => {
   it('writes the native thread and sends only the request when a writer takes this build', async () => {
     const { writer, seen } = fakeWriter();
     const start = await startConversationThread(input({ writer }));
-    expect(start).toEqual({ kind: 'native', written: { nativeId: 'native-1' }, prompt: 'now run the tests', omitted: 0, summarised: 0 });
+    expect(start).toEqual({ kind: 'native', written: { nativeId: 'native-1' }, prompt: 'now run the tests' });
     // Written in the taking-over account's profile, for this workspace and model.
     expect(seen).toEqual([{ harness, workspace: '/w', environment: { HOME: '/profiles/fake-2' }, model: 'm1', version: '1.2.3' }]);
   });
@@ -58,7 +58,7 @@ describe('startConversationThread', () => {
   it('transfers when there is no writer', async () => {
     const start = await startConversationThread(input({}));
     expect(start.kind).toBe('transfer');
-    expect(start.prompt).toContain('1. rename the parser');
+    expect(start.prompt).toContain('<message role="user">\nrename the parser\n</message>');
     expect(failoverPromptRequest(start.prompt)).toBe('now run the tests');
   });
 
@@ -91,7 +91,7 @@ describe('startConversationThread', () => {
     const reasons: string[] = [];
     const start = await startConversationThread(input({ writer, harness: goose, model: 'claude-code/sonnet', onFallback: (reason) => reasons.push(reason) }));
     expect(start.kind).toBe('transfer');
-    expect(start.prompt).toContain('1. rename the parser');
+    expect(start.prompt).toContain('<message role="user">\nrename the parser\n</message>');
     expect(seen).toEqual([]);
     expect(reasons[0]).toContain('keeps no history');
     // Another provider on the same harness keeps its history: written.
@@ -218,12 +218,12 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(older.parts.at(-1)).toMatchObject({ type: 'text' });
   });
 
-  it('writes the fitted record into the vendor thread', async () => {
-    const written: number[] = [];
-    const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (fitted) => { written.push(fitted.turns.length); return { nativeId: 'n' }; } };
+  it('writes every canonical turn into the provider thread without fitting or summarizing it', async () => {
+    let written = 0;
+    const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (record) => { written = record.turns.length; return { nativeId: 'n' }; } };
     const start = await startConversationThread(input({ record: long, writer, contextWindow: 1_000 }));
-    expect(start).toMatchObject({ kind: 'native', omitted: 20 - written[0]! });
-    expect(written[0]).toBeLessThan(20);
+    expect(start.kind).toBe('native');
+    expect(written).toBe(long.turns.length);
   });
 
   it('keeps a compact request and outcome for every turn in a long conversation', () => {
@@ -281,14 +281,5 @@ describe('what a person is told was carried', () => {
     const tight = fitRecord(heavy, 100);
     expect(tight.omitted).toBeGreaterThan(0);
     expect(tight.omitted + tight.record.turns.length).toBe(20);
-  });
-
-  it('says "Compacted" when anything was left out, shortened or retold, and nothing when all arrived whole', () => {
-    const native = (omitted: number, summarised: number) => ({ kind: 'native' as const, written: { nativeId: 'n' }, prompt: 'p', omitted, summarised });
-    expect(carriedLine(757, native(145, 30))).toBe('Compacted');
-    expect(carriedLine(20, native(0, 4))).toBe('Compacted');
-    expect(carriedLine(20, native(0, 0))).toBeUndefined();
-    expect(carriedLine(0, native(0, 0))).toBeUndefined();
-    expect(carriedLine(9, { kind: 'transfer', prompt: 'p', budget: 1 })).toBe('Compacted');
   });
 });

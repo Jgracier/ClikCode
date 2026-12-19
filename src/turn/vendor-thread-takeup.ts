@@ -1,9 +1,8 @@
 /** Taking a conversation up on a harness's fresh thread, and the edits a retry
  * makes to the answer written so far. */
-import { recordReachFor, writeFullRecord } from '../session/full-record.js';
-import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
+import { writeFullRecord } from '../session/full-record.js';
 import { stateDirectory } from '../session/store/paths.js';
-import { carriedLine, startConversationThread } from './thread-start.js';
+import { startConversationThread } from './thread-start.js';
 import { DEFAULT_COMPACT_AT_TOKENS } from './compaction.js';
 import { contextThreshold } from './context-tune.js';
 import { vendorDefaultTrigger } from './context-shadow.js';
@@ -13,7 +12,7 @@ import { canonicalRecord } from '../session/canonical.js';
 import { nativeSessionStore } from '../session/discovery/registry.js';
 import { modelsDevFiles } from '../harness/accounts/goose-discovery.js';
 import { inspectNativeHarness } from '../harness/transport/native/inspect.js';
-import { maxPromptArgvBytes, localHarnessForCommand } from '../runtime/lazy-bridge.js';
+import { maxPromptArgvBytes } from '../runtime/lazy-bridge.js';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { sessionTurnTransport } from '../harness/transport/select.js';
 import { turnEnvironment } from './turn-environment.js';
@@ -44,7 +43,7 @@ export function continueAnswer(ctx: VendorTurnContext, edit: RetryEdit): void {
  * request carried besides its words (attached files), which the journal
  * does not keep. */
 export async function takeUp(
-  ctx: VendorTurnContext, request: string, options: { interrupted: boolean; withJournal: boolean; requestContext?: string; reportCarry?: boolean },
+  ctx: VendorTurnContext, request: string, options: { interrupted: boolean; withJournal: boolean; requestContext?: string },
 ): Promise<string> {
   const { session, harness, state, checkpoint } = ctx;
   const view = options.withJournal ? session : { ...session, pendingTurn: undefined };
@@ -60,7 +59,6 @@ export async function takeUp(
   // its window cannot hold is still within reach. A summary any provider made
   // of it is never put in place of turns: a handoff carries the conversation itself.
   const recordPath = record.turns.length ? await writeFullRecord(view, stateDirectory()) : undefined;
-  const recordReach = record.turns.length ? recordReachFor(reachesBuiltInMcp(harness, transport), recordPath) : undefined;
   // Never more than the compaction threshold; a compaction ClikCode does itself (no native one,
   // compaction-run.ts compactByRewrite) fits it to half of that, so it is not due again at once.
   const known = knownVendorMeasures(harness.command, ctx.model);
@@ -71,26 +69,21 @@ export async function takeUp(
   const start = await startConversationThread({
     record, request, interrupted: options.interrupted, harness, model: ctx.model,
     session,
-    ...(recordReach ? { recordReach } : {}),
     workspace: session.workspace ?? process.cwd(), environment: turnEnvironment(harness, ctx.account),
     ...(contextWindow ? { contextWindow } : {}), ...(argvBound ? { argvLimit: maxPromptArgvBytes() } : {}), capTokens,
     ...(writer ? { writer } : {}),
     version: async () => (await inspectNativeHarness(harness)).version,
-    displayName: (command) => localHarnessForCommand(command)?.displayName,
     onFallback: (reason) => lifecycle('thread.writer-fallback', { harness: harness.command, reason }),
   });
   lifecycle('thread.take-up', {
     harness: harness.command, how: start.kind, turns: record.turns.length, interrupted: options.interrupted,
     ...(recordPath ? { record: recordPath } : {}),
-    ...(start.kind === 'transfer' ? { budget: start.budget, bytes: Buffer.byteLength(start.prompt, 'utf8'), contextWindow } : { omitted: start.omitted, contextWindow }),
+    ...(start.kind === 'transfer' ? { budget: start.budget, bytes: Buffer.byteLength(start.prompt, 'utf8'), contextWindow } : { contextWindow }),
   });
-  // A conversation that did not arrive whole was compacted, and the chat says so (a compaction
-  // ClikCode ran itself already did).
-  const carried = carriedLine(record.turns.length, start);
   // What the fresh thread holds only fitted, or not at all, is what recall searches (search/recall.ts).
-  if (carried) session.recallFrom = session.messages?.length ?? 0;
+  const needsRecall = start.kind === 'transfer';
+  if (needsRecall) session.recallFrom = session.messages?.length ?? 0;
   else delete session.recallFrom;
-  if (carried && options.reportCarry !== false && !rewrite) ctx.prompter?.activity(carried);
   if (rewrite) delete session.compaction!.rewrite;
   if (start.kind === 'native') {
     session.nativeSessionId = start.written.nativeId;
@@ -109,10 +102,7 @@ export async function takeUp(
  * produced nothing is taken up as the request alone. The answer is cleared,
  * or continued in a new paragraph. Returns what to send. */
 export async function retell(ctx: VendorTurnContext, request: string, edit: RetryEdit, wrote: boolean): Promise<string> {
-  // Retries on another account already produce one plain account-switch line.
-  // Repeating a second full "Carried N turns" activity on every failed account
-  // made one switch sequence look like many provider handoffs.
-  const prompt = await takeUp(ctx, request, { interrupted: wrote, withJournal: wrote, requestContext: ctx.requestContext, reportCarry: false });
+  const prompt = await takeUp(ctx, request, { interrupted: wrote, withJournal: wrote, requestContext: ctx.requestContext });
   continueAnswer(ctx, edit);
   return prompt;
 }

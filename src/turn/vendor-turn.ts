@@ -15,13 +15,8 @@ import { forgetNativeThread, restoreNativeThread } from '../session/native-threa
 import { nativeThreadCoverage, nativeThreadHoldsConversation } from './native-thread-continuity.js';
 import { StoreBehindError } from '../session/store-evidence.js';
 import { returnPrompt } from './thread-return.js';
-import { targetContextWindow, transferBudget } from './transfer.js';
-import { modelsDevFiles } from '../harness/accounts/goose-discovery.js';
 import { sessionTurnTransport } from '../harness/transport/select.js';
-import { maxPromptArgvBytes } from '../runtime/lazy-bridge.js';
-import { recordReachFor, writeFullRecord } from '../session/full-record.js';
 import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
-import { stateDirectory } from '../session/store/paths.js';
 import { createVendorTurnContext, type VendorTurnContext } from './vendor-turn-context.js';
 import { withMoveNote, withRoleNote } from './resource-notes.js';
 import { withCompactionNote } from './compaction-run.js';
@@ -53,7 +48,6 @@ async function settleThread(ctx: VendorTurnContext): Promise<void> {
     }
     if (coverage.kind === 'behind') {
       lifecycle('thread.behind-record', { harness: harness.command, missed: coverage.missed, thread: session.nativeSessionId });
-      ctx.prompter?.activity(`${harness.displayName}'s thread is ${coverage.missed} turn${coverage.missed === 1 ? '' : 's'} behind this conversation; taking the whole conversation up in a new thread.`);
       await closePersistentTransport(session.id);
       forgetNativeThread(session);
       broken = true;
@@ -92,15 +86,8 @@ async function startVendorTurn(ctx: VendorTurnContext): Promise<void> {
   // forgotten here, so the line below takes the conversation up afresh.
   await settleThread(ctx);
   if (returningThrough !== undefined && session.nativeSessionId) {
-    const transport = sessionTurnTransport(harness, session);
-    const argvBound = (transport === 'structured-cli' || transport === 'text-cli') && harness.turn?.promptInput !== 'stdin';
-    const contextWindow = await targetContextWindow(ctx.state.sessions, harness.command, ctx.model, modelsDevFiles()).catch(quiet('turn/vendor-turn'));
-    const budget = transferBudget({ ...(contextWindow ? { contextWindow } : {}), ...(argvBound ? { argvLimit: maxPromptArgvBytes() } : {}) });
-    const missed = ctx.baseMessages.slice(returningThrough);
-    if (missed.length) {
-      const reach = recordReachFor(reachesBuiltInMcp(harness, transport), await writeFullRecord({ ...session, pendingTurn: undefined }, stateDirectory()));
-      ctx.turnText = returnPrompt(session, ctx.baseMessages, returningThrough, ctx.turnText, budget, reach);
-      ctx.prompter?.activity(`${harness.displayName} was away from this conversation for ${missed.length} message${missed.length === 1 ? '' : 's'}; they are sent with this request.`);
+    if (ctx.baseMessages.length > returningThrough) {
+      ctx.turnText = returnPrompt(session, ctx.baseMessages, returningThrough, ctx.turnText);
     }
   }
   // A fresh native thread (no nativeSessionId yet) with prior ClikCode

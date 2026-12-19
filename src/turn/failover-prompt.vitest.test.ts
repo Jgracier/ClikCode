@@ -37,13 +37,13 @@ describe('failoverPromptRequest', () => {
     expect(failoverPromptRequest(prompt)).toBe('what servers are connected?');
   });
 
-  it('recovers the interrupted-turn request, touched files and all', () => {
+  it('recovers the interrupted-turn request without adding a file summary', () => {
     const session = {
       messages: history,
       pendingTurn: { prompt: 'keep going', startedAt: '', updatedAt: '', outputStarted: true, touchedFiles: ['/home/me/a.ts', '/home/me/b.ts'] },
     } as unknown as HarnessSession;
     const prompt = interruptedTurnFailoverPrompt(session);
-    expect(prompt).toContain('/home/me/a.ts');
+    expect(prompt).not.toContain('/home/me/a.ts');
     expect(failoverPromptRequest(prompt)).toBe(LEGACY_INTERRUPTED_TURN_REQUEST);
   });
 

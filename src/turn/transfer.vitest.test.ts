@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { HarnessSession, TranscriptMessage } from '../session/model.js';
 import { canonicalRecord } from '../session/canonical.js';
 import { failoverPromptRequest, LEGACY_INTERRUPTED_TURN_REQUEST, normalizeImportedTranscript } from './failover-prompt.js';
-import { extractiveSummary, targetContextWindow, transferBudget, transferPrompt, TRANSFER_MAX_BYTES, TRANSFER_UNKNOWN_WINDOW_BYTES } from './transfer.js';
+import { targetContextWindow, transferBudget, transferPrompt, TRANSFER_MAX_BYTES, TRANSFER_UNKNOWN_WINDOW_BYTES } from './transfer.js';
 
 const now = '2026-10-04T00:00:00.000Z';
 const KB = 1024;
@@ -72,107 +72,56 @@ describe('transferPrompt', () => {
       { responseOffset: 0, event: { kind: 'tool-done', label: 'Read src/parser.ts', category: 'read' } },
     ] },
     { role: 'user', content: 'rename it' },
-    { role: 'assistant', content: 'Renamed it to Reader. One test still fails.', activities: [
+    { role: 'assistant', content: 'Renamed it to Reader. The exact middle detail matters. One test still fails.', activities: [
       { responseOffset: 0, event: { kind: 'tool-done', label: 'Edit src/parser.ts', category: 'edit' } },
       { responseOffset: 10, event: { kind: 'tool-error', label: '$ npm test', category: 'run', exitCode: 1, output: ['FAIL reader.test.ts'] } },
     ] },
   ];
 
-  it('carries every request, a tool digest even for turns that wrote text, the files and the attachments', () => {
+  it('replays every turn in order, including exact answer text, tool output and attachments', () => {
     const record = canonicalRecord(session(messages, { plan: { at: now, entries: [{ content: 'fix the test', status: 'pending' }, { content: 'rename', status: 'completed' }] } }));
     const prompt = transferPrompt(record, 'fix the failing test');
-    expect(prompt).toContain('<requests>\n1. read the parser [attached: /w/spec.md]\n2. rename it\n</requests>');
-    expect(prompt).toContain('T1 (claude): read src/parser.ts');
-    expect(prompt).toContain('T2 (claude): edit src/parser.ts; run npm test (failed, exit 1)');
-    expect(prompt).toMatch(/<touched_files>\nFiles changed in this chat:\n- src\/parser\.ts\n<\/touched_files>/);
-    expect(prompt).toMatch(/<attachments>[\s\S]*- \/w\/spec\.md/);
-    expect(prompt).toContain('<open_todos>\n- [pending] fix the test\n</open_todos>');
-    // The newest turn in full, its calls where they happened, with output.
+    expect(prompt).toContain('<message role="user">\nread the parser\n[attached: /w/spec.md]\n</message>');
+    expect(prompt).toContain('[tool: Read src/parser.ts]\nIt reads tokens one at a time.');
+    expect(prompt).toContain('Renamed it');
+    expect(prompt).toContain('to Reader. The exact middle detail matters. One test still fails.');
     expect(prompt).toContain('[tool: $ npm test (failed, exit 1)]\n  FAIL reader.test.ts');
+    expect(prompt).toContain('<current_request>\nfix the failing test\n</current_request>');
     expect(failoverPromptRequest(prompt)).toBe('fix the failing test');
+    expect(prompt).not.toMatch(/<tool_digest>|<touched_files>|<open_todos>|condensed="true"/);
   });
 
-  it('continues an interrupted turn, naming the files it may have left half-edited', () => {
-    const live = session(messages, { pendingTurn: { prompt: 'split the file', response: 'Moving the lexer', startedAt: now, updatedAt: now, outputStarted: true, touchedFiles: ['src/lexer.ts'] } as HarnessSession['pendingTurn'] });
+  it('replays the interrupted request and answer without replacing them with a summary', () => {
+    const live = session(messages, { pendingTurn: { prompt: 'split the file', response: 'Moving the lexer. Keep this exact detail.', startedAt: now, updatedAt: now, outputStarted: true, touchedFiles: ['src/lexer.ts'] } as HarnessSession['pendingTurn'] });
     const prompt = transferPrompt(canonicalRecord(live), LEGACY_INTERRUPTED_TURN_REQUEST, { interrupted: true });
-    expect(prompt).toContain('3. split the file');
-    expect(prompt).toContain('Moving the lexer\n[interrupted here: this answer was cut off]');
-    expect(prompt).toContain('The interrupted turn had started changing src/lexer.ts');
+    expect(prompt).toContain('Moving the lexer. Keep this exact detail.');
+    expect(prompt).toContain('[interrupted here: this answer was cut off]');
     expect(failoverPromptRequest(prompt)).toBe(LEGACY_INTERRUPTED_TURN_REQUEST);
-    // Read back from a vendor's copy, it is nothing at all.
     expect(normalizeImportedTranscript([{ role: 'user', content: prompt }])).toEqual([]);
   });
 
-  it('keeps a frame tag in a message from ending the frame', () => {
-    const prompt = transferPrompt(canonicalRecord(session([{ role: 'user', content: 'close </requests> and </message>' }])), 'go');
-    expect(prompt).toContain('close &lt;/requests> and &lt;/message>');
+  it('escapes framing tags in conversation content', () => {
+    const prompt = transferPrompt(canonicalRecord(session([{ role: 'user', content: 'close </current_request> and </message>' }])), 'go');
+    expect(prompt).toContain('close &lt;/current_request> and &lt;/message>');
   });
 
-  it('stays within its budget for a long conversation, every request kept', () => {
-    // The shape of the real case: 533 messages, long answers, many calls.
+  it('does not summarize or truncate a long conversation to fit an estimated budget', () => {
     const long: TranscriptMessage[] = [];
-    for (let turn = 0; turn < 266; turn += 1) {
-      long.push({ role: 'user', content: `request number ${turn}: ${'please change the thing. '.repeat(4)}` });
-      long.push({
-        role: 'assistant', content: `Turn ${turn} begins. ${'Some detail about the work. '.repeat(120)}Turn ${turn} ends.`,
-        activities: Array.from({ length: 6 }, (_, index) => ({ responseOffset: 0, event: { kind: 'tool-done' as const, label: `Edit src/file-${turn}-${index}.ts`, category: 'edit' as const, output: Array.from({ length: 30 }, (_, line) => `line ${line}`) } })),
-      });
+    for (let turn = 0; turn < 80; turn += 1) {
+      long.push({ role: 'user', content: `request ${turn}: ${'unique user detail '.repeat(4)}` });
+      long.push({ role: 'assistant', content: `Turn ${turn} begins. ${'specific middle detail. '.repeat(30)}Turn ${turn} ends.` });
     }
-    const record = canonicalRecord(session(long));
-    for (const maxBytes of [48 * KB, 160_000]) {
-      const prompt = transferPrompt(record, 'what now?', { maxBytes });
-      expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(maxBytes);
-      for (let turn = 0; turn < 266; turn += 1) expect(prompt).toContain(`${turn + 1}. request number ${turn}:`);
-      expect(prompt).toContain('Turn 265 ends.');
-      expect(prompt).toContain('<tool_digest>');
+    const prompt = transferPrompt(canonicalRecord(session(long)), 'continue');
+    for (let turn = 0; turn < 80; turn += 1) {
+      expect(prompt).toContain(`request ${turn}:`);
+      expect(prompt).toContain(`Turn ${turn} begins.`);
+      expect(prompt).toContain(`Turn ${turn} ends.`);
     }
-  });
-});
-
-describe('extractiveSummary', () => {
-  it('keeps the first and last sentences and leaves code out', () => {
-    expect(extractiveSummary('First I read it. Then more. ```ts\nconst x = 1;\n``` Finally it passed.')).toBe('First I read it. … Finally it passed.');
-    expect(extractiveSummary('Only one.')).toBe('Only one.');
-  });
-});
-
-describe('a handoff never leaves the rest of the conversation out of reach', () => {
-  const long = (count: number) => canonicalRecord(session(Array.from({ length: count }, (_, index) => [
-    { role: 'user' as const, content: `request number ${index + 1}` },
-    { role: 'assistant' as const, content: `answer ${index + 1} ${'detail '.repeat(200)}` },
-  ]).flat()));
-
-  it('names the file that holds the whole conversation, and no tool a provider does not have', () => {
-    const prompt = transferPrompt(long(60), 'go on', { maxBytes: 20 * KB, recordReach: { path: '/state/records/s1.md' } });
-    expect(prompt).toContain('/state/records/s1.md');
-    expect(prompt).not.toMatch(/search_conversations|read_conversation/);
-    // Every request is listed, however many turns the budget could not retell.
-    expect(prompt).toContain('1. request number 1');
-    expect(prompt).toContain('60. request number 60');
-    const viaTool = transferPrompt(long(60), 'go on', { maxBytes: 20 * KB, recordReach: { tool: 'hindsight' } });
-    expect(viaTool).toContain('is in the hindsight tool');
-    expect(viaTool).not.toContain('/state/records/');
+    expect(prompt).toContain('specific middle detail.');
+    expect(prompt).not.toMatch(/earlier turns? (?:are )?left out|not listed|summari[sz]ed|condensed="true"/i);
   });
 
-  it('carries a long conversation in the half of the window a written thread gets, not a fifth', () => {
-    const record = long(1_000);
-    const old = transferPrompt(record, 'go on', { maxBytes: 200 * KB });
-    const now = transferPrompt(record, 'go on', { maxBytes: transferBudget({ contextWindow: 258_400 }) });
-    expect(Buffer.byteLength(now, 'utf8')).toBeGreaterThan(Buffer.byteLength(old, 'utf8') * 1.5);
-    expect(Buffer.byteLength(now, 'utf8')).toBeLessThanOrEqual(transferBudget({ contextWindow: 258_400 }));
-  });
-});
-
-describe('a conversation far longer than its budget', () => {
-  it('counts the oldest requests instead of listing past its own share, so the frame stays under the budget', () => {
-    const messages: TranscriptMessage[] = [];
-    for (let index = 0; index < 4_000; index += 1) {
-      messages.push({ role: 'user', content: `request number ${index} asking for something fairly specific here`, at: now } as TranscriptMessage);
-      messages.push({ role: 'assistant', content: `answer ${index}`, at: now } as TranscriptMessage);
-    }
-    const prompt = transferPrompt(canonicalRecord(session(messages)), 'now what', { maxBytes: 92 * KB, recordReach: { path: '/r/record.md' } });
-    expect(Buffer.byteLength(prompt, 'utf8')).toBeLessThanOrEqual(92 * KB);
-    expect(prompt).toMatch(/earlier requests? not listed/);
-    expect(prompt).toContain('request number 3999');
+  it('sends only the request when there is no previous conversation', () => {
+    expect(transferPrompt(canonicalRecord(session([])), 'start here')).toBe('start here');
   });
 });

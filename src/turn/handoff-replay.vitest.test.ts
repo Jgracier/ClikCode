@@ -96,12 +96,12 @@ describe("the first vendor turn after a provider switch", () => {
     expect(wire).toContain('renamed it to Reader');
     expect(wire).toContain('now run the focused test');
     expect(wire!.indexOf('renamed it to Reader')).toBeLessThan(wire!.indexOf('now run the focused test'));
-    // The transfer, not a bare replay: every request, the calls of a turn
-    // that also wrote text, the files it changed, what was attached.
-    expect(wire).toContain('<requests>\n1. rename the parser');
-    expect(wire).toMatch(/<tool_digest>[\s\S]*edit src\/parser\.ts; run npm test \(failed, exit 1\)/);
-    expect(wire).toMatch(/<touched_files>[\s\S]*- src\/parser\.ts/);
-    expect(wire).toMatch(/<attachments>[\s\S]*spec\.md/);
+    // It is the same dialogue, including tool output and attachments, with no
+    // condensed handoff summary or extra changed-files section.
+    expect(wire).toContain('<message role="user">\nrename the parser\n[attached: ');
+    expect(wire).toContain('[tool: Edit src/parser.ts]');
+    expect(wire).toContain('[tool: $ npm test (failed, exit 1)]\n  1 failing');
+    expect(wire).not.toMatch(/<requests>|<tool_digest>|<touched_files>|<attachments>/);
   }, 30_000);
 
   it('sends the user own request with its partial answer carried into "Resume in"', async () => {

@@ -25,7 +25,6 @@ import { fullRecordNote, recordReachLabel, type RecordReach } from '../session/f
 import type { NativeSessionEnvironment, NativeThreadWriter, NativeThreadWritten } from '../session/discovery/stores.js';
 import { modelProvider } from '../runtime/lazy-bridge.js';
 import { BYTES_PER_TOKEN, transferBudget, transferPrompt } from './transfer.js';
-import { COMPACTED } from './compaction.js';
 
 /** The model runs behind a provider that keeps no history between one-shot
  * turns (catalog `turn.statelessProviders`: Goose's `claude-code`). Its
@@ -61,7 +60,7 @@ export function rememberStatelessRoute(
 
 type ThreadStart =
   /** Resume `written.nativeId`; send `prompt` (the request itself). */
-  | { kind: 'native'; written: NativeThreadWritten; prompt: string; omitted: number; summarised: number }
+  | { kind: 'native'; written: NativeThreadWritten; prompt: string }
   /** A fresh thread; send `prompt` (the transfer, ending in the request). */
   | { kind: 'transfer'; prompt: string; budget: number };
 
@@ -88,15 +87,8 @@ export interface ThreadStartInput {
   session?: { statelessRoutes?: readonly string[] };
   /** The writer for this harness, if any (registry: nativeSessionStore). */
   writer?: NativeThreadWriter;
-  /** Where the whole conversation is (session/full-record.ts): the hindsight
-   * tool or the record file, named in whatever a handoff leaves out, so
-   * nothing is out of reach. A summary a provider made is never put in place
-   * of turns: it is the provider's own, and a handoff carries the
-   * conversation itself. */
-  recordReach?: RecordReach;
   /** The installed vendor build (first line of `--version`). */
   version?: () => Promise<string | undefined>;
-  displayName?: (harness: string) => string | undefined;
   /** Told why a writer was not used, for the lifecycle log. */
   onFallback?: (reason: string) => void;
 }
@@ -271,7 +263,7 @@ export function fitRecord(record: CanonicalRecord, maxBytes: number, options: { 
   return { record: { ...record, turns: [{ ...kept[0]!, user: `${note}${kept[0]!.user}` }, ...kept.slice(1)] }, omitted: first, summarised };
 }
 
-async function written(input: ThreadStartInput): Promise<{ written: NativeThreadWritten; omitted: number; summarised: number } | undefined> {
+async function written(input: ThreadStartInput): Promise<{ written: NativeThreadWritten } | undefined> {
   const writer = input.writer;
   if (!writer || !input.record.turns.length) return undefined;
   if (keepsNoHistory(input.harness, input.model, input.session)) {
@@ -287,12 +279,9 @@ async function written(input: ThreadStartInput): Promise<{ written: NativeThread
       input.onFallback?.(`${input.harness.command} ${context.version ?? '(version unknown)'} is not a build its thread writer was verified against (${writer.testedVersions.join(', ') || 'none'})`);
       return undefined;
     }
-    // No note of which provider ran which turns is written into the vendor's
-    // thread: it is the vendor's own. Only what was left out is said.
-    const fitted = fitRecord(input.record, nativeThreadBudget(input.contextWindow, input.capTokens), input.recordReach ? { recordReach: input.recordReach } : {});
-    const result = await writer.write(fitted.record, context);
+    const result = await writer.write(input.record, context);
     if (!result?.nativeId) input.onFallback?.(`${input.harness.command} thread writer declined`);
-    return result?.nativeId ? { written: result, omitted: fitted.omitted, summarised: fitted.summarised } : undefined;
+    return result?.nativeId ? { written: result } : undefined;
   } catch (error) {
     // fail-open-ok: a transfer always works; a writer is an improvement on it.
     input.onFallback?.(`${input.harness.command} thread writer failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -310,16 +299,6 @@ export async function startConversationThread(input: ThreadStartInput): Promise<
   });
   return {
     kind: 'transfer', budget,
-    prompt: transferPrompt(input.record, input.request, {
-      maxBytes: budget, interrupted: input.interrupted, ...(input.displayName ? { displayName: input.displayName } : {}),
-      ...(input.recordReach ? { recordReach: input.recordReach } : {}),
-    }),
+    prompt: transferPrompt(input.record, input.request, { interrupted: input.interrupted }),
   };
-}
-
-/** What a person is told when a conversation is taken up by a provider and it did not all go in
- * as it was (retold, or fitted to the window): that it was compacted. Undefined when it went in whole. */
-export function carriedLine(turns: number, start: ThreadStart): string | undefined {
-  if (!turns) return undefined;
-  return start.kind === 'transfer' || start.omitted || start.summarised ? COMPACTED : undefined;
 }
