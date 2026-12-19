@@ -2,7 +2,7 @@
 import { refreshAcpAgent } from '../harness/transport/native/install.js';
 import { clearNativeHarnessInspectionCache } from '../harness/transport/native/inspect.js';
 import { diagnostic, lifecycle, quiet } from '../runtime/lifecycle-log.js';
-import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../harness/definition.js';
+import type { AiHarnessAccount, AiHarnessPermissionMode, AiLocalHarnessDefinition } from '../harness/definition.js';
 import type { LiveSettings } from './live-settings.js';
 import type { HarnessSession } from '../session/model.js';
 import type { HarnessTurnObserver } from '../harness/events/turn-observer.js';
@@ -33,6 +33,8 @@ export async function runVendorSessionAttempt(input: {
   account: AiHarnessAccount;
   session: HarnessSession;
   transport: Extract<HarnessTurnTransport, 'acp' | 'codex-app-server'>;
+  /** The turn's mode (VendorTurnContext.permissionMode): the chat's setting as this harness takes it here. */
+  permissionMode: AiHarnessPermissionMode;
   turnText: string;
   /** Recall is still adding to the request: the vendor is started up to its prompt meanwhile, then `finalText()` is sent (vendor-turn.ts). */
   textReady?: Promise<void>;
@@ -50,7 +52,7 @@ export async function runVendorSessionAttempt(input: {
   onSessionId: (id: string) => Promise<void>;
   runCli: () => Promise<NativeTurnResult>;
 }): Promise<NativeTurnResult> {
-  const { harness, account, session, transport, model, environment, compactConfig, images, signal, run, checkpoint, sharedObserver, effort, onSessionId, runCli } = input;
+  const { harness, account, session, transport, permissionMode, model, environment, compactConfig, images, signal, run, checkpoint, sharedObserver, effort, onSessionId, runCli } = input;
   const prompter = run.prompter;
   let turnText = input.turnText;
   let result: NativeTurnResult;
@@ -94,7 +96,7 @@ export async function runVendorSessionAttempt(input: {
       };
       result = persistent ? await (persistent.session as CodexSession).runTurn(codexInput) : await runCodexAppServerTurn(codexInput);
     } else {
-      const acpLaunch = acpLaunchInput({ harness, account, session, model, effort, environment, checkpoint, prompter, live: run.liveSettings });
+      const acpLaunch = acpLaunchInput({ harness, account, session, permissionMode, model, effort, environment, checkpoint, prompter, live: run.liveSettings });
       await settleText(() => (persistent!.session as AcpSession).runTurn({ ...acpLaunch, prompt: '', prepareOnly: true, signal, onSessionId }));
       const acpInput: AcpTurnInput = {
         ...acpLaunch,
@@ -191,13 +193,13 @@ export async function runVendorSessionAttempt(input: {
  * what the session is set to. One builder for a turn and for a failover's
  * standby (prepareAcpStandby), so the standby is the child the turn wants. */
 function acpLaunchInput(input: {
-  harness: AiLocalHarnessDefinition; account: AiHarnessAccount; session: HarnessSession; model: string | null; effort?: string;
+  harness: AiLocalHarnessDefinition; account: AiHarnessAccount; session: HarnessSession; permissionMode: AiHarnessPermissionMode; model: string | null; effort?: string;
   environment: Record<string, string>;
   checkpoint?: DurableTurnCheckpoint; prompter?: TurnRunOptions['prompter']; live?: LiveSettings;
 }): Omit<AcpTurnInput, 'prompt'> {
-  const { harness, account, session, model, effort, environment, checkpoint, prompter, live } = input;
+  const { harness, account, session, permissionMode, model, effort, environment, checkpoint, prompter, live } = input;
   const declaredOptions = localHarnessCapabilityManifest(harness).options;
-  const launch = harnessAcpLaunch(harness, { model, effort, permissionMode: turnPermissionMode(harness, session.permissionMode) });
+  const launch = harnessAcpLaunch(harness, { model, effort, permissionMode });
   if (!launch) throw new Error(`${harness.displayName} does not declare an ACP launch`);
   // A harness whose plan mode is an ACP session mode (acp.planModeId) no longer takes it as a launch
   // option: a chat that stored the old option (Droid `spec-mode`, Cline/Command Code `plan`) keeps its
@@ -227,7 +229,7 @@ function acpLaunchInput(input: {
     argv: launch.modeArgv, optionPlacement: launch.optionPlacement,
     extraArgv: [...launch.optionArgv, ...optionArgv],
     ...(session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}),
-    cwd: session.workspace!, model, effort, permissionMode: turnPermissionMode(harness, session.permissionMode),
+    cwd: session.workspace!, model, effort, permissionMode,
     ...(live ? { liveSettings: live } : {}),
     ...(live ? { currentPermissionMode: async () => live.permissionMode && turnPermissionMode(harness, live.permissionMode) } : {}),
     ...(additionalDirectories.length ? { additionalDirectories } : {}),
@@ -269,7 +271,7 @@ function standbyOf(
  * then starts at the prompt. The thread must already be in its profile. */
 export function prepareAcpStandby(input: {
   harness: AiLocalHarnessDefinition; account: AiHarnessAccount; session: HarnessSession; model: string | null; effort?: string;
-  environment: Record<string, string>;
+  environment: Record<string, string>; permissionMode: AiHarnessPermissionMode;
 }): Promise<boolean> {
   const launch = acpLaunchInput(input);
   return standbyOf(input, 'acp', async (child) => { await (child as AcpSession).runTurn({ ...launch, prompt: '', initializeOnly: true }); });
@@ -280,14 +282,15 @@ export function prepareAcpStandby(input: {
  * (worker/cache-keepwarm.ts). Returns the cache figures the provider reported. */
 export async function pingPromptCache(input: {
   harness: AiLocalHarnessDefinition; account: AiHarnessAccount; session: HarnessSession; copyId: string;
+  permissionMode: AiHarnessPermissionMode;
   model: string | null; effort?: string; environment: Record<string, string>; signal?: AbortSignal;
   onUsage?: (usage: TurnUsage) => void;
 }): Promise<TurnUsage> {
   const { nativeSessionPreallocated: _fresh, ...rest } = input.session;
-  const session: HarnessSession = { ...rest, nativeSessionId: input.copyId, permissionMode: 'ask' };
+  const session: HarnessSession = { ...rest, nativeSessionId: input.copyId };
   let usage: TurnUsage = {};
   await runAcpTurn({
-    ...acpLaunchInput({ ...input, session }),
+    ...acpLaunchInput({ ...input, session, permissionMode: input.permissionMode }),
     prompt: 'ClikCode keeping this conversation\'s cache warm, not a request: reply with only the word ok.',
     signal: input.signal,
     onUsage: (reported) => { usage = { ...usage, ...reported }; input.onUsage?.(usage); },
@@ -346,6 +349,7 @@ export function prepareCodexStandby(input: {
  * opens its own, as it would have. */
 export async function prepareVendorAhead(input: {
   harness: AiLocalHarnessDefinition; account: AiHarnessAccount; session: HarnessSession; transport: 'acp' | 'codex-app-server';
+  permissionMode: AiHarnessPermissionMode;
   model: string | null; effort?: string; environment: Record<string, string>; compactConfig?: Record<string, unknown>;
 }): Promise<void> {
   const { harness, account, session, transport, environment } = input;

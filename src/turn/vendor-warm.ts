@@ -21,6 +21,7 @@ import { harnessCanRunTurns, localHarnessForCommand } from '../runtime/lazy-brid
 import { inspectNativeHarness } from '../harness/transport/native/inspect.js';
 import { sessionTurnTransport } from '../harness/transport/select.js';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { turnPermissionOf } from './turn-permission.js';
 import { sessionTranscriptMessages } from './checkpoint.js';
 import { turnBackendForAccount } from './account-routing.js';
 import { turnEnvironment } from './turn-environment.js';
@@ -79,7 +80,7 @@ export async function warmVendor(sessionId: string): Promise<boolean> {
     const ctx = { state, session, harness, account, model: session.model, checkpoint: { persistNow } } as unknown as VendorTurnContext;
     await takeUp(ctx, '', { interrupted: false, withJournal: false });
   }
-  await prepareVendorAhead({ harness, account, session: session as HarnessSession, transport, model: session.model, ...(session.effort ? { effort: session.effort } : {}), environment, compactConfig: threshold.config });
+  await prepareVendorAhead({ harness, account, session: session as HarnessSession, transport, permissionMode: turnPermissionOf(session as HarnessSession, harness), model: session.model, ...(session.effort ? { effort: session.effort } : {}), environment, compactConfig: threshold.config });
   lifecycle('worker.warm', { harness: harness.command, transport, thread: Boolean(session.nativeSessionId), ms: Date.now() - startedAt });
   return true;
 }

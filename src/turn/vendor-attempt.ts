@@ -16,7 +16,6 @@ import { signInForTurn } from './vendor-sign-in.js';
 import { openFailoverStandby } from './vendor-standby.js';
 import type { VendorObserver, VendorTransport } from './vendor-observer.js';
 import { turnEffort, type VendorTurnContext } from './vendor-turn-context.js';
-import { turnPermissionMode } from './turn-permission.js';
 import { compactThresholdLaunch } from './compaction-run.js';
 
 /** What an attempt did, for the recovery or the completion that follows it. */
@@ -41,7 +40,7 @@ async function prepareAttempt(ctx: VendorTurnContext) {
   // A vendor with an auto-compaction threshold of its own compacts at ClikCode's, mid-turn.
   const threshold = await compactThresholdLaunch(harness, ctx.state, ctx.model ?? session.reported?.model ?? null, session);
   const environment = {
-    ...turnEnvironment(harness, ctx.account, turnPermissionMode(harness, session.permissionMode)),
+    ...turnEnvironment(harness, ctx.account, ctx.permissionMode),
     // Goose on another agent's CLI runs it as one of the user's own accounts.
     ...gooseDrivenEnvironment(harness, ctx.model, ctx.state.accounts, localHarnessForCommand),
     ...threshold.environment,
@@ -80,7 +79,7 @@ export async function runAttempt(ctx: VendorTurnContext, observer: VendorObserve
       throw new Error(`Image attachments are not available for ${harness.displayName} over its CLI. Clear them with /attachments clear.`);
     }
     return runVendorCliAttempt({
-      harness, session, turnText: withWorkspaceNote(harness, ctx.turnText, session.workspace), model: ctx.model, environment,
+      harness, session, permissionMode: ctx.permissionMode, turnText: withWorkspaceNote(harness, ctx.turnText, session.workspace), model: ctx.model, environment,
       images: ctx.images, signal: ctx.signal, run: ctx.run, checkpoint,
       effort: turnEffort(ctx), sharedObserver: observer.sharedObserver,
       onOutputStart: () => { cliOutputStarted = true; },
@@ -93,7 +92,7 @@ export async function runAttempt(ctx: VendorTurnContext, observer: VendorObserve
       result = await runStructuredCliTurn();
     } else {
       result = await runVendorSessionAttempt({
-        harness, account: ctx.account, session, transport, turnText: withWorkspaceNote(harness, ctx.turnText, session.workspace), textReady: ctx.textReady, finalText: () => withWorkspaceNote(harness, ctx.turnText, session.workspace), model: ctx.model, environment, compactConfig,
+        harness, account: ctx.account, session, transport, permissionMode: ctx.permissionMode, turnText: withWorkspaceNote(harness, ctx.turnText, session.workspace), textReady: ctx.textReady, finalText: () => withWorkspaceNote(harness, ctx.turnText, session.workspace), model: ctx.model, environment, compactConfig,
         images: ctx.images, signal: ctx.signal, run: ctx.run, checkpoint,
         sharedObserver: observer.sharedObserver, effort: turnEffort(ctx), onSessionId: observer.onSessionId,
         runCli: runStructuredCliTurn,

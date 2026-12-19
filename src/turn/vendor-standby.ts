@@ -9,7 +9,6 @@ import { prepareAcpStandby, prepareCodexStandby } from './vendor-session-attempt
 import { compactThresholdLaunch } from './compaction-run.js';
 import type { VendorTransport } from './vendor-observer.js';
 import { turnEffort, type VendorTurnContext } from './vendor-turn-context.js';
-import { turnPermissionMode } from './turn-permission.js';
 
 /** How much of a window an account has used before a turn on it opens a
  * standby for the account a failover would move to: a second vendor child
@@ -50,7 +49,7 @@ export function openFailoverStandby(ctx: VendorTurnContext, transport: VendorTra
   attempt.standbyOpened = true;
   const standbyFor = standbyAccountFor(state, account);
   if (!standbyFor) return;
-  const permission = turnPermissionMode(harness, session.permissionMode);
+  const permission = ctx.permissionMode;
   void (async () => {
     lifecycle('worker.standby', { harness: harness.command, account: standbyFor.id.slice(0, 8), process: persistentStandby });
     // Launched as the turn it stands by for would be, threshold included (vendor-attempt.ts prepareAttempt).
@@ -61,7 +60,7 @@ export function openFailoverStandby(ctx: VendorTurnContext, transport: VendorTra
       return;
     }
     await prepareAcpStandby({
-      harness, account: standbyFor, session, model, effort: turnEffort(ctx), environment: standbyEnvironment,
+      harness, account: standbyFor, session, permissionMode: permission, model, effort: turnEffort(ctx), environment: standbyEnvironment,
     });
   })().catch(quiet('turn/vendor-standby'));
 }

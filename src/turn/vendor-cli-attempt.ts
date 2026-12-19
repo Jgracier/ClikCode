@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import type { AiLocalHarnessDefinition } from '../harness/definition.js';
+import type { AiHarnessPermissionMode, AiLocalHarnessDefinition } from '../harness/definition.js';
 import type { HarnessTurnObserver } from '../harness/events/turn-observer.js';
 import type { HarnessSession } from '../session/model.js';
 import type { DurableTurnCheckpoint } from './turn-journal.js';
@@ -31,7 +31,6 @@ import { stateDirectory } from '../session/store/paths.js';
 import { maxPromptArgvBytes, nativeHarnessTurnArgv, promptExceedsArgvLimit } from '../runtime/lazy-bridge.js';
 import { reportEndedWork, vendorBackgroundTurnHandlerFor } from './vendor-process.js';
 import { turnCancelledError } from '../agent/cancellation.js';
-import { turnPermissionMode } from './turn-permission.js';
 
 function insideGitRepository(folder: string): boolean {
   for (let directory = resolve(folder); ; directory = dirname(directory)) {
@@ -43,6 +42,8 @@ function insideGitRepository(folder: string): boolean {
 export async function runVendorCliAttempt(input: {
   harness: AiLocalHarnessDefinition;
   session: HarnessSession;
+  /** The turn's mode (VendorTurnContext.permissionMode): the chat's setting as this harness takes it here. */
+  permissionMode: AiHarnessPermissionMode;
   turnText: string;
   model: string | null;
   environment: Record<string, string>;
@@ -91,7 +92,7 @@ export async function runVendorCliAttempt(input: {
   const argv = nativeHarnessTurnArgv(harness, {
     prompt: turnText, nativeSessionId: session.nativeSessionId, createdHere,
     model, workspace: session.workspace, effort,
-    permissionMode: turnPermissionMode(harness, session.permissionMode), images, options: session.harnessOptions,
+    permissionMode: input.permissionMode, images, options: session.harnessOptions,
   });
   if (turn.outsideRepoArgv && !insideGitRepository(session.workspace ?? process.cwd())) argv.unshift(...turn.outsideRepoArgv);
   // Persist an allocated native identity before the provider starts so an

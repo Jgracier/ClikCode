@@ -2,7 +2,7 @@
 import { accountSignedOutOnDisk } from '../commands/account.js';
 import { diagnostic } from '../runtime/lifecycle-log.js';
 import type { HarnessSession, HarnessState } from '../session/model.js';
-import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../harness/definition.js';
+import type { AiHarnessAccount, AiHarnessPermissionMode, AiLocalHarnessDefinition } from '../harness/definition.js';
 import { resolveNativeModel } from '../harness/accounts/model-catalog.js';
 import { accountRefusesModel } from '../harness/accounts/model-refusals.js';
 import { ensureNativeHarness } from '../harness/transport/native/inspect.js';
@@ -14,6 +14,7 @@ import { startTurnCheckpoint, type DurableTurnCheckpoint } from './turn-journal.
 import type { TurnObserver } from './observer.js';
 import type { AccountTurnInput, TurnRunOptions } from './session-turn.js';
 import { withResourceNotes } from './resource-notes.js';
+import { turnPermissionOf } from './turn-permission.js';
 
 /** What this turn has already tried: each recovery runs once per turn (or,
  * for a fresh native thread, once per account). */
@@ -33,6 +34,9 @@ export interface VendorTurnContext {
   readonly state: HarnessState;
   readonly session: HarnessSession;
   readonly harness: AiLocalHarnessDefinition;
+  /** The mode this turn runs with, as turn-permission.ts resolves it (a mode the harness refuses on
+   *  this machine is downgraded here, once): every launch path reads this, not the chat's raw setting. */
+  readonly permissionMode: AiHarnessPermissionMode;
   readonly text: string;
   readonly startedAt: number;
   readonly signal: AbortSignal | undefined;
@@ -120,7 +124,7 @@ export async function createVendorTurnContext(input: AccountTurnInput): Promise<
     signedOutOnDisk: accountSignedOutOnDisk,
   });
   const context: VendorTurnContext = {
-    state, session, harness, text, startedAt, signal, run, prompter, checkpoint, accounts,
+    state, session, harness, permissionMode: turnPermissionOf(session, harness), text, startedAt, signal, run, prompter, checkpoint, accounts,
     requestContext: prepared.textContext, images, cliCarriesImages,
     get baseMessages() { return (baseMessages ??= sessionTranscriptMessages(session)); },
     account: input.account, model, turnText: withResourceNotes(session.id, turnText), askedText: turnText,

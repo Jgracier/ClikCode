@@ -21,6 +21,7 @@ import { writeState } from '../session/state/write.js';
 import { locateNativeSessionFile } from '../session/discovery/registry.js';
 import { sessionHarness } from '../tui/slash/context.js';
 import { sessionTurnTransport } from '../harness/transport/select.js';
+import { turnPermissionOf } from '../turn/turn-permission.js';
 import { turnEnvironment } from '../turn/turn-environment.js';
 import { pingPromptCache } from '../turn/vendor-session-attempt.js';
 import { recordInvocation } from '../turn/turn-output.js';
@@ -155,7 +156,7 @@ async function ping(sessionId: string, signal: AbortSignal): Promise<boolean> {
   try {
     await writeFile(copy, (await readFile(source.path, 'utf8')).replaceAll(nativeId, copyId), { mode: 0o600 });
     if (signal.aborted) return false;
-    usage = await pingPromptCache({ harness, account, session, copyId, model: session.model ?? null, effort: session.effort, environment, signal, onUsage: (reported) => { usage = reported; } });
+    usage = await pingPromptCache({ harness, account, session, copyId, permissionMode: turnPermissionOf(session, harness), model: session.model ?? null, effort: session.effort, environment, signal, onUsage: (reported) => { usage = reported; } });
     const effective = cachePingEffective(usage, session.lastUsage?.contextUsed ?? KEEP_WARM_ABOVE_TOKENS);
     lifecycle('worker.cache-ping', { ms: Date.now() - started, effective, ...usage });
     return effective;
