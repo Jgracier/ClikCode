@@ -108,7 +108,9 @@ export async function createVendorTurnContext(input: AccountTurnInput): Promise<
   session.nativeHarness = harness.command;
   session.provider = harness.provider;
   session.workspace ??= process.cwd();
-  const baseMessages = sessionTranscriptMessages(session);
+  // Persistent vendor threads already own their history. Materialize ClikCode's
+  // transcript only when a handoff or fresh thread actually needs replay.
+  let baseMessages: ReturnType<typeof sessionTranscriptMessages> | undefined;
   const checkpoint = await startTurnCheckpoint(state, session, text, run);
   const accounts = turnAccounts({
     state, session, prompter, matchesBackend: (item) => turnBackendForAccount(item) === 'vendor',
@@ -119,7 +121,8 @@ export async function createVendorTurnContext(input: AccountTurnInput): Promise<
   });
   const context: VendorTurnContext = {
     state, session, harness, text, startedAt, signal, run, prompter, checkpoint, accounts,
-    requestContext: prepared.textContext, images, cliCarriesImages, baseMessages,
+    requestContext: prepared.textContext, images, cliCarriesImages,
+    get baseMessages() { return (baseMessages ??= sessionTranscriptMessages(session)); },
     account: input.account, model, turnText: withResourceNotes(session.id, turnText), askedText: turnText,
     attempt: { authRetried: false, standbyOpened: false, nativeThreadRetried: false },
   };
