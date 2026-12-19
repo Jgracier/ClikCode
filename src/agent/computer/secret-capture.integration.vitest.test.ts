@@ -151,11 +151,11 @@ it.skipIf(!enabled)('presses the page\'s own Copy button by itself and ignores o
     const state = globalThis as unknown as { clipboardReads: number };
     state.clipboardReads = 0;
     navigator.clipboard.readText = async () => { state.clipboardReads++; return 'unrelated-token-0000-1111'; };
-  }, undefined, undefined, false);
+  });
   const result = await captureSecret({ stateDir, page: tab, name: 'copied', ask: neverAsked });
   expect(result).toMatchObject({ length: KEY.length, found: true });
   expect(await readNamedSecret(stateDir, 'copied')).toBe(KEY);
-  expect(await tab.evaluate(() => (globalThis as unknown as { clipboardReads: number }).clipboardReads, undefined, undefined, false)).toBe(0);
+  expect(await tab.evaluate(() => (globalThis as unknown as { clipboardReads: number }).clipboardReads)).toBe(0);
 }, 60_000);
 
 it.skipIf(!enabled)('takes a pasted key', async () => {

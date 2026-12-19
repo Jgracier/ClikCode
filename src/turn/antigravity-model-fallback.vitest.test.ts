@@ -3,6 +3,7 @@ import { localHarnessForCommand } from '@clikcode/router/ai-local-harness';
 import type { HarnessSession } from '../session/model.js';
 import type { AiHarnessAccount } from '../harness/definition.js';
 import { sessionTurnTransport } from '../harness/transport/select.js';
+import { turnPermissionOf } from './turn-permission.js';
 const { runAcpTurn } = vi.hoisted(() => ({ runAcpTurn: vi.fn() }));
 vi.mock('../harness/transport/acp-client.js', async original => ({
   ...await original<typeof import('../harness/transport/acp-client.js')>(), runAcpTurn,
@@ -15,7 +16,7 @@ it('uses the shared-history native transport when Antigravity ACP omits a native
   const session = { id: 'agy-fallback', workspace: process.cwd(), nativeSessionId: 'existing-thread', nativeSessionPreallocated: true, permissionMode: 'ask' } as HarnessSession;
   await expect(runVendorSessionAttempt({
     harness: localHarnessForCommand('antigravity')!, account: { id: 'agy', provider: 'antigravity' } as AiHarnessAccount,
-    session, transport: 'acp', turnText: 'continue', model: 'claude-sonnet-4-6', environment: {}, images: [],
+    session, transport: 'acp', permissionMode: turnPermissionOf(session, localHarnessForCommand('antigravity')!), turnText: 'continue', model: 'claude-sonnet-4-6', environment: {}, images: [],
     run: {}, checkpoint: { persistNow: async () => undefined } as never, sharedObserver: {},
     onSessionId: async () => undefined, runCli,
   })).resolves.toEqual({ text: 'native answer' });

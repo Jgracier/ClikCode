@@ -11,6 +11,7 @@ import { closePersistentTransport } from './vendor-process.js';
 import { isTurnCancelled, turnCancelledError } from '../agent/cancellation.js';
 import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../harness/definition.js';
 import type { HarnessSession } from '../session/model.js';
+import { turnPermissionOf } from './turn-permission.js';
 
 const agent = (log: string) => `
   const fs = require('node:fs');
@@ -47,7 +48,7 @@ function attempt(log: string, session: HarnessSession, text: string, signal?: Ab
   } as unknown as AiLocalHarnessDefinition;
   const account = { id: 'acct', provider: 'fake', harness: 'fakeacp' } as unknown as AiHarnessAccount;
   return runVendorSessionAttempt({
-    harness, account, session, transport: 'acp', turnText: text, model: null, environment: {}, images: [], signal,
+    harness, account, session, transport: 'acp', permissionMode: turnPermissionOf(session, harness), turnText: text, model: null, environment: {}, images: [], signal,
     run: { persistentTransports: true } as never,
     checkpoint: { unqueueSoon: () => undefined, steer: async () => undefined, persistNow: async () => undefined } as never,
     sharedObserver: {},

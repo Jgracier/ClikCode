@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rebaseActivityOffsets, transientAssistantRequired, upsertActivityEvent } from './activity-log.js';
+import { commonPrefixLength, rebaseActivityOffsets, transientAssistantRequired, upsertActivityEvent } from './activity-log.js';
 import { activityLifecyclePhase, toolStatusVerb } from '../../harness/protocol/activity-view.js';
 import { readTurnActivities, recordTurnActivity } from '../../turn/turn-activities.js';
 
@@ -85,8 +85,8 @@ describe('the activity log', () => {
 
   it('rebases tool offsets when replacement text rewrites the streamed prefix', () => {
     const entries = upsertActivityEvent([], 3, 12, { kind: 'tool-done', id: 'one', label: 'inspect' });
-    expect(rebaseActivityOffsets(entries, 3, 'Original response', 'Changed response')[0]?.responseOffset).toBe(0);
-    expect(rebaseActivityOffsets(entries, 3, 'Original', 'Original extended')[0]?.responseOffset).toBe(8);
+    expect(rebaseActivityOffsets(entries, 3, commonPrefixLength('Original response', 'Changed response'))[0]?.responseOffset).toBe(0);
+    expect(rebaseActivityOffsets(entries, 3, commonPrefixLength('Original', 'Original extended'))[0]?.responseOffset).toBe(8);
   });
 
   it('creates the live assistant anchor before prose so tools appear as they happen', () => {

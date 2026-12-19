@@ -602,12 +602,15 @@ export class TerminalHarnessPrompter implements HarnessPrompter {
       // answer) would rebase them against an empty stream -- to offset zero,
       // above the prose they followed.
       if (this.turn) {
-        this.activityEntries = rebaseActivityOffsets(this.activityEntries, this.activityAnchor, this.liveResponse, text);
-        this.liveChildren.rebase(commonPrefixLength(this.liveResponse, text));
+        const commonPrefix = commonPrefixLength(this.liveResponse, text);
+        this.activityEntries = rebaseActivityOffsets(this.activityEntries, this.activityAnchor, commonPrefix);
+        this.liveChildren.rebase(commonPrefix);
       }
       this.liveResponse = text;
     } else this.liveResponse += text;
-    if (this.turn) this.voiceReply.answer(this.liveResponse);
+    // The voice is handed the delta itself, not the whole answer to diff again: a replacement is
+    // the only time it needs the whole text, and it is passed the one the screen now holds.
+    if (this.turn) this.voiceReply.answer(mode === 'replace' ? this.liveResponse : text, mode);
     this.schedulePaint();
   }
 

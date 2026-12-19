@@ -168,10 +168,11 @@ export function commonPrefixLength(previous: string, replacement: string): numbe
   return commonPrefix;
 }
 
+/** `commonPrefix` is the divergence boundary the caller already found (commonPrefixLength): the
+ *  same scan is not run again here for every entry. */
 export function rebaseActivityOffsets(
-  entries: readonly ActivityEntry[], anchor: number, previous: string, replacement: string,
+  entries: readonly ActivityEntry[], anchor: number, commonPrefix: number,
 ): ActivityEntry[] {
-  const commonPrefix = commonPrefixLength(previous, replacement);
   return entries.map((entry) => entry.anchor === anchor && entry.responseOffset !== undefined
     && entry.responseOffset > commonPrefix
     ? { ...entry, responseOffset: commonPrefix }

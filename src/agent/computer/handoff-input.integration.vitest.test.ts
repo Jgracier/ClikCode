@@ -96,13 +96,13 @@ afterAll(async () => {
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-const events = (): Promise<Array<Record<string, unknown>>> => target.evaluate('window.__ev.splice(0)', undefined, undefined, false) as Promise<Array<Record<string, unknown>>>;
+const events = (): Promise<Array<Record<string, unknown>>> => target.evaluate('window.__ev.splice(0)') as Promise<Array<Record<string, unknown>>>;
 const openViewer = async (setup: Setup): Promise<{ viewer: Page; ticket: string; live: (code: string) => Promise<unknown>; close: () => Promise<void> }> => {
   const { ticket } = await mintTicket(dir, { kind: 'tab', targetId }, 'test', undefined, undefined, 'control');
   const context = await browser.newContext({ viewport: setup.viewport, deviceScaleFactor: setup.dpr ?? 1, hasTouch: setup.touch === true });
   const viewer = await context.newPage();
   await viewer.goto(`${base}/${ticket}/`);
-  const live = (code: string): Promise<unknown> => viewer.evaluate(code, undefined, undefined, false);
+  const live = (code: string): Promise<unknown> => viewer.evaluate(code);
   await wait(() => live('window.__handoff ? window.__handoff.frames : 0') as Promise<number>, n => n >= 2);
   return { viewer, ticket, live, close: () => context.close() };
 };
@@ -112,7 +112,7 @@ const take = async (viewer: Page, live: (code: string) => Promise<unknown>): Pro
   await wait(() => live('window.__handoff.holding') as Promise<boolean>, ok => ok === true);
 };
 const whereOnTarget = async (sel: string): Promise<{ x: number; y: number } | undefined> => {
-  const b = await target.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`, undefined, undefined, false) as { x: number; y: number } | null;
+  const b = await target.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`) as { x: number; y: number } | null;
   return b ?? undefined;
 };
 
@@ -120,7 +120,7 @@ smoke('view only until Take over: nothing reaches the page; after it every click
   const report: Record<string, Record<string, unknown>> = {};
   for (const setup of SETUPS) {
     const out: Record<string, unknown> = report[setup.label] = {};
-    await target.evaluate('window.scrollTo(0, 0)', undefined, undefined, false);
+    await target.evaluate('window.scrollTo(0, 0)');
     const { viewer, live, close } = await openViewer(setup);
     await viewer.waitForTimeout(600);
     const stage = await stageOf(viewer);
@@ -145,7 +145,7 @@ smoke('view only until Take over: nothing reaches the page; after it every click
     expect((await readTabState(dir, targetId))?.control).toBeTruthy();
     const inner = await viewer.locator('#fit').boundingBox();
     for (const sel of BUTTONS) {
-      if (sel === '#far') { await target.evaluate('window.scrollTo(0, 1300)', undefined, undefined, false); await viewer.waitForTimeout(500); }
+      if (sel === '#far') { await target.evaluate('window.scrollTo(0, 1300)'); await viewer.waitForTimeout(500); }
       await events();
       const p = await whereOnTarget(sel);
       if (!p) { out[sel] = 'not on the page'; continue; }
@@ -167,7 +167,7 @@ smoke('view only until Take over: nothing reaches the page; after it every click
     await viewer.mouse.click(inner!.x + 30 * scale, inner!.y + 30 * scale);
     await viewer.waitForTimeout(300);
     expect((await events()).filter(e => e.type === 'click')).toEqual([]);
-    await target.evaluate('window.scrollTo(0, 0)', undefined, undefined, false);
+    await target.evaluate('window.scrollTo(0, 0)');
     await close();
   }
   for (const [label, result] of Object.entries(report)) {
@@ -183,7 +183,7 @@ smoke('a click on a field reaches the page, modified keys arrive as pressed, one
   const setup: Setup = { label: 'desktop', viewport: { width: 1000, height: 700 } };
   const a = await openViewer(setup);
   await take(a.viewer, a.live);
-  await target.evaluate('window.scrollTo(0, 0)', undefined, undefined, false);
+  await target.evaluate('window.scrollTo(0, 0)');
   const fit = (await a.viewer.locator('#fit').boundingBox())!;
   const scale = (await a.live('window.__handoff.scale || 1')) as number;
   const click = async (x: number, y: number): Promise<void> => { await a.viewer.mouse.move(fit.x + x * scale, fit.y + y * scale); await a.viewer.waitForTimeout(60); await a.viewer.mouse.down(); await a.viewer.waitForTimeout(40); await a.viewer.mouse.up(); await a.viewer.waitForTimeout(300); };

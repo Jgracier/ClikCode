@@ -32,10 +32,16 @@ export class VoiceReply {
     this.write(osc('s'));
   }
 
-  /** The answer so far, whole. */
-  answer(text: string): void {
-    if (!this.on || !this.open || text.length <= this.sent.length) return;
-    const grows = text.startsWith(this.sent);
+  /** More of the answer (`append`: `text` is the new part, sent as it is) or the answer rewritten
+   *  (`replace`: `text` is the whole answer so far, and only what grows it is sent). */
+  answer(text: string, mode: 'append' | 'replace' = 'append'): void {
+    if (!this.on || !this.open) return;
+    if (mode === 'append') {
+      this.sent += text;
+      if (text) this.piece(text);
+      return;
+    }
+    const grows = text.length > this.sent.length && text.startsWith(this.sent);
     const piece = grows ? text.slice(this.sent.length) : '';
     this.sent = text;
     if (piece) this.piece(piece);

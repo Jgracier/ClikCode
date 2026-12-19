@@ -4,6 +4,7 @@ import { runVendorCliAttempt } from './vendor-cli-attempt.js';
 import { LiveTurnInputBroker, type LiveTurnInputResult } from './live-input.js';
 import { fakeLedger } from './test-support/live-ledger.js';
 import type { HarnessSession } from '../session/model.js';
+import { turnPermissionOf } from './turn-permission.js';
 
 it('pipes Amp input, waits out a tool for a live steer, and journals its acknowledgement', async () => {
   const script = `
@@ -36,7 +37,7 @@ it('pipes Amp input, waits out a tool for a live steer, and journals its acknowl
   // Only a guard against a hang: starting the fake Amp took over 3 s on a busy machine.
   const timer = setTimeout(() => stop.abort(), 20_000);
   try {
-    const result = await runVendorCliAttempt({ harness, session, turnText: 'first prompt', model: null, environment: {}, images: [], signal: stop.signal,
+    const result = await runVendorCliAttempt({ harness, session, permissionMode: turnPermissionOf(session, harness), turnText: 'first prompt', model: null, environment: {}, images: [], signal: stop.signal,
       run: { liveInput: broker }, checkpoint: { touch: () => undefined, persistNow: async () => undefined } as never,
       onOutputStart: () => undefined, onStreamError: () => undefined,
       sharedObserver: { onActivity: (event) => { if (event.id === 'call1' && event.kind === 'tool-start' && !typed) typed = broker.submit('change answer', 'steer1', { steer: true }); } },

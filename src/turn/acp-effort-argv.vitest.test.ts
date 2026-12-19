@@ -4,6 +4,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { localHarnessForCommand } from '@clikcode/router/ai-local-harness';
 import type { HarnessSession } from '../session/model.js';
+import { turnPermissionOf } from './turn-permission.js';
 import type { AiHarnessAccount } from '../harness/definition.js';
 const { runAcpTurn } = vi.hoisted(() => ({ runAcpTurn: vi.fn() }));
 vi.mock('../harness/transport/acp-client.js', async (original) => ({
@@ -15,7 +16,7 @@ const effortRefused = () => Object.assign(new Error('grok ACP does not offer eff
 const attempt = (turnText: string, runCli: () => Promise<{ text: string }>) => runVendorSessionAttempt({
   harness: localHarnessForCommand('grok')!, account: { id: 'g', provider: 'xai' } as AiHarnessAccount,
   session: { id: 'grok-effort', workspace: process.cwd(), permissionMode: 'ask', effort: 'high' } as HarnessSession,
-  transport: 'acp', turnText, model: null, effort: 'high', environment: {}, images: [],
+  transport: 'acp', permissionMode: turnPermissionOf({ id: 'grok-effort', permissionMode: 'ask' } as HarnessSession, localHarnessForCommand('grok')!), turnText, model: null, effort: 'high', environment: {}, images: [],
   run: {}, checkpoint: { persistNow: async () => undefined } as never, sharedObserver: {},
   onSessionId: async () => undefined, runCli,
 });

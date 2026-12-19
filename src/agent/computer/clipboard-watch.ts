@@ -109,14 +109,14 @@ async function bestCopy(buttons: import('playwright-core').Locator): Promise<{ b
 export async function listenForCopies(page: Page): Promise<void> {
   try {
     await page.addInitScript(hookCopy);
-    await page.evaluate(hookCopy, undefined, undefined, false);
-    await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; }, undefined, undefined, false);
+    await page.evaluate(hookCopy);
+    await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; });
   } catch { /* fail-open-ok: a page that is navigating cannot be hooked; the other ways still work */ }
 }
 
 /** What the page copied since `listenForCopies`, if it looks like a key. */
 export async function copiedSince(page: Page): Promise<string | undefined> {
-  return plausibleCopy(await page.evaluate(() => (globalThis as unknown as Hooked).__clikcodeCopied, undefined, undefined, false).catch(quiet('agent/computer/clipboard-watch')));
+  return plausibleCopy(await page.evaluate(() => (globalThis as unknown as Hooked).__clikcodeCopied).catch(quiet('agent/computer/clipboard-watch')));
 }
 
 /** Press that button and take what the page copies. What the site itself puts on
@@ -129,15 +129,15 @@ export async function copyWithSiteButton(page: Page, waitMs = 3_000): Promise<{ 
     const chosen = await bestCopy(buttons);
     label = chosen.label;
     await page.addInitScript(hookCopy);
-    await page.evaluate(hookCopy, undefined, undefined, false);
-    await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; }, undefined, undefined, false);
+    await page.evaluate(hookCopy);
+    await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; });
     await chosen.button.click({ timeout: 3_000 });
   } catch (error) { return swallowed('agent/computer/clipboard-watch', error); }
   for (let waited = 0; waited < waitMs; waited += 250) {
     await sleep(250);
-    const found = plausibleCopy(await page.evaluate(() => (globalThis as unknown as Hooked).__clikcodeCopied, undefined, undefined, false).catch(quiet('agent/computer/clipboard-watch')));
+    const found = plausibleCopy(await page.evaluate(() => (globalThis as unknown as Hooked).__clikcodeCopied).catch(quiet('agent/computer/clipboard-watch')));
     if (found) {
-      await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; }, undefined, undefined, false).catch(quiet('agent/computer/clipboard-watch'));
+      await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; }).catch(quiet('agent/computer/clipboard-watch'));
       return { value: found, label };
     }
   }

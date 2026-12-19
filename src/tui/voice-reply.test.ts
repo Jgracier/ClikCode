@@ -12,8 +12,8 @@ describe('the answer as words for the phone (OSC 7702)', () => {
     const reply = new VoiceReply((s) => out.push(s), true);
     reply.start();
     reply.answer('Sure, ');
-    reply.answer('Sure, deploying — ');
-    reply.answer('Sure, deploying — 🚀 done.');
+    reply.answer('deploying — ');
+    reply.answer('🚀 done.');
     reply.end(false);
     expect(decode(out)).toEqual(['s', 'd:Sure, ', 'd:deploying — ', 'd:🚀 done.', 'e']);
   });
@@ -24,8 +24,9 @@ describe('the answer as words for the phone (OSC 7702)', () => {
     reply.answer('before any turn');
     reply.start();
     reply.answer('First try');
-    reply.answer('Second try, longer');
-    reply.answer('Second try, longer still');
+    reply.answer('Second try, longer', 'replace');
+    reply.answer(' still');
+    reply.answer('Second try, longer still', 'replace');
     reply.end(true);
     reply.end(true);
     expect(decode(out)).toEqual(['s', 'd:First try', 'd: still', 'x']);
