@@ -72,6 +72,14 @@ async function roleToolsFor(chat: () => Promise<string | undefined>): Promise<bo
   return holdsOrchestrator(await chat().catch(quiet('commands/mcp-serve'))).catch(() => false);
 }
 
+/** The chat's role changed since its list was given out (a /roles, or an Orchestrator's configure_conversation on it): true once, so the client is told to ask for the list again. The index is watched (mcpServe), so a change is told as it happens, not only after the chat's next call. */
+export async function roleListChanged(chat: () => Promise<string | undefined> = chatOfWorker): Promise<boolean> {
+  const holds = await roleToolsFor(chat);
+  if (holds === roleListed) return false;
+  roleListed = holds;
+  return true;
+}
+
 async function tools(chat: () => Promise<string | undefined> = chatOfWorker): Promise<unknown[]> {
   roleListed = await roleToolsFor(chat);
   const computer = await computerTools();
@@ -129,7 +137,7 @@ export async function handleMcpRequest(message: Rpc, call = callInWorker, chat =
       }
       const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
       // The chat took or let go of the Orchestrator role since its list was made: the client is told to ask for the list again.
-      if ((await roleToolsFor(chat)) !== roleListed) listChanged = true;
+      if (await roleListChanged(chat)) listChanged = true;
       const conversationTool = CONVERSATION_TOOLS.find(tool => tool.name === name) ?? ROLE_TOOLS.find(tool => tool.name === name);
       if (conversationTool) {
         try {
@@ -167,6 +175,7 @@ export async function handleMcpRequest(message: Rpc, call = callInWorker, chat =
 export async function mcpServe(signal?: AbortSignal): Promise<void> {
   const lines = createInterface({ input: process.stdin });
   const pending = new Set<Promise<void>>();
+  const tellListChanged = (): void => { process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n`); };
   lines.on('line', line => {
     if (!line.trim()) return;
     let message: Rpc;
@@ -174,11 +183,17 @@ export async function mcpServe(signal?: AbortSignal): Promise<void> {
     const work = handleMcpRequest(message).then(async response => {
       if (response) process.stdout.write(`${JSON.stringify(response)}\n`);
       // Computer tools just loaded, or a newer installed build: tell the client to ask for the tool list again.
-      if (takeListChanged() || await buildChangedSinceListed()) process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n`);
+      if (takeListChanged() || await buildChangedSinceListed()) tellListChanged();
     });
     pending.add(work);
     void work.finally(() => pending.delete(work));
   });
-  await untilInputEnds(lines, signal);
+  // The chat's roles change in the state index (a /roles here, or an Orchestrator reconfiguring this chat): the tool list
+  // follows them, so the client is told to ask again as it changes -- not only after the chat's next tool call.
+  const { watchConversationList } = await import('../session/list-watch.js');
+  const watch = watchConversationList(() => {
+    void roleListChanged().then((changed) => { if (changed) tellListChanged(); }).catch(quiet('commands/mcp-serve'));
+  }, { directories: [stateDirectory()] });
+  try { await untilInputEnds(lines, signal); } finally { watch.stop(); }
   await Promise.allSettled([...pending]);
 }

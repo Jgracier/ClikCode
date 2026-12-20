@@ -140,3 +140,27 @@ it('lists the ClikDeploy step-up in every session, loaded from the first request
     expect(takeListChanged()).toBe(false);
   } finally { deferComputerTools(false); await rm(file, { force: true }); await rm(settings, { force: true }); }
 });
+
+it('tells the client when the chat\'s roles change, so the Orchestrator tools arrive without waiting for a call', async () => {
+  const { roleListChanged } = await import('./mcp-serve.js');
+  const { readState } = await import('../session/state/read.js');
+  const { writeState } = await import('../session/state/write.js');
+  const id = 'dddddddd-4444-4444-8444-444444444444';
+  const state = await readState();
+  state.sessions.push({ id, route: 'local', accountId: null, provider: 'anthropic', model: 'claude', effort: 'medium', permissionMode: 'ask', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), status: 'active', nativeHarness: 'claude', name: 'Roles chat', messages: [] } as never);
+  await writeState(state);
+  const chat = async () => id;
+  // The list given out first has no role tools; giving the role is told once, not on every check.
+  await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, undefined, chat);
+  const latest = await readState();
+  latest.sessions.find((item) => item.id === id)!.roles = ['orchestrator'];
+  await writeState(latest);
+  expect(await roleListChanged(chat)).toBe(true);
+  expect(await roleListChanged(chat)).toBe(false);
+  // Letting it go is told too.
+  await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, undefined, chat);
+  const after = await readState();
+  delete after.sessions.find((item) => item.id === id)!.roles;
+  await writeState(after);
+  expect(await roleListChanged(chat)).toBe(true);
+});
