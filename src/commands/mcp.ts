@@ -84,7 +84,7 @@ function terminalSignInUi(name: string): McpSignInUi & { done(): void } {
     show: (link) => {
       const local = signInReach().opensBrowserHere;
       if (local && !opened) { opened = true; openLoginUrl(link.url); }
-      output.write(`${local ? '' : loginUrlNotice(link.url).clipboard}\n${chalk.bold(`Sign in to ${name}`)}\n${loginLinkLine(link.url)}\n${loginPortForwardHint(link.url) ? `${loginPortForwardHint(link.url)}\n` : ''}${chalk.dim(local ? 'opened in your browser' : 'full link copied to clipboard')}\n`);
+      output.write(`${local ? '' : loginUrlNotice(link.url).clipboard}\n${chalk.bold(`Sign in to ${name}`)}${link.code ? ` \u00b7 confirm the code ${chalk.bold(link.code)}` : ''}\n${loginLinkLine(link.url)}\n${loginPortForwardHint(link.url) ? `${loginPortForwardHint(link.url)}\n` : ''}${chalk.dim(local ? 'opened in your browser' : 'full link copied to clipboard')}\n`);
     },
     ask: async (prompt, signal) => {
       const reader = createInterface({ input, output });
@@ -95,13 +95,15 @@ function terminalSignInUi(name: string): McpSignInUi & { done(): void } {
   };
 }
 
-/** The one sign-in, wherever it was asked for. */
-export async function loginMcpServer(name: string, ui: McpSignInUi, stateDir: string = stateDirectory()): Promise<void> {
+/** The one sign-in, wherever it was asked for. `environment`: where it runs,
+ * when the caller knows better than this process's own (a window's sign-in
+ * band over SSH) -- it decides whether a callback can finish it. */
+export async function loginMcpServer(name: string, ui: McpSignInUi, stateDir: string = stateDirectory(), environment?: NodeJS.ProcessEnv): Promise<void> {
   const { servers } = await userMcpServers(stateDir);
   const spec = servers.find((server) => server.name === name);
   if (!spec) throw new Error(`${name} is not recorded in ClikCode; add it with \`clikcode mcp add ${name} <url>\``);
   if (spec.transport === 'stdio') throw new Error(`${name} is a local server; there is nothing to sign in to`);
-  await signInMcpServer({ stateDir, spec, ui });
+  await signInMcpServer({ stateDir, spec, ui, ...(environment ? { environment } : {}) });
 }
 
 /** `clikcode mcp login <name>`: only ever run because the user asked. */

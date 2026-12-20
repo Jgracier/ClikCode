@@ -18,10 +18,15 @@
  *
  *  - The SIGN-IN (signInMcpServer) runs only when the user asks:
  *    `clikcode mcp login <name>`, or `/mcp login <name>` in a conversation.
- *    Its link is opened where a browser is local and shown where none is;
- *    the loopback callback finishes it, or the address the browser ended on
- *    (or just the code) pasted back -- the same two ways every other
- *    ClikCode sign-in finishes.
+ *    Where it can finish is decided once (signInReach):
+ *    wherever a loopback callback reaches this machine -- a browser here,
+ *    ClikDeploy Mobile forwarding the port, or a person's own ssh -L -- the
+ *    link is opened locally or shown, and the callback finishes it, or the
+ *    address the browser ended on (or just the code) pasted back. Where none
+ *    does, the server's device flow (RFC 8628): the link and its code are
+ *    shown, confirmed in any browser (a phone's), and polled for -- with the
+ *    pasted address still accepted beside it. A server offering no device
+ *    flow is finished by the pasted address alone.
  *
  * Tokens live in `<state dir>/mcp-oauth/<name>.json`, 0600, one file per
  * server, and only there: they are never written into mcp.json, a header, or
@@ -35,6 +40,8 @@ import { join } from 'node:path';
 import { atomicWriteFile } from '../../session/store/files.js';
 import type { McpServerSpec } from './config.js';
 import { mcpChallenge } from '../../harness/mcp-sign-in.js';
+import { signInReach } from '../../gateway/login/url.js';
+import { sleep } from '../../runtime/sleep.js';
 
 type Fetch = typeof fetch;
 type HttpSpec = Extract<McpServerSpec, { transport: 'http' | 'sse' }>;
@@ -148,6 +155,7 @@ interface AuthorizationServerMetadata {
   authorization_endpoint?: string;
   token_endpoint?: string;
   registration_endpoint?: string;
+  device_authorization_endpoint?: string;
   code_challenge_methods_supported?: string[];
   token_endpoint_auth_methods_supported?: string[];
   scopes_supported?: string[];
@@ -156,9 +164,11 @@ interface AuthorizationServerMetadata {
 interface McpOAuthDiscovery {
   resource: string;
   issuer: string;
-  authorizationEndpoint: string;
+  authorizationEndpoint?: string;
   tokenEndpoint: string;
   registrationEndpoint?: string;
+  /** RFC 8628 §4: where a device code is asked for, when the server has one. */
+  deviceEndpoint?: string;
   scope?: string;
   authMethods?: string[];
 }
@@ -211,7 +221,8 @@ export async function discoverMcpOAuth(
   let metadata: AuthorizationServerMetadata | undefined;
   for (const candidate of authorizationServerUrls(issuer)) {
     metadata = await getJson(candidate, fetchImpl) as AuthorizationServerMetadata | undefined;
-    if (metadata?.authorization_endpoint && metadata.token_endpoint) break;
+    // A device-flow-only server is usable too: its sign-in needs no authorization endpoint.
+    if (metadata?.token_endpoint && (metadata.authorization_endpoint || metadata.device_authorization_endpoint)) break;
     metadata = undefined;
   }
   if (!metadata && servers.length) throw new Error(`the authorization server ${issuer} publishes no metadata`);
@@ -227,9 +238,10 @@ export async function discoverMcpOAuth(
   return {
     resource: typeof protectedResource?.resource === 'string' ? protectedResource.resource : spec.url,
     issuer,
-    authorizationEndpoint: endpoints.authorization_endpoint!,
+    ...(endpoints.authorization_endpoint ? { authorizationEndpoint: endpoints.authorization_endpoint } : {}),
     tokenEndpoint: endpoints.token_endpoint!,
     ...(endpoints.registration_endpoint ? { registrationEndpoint: endpoints.registration_endpoint } : {}),
+    ...(endpoints.device_authorization_endpoint ? { deviceEndpoint: endpoints.device_authorization_endpoint } : {}),
     ...(scope ? { scope } : {}),
     ...(metadata?.token_endpoint_auth_methods_supported ? { authMethods: metadata.token_endpoint_auth_methods_supported } : {}),
   };
@@ -237,8 +249,12 @@ export async function discoverMcpOAuth(
 
 // ── tokens ──────────────────────────────────────────────────────────────────
 
-/** A token endpoint's refusal (4xx): the grant is gone, not the network. */
-class TokenRefused extends Error {}
+/** A token endpoint's refusal (4xx): the grant is gone, not the network.
+ * `code`: the OAuth error it named, which a device poll reads (pending,
+ * slow_down) before treating it as the end. */
+class TokenRefused extends Error {
+  constructor(message: string, readonly code?: string) { super(message); }
+}
 
 function base64url(buffer: Buffer): string {
   return buffer.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -267,7 +283,7 @@ async function tokenRequest(
   try { parsed = JSON.parse(text); } catch { /* fail-open-ok: a non-JSON answer is reported below by its status */ }
   if (!response.ok || typeof parsed.access_token !== 'string') {
     const reason = [parsed.error, parsed.error_description].filter((item) => typeof item === 'string').join(': ') || `HTTP ${response.status}`;
-    if (response.status >= 400 && response.status < 500) throw new TokenRefused(`the token endpoint refused: ${reason}`);
+    if (response.status >= 400 && response.status < 500) throw new TokenRefused(`the token endpoint refused: ${reason}`, typeof parsed.error === 'string' ? parsed.error : undefined);
     throw new Error(`the token endpoint answered ${reason}`);
   }
   const expiresIn = Number(parsed.expires_in);
@@ -369,8 +385,9 @@ export function mcpOAuthProvider(
 /** The screen a sign-in shows on: the CLI's own line, the conversation's
  * sign-in band (tui/prompter.ts signInScreen), or a test. */
 export interface McpSignInUi {
-  /** The link: opened where a browser is local, shown either way. */
-  show(link: { url: string }): void;
+  /** The link: opened where a browser is local, shown either way. `code`:
+   * the device code to confirm on the page (RFC 8628), when there is one. */
+  show(link: { url: string; code?: string }): void;
   /** The address the browser ended on, or its code, pasted back -- asked
    * beside the link, while the loopback callback may still finish it.
    * `signal` ends the question when the callback wins. */
@@ -386,6 +403,9 @@ interface McpSignInOptions {
   now?: () => number;
   /** How long the link stays good for. */
   timeoutMs?: number;
+  /** Where the sign-in runs (signInReach): the default is this process's own
+   * environment. A caller holding a window's environment passes it here. */
+  environment?: NodeJS.ProcessEnv;
 }
 
 /** A pasted answer: a whole redirect address, its query, or the bare code. */
@@ -430,35 +450,64 @@ export async function signInMcpServer(options: McpSignInOptions): Promise<void> 
   }
   const discovery = await discoverMcpOAuth(spec, challenge, fetchImpl);
   const previous = await readMcpOAuth(stateDir, spec.name, spec.url);
-
-  const server = createServer();
-  // The port a stored registration was made for, so it can be used again;
-  // a configured one; else any free one (RFC 8252 §7.3).
-  const configuredPort = spec.oauth?.callbackPort;
-  const reusable = !spec.oauth?.clientId && previous?.client?.registered && previous.issuer === discovery.issuer ? previous.client : undefined;
-  const reusePort = reusable?.redirectUri ? Number(new URL(reusable.redirectUri).port) : undefined;
-  let port: number;
-  try {
-    port = await listen(server, configuredPort ?? reusePort ?? 0);
-  } catch (error) {
-    if (configuredPort !== undefined) throw new Error(`port ${configuredPort} for the sign-in callback is in use: ${(error as Error).message}`);
-    port = await listen(server, 0);
+  // Where this sign-in can finish, decided once (signInReach): a callback
+  // that reaches this machine -- a browser here, ClikDeploy Mobile
+  // forwarding the port, a person's own ssh -L -- finishes it; where none
+  // does, the server's device flow does, its code confirmed anywhere (a
+  // phone's browser). A server with neither is finished by the pasted
+  // address alone.
+  const useDevice = !signInReach(options.environment ?? process.env).callbacks && Boolean(discovery.deviceEndpoint);
+  // A stored client id is reused without asking again; only the callback path registers one.
+  const configuredClientId = spec.oauth?.clientId;
+  let server: Server | undefined;
+  let redirectUri: string | undefined;
+  if (!useDevice) {
+    server = createServer();
+    // The port a stored registration was made for, so it can be used again;
+    // a configured one; else any free one (RFC 8252 §7.3).
+    const configuredPort = spec.oauth?.callbackPort;
+    const reusable = !configuredClientId && previous?.client?.registered && previous.issuer === discovery.issuer ? previous.client : undefined;
+    const reusePort = reusable?.redirectUri ? Number(new URL(reusable.redirectUri).port) : undefined;
+    let port: number;
+    try {
+      port = await listen(server, configuredPort ?? reusePort ?? 0);
+    } catch (error) {
+      if (configuredPort !== undefined) throw new Error(`port ${configuredPort} for the sign-in callback is in use: ${(error as Error).message}`);
+      port = await listen(server, 0);
+    }
+    redirectUri = `http://127.0.0.1:${port}/callback`;
   }
-  const redirectUri = `http://127.0.0.1:${port}/callback`;
   try {
     let client: NonNullable<McpOAuthRecord['client']>;
-    if (spec.oauth?.clientId) {
-      client = { id: spec.oauth.clientId, redirectUri };
-    } else if (reusable && reusable.redirectUri === redirectUri) {
-      client = reusable;
+    // A registration made before is reused: its redirect URI only matters to the callback path.
+    const registered = previous?.client?.registered && previous.issuer === discovery.issuer ? previous.client : undefined;
+    if (configuredClientId) {
+      client = { id: configuredClientId, ...(redirectUri ? { redirectUri } : {}) };
+    } else if (registered && (!redirectUri || registered.redirectUri === redirectUri)) {
+      client = registered;
     } else {
       if (!discovery.registrationEndpoint) {
         throw new Error(`${spec.name}'s authorization server does not register clients; add it again with --client-id <id>`);
       }
-      client = await registerClient(discovery, redirectUri, fetchImpl);
+      client = await registerClient(discovery, redirectUri, fetchImpl, useDevice);
     }
     const pkce = pkcePair();
     const state = base64url(randomBytes(16));
+    const record: McpOAuthRecord = {
+      server: spec.url, resource: discovery.resource, issuer: discovery.issuer,
+      ...(discovery.authorizationEndpoint ? { authorizationEndpoint: discovery.authorizationEndpoint } : {}), tokenEndpoint: discovery.tokenEndpoint,
+      ...(discovery.registrationEndpoint ? { registrationEndpoint: discovery.registrationEndpoint } : {}),
+      ...(discovery.scope ? { scope: discovery.scope } : {}),
+      client,
+    };
+    // Where this sign-in finishes, decided above: the device flow's code is
+    // confirmed anywhere, so it is used when no callback reaches this machine.
+    if (useDevice) {
+      const tokens = await deviceTokens({ discovery, record, name: spec.name, ui, fetchImpl, now, timeoutMs: options.timeoutMs ?? 10 * 60_000 });
+      await writeMcpOAuth(stateDir, spec.name, { ...record, tokens, needsSignIn: false });
+      return;
+    }
+    if (!discovery.authorizationEndpoint || !redirectUri) throw new Error(`${spec.name}'s authorization server publishes no authorization endpoint`);
     const authorize = new URL(discovery.authorizationEndpoint);
     for (const [key, value] of Object.entries({
       response_type: 'code', client_id: client.id, redirect_uri: redirectUri,
@@ -466,24 +515,89 @@ export async function signInMcpServer(options: McpSignInOptions): Promise<void> 
       resource: discovery.resource, ...(discovery.scope ? { scope: discovery.scope } : {}),
     })) authorize.searchParams.set(key, value);
 
-    const code = await waitForCode({ server, state, ui, url: authorize.toString(), name: spec.name, timeoutMs: options.timeoutMs ?? 10 * 60_000 });
-    const record: McpOAuthRecord = {
-      server: spec.url, resource: discovery.resource, issuer: discovery.issuer,
-      authorizationEndpoint: discovery.authorizationEndpoint, tokenEndpoint: discovery.tokenEndpoint,
-      ...(discovery.registrationEndpoint ? { registrationEndpoint: discovery.registrationEndpoint } : {}),
-      ...(discovery.scope ? { scope: discovery.scope } : {}),
-      client,
-    };
+    const code = await waitForCode({ server: server!, state, ui, url: authorize.toString(), name: spec.name, timeoutMs: options.timeoutMs ?? 10 * 60_000 });
     const tokens = await tokenRequest(record, { grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: pkce.verifier }, fetchImpl, now())
       .catch((error: unknown) => { throw new Error(`${spec.name}: ${(error as Error).message}`); });
     await writeMcpOAuth(stateDir, spec.name, { ...record, tokens, needsSignIn: false });
   } finally {
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
+    if (server) {
+      server.closeAllConnections();
+      await new Promise((resolve) => server!.close(resolve));
+    }
   }
 }
 
-async function registerClient(discovery: McpOAuthDiscovery, redirectUri: string, fetchImpl: Fetch): Promise<NonNullable<McpOAuthRecord['client']>> {
+/** The device flow (RFC 8628): ask for a code, show its link and code, then
+ * poll the token endpoint until the person confirms it in whatever browser
+ * they have. Used where no loopback callback reaches this machine (a plain
+ * SSH session), which is the only place it is needed. The pasted address is
+ * still accepted beside it, as on the callback path. */
+async function deviceTokens(input: {
+  discovery: McpOAuthDiscovery; record: McpOAuthRecord; name: string; ui: McpSignInUi; fetchImpl: Fetch;
+  now: () => number; timeoutMs: number;
+}): Promise<NonNullable<McpOAuthRecord['tokens']>> {
+  const { discovery, record, name, ui, fetchImpl } = input;
+  const answer = await fetchImpl(discovery.deviceEndpoint!, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+    body: new URLSearchParams({ client_id: record.client!.id, ...(record.scope ? { scope: record.scope } : {}), ...(record.resource ? { resource: record.resource } : {}) }).toString(),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const text = await answer.text().catch(() => ''); // fallback-ok: display: no body is reported below by its status
+  let parsed: Record<string, any> = {};
+  try { parsed = JSON.parse(text); } catch { /* fail-open-ok: a non-JSON answer is reported below by its status */ }
+  if (!answer.ok || typeof parsed.device_code !== 'string' || typeof parsed.user_code !== 'string') {
+    const reason = [parsed.error, parsed.error_description].filter((item) => typeof item === 'string').join(': ') || `HTTP ${answer.status}`;
+    throw new Error(`${name} offered no device code: ${reason}`);
+  }
+  const page = typeof parsed.verification_uri_complete === 'string' ? parsed.verification_uri_complete
+    : typeof parsed.verification_uri === 'string' ? parsed.verification_uri : `${new URL(discovery.issuer).origin}/device`;
+  ui.show({ url: page, code: parsed.user_code });
+
+  // The poll and the paste prompt race: whichever answers first sets `pasted`
+  // or a poll result, and the other stops.
+  const done = new AbortController();
+  let pastedCode: string | undefined;
+  void (async () => {
+    while (!done.signal.aborted) {
+      let pasted: string;
+      try { pasted = await ui.ask('Or paste the address your browser ended on (or its code)', done.signal); } catch { return; }
+      if (done.signal.aborted) return;
+      const redirect = parsePastedRedirect(pasted);
+      if (redirect.code) { pastedCode = redirect.code; done.abort(); return; }
+    }
+  })();
+  const onCancel = (): void => done.abort();
+  ui.signal?.addEventListener('abort', onCancel, { once: true });
+  const deadline = input.now() + input.timeoutMs;
+  let interval = Math.max(Number(parsed.interval) || 5, 1) * 1000;
+  try {
+    while (input.now() < deadline) {
+      if (pastedCode) return await tokenRequest(record, { grant_type: 'authorization_code', code: pastedCode }, fetchImpl, input.now());
+      await sleep(interval, done.signal).catch(() => undefined);
+      if (pastedCode) continue;
+      try {
+        return await tokenRequest(record, {
+          grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: parsed.device_code as string,
+        }, fetchImpl, input.now());
+      } catch (error) {
+        const code = error instanceof TokenRefused ? error.code : undefined;
+        if (code === 'authorization_pending') continue;
+        if (code === 'slow_down') { interval += 5000; continue; }
+        if (code === 'access_denied') throw new Error(`${name} declined the sign-in`);
+        if (code === 'expired_token') throw new Error(`the code for ${name} expired; run the sign-in again`);
+        throw new Error(`${name}: ${(error as Error).message}`);
+      }
+    }
+    if (ui.signal?.aborted) throw Object.assign(new Error(`Sign-in to ${name} cancelled`), { name: 'AbortError' });
+    throw new Error(`Sign-in to ${name} timed out`);
+  } finally {
+    done.abort();
+    ui.signal?.removeEventListener('abort', onCancel);
+  }
+}
+
+async function registerClient(discovery: McpOAuthDiscovery, redirectUri: string | undefined, fetchImpl: Fetch, device = false): Promise<NonNullable<McpOAuthRecord['client']>> {
   // A public client where the server takes one; else a secret sent in the
   // form (Figma registers no public clients).
   const methods = discovery.authMethods;
@@ -494,8 +608,8 @@ async function registerClient(discovery: McpOAuthDiscovery, redirectUri: string,
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({
       client_name: 'ClikCode',
-      redirect_uris: [redirectUri],
-      grant_types: ['authorization_code', 'refresh_token'],
+      redirect_uris: redirectUri ? [redirectUri] : [],
+      grant_types: [...(redirectUri ? ['authorization_code'] : []), ...(device ? ['urn:ietf:params:oauth:grant-type:device_code'] : []), 'refresh_token'],
       response_types: ['code'],
       token_endpoint_auth_method: method,
       ...(discovery.scope ? { scope: discovery.scope } : {}),

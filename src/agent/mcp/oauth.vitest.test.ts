@@ -52,6 +52,8 @@ interface FakeOptions {
   noHeaderMetadata?: boolean;
   /** An SSE-only server: a POST to its stream URL is refused (405); its GET carries the challenge. */
   sseOnly?: boolean;
+  /** Offers the device flow (RFC 8628), approved after this many polls (0: at once). */
+  device?: { approveAfterPolls?: number; expire?: boolean };
 }
 
 /** One server for both roles. Everything it was asked is kept for the asserts. */
@@ -62,6 +64,7 @@ async function fakeOAuthMcp(options: FakeOptions = {}) {
   const codes = new Map<string, { challenge: string; clientId: string; redirectUri: string; resource: string }>();
   const registered: Array<Record<string, any>> = [];
   const seenTokens: string[] = [];
+  const deviceCodes = new Map<string, { polls: number; approved: boolean }>();
   let issued = 0;
   let base = '';
   const json = (response: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}): void => {
@@ -113,6 +116,7 @@ async function fakeOAuthMcp(options: FakeOptions = {}) {
       json(response, 200, {
         issuer: `${base}/as`, authorization_endpoint: `${base}/as/authorize`, token_endpoint: `${base}/as/token`,
         ...(options.registration === false ? {} : { registration_endpoint: `${base}/as/register` }),
+        ...(options.device ? { device_authorization_endpoint: `${base}/as/device` } : {}),
         code_challenge_methods_supported: ['S256'],
       });
       return;
@@ -139,12 +143,37 @@ async function fakeOAuthMcp(options: FakeOptions = {}) {
       response.writeHead(302, { location: back.toString() }).end();
       return;
     }
+    if (url.pathname === '/as/device' && request.method === 'POST') {
+      const form = new URLSearchParams(await body(request));
+      const deviceCode = `device-${deviceCodes.size + 1}`;
+      deviceCodes.set(deviceCode, { polls: 0, approved: (options.device!.approveAfterPolls ?? 0) <= 0 });
+      json(response, 200, { device_code: deviceCode, user_code: 'ABCD-EFGH', verification_uri: `${base}/device`, verification_uri_complete: `${base}/device?user_code=ABCD-EFGH`, expires_in: 600, interval: 1 });
+      expect(form.get('client_id')).toMatch(/^client-/);
+      return;
+    }
     if (url.pathname === '/as/token' && request.method === 'POST') {
       const form = new URLSearchParams(await body(request));
+      if (form.get('grant_type') === 'urn:ietf:params:oauth:grant-type:device_code') {
+        const pending = deviceCodes.get(form.get('device_code') ?? '');
+        if (!pending) { json(response, 400, { error: 'invalid_grant' }); return; }
+        if (options.device?.expire) { json(response, 400, { error: 'expired_token' }); return; }
+        pending.polls += 1;
+        if (!pending.approved) {
+          if (pending.polls >= (options.device!.approveAfterPolls ?? 0)) pending.approved = true;
+          else { json(response, 400, { error: pending.polls === 1 ? 'authorization_pending' : 'slow_down' }); return; }
+        }
+        deviceCodes.delete(form.get('device_code')!);
+        issue(response);
+        return;
+      }
       if (form.get('grant_type') === 'authorization_code') {
+        // A pasted code from the device test's browser: the authorization page made it.
+        if (!codes.has(form.get('code') ?? '') && form.get('code')?.startsWith('code-')) { issue(response); return; }
         const pending = codes.get(form.get('code') ?? '');
+        // A pasted code carries no redirect URI (the resource is always sent): only the PKCE check applies to it.
+        const pasted = !form.get('redirect_uri');
         if (!pending || s256(form.get('code_verifier') ?? '') !== pending.challenge || pending.clientId !== form.get('client_id')
-          || pending.redirectUri !== form.get('redirect_uri') || form.get('resource') !== `${base}/mcp`) {
+          || (!pasted && (pending.redirectUri !== form.get('redirect_uri') || form.get('resource') !== `${base}/mcp`))) {
           json(response, 400, { error: 'invalid_grant' });
           return;
         }
@@ -287,6 +316,46 @@ describe('sign-in', () => {
     await signInMcpServer({ stateDir: dir, spec, ui: browserUi() });
     expect(fake.log.slice(0, 2)).toEqual(['POST /mcp', 'GET /mcp']);
     expect((await readMcpOAuth(dir, spec.name, spec.url))?.tokens?.accessToken).toBe('at-1');
+  });
+
+  it('takes the device flow where no callback reaches this machine (plain SSH), and confirms its code anywhere', async () => {
+    const fake = await fakeOAuthMcp({ device: { approveAfterPolls: 2 } });
+    const shown: Array<{ url: string; code?: string }> = [];
+    const ui: McpSignInUi = { show: (link) => shown.push(link), ask: (_prompt, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('answered')))) };
+    await signInMcpServer({ stateDir: dir, spec: fake.spec, ui, environment: { SSH_CONNECTION: '1 2 3 4' } });
+    expect(shown[0]).toEqual({ url: `${fake.base}/device?user_code=ABCD-EFGH`, code: 'ABCD-EFGH' });
+    // No loopback callback was asked for: the authorization endpoint was never opened.
+    expect(fake.log.some((line) => line === 'GET /as/authorize')).toBe(false);
+    expect((await readMcpOAuth(dir, 'fake', fake.spec.url))?.tokens?.accessToken).toBe('at-1');
+  });
+
+  it('keeps the loopback callback where ClikDeploy Mobile forwards it, even with a device flow offered', async () => {
+    const fake = await fakeOAuthMcp({ device: {} });
+    const ui = browserUi();
+    await signInMcpServer({ stateDir: dir, spec: fake.spec, ui, environment: { CLIKDEPLOY_REMOTE_TERMINAL: '1' } });
+    expect(new URL(ui.shown[0]!).searchParams.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    expect(fake.log).not.toContain('POST /as/device');
+  });
+
+  it('says an expired device code, and finishes from a pasted address instead', async () => {
+    const expired = await fakeOAuthMcp({ device: { expire: true } });
+    const ui: McpSignInUi = { show: () => undefined, ask: (_prompt, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('answered')))) };
+    await expect(signInMcpServer({ stateDir: dir, spec: expired.spec, ui, environment: { SSH_TTY: '/dev/pts/1' }, timeoutMs: 5_000 })).rejects.toThrow(/expired/);
+    // A pasted address is still accepted beside the device poll.
+    const fake = await fakeOAuthMcp({ device: { approveAfterPolls: 1000 } });
+    // The paste prompt is asked beside the poll: its first answer is the redirect.
+    const answering = (code: string): McpSignInUi['ask'] => ((_prompt, signal) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('answered')), { once: true });
+      void code; resolve(code);
+    }));
+    let link = '';
+    const pasted: McpSignInUi = {
+      show: (shown) => { link = shown.url; },
+      ask: answering(new URL((await fetch(`${fake.base}/as/authorize?response_type=code&client_id=client-1&redirect_uri=http://127.0.0.1:1/callback&state=s&code_challenge=${s256('')}&code_challenge_method=S256&resource=${encodeURIComponent(`${fake.base}/mcp`)}`, { redirect: 'manual' })).headers.get('location')!).searchParams.get('code')!),
+    };
+    await signInMcpServer({ stateDir: dir, spec: fake.spec, ui: pasted, environment: { SSH_CONNECTION: '1 2 3 4' } });
+    expect(link).toContain('/device');
+    expect((await readMcpOAuth(dir, 'fake', fake.spec.url))?.tokens?.accessToken).toBe('at-1');
   });
 
   it('uses a configured client id where the server registers none', async () => {
