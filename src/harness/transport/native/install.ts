@@ -28,7 +28,7 @@
 
 import { installerEnv } from '../../../runtime/installer-env.js';
 import { lifecycle, quiet } from '../../../runtime/lifecycle-log.js';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -494,7 +494,12 @@ async function runInstallerScript(step: Extract<AiHarnessInstallStep, { kind: 's
       args = [script, ...(step.args ?? [])];
     }
     const result = await runInstallCommand(command, args, { env, cwd: directory });
-    if (result.code !== 0) throw commandFailure(`the installer from ${step.url}`, result);
+    // A vendor script that installed its tool but exits non-zero only because the tool's directory is
+    // not on PATH has SUCCEEDED: the caller searches binDirs itself (searchedDirs), so that complaint
+    // is not a failure (measured: mistral-vibe's installer exits 2 after a good install).
+    const wanted = step.binDirs.map((dir) => expandInstallDir(dir)).filter((dir): dir is string => Boolean(dir));
+    const installedAnyway = result.code !== 0 && wanted.some((dir) => existsSync(dir));
+    if (result.code !== 0 && !installedAnyway) throw commandFailure(`the installer from ${step.url}`, result);
   } finally {
     await rm(directory, { recursive: true, force: true }).catch(quiet('harness/transport/native/install'));
   }
