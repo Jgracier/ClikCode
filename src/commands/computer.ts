@@ -13,11 +13,36 @@ import { listWorkerRecords } from '../worker/registry.js';
 import { resolveChat } from './ai/harness.js';
 
 export async function computerStatus(): Promise<void> {
-  const enabled = await computerEnabled(stateDirectory());
-  if (isJsonDefaultMode()) return emitResult({ computer: { enabled } });
+  const dir = stateDirectory();
+  const enabled = await computerEnabled(dir);
+  const { computerTarget, describeTarget } = await import('../agent/computer/computer-target.js');
+  const target = await computerTarget(dir);
+  if (isJsonDefaultMode()) return emitResult({ computer: { enabled, target } });
   process.stdout.write(enabled
-    ? 'Computer use is on. The agent can open URLs and control the desktop when a task needs it.\n'
+    ? `Computer use is on. The agent can open URLs and control the desktop when a task needs it. Its computer: ${describeTarget(target)}.\n`
     : 'Computer use is off. Run `clikcode computer on` to make it available.\n');
+}
+
+/** `clikcode computer machine [id|name|local]`: which computer this chat's agent works on -- this one, a machine ClikCode
+ * Remote knows, or (for a run ClikDeploy started) the rented one it was handed. One choice for the browser, the
+ * desktop and every tool at once; no argument shows it, and the machines are listed with no match. */
+export async function computerMachine(choice: string | undefined): Promise<void> {
+  const dir = stateDirectory();
+  const { computerTarget, describeTarget, setComputerTarget, LOCAL_TARGET } = await import('../agent/computer/computer-target.js');
+  let target = await computerTarget(dir);
+  if (choice !== undefined) {
+    const wanted = choice.trim();
+    if (!wanted) throw new Error('Say which computer: a machine id or name from ClikCode Remote, or local.');
+    try { target = await setComputerTarget(dir, wanted); }
+    catch (error) {
+      const { readMachines } = await import('../remote/machines.js');
+      const known = (await readMachines()).map(m => `${m.name} (${m.id})`);
+      throw new Error(`${(error as Error).message}${known.length ? ` Known machines: ${known.join(', ')}.` : ''}`);
+    }
+  }
+  if (isJsonDefaultMode()) return emitResult({ computer: { machine: target } });
+  if (target.kind === 'local') process.stdout.write(`This chat's agent works on ${describeTarget(LOCAL_TARGET)}. Another machine: clikcode computer machine <id or name>.\n`);
+  else process.stdout.write(`This chat's agent works on ${describeTarget(target)}${target.sshTarget ? `, reached at ${target.sshTarget}` : ''}. Back to this computer: clikcode computer machine local.\n`);
 }
 
 /** `clikcode computer passwords on|off`: may the browser tool make up and keep a strong password for a signup form. */

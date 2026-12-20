@@ -73,11 +73,21 @@ export async function agentRun(flags: AgentRunFlags): Promise<void> {
 
 // ── clikcode computer mcp ──
 
-export interface ComputerMcpFlags { tab: string; maxCalls?: string; activity?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string }
+export interface ComputerMcpFlags { tab: string; forward?: string; maxCalls?: string; activity?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string }
 export async function computerMcp(flags: ComputerMcpFlags, signal: AbortSignal): Promise<void> {
   const { serveComputerMcp, maxCallsFromEnv } = await import('../agent/headless/computer-mcp.js');
   // The captcha log names the tab of each run (captcha-log.ts `tab`): a connector loop's tab is `loop-<vendor id>`.
   if (flags.tab) process.env.CLIKCODE_COMPUTER_TAB = flags.tab;
+  // The machine's own browser host serves egress contexts on a local socket; the ClikCode that chose this machine asks
+  // over one ssh, so that socket is carried on a port here (machine-browser.ts reads it as tcp://).
+  const forward = whole(flags.forward, 'forward', 1, 65535);
+  if (forward) {
+    const { egressContextsForForward } = await import('../agent/computer/egress-host.js');
+    await egressContextsForForward(stateDirectory(), forward);
+  }
+  // The machine this chat's agent works on (local, or one it was handed): its lane, and so its browser, for every call below.
+  const { placeMachineLane } = await import('../agent/computer/machine-lane.js');
+  await placeMachineLane(stateDirectory());
   const rules = await toolRules(flags);
   if (flags.captchaVoters !== undefined) {
     // The option wins over the env and the setting: it goes where the solver reads (gatewayVoterNames). A name the Gateway does not list is said, then left out.

@@ -27,6 +27,7 @@ import { joinRecording } from './network-recordings.js';
 import { deskSharedBase, readDeskInfo, ticketLink, type DeskInfo } from './handoff-desk-store.js';
 import { askForHelp, heldTabs, readTabState, reclaimIfAbandoned, releasedNote, takeReleased, userHolds, type HelpKind } from './tab-control.js';
 import { mintTicket } from './view-tickets.js';
+import { machineOfLane } from './machine-lane.js';
 
 type Connected = { browser: Browser; context: BrowserContext };
 const running = sharedState('browser-running', () => new Map<string, Promise<Connected>>());
@@ -42,9 +43,18 @@ async function connect(stateDir: string, signal?: AbortSignal): Promise<Connecte
   try { port = Number((await fs.readFile(file, 'utf8')).split('\n')[0]); }
   catch (error) { return swallowed('agent/computer/browser', error); }
   if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  // A chosen machine's Chrome listens on its own loopback: one ssh -L brings that port here, so the same CDP
+  // connection below is this computer's to a port it holds (machine-browser.ts).
+  const machine = await machineOfLane(stateDir).catch(fallback('agent/computer/browser', undefined));
+  let address = `http://127.0.0.1:${port}`;
+  if (machine) {
+    const { forwardPort, freeLocalPort } = await import('./machine-browser.js');
+    const localPort = await forwardFor(machine.sshTarget!, port, forwardPort, freeLocalPort);
+    address = `http://127.0.0.1:${localPort}`;
+  }
   try {
     const { chromium } = await import('playwright-core');
-    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 8_000 });
+    const browser = await chromium.connectOverCDP(address, { timeout: 8_000 });
     if (signal?.aborted) { await browser.close(); signal.throwIfAborted(); }
     const context = browser.contexts()[0];
     if (!context) { await browser.close(); return undefined; }
@@ -53,6 +63,22 @@ async function connect(stateDir: string, signal?: AbortSignal): Promise<Connecte
     if (signal?.aborted) { await browser.close(); signal.throwIfAborted(); }
     return { browser, context };
   } catch (error) { if (signal?.aborted) throw error; return undefined; }
+}
+
+/** Forwarded ports held by this process, by `target:port`: the ssh -L that carries a machine's Chrome port here is started once
+ * and reused while it lives (a dead one is started again). */
+const forwards = sharedState('browser-machine-forwards', () => new Map<string, { local: number; child: ChildProcess }>());
+
+async function forwardFor(target: string, remotePort: number, start: (target: string, local: number, remote: number) => ChildProcess, freePort: () => Promise<number>): Promise<number> {
+  const key = `${target}:${remotePort}`;
+  const held = forwards.get(key);
+  if (held && held.child.exitCode === null && !held.child.killed) return held.local;
+  const local = await freePort();
+  const child = start(target, local, remotePort);
+  forwards.set(key, { local, child });
+  child.once('exit', () => { if (forwards.get(key)?.child === child) forwards.delete(key); });
+  // ExitOnForwardFailure: ssh says on stderr when the port could not be carried, and exits; the connect that follows then fails plainly.
+  return local;
 }
 
 /** The parent of a process, from /proc; 0 when it cannot be read. */
@@ -156,8 +182,14 @@ async function startLeased(stateDir: string, signal: AbortSignal): Promise<Conne
     const entry = process.env.CLIKCODE_BROWSER_HOST_ENTRY || process.argv[1];
     if (!entry) throw new Error('ClikCode could not start its browser host.');
     const hostArgs = [process.execPath, entry, 'computer-host', stateDir];
+    // A chosen machine (computer-target.ts): its own ClikCode runs the host there, reached over one ssh stream, and its
+    // desktop screen is what a visible browser draws on.
+    const machine = await machineOfLane(stateDir).catch(fallback('agent/computer/browser', undefined));
+    // On a chosen machine the browser draws on that machine's desktop (its screen, not a 1440x900 one): the desktop tools and
+    // the canvas's remote desktop then work on the same screen the browser is on.
     const plain = hiddenDisplayCommand(hostArgs, process.env, process.platform, undefined, {
-      display: await browserDisplay(stateDir),
+      display: machine ? 'visible' : await browserDisplay(stateDir),
+      ...(machine ? { screen: '-screen 0 1920x1080x24' } : {}),
       onFallback: () => lifecycle('browser.host.display', { wanted: 'visible', used: 'hidden', why: 'no desktop session' }),
     });
     // In a systemd unit of its own, with limits: it belongs to no worker, so it outlives this one and the next adopts it.
@@ -1111,7 +1143,7 @@ export async function throwawayComputerPage(stateDir: string): Promise<Page> {
  * Chrome on Linux picks Wayland whenever it can reach a compositor -- through WAYLAND_DISPLAY, or the default `wayland-0` socket when that
  * is unset -- so xvfb-run alone left its window on the user's GNOME desktop (seen 2026-11-20: the host's Chrome connected to wayland-0
  * with DISPLAY=:99 set). WAYLAND_DISPLAY is removed and the host is told it is on a virtual display (it then asks Chrome for X11). */
-export function hiddenDisplayCommand(command: string[], env = process.env, platform = process.platform, hasXvfb = () => whichSync('xvfb-run'), options: { display?: BrowserDisplay; socketExists?: (file: string) => boolean; onFallback?: () => void } = {}): string[] {
+export function hiddenDisplayCommand(command: string[], env = process.env, platform = process.platform, hasXvfb = () => whichSync('xvfb-run'), options: { display?: BrowserDisplay; socketExists?: (file: string) => boolean; onFallback?: () => void; screen?: string } = {}): string[] {
   // Headless needs no display, virtual or real.
   if (platform !== 'linux' || /^(?:1|true|yes|on)$/i.test(env.CLIKCODE_BROWSER_HEADLESS ?? '')) return command;
   if (env.CLIKCODE_BROWSER_VISIBLE === '1' || options.display === 'visible') {
@@ -1122,7 +1154,7 @@ export function hiddenDisplayCommand(command: string[], env = process.env, platf
     options.onFallback?.();
   }
   if (!hasXvfb()) return command;
-  return ['env', '-u', 'WAYLAND_DISPLAY', `${VIRTUAL_DISPLAY_ENV}=1`, 'xvfb-run', '-a', '-s', '-screen 0 1440x900x24', ...command];
+  return ['env', '-u', 'WAYLAND_DISPLAY', `${VIRTUAL_DISPLAY_ENV}=1`, 'xvfb-run', '-a', '-s', options.screen ?? '-screen 0 1440x900x24', ...command];
 }
 
 function whichSync(name: string): boolean {

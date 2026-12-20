@@ -30,6 +30,23 @@ Nothing here asks you anything of its own: in Auto mode these tools just run, an
 agent stops only for what it cannot do itself (a sign-in you must type, a choice
 between accounts, a payment, a CAPTCHA).
 
+### Which computer the agent works on
+
+One choice decides the computer for the browser, the desktop and every tool at once:
+`clikcode computer machine local` (this computer, the default), `clikcode computer machine <id or name>`
+(any machine connected to ClikCode Remote), or the rented computer a run was handed
+(`CLIKCODE_COMPUTER_TARGET`, set by the platform that started it). `clikcode computer machine` with no
+argument shows the choice, and `clikcode computer status` repeats it.
+
+- **This computer**: ClikCode's own Chrome and desktop, as always.
+- **A connected or rented machine**: ClikCode runs the browser over there, over one plain ssh
+  (the same ssh ClikCode Remote already uses), so the tabs, cookies and sign-ins are that machine's
+  own; the desktop tools act on that machine's screen; and the canvas shows it through the remote
+  desktop. Nothing is copied from here to there, and each machine keeps its own state under
+  `<stateDir>/computer/machines/<machine>/`.
+- **Renting** is the platform's job: ClikDeploy's compute starts the computer, and ClikCode is handed
+  its address. ClikCode never starts or pays for a machine.
+
 ### Human checks, and the optional managed browser
 
 ClikCode's browser is your own Chrome on your own connection, so most "are you human"
