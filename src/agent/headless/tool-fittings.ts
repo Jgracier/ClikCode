@@ -6,6 +6,7 @@
  * at all, and a call to it is refused. Opt-in tools (computer_use) are served only when an allow rule matches them. */
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { markActivity } from './activity.js';
 
 export interface ToolRules { allow?: readonly string[]; deny?: readonly string[] }
 
@@ -76,16 +77,27 @@ export function filterResponse(spec: McpFilterSpec, message: { id?: unknown; res
 export function serveMcpFilter(spec: McpFilterSpec): Promise<number> {
   const child = spawn(spec.command, spec.args ?? [], { stdio: ['pipe', 'pipe', 'inherit'], env: process.env });
   const listing = new Set<unknown>();
+  // The wrapped server's calls are the agent's activity too: the runner's stall watch reads the shared file, and a call that is
+  // working (a texted code, a long provider call) must never read as a stall. The server itself may append as well; both marks are.
+  const activity = process.env.CLIKCODE_AGENT_ACTIVITY;
+  const inFlight = new Set<unknown>();
   const toClient = (line: string): void => void process.stdout.write(`${line}\n`);
   createInterface({ input: process.stdin }).on('line', line => {
     let message: unknown;
     try { message = JSON.parse(line); } catch { child.stdin!.write(`${line}\n`); return; }
     const refusal = message && typeof message === 'object' ? filterRequest(spec, message as never, listing) : undefined;
-    if (refusal) toClient(JSON.stringify(refusal)); else child.stdin!.write(`${line}\n`);
+    if (refusal) toClient(JSON.stringify(refusal));
+    else {
+      const call = message as { id?: unknown; method?: unknown };
+      if (call.method === 'tools/call' && call.id !== undefined) { inFlight.add(call.id); void markActivity(activity, '+'); }
+      child.stdin!.write(`${line}\n`);
+    }
   }).on('close', () => child.stdin!.end());
   createInterface({ input: child.stdout! }).on('line', line => {
     let message: unknown;
     try { message = JSON.parse(line); } catch { toClient(line); return; }
+    const answer = message && typeof message === 'object' ? message as { id?: unknown } : undefined;
+    if (answer && inFlight.delete(answer.id)) void markActivity(activity, '.');
     toClient(message && typeof message === 'object' ? JSON.stringify(filterResponse(spec, message as never, listing)) : line);
   });
   for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(name, () => { try { child.kill(name); } catch { /* fail-open-ok: the server already ended */ } });
