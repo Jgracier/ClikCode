@@ -607,6 +607,10 @@ describe('custom ACP harnesses', () => {
     expect(localHarnessForProvider('acp:my-agent')).toEqual(mine);
     expect(localHarnessForCommand('claude')!.binary).toBe('claude');
     expect(localHarnessForProvider('anthropic')!.command).toBe('claude');
+    // The vendor id the CLI asks with (claude / codex / gemini …) reaches the same harness as its provider id.
+    expect(localHarnessForProvider('claude')).toEqual(localHarnessForProvider('anthropic'));
+    expect(localHarnessForProvider('codex')).toEqual(localHarnessForProvider('openai'));
+    expect(localHarnessForProvider('gemini')).toEqual(localHarnessForProvider('google'));
     expect(allLocalHarnesses()).toHaveLength(AI_LOCAL_HARNESSES.length + 1);
     registerCustomHarnesses([]);
     expect(localHarnessForCommand('my-agent')).toBeUndefined();

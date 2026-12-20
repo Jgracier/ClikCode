@@ -2254,9 +2254,28 @@ export function localHarnessForCommand(command: string): AiLocalHarnessDefinitio
   return allLocalHarnesses().find((item) => item.command === normalized);
 }
 
+/** ClikCode's CLI/provider ids for a vendor the Gateway names by provider id (mirrors ClikDeploy's
+ *  CLI_TO_GATEWAY map): a sign-in request for either name reaches the same harness. */
+const CLI_PROVIDER_ALIASES: Readonly<Record<string, string>> = {
+  claude: 'claude',
+  'claude-code': 'claude',
+  codex: 'codex',
+  chatgpt: 'codex',
+  gemini: 'gemini',
+  'gemini-cli': 'gemini',
+  grok: 'grok',
+  copilot: 'copilot',
+};
+
 export function localHarnessForProvider(provider: string): AiLocalHarnessDefinition | undefined {
   const normalized = provider.trim().toLowerCase();
-  return allLocalHarnesses().find((item) => item.provider === normalized);
+  const harnesses = allLocalHarnesses();
+  const exact = harnesses.find((item) => item.provider === normalized || item.command === normalized);
+  if (exact) return exact;
+  // ClikCode's id where the Gateway names a vendor differently (claude / codex / gemini / grok / copilot):
+  // the caller asked to sign in to that vendor, and the alias is the same vendor's harness.
+  const alias = CLI_PROVIDER_ALIASES[normalized];
+  return alias ? harnesses.find((item) => item.command === alias || item.provider === alias) : undefined;
 }
 
 /** Whether setting this field on this harness actually changes its argv, so a
