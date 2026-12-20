@@ -3,6 +3,8 @@ import { ResourceBusyError } from '../../worker/resource-admission.js';
 import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import type { BrowserContext } from 'playwright-core';
 import { leaveDialogsToWorkers } from './page-dialogs.js';
 import { hostStatusFile, launchComputerBrowser, shouldRunHeadless, VIRTUAL_DISPLAY_ENV, writeHostStatus } from './browser-launch.js';
@@ -240,11 +242,20 @@ export async function runComputerHost(stateDir: string): Promise<void> {
   await fs.mkdir(inbox, { recursive: true, mode: 0o700 });
   let context;
   let userAgentArgs: string[] = [];
+  // The profile is a Chrome user-data dir, and Chrome's own singleton socket lives inside it: with the
+  // conversation's deep temp dir in TMPDIR the socket path outgrew the unix limit and Chrome aborted
+  // ("Socket path too long", 2026-12-20). Nothing here wants that temp dir -- the downloads folder is named
+  // separately -- so Chrome gets a short one, and the profile's own lock files are what keep it single.
+  // One directory per profile: two hosts (a lane beside the main one) must not share Chrome's temp.
+  const shortTmp = path.join(tmpdir(), 'clikcode-chrome', createHash('sha256').update(profile).digest('hex').slice(0, 8));
+  await fs.mkdir(shortTmp, { recursive: true, mode: 0o700 });
+  const chromeEnv = { TMPDIR: shortTmp, TMP: shortTmp, TEMP: shortTmp };
+  const withShortTmp = (env?: Record<string, string>) => ({ ...process.env, ...chromeEnv, ...env }) as Record<string, string>;
   const launchAt = (dir: string, extra: string[] = [], env?: Record<string, string>) => launchComputerBrowser(chromium, dir, {
     headless, viewport: null, acceptDownloads: true, downloadsPath: inbox,
     ignoreDefaultArgs: ['--enable-automation'],
     args: [...hostChromeArgs({ headless, virtualDisplay }), ...extra],
-    ...(env ? { env: { ...process.env, ...env } as Record<string, string> } : {}),
+    env: withShortTmp(env),
   }, stateDir);
   const launch = (extra: string[] = []) => launchAt(profile, extra);
   try {
