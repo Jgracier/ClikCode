@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 // ClikDeploy keeps this file byte for byte (apps/web/src/lib/assistant/roles.ts) and pins the same digest
 // (lib/assistant/__tests__/roles-copy.vitest.test.ts). Changing the roles: change this file, copy it there, and update the digest in both.
-const ROLES_SHA256 = '031aa2d95c6a8cac63c542bd7bf1fe2be0d8d9fb52a4c4f4381b0a84f216447b';
+const ROLES_SHA256 = '7353a74c24e024c268741ad640dca8cf97dc9647346f9b2519f843873d0cc871';
 
 describe('roles.ts', () => {
   it('is the copy ClikDeploy holds', () => {

@@ -18,11 +18,25 @@ function chat(id: string, extra: Partial<HarnessSession> = {}): HarnessSession {
 describe('completion updates', () => {
   it('tells of a finished turn, but not a stop, a compaction or a turn a notice started', () => {
     const session = chat('worker-chat-1');
-    expect(finishedTurn(session, 'fix it', 'completed', false)).toEqual({ chat: 'worker-chat-1', title: 'Chat worker-chat-1', outcome: 'done', what: 'Fixed the build.' });
+    expect(finishedTurn(session, 'fix it', 'completed', false)).toEqual({ chat: 'worker-chat-1', title: 'Chat worker-chat-1', outcome: 'done', what: 'Fixed the build.', asked: 'fix it' });
     expect(finishedTurn(session, 'fix it', 'error: limit reached', false)).toMatchObject({ outcome: 'blocked', what: 'limit reached' });
     expect(finishedTurn(session, 'fix it', 'cancelled', false)).toBeUndefined();
     expect(finishedTurn(session, '/compact', 'completed', true)).toBeUndefined();
     expect(finishedTurn(session, '[ClikCode] Chat finished: "x" (y) done.', 'completed', false)).toBeUndefined();
+    // A canvas turn answers a chat that finished: its own finish tells no one, or the two would answer each other.
+    expect(finishedTurn(session, '[Canvas now: the message below is from the canvas\n\n[Chat finished: "x" (y) done.]', 'completed', false)).toBeUndefined();
+  });
+
+  it("quotes the request it was given, without the note in front of it, and says this turn's own answer when it has it", () => {
+    const session = chat('worker-chat-2', { messages: [{ role: 'user', content: 'do it' }, { role: 'assistant', content: 'An older answer.' }] });
+    const noted = '<clikcode_resource_note>\nYou hold the Orchestrator role.\n</clikcode_resource_note>\n\nDeploy the report app';
+    expect(finishedTurn(session, noted, 'completed', false)).toMatchObject({ asked: 'Deploy the report app', what: 'An older answer.' });
+    // The live answer of THIS turn wins over the transcript's last one: a notice queued behind another turn would otherwise repeat it.
+    expect(finishedTurn(session, noted, 'completed', false, 'The report app is live.')).toMatchObject({ what: 'The report app is live.' });
+    // A long request is one line, cut on a word.
+    const long = finishedTurn(session, 'word '.repeat(80), 'completed', false)!;
+    expect(long.asked?.endsWith('…')).toBe(true);
+    expect(long.asked!.length).toBeLessThanOrEqual(201);
   });
 
   it('goes to every active Orchestrator chat on this machine but the one that finished', async () => {

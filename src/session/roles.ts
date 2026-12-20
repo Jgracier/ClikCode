@@ -60,11 +60,14 @@ export const receivesCompletionUpdates = (roles: unknown): boolean => parseRoles
 
 /** A finished turn, as every surface tells it. done; blocked (it cannot go on without someone else); needs-you (it waits on the person). */
 export type TurnOutcome = 'done' | 'blocked' | 'needs-you';
-export interface FinishedTurn { chat: string; title: string; outcome: TurnOutcome; what?: string; needs?: string }
+/** `asked`: what that chat was asked to do in this turn, so the Orchestrator can steer it without having the chat's context. */
+export interface FinishedTurn { chat: string; title: string; outcome: TurnOutcome; what?: string; needs?: string; asked?: string }
 
 /** How a chat says it is blocked: its last paragraph begins with this word. */
 export const BLOCKED_WORD = 'Blocked';
 const WHAT_CHARS = 240;
+/** The request quoted back to an Orchestrator: enough to steer, a line of it. */
+const ASKED_CHARS = 200;
 
 /**
  * A finished turn's result from what is so: waiting on the person is needs-you; a last paragraph that begins with BLOCKED_WORD is
@@ -87,5 +90,6 @@ const plain = (text: string, max: number): string => text.replace(/[\u0000-\u001
 /** A completion update, as an Orchestrator is told it: one line. */
 export function finishedNotice(turn: FinishedTurn): string {
   const outcome = turn.outcome === 'needs-you' ? 'needs you' : turn.outcome;
-  return `${FINISHED_PREFIX} "${plain(turn.title, 80) || 'Untitled chat'}" (${plain(turn.chat, 120)}) ${outcome}${turn.what ? `: ${plain(turn.what, WHAT_CHARS + 1)}` : '.'}${turn.needs ? ` It waits on: ${plain(turn.needs, 300)}` : ''}`;
+  const asked = turn.asked ? plain(turn.asked, ASKED_CHARS) : '';
+  return `${FINISHED_PREFIX} "${plain(turn.title, 80) || 'Untitled chat'}" (${plain(turn.chat, 120)}) ${outcome}${turn.what ? `: ${plain(turn.what, WHAT_CHARS + 1)}` : '.'}${asked ? ` It was asked: ${asked}` : ''}${turn.needs ? ` It waits on: ${plain(turn.needs, 300)}` : ''}`;
 }

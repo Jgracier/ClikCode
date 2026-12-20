@@ -213,7 +213,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     // Only a completed Claude Code turn refreshes its prompt cache window.
     void ctx.keepWarm?.turnEnded(turnOutcome === 'completed' ? lastHarness : undefined).catch(quiet('worker/worker-turn'));
     // The Orchestrator chats on this machine are told it finished (chat-finished.ts).
-    const finished = ended ? finishedTurn(ended.session, command.text, turnOutcome, isCompactRequest(command.text)) : undefined;
+    const finished = ended ? finishedTurn(ended.session, command.text, turnOutcome, isCompactRequest(command.text), observer.liveResponseText) : undefined;
     if (finished) void tellOrchestrators(finished).catch(quiet('worker/worker-turn'));
     // Its new messages, embedded for search by meaning (search/hybrid.ts); in the background, never failing the turn.
     void import('../search/hybrid.js').then((hybrid) => hybrid.indexAfterTurn(sessionId)).catch(quiet('worker/worker-turn'));
