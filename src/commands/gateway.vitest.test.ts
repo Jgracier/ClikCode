@@ -126,6 +126,23 @@ describe('gatewayLogin', () => {
     expect(config._store.apiKey).toBeUndefined();
   });
 
+  it('prints the link instead of opening a browser when told there is none (a server, SSH)', async () => {
+    const config = makeConfig();
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith('/device/init')) return jsonResponse({ flowId: 'f', authUrl: 'https://a/auth?flow=f' });
+      if (String(url).endsWith('/device/poll')) return jsonResponse({ status: 'complete', data: { apiKey: 'ck_live' } });
+      return jsonResponse({ data: { user: { email: 'u@x.com' } } });
+    }) as never as typeof fetch;
+    const lines: string[] = [];
+    const user = await gatewayLogin(config, {}, {
+      fetch: fetchMock, openBrowser: undefined, sleep: async () => {}, log: (line) => lines.push(line),
+    });
+    expect(user).toEqual({ email: 'u@x.com' });
+    expect(lines.join('\n')).toContain('Open this link in a browser on any device');
+    expect(lines.join('\n')).toContain('https://a/auth?flow=f');
+    expect(lines.join('\n')).not.toContain('Opening browser');
+  });
+
   it('times out', async () => {
     let t = 0;
     const fetchMock = vi.fn(async (url: string | URL | Request) => String(url).endsWith('/device/init')

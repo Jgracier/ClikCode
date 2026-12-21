@@ -19,6 +19,7 @@ import type Conf from 'conf';
 import { isJsonDefaultMode } from '../cli/output-mode.js';
 import { CLIKCODE_USER_AGENT } from '../version.js';
 import { getApiUrl, saveGatewayAuth } from '../gateway/credentials.js';
+import { hasLocalDisplay } from '../gateway/login/url.js';
 import { sleep as sleepFor } from '../runtime/sleep.js';
 
 type GatewayLoginProvider = 'google' | 'github';
@@ -30,7 +31,8 @@ interface GatewayLoginOptions {
 
 interface GatewayLoginDeps {
   fetch?: typeof fetch;
-  openBrowser?: (url: string) => void;
+  /** Open the link on this machine's browser. Undefined: the link is only printed (over SSH, the browser is on the other side). */
+  openBrowser?: ((url: string) => void) | undefined;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   log?: (line: string) => void;
@@ -151,9 +153,15 @@ async function runDeviceFlow(
   const authUrl = String(initPayload?.authUrl || '');
   if (!flowId || !authUrl) throw new Error('Failed to start auth flow');
 
-  (deps.openBrowser ?? openBrowserDefault)(authUrl);
-  deps.log('\nOpening browser for authentication...');
-  deps.log(`\nIf your browser did not open, visit:\n  ${authUrl}\n`);
+  const open = deps.openBrowser === undefined ? (hasLocalDisplay() ? openBrowserDefault : undefined) : deps.openBrowser;
+  if (open) {
+    open(authUrl);
+    deps.log('\nOpening browser for authentication...');
+    deps.log(`\nIf your browser did not open, visit:\n  ${authUrl}\n`);
+  } else {
+    // No browser on this machine can finish it (a server, SSH): the person opens the link elsewhere.
+    deps.log(`\nOpen this link in a browser on any device:\n  ${authUrl}\n`);
+  }
   deps.log('Waiting for authentication...');
 
   const deadline = now() + (deps.timeoutMs ?? LOGIN_TIMEOUT_MS);
