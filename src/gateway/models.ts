@@ -21,6 +21,8 @@ import { gatewaySubscriptionsOn, subscriptionsHeader } from './subscriptions.js'
 export interface GatewayModelSource {
   id: string;
   access: GatewayAccess;
+  /** The free allowance as the Gateway has it written down for this provider: a sentence, with where it was read. */
+  terms?: { text: string; evidence?: string };
   creditUsd?: number;
   /** About this many tokens of this model its credit buys at the list price (3 input to 1 output). */
   tokensEstimated?: number;
@@ -362,16 +364,18 @@ export function fromOpenAIModelList(data: readonly unknown[]): GatewayModelList 
       ...(Array.isArray(entry.sources)
         ? (() => {
             const sources = entry.sources.flatMap((item): GatewayModelSource[] => {
-              const source = item as { id?: unknown; access?: unknown; credit_usd?: unknown; tokens_estimated?: unknown; attempts_7d?: unknown; success_rate_7d?: unknown; status?: unknown } | null;
+              const source = item as { id?: unknown; access?: unknown; credit_usd?: unknown; tokens_estimated?: unknown; attempts_7d?: unknown; success_rate_7d?: unknown; status?: unknown; terms?: unknown } | null;
               if (!(typeof source?.id === 'string' && source.id && typeof source.access === 'string' && ACCESS.has(source.access))) return [];
               const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
               const creditUsd = count(source.credit_usd);
               const tokensEstimated = count(source.tokens_estimated);
               const attempts7d = count(source.attempts_7d);
               const successRate7d = count(source.success_rate_7d);
+              const terms = source.terms as { text?: unknown; evidence?: unknown } | null | undefined;
               return [{
                 id: source.id,
                 access: source.access as GatewayAccess,
+                ...(typeof terms?.text === 'string' && terms.text ? { terms: { text: terms.text, ...(typeof terms.evidence === 'string' && terms.evidence ? { evidence: terms.evidence } : {}) } } : {}),
                 ...(creditUsd !== undefined ? { creditUsd } : {}),
                 ...(tokensEstimated !== undefined ? { tokensEstimated } : {}),
                 ...(attempts7d !== undefined ? { attempts7d } : {}),

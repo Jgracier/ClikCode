@@ -192,6 +192,9 @@ export async function aiGatewayModels(config: Conf): Promise<void> {
       ...(model.vision ? { vision: true } : {}),
       ...(model.reasoning ? { reasoning: true } : {}),
       ...(model.tokensPerSecond ? { tokensPerSecond: model.tokensPerSecond } : {}),
+      // Super admin only: every funded source that can serve it, in the Gateway's own order, so a
+      // provider can be chosen after the model. Absent for everyone else, as the Gateway sends it.
+      ...(model.sources?.length ? { sources: model.sources } : {}),
       // One of your own models, on ClikDeploy compute: how it is (running, starting, asleep), and whether it takes tools.
       ...(model.own ? { own: model.own } : {}),
     })),
