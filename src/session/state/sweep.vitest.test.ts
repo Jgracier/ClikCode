@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -91,6 +91,32 @@ describe('the housekeeping sweep', () => {
     expect(crashed.pendingTurn).toBeUndefined();
     expect(crashed.messages?.slice(-2)).toEqual([{ role: 'user', content: 'do it' }, { role: 'assistant', content: 'half done', origin: expect.objectContaining({ route: crashed.route }) }]);
     expect(after.sessions.find((session) => session.id === 'recent-turn')?.pendingTurn?.prompt).toBe('now');
+  });
+
+  it('removes a sub-agent directory whose chat is gone and an old row whose transcript is gone, and keeps live ones', async () => {
+    root = await mkdtemp(join(tmpdir(), 'clikcode-sweep-rows-'));
+    process.env.CLIKCODE_HOME = root;
+    const state = await readState();
+    const old = new Date(Date.now() - 40 * DAY).toISOString();
+    state.sessions.push(
+      chat('parent'),
+      chat('lost', { updatedAt: old }),
+      chat('recent-lost', { updatedAt: new Date().toISOString() }),
+    );
+    await writeState(state);
+    // The row survives but no transcript was ever stored for it: a lost index entry, the way a restore leaves it.
+    for (const name of (await readdir(join(root, 'sessions'))).filter((n) => n.startsWith('lost'))) await rm(join(root, 'sessions', name));
+    // A sub-agent's directory is named for a chat that is not one; a live run's is fresh.
+    await artifacts('gone.task.1', 2 * DAY);
+    await artifacts('parent.task.live', 0);
+
+    const report = await sweepState();
+    expect(report).toMatchObject({ rows: 1, orphans: 1 });
+    expect(existsSync(join(root, 'sessions', 'gone.task.1'))).toBe(false);
+    expect(existsSync(join(root, 'sessions', 'parent.task.live'))).toBe(true);
+    resetHarnessStateCaches();
+    const after = await readState({ transcripts: ['parent'] });
+    expect(after.sessions.map((session) => session.id).sort()).toEqual(['parent', 'recent-lost']);
   });
 
   it('settles no turn and deletes no blank chat when which workers run cannot be read', async () => {

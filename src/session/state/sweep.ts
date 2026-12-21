@@ -15,7 +15,7 @@ import { sessionFromIndex } from '../list-facts.js';
 import { liveForDecision, liveWorkers } from '../liveness.js';
 import type { HarnessSession } from '../model.js';
 import { ensurePrivateDirectory } from '../store/files.js';
-import { forgetSessionArtifacts, removeStrandedFiles, sessionIdsWithArtifacts } from '../store/forget.js';
+import { forgetSessionArtifacts, hasTranscript, removeStrandedFiles, sessionIdsWithArtifacts } from '../store/forget.js';
 import { safeRecordFileName, stateDirectory } from '../store/paths.js';
 import { sessionTranscriptMessages } from '../../turn/checkpoint.js';
 import { loadIndex } from './index-file.js';
@@ -32,8 +32,11 @@ const ORPHAN_MIN_AGE_MS = HOUR_MS;
 const STALE_TURN_MS = 24 * HOUR_MS;
 /** At most this many orphans are removed per pass. */
 const MAX_ORPHANS = 500;
+/** A listed chat with no transcript at all, untouched this long, is a row a
+ * lost index entry left behind (a transcript is rewritten on every turn). */
+const ROW_WITHOUT_TRANSCRIPT_MS = 30 * 24 * HOUR_MS;
 
-interface SweepReport { orphans: number; stranded: number; blank: number; settled: number }
+interface SweepReport { orphans: number; stranded: number; blank: number; settled: number; rows: number }
 
 /** A turn journal nothing is running, old enough that no one is waiting on it. */
 function staleTurn(session: HarnessSession, workerIsLive: (id: string) => boolean, isOpen: (id: string) => boolean, now: number): boolean {
@@ -48,7 +51,7 @@ async function oldEnough(path: string, now: number): Promise<boolean> {
 }
 
 export async function sweepState(now = Date.now()): Promise<SweepReport> {
-  const report: SweepReport = { orphans: 0, stranded: 0, blank: 0, settled: 0 };
+  const report: SweepReport = { orphans: 0, stranded: 0, blank: 0, settled: 0, rows: 0 };
   report.stranded = await removeStrandedFiles(HOUR_MS, now);
 
   const state = await readState();
@@ -81,11 +84,33 @@ export async function sweepState(now = Date.now()): Promise<SweepReport> {
   const root = stateDirectory();
   for (const id of await sessionIdsWithArtifacts()) {
     if (report.orphans >= MAX_ORPHANS) break;
-    if (listed.has(id) || !deleted.has(id)) continue;
     const places = [join(root, 'sessions', id), join(root, 'checkpoints', id), join(root, 'turn-changes', `${id}.json`)];
     if (!(await Promise.all(places.map((path) => oldEnough(path, now)))).every(Boolean)) continue;
+    // A sub-agent's directory is named for a chat that still exists but is not
+    // one (sessions/<parent>.task.<uuid>), so listing alone calls it live and
+    // it stays forever. It goes once the chat it ran for is gone or the run is
+    // long dead; a live run's directory is touched every turn.
+    const parent = id.split('.task.')[0];
+    if (listed.has(id) || (!deleted.has(id) && (listed.has(parent) || !id.includes('.task.')))) continue;
     await forgetSessionArtifacts(id);
     report.orphans += 1;
+  }
+  // A conversation row whose transcript is gone is not a conversation. It is
+  // kept when something may still be holding it (a row is not a file, so it
+  // has no age of its own: only a tombstone, or being old itself, says gone).
+  const gone: string[] = [];
+  for (const session of state.sessions) {
+    if (await hasTranscript(session.id)) continue;
+    const stamp = Date.parse(session.updatedAt) || 0;
+    if (!deleted.has(session.id) && now - stamp < ROW_WITHOUT_TRANSCRIPT_MS) continue;
+    gone.push(session.id);
+  }
+  if (gone.length) {
+    // One write: the row is deleted from the copy on disk, not only from this
+    // one, or the next read brings it back (a write merges against disk).
+    deleteConversations(state, gone);
+    report.rows = gone.length;
+    await writeState(state);
   }
   return report;
 }

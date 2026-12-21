@@ -50,6 +50,16 @@ export async function sessionIdsWithArtifacts(): Promise<Set<string>> {
   return ids;
 }
 
+/** Whether any form of `id`'s transcript is on disk: the message log, or the
+ * pre-log record a chat that never moved still lives in (transcripts.ts). */
+export async function hasTranscript(id: string): Promise<boolean> {
+  const record = safeRecordFileName(id);
+  for (const name of [`${record}.jsonl`, `${record}.json`]) {
+    if (await stat(join(sessionsDirectory(), name)).then(() => true, () => false)) return true;
+  }
+  return false;
+}
+
 /** Leftovers a crashed process could not clean up: atomic-write temporaries
  * (`*.tmp`) and claim staging files (`*.new`) nothing has touched for
  * `olderThanMs` -- live ones are milliseconds old. Locks are never touched
