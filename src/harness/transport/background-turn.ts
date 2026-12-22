@@ -85,6 +85,7 @@ export class BackgroundTurnChannel implements VendorBackgroundTurn {
       onPlan: (entries, explanation) => forward((observer) => observer.onPlan?.(entries, explanation)),
       onUsage: (usage) => forward((observer) => observer.onUsage?.(usage)),
       onNotice: (message) => forward((observer) => observer.onNotice?.(message)),
+      onCompaction: (facts) => forward((observer) => observer.onCompaction?.(facts)),
       onBackgroundWork: (work) => forward((observer) => observer.onBackgroundWork?.(work)),
       onPhase: (phase) => forward((observer) => observer.onPhase?.(phase)),
       onRateLimits: (limits) => forward((observer) => observer.onRateLimits?.(limits)),

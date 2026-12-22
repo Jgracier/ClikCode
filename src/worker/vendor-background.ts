@@ -23,6 +23,9 @@ import { stateDirectory } from '../session/store/paths.js';
 import { refusalEndingReply } from '../turn/account-evidence.js';
 import { quotaRetryHint } from '../turn/failover.js';
 import { observeSessionAccount } from '../turn/vendor-process.js';
+import { COMPACT_REQUEST, COMPACTED, nextCompactionRecord } from '../turn/compaction.js';
+import { noteVendorCompactionFacts } from '../turn/vendor-compaction.js';
+import type { VendorCompactionFacts } from '../harness/events/turn-observer.js';
 
 const BACKGROUND_TURN_LABEL = 'background work';
 
@@ -82,6 +85,28 @@ export function backgroundTurnRecord(outcome: BackgroundTurnOutcome, finished: r
 
 type BackgroundRecord = { text: string; turnId?: string };
 
+/** The vendor compacted the conversation with no turn open -- claude-agent-acp's idle compaction, a
+ * `/compact` it sends itself before the prompt cache expires (idle-compaction.js). The conversation
+ * keeps it as it keeps one ClikCode ran (turn/session-turn.ts compactSession): the "Compacted" row in
+ * place of a request, and the compaction record, so the next turn is told where the whole
+ * conversation is and recall searches what came before it. */
+export function recordVendorCompaction(session: HarnessSession, now: string): void {
+  session.messages = [...(session.messages ?? []), { role: 'user', content: COMPACT_REQUEST, automatic: COMPACTED }];
+  session.compaction = nextCompactionRecord(session.compaction, session.messages.length, { noteRecord: true });
+  session.updatedAt = now;
+}
+
+/** The vendor's own numbers for it, logged and kept as this harness and model's trigger where automatic. */
+async function noteBackgroundCompactionFacts(sessionId: string, facts: VendorCompactionFacts): Promise<void> {
+  const state = await readState({ transcripts: [] });
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (!session?.nativeHarness) return;
+  noteVendorCompactionFacts({
+    harness: session.nativeHarness, model: session.reported?.model ?? session.model, conversation: session.id,
+    settings: state.globalSettings, window: session.lastUsage?.contextWindow,
+  }, facts);
+}
+
 function appendBackgroundRecord(session: HarnessSession, record: BackgroundRecord, now: string): void {
   session.messages = [...(session.messages ?? []), { role: 'assistant', content: record.text, ...(record.turnId ? { turnId: record.turnId } : {}) }];
   session.updatedAt = now;
@@ -131,6 +156,7 @@ export function createVendorBackgroundRunner(deps: RunnerDependencies): VendorBa
     deps.changed();
     const { observer } = deps;
     const finished: string[] = [];
+    let compacted = false;
     /** The background level this run has been told so far (the transport sends each kind it names). */
     let level: BackgroundWork | undefined;
     // A turn of its own for /undo: edits a vendor made in the background are
@@ -157,7 +183,14 @@ export function createVendorBackgroundRunner(deps: RunnerDependencies): VendorBa
       onPhase: (phase) => observer.phase(phase),
       onPlan: (entries) => observer.setPlan(entries),
       onApproval: async (title, detail, preview, signal, callId) => (await observer.approval(title, detail, preview, undefined, signal, callId)) !== false,
-      onNotice: (message) => diagnostic('vendor.notice', message),
+      onNotice: (message) => {
+        diagnostic('vendor.notice', message);
+        if (message !== COMPACTED || compacted) return;
+        compacted = true;
+        lifecycle('turn.vendor-compacted', { background: true, transport: turn.transport });
+        observer.activity(COMPACTED);
+      },
+      onCompaction: (facts) => { void noteBackgroundCompactionFacts(deps.sessionId, facts).catch(quiet('worker/vendor-background')); },
       ...(observer.askQuestions ? { onQuestion: (request, signal) => observer.askQuestions!(request, signal) } : {}),
     };
     turn.attach(sink);
@@ -181,15 +214,19 @@ export function createVendorBackgroundRunner(deps: RunnerDependencies): VendorBa
         // One parked turn at a time: a wait already on the session is kept, and sends for both.
         session.resumeAt ??= { at: refused.resetsAt!, prompt: NOTIFICATION_RETRY_PROMPT, setAt: now };
       } : undefined;
+      const change = park || compacted ? (session: HarnessSession, now: string): void => {
+        if (compacted) recordVendorCompaction(session, now);
+        park?.(session, now);
+      } : undefined;
       if (!owned()) {
         // A user turn superseded this one: it owns the windows' waiting line,
         // and the conversation until it is saved.
         superseded.push(...records);
-        if (park) void persist([], park).then(() => deps.resumeParked?.()).catch(quiet('worker/vendor-background'));
+        if (change) void persist([], change).then(() => { if (park) deps.resumeParked?.(); }).catch(quiet('worker/vendor-background'));
         if (refused) void markAccountSpent(refused.refusal);
         return;
       }
-      const session = records.length || park ? await persist(records, park).catch(quiet('worker/vendor-background')) : undefined;
+      const session = records.length || change ? await persist(records, change).catch(quiet('worker/vendor-background')) : undefined;
       if (park) deps.resumeParked?.();
       if (refused) void markAccountSpent(refused.refusal);
       // Still this turn's to end: a user turn may have started (and even

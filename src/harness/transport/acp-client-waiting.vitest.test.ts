@@ -247,6 +247,29 @@ describe('a background turn the vendor opened on its own', () => {
   });
   const shell = { task_id: 'sh1', task_type: 'local_bash', description: 'npm run dev' };
 
+  it('carry an idle compaction the adapter ran between prompts past its row, to its numbers', async () => {
+    const turns: VendorBackgroundTurn[] = [];
+    const session = createAcpSession({ backgroundTurns: (turn) => turns.push(turn) });
+    const compact = (fields: Record<string, unknown>) => ({ toolCallId: 'k', _meta: { claudeCode: { toolName: 'compact' } }, ...fields });
+    try {
+      // claude-agent-acp's idle compaction (idle-compaction.js): its `/compact`, with no prompt open.
+      await session.runTurn(input([[
+        { update: chunk('one') }, { answer: true },
+        { after: 50, update: compact({ sessionUpdate: 'tool_call', title: 'Compact conversation', kind: 'think', status: 'in_progress' }) },
+        { after: 50, update: compact({ sessionUpdate: 'tool_call_update', status: 'completed' }) },
+        { after: 50, update: compact({ sessionUpdate: 'tool_call_update', rawOutput: { trigger: 'idle', preTokens: 412_000, postTokens: 15_000 } }) },
+        { update: { sessionUpdate: 'usage_update', used: 15_000, size: 1_000_000 } },
+      ]]));
+      await vi.waitFor(() => expect(turns).toHaveLength(1), { timeout: 5000, interval: 10 });
+      const notices: string[] = [];
+      const facts: unknown[] = [];
+      turns[0]!.attach({ onNotice: (message) => notices.push(message), onCompaction: (event) => facts.push(event) });
+      expect(await turns[0]!.finished).toEqual({ text: '', ended: 'completed' });
+      expect(notices).toEqual(['Compacted']);
+      expect(facts).toEqual([{ trigger: 'idle', preTokens: 412_000, postTokens: 15_000 }]);
+    } finally { await session.close(); }
+  });
+
   it('ends when the vendor reports its turn over, without waiting out the orphan bound', async () => {
     const turns: VendorBackgroundTurn[] = [];
     const session = createAcpSession({ backgroundTurns: (turn) => turns.push(turn), orphanedToolMs: 60_000 });

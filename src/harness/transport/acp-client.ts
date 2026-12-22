@@ -1484,7 +1484,9 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
       // arrived. Nothing else ends it but the process going or the user. Not
       // while an agent is still held: the bookkeeping after one of a batch
       // reports closes only the vendor's answer to it, not the work.
-      const settledLastTool = update.sessionUpdate === 'tool_call_update' && toolSettled(update);
+      // A vendor compaction's own row settles before its record (the facts) and the vendor's
+      // end-of-turn bookkeeping: an idle compaction's background turn ends at those, not at it.
+      const settledLastTool = update.sessionUpdate === 'tool_call_update' && toolSettled(update) && !acpVendorCompaction(update);
       if (settledLastTool || TURN_BOOKKEEPING_UPDATES.has(String(update.sessionUpdate))) this.finishBackground('completed');
     }
   }

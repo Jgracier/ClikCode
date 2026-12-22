@@ -7,6 +7,8 @@ vi.mock('../session/state/read.js', () => ({ readState: async () => state }));
 /** Set: a save waits for it -- a save still in flight. */
 let writeGate: Promise<void> | undefined;
 vi.mock('../session/state/write.js', () => ({ writeState: async () => { await writeGate; } }));
+const noted = vi.hoisted(() => [] as unknown[]);
+vi.mock('../turn/vendor-compaction.js', () => ({ noteVendorCompactionFacts: (source: unknown, facts: unknown) => noted.push({ source, facts }) }));
 
 const { backgroundTurnRecord, createVendorBackgroundRunner, splitRefusal, NOTIFICATION_RETRY_PROMPT } = await import('./vendor-background.js');
 
@@ -20,6 +22,7 @@ function fakeObserver() {
     stopWaiting: () => frames.push('stop'),
     response: (text: string) => frames.push(`delta ${text}`),
     activityEvent: (event: { kind: string; label: string }) => frames.push(`${event.kind} ${event.label}`),
+    activity: (message: string) => frames.push(`note ${message}`),
     phase: () => undefined,
     setPlan: () => undefined,
     approval: async () => true,
@@ -152,6 +155,34 @@ describe('a worker running vendor background turns', () => {
     expect(backgroundTurnRecord({ text: '', ended: 'completed' }, ['tool', 'tool'])).toBeUndefined();
     expect(backgroundTurnRecord({ text: '', ended: 'completed' }, ['failed tool'])).toBeUndefined();
     expect(backgroundTurnRecord({ text: '', ended: 'closed' }, ['sleep 30'])).toBeUndefined();
+  });
+});
+
+describe('an idle compaction the vendor ran with no turn open', () => {
+  beforeEach(() => {
+    noted.length = 0;
+    state.sessions = [{ id: 's', nativeHarness: 'claude', model: 'opus', messages: [{ role: 'user', content: 'go' }, { role: 'assistant', content: 'DONE' }], lastUsage: { contextUsed: 412_000, contextWindow: 1_000_000, at: '2026-12-22T00:00:00.000Z' } } as HarnessSession];
+  });
+
+  it('shows "Compacted", keeps it as ClikCode keeps its own, and notes the vendor\'s numbers', async () => {
+    const observer = fakeObserver();
+    const runner = createVendorBackgroundRunner({ sessionId: 's', observer: observer as never, userTurnRunning: () => false, changed: () => undefined });
+    const channel = new BackgroundTurnChannel('acp', 'vendor-turn');
+    runner.handle(channel);
+    channel.observer.onPhase?.('Compacting…');
+    channel.observer.onNotice?.('Compacted');
+    channel.observer.onCompaction?.({ trigger: 'idle', preTokens: 412_000, postTokens: 15_000 });
+    channel.finish('completed');
+    await vi.waitFor(() => expect(runner.busy).toBe(false));
+    expect(observer.frames).toEqual(['start background work', 'note Compacted', 'render 3', 'stop']);
+    const session = state.sessions[0]!;
+    expect(session.messages!.at(-1)).toEqual({ role: 'user', content: '/compact', automatic: 'Compacted' });
+    expect(session.compaction).toMatchObject({ through: 3, noteRecord: true });
+    await vi.waitFor(() => expect(noted).toHaveLength(1));
+    expect(noted[0]).toEqual({
+      source: { harness: 'claude', model: 'opus', conversation: 's', settings: undefined, window: 1_000_000 },
+      facts: { trigger: 'idle', preTokens: 412_000, postTokens: 15_000 },
+    });
   });
 });
 
