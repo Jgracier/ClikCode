@@ -28,11 +28,16 @@ it('a published desk is addressed on its public HTTPS name; one that is not says
   const published = { ...base, public: 'https://linux.tail1.ts.net' };
   expect(deskBase(published)).toBe('https://linux.tail1.ts.net');
   expect(deskSharedBase(published, { CLIKDEPLOY_REMOTE_TERMINAL: '1' })).toBe(deskBase(published));
-  expect(deskReach(published)).toContain('any device');
+  expect(deskReach(published, {})).toContain('any device');
   const closed = { ...base, publicWhy: 'Funnel is not allowed for this computer' };
   expect(deskBase(closed)).toBe('http://100.70.1.2:47812');
-  expect(deskReach(closed)).toContain('only on devices on your Tailscale network');
-  expect(deskReach(closed)).toContain('Funnel is not allowed');
+  expect(deskReach(closed, {})).toContain('only on devices on your Tailscale network');
+  expect(deskReach(closed, {})).toContain('Funnel is not allowed');
+  // A link on loopback opens only here, said so; in ClikDeploy's remote terminal the app carries loopback.
+  const loopback = { pid: 1, host: '127.0.0.1', port: 47812, hosts: ['127.0.0.1'] };
+  expect(deskReach(loopback, {})).toBe('only on this computer: it has no Tailscale address');
+  expect(deskReach(loopback, {})).not.toContain('Tailscale network');
+  expect(deskReach(loopback, { CLIKDEPLOY_REMOTE_TERMINAL: '1' })).toContain('ClikDeploy app');
 });
 
 let dir = '';

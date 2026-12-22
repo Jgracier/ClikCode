@@ -586,7 +586,7 @@ describe('a handoff the user gives back', () => {
       expect(woken).toBe(1);
       expect(session.wakeups.size).toBe(0);
       expect(session.notifications[0]).toMatchObject({ kind: 'wakeup' });
-      expect(session.notifications[0]!.tail).toContain('gave back the browser tab you asked them for help on (Acme captcha) in tab "signup"');
+      expect(session.notifications[0]!.tail).toContain('done with the browser tab you asked them for help on (Acme captcha) in tab "signup"');
 
       // Asked again, then cleared: the wakeup goes with the ask.
       wakeWhenGivenBack(stateDir, session, resume, 'Acme captcha', 'signup');

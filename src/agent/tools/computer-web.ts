@@ -2244,7 +2244,7 @@ export function wakeWhenGivenBack(stateDir: string, session: ToolContext['sessio
     reason, delayMs: HELP_MS,
     prompt: `The user did not take the browser tab you asked them for help on${what} in ${HELP_MS / 3_600_000} hours, and the ask has lapsed. Decide how to go on without them, or ask again.`,
     watch: fire => watchTabStates(stateDir, () => void takeResumeFor(stateDir, resume, lane).then(
-      taken => { if (taken) fire(`The user gave back the browser tab you asked them for help on${what}. Continue the task there: observe the page first, since they may have done the step.`); },
+      taken => { if (taken) fire(`The user is done with the browser tab you asked them for help on${what} (they gave it back, or left it). Continue the task there: observe the page first, since they may have done the step.`); },
       quiet('agent/tools/computer-web'),
     ), lane),
   });

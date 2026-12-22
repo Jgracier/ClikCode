@@ -43,10 +43,14 @@ export async function readDeskInfo(stateDir: string, alive: (pid: number) => boo
 
 /** The address the desk is shared at (Funnel's when there is one, else the tailnet's). No ticket in it: nothing opens without one. */
 export const deskBase = (info: DeskInfo): string => (info.public ?? `http://${info.host}:${info.port}`);
-/** Where a link made from this desk opens, in words, for whoever hands it to the user. */
-export const deskReach = (info: DeskInfo): string => info.public
-  ? 'from any device, over HTTPS through your Tailscale Funnel; the link is the only key to it'
-  : `only on devices on your Tailscale network${info.publicWhy ? ` (not public: ${info.publicWhy})` : ''}`;
+/** Where a link made from this desk at deskSharedBase opens, in words, for whoever hands it to the user. */
+export const deskReach = (info: DeskInfo, env: NodeJS.ProcessEnv = process.env): string => {
+  if (info.public) return 'from any device, over HTTPS through your Tailscale Funnel; the link is the only key to it';
+  const why = info.publicWhy ? ` (not public: ${info.publicWhy})` : '';
+  if (env.CLIKDEPLOY_REMOTE_TERMINAL === '1') return `in the ClikDeploy app this terminal is open in, which carries this computer's own address to it${why}`;
+  if (info.host === '127.0.0.1') return `only on this computer: it has no Tailscale address${why}`;
+  return `only on devices on your Tailscale network${why}`;
+};
 /** The desk as this computer's own browser reaches it: loopback when the desk listens there, else the shared address. */
 export const deskLocalBase = (info: DeskInfo): string => (info.hosts?.includes('127.0.0.1') ? `http://127.0.0.1:${info.port}` : deskBase(info));
 /** The desk as the person in this session reaches it. In ClikDeploy's remote terminal that is this computer's loopback: ClikDeploy Mobile
