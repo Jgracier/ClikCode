@@ -58,6 +58,18 @@ describe('signing in as an identity that is already stored', () => {
     expect(after.map((item) => item.id)).toEqual(['stored']);
   });
 
+  it('the account taken over is signed in with the new credential, whichever sign-in found it: its old verification and models go', async () => {
+    const state = await readState({ transcripts: [] });
+    state.accounts.push(await account('stored', 'me@example.com', { status: 'needs_login', models: ['old-key-model'], verification: { url: 'https://verify.example' } as never }));
+    await writeState(state);
+    const login = await readState({ transcripts: [] });
+    const fresh = await account('fresh', 'me@example.com');
+    login.accounts.push(fresh);
+    const result = await syncAccountIdentityAfterLogin(harness(), fresh, login);
+    expect(result).toMatchObject({ id: 'stored', status: 'ready', models: [] });
+    expect(result.verification).toBeUndefined();
+  });
+
   it('folds every copy of that identity into one, not just the first it finds', async () => {
     const state = await readState({ transcripts: [] });
     state.accounts.push(await account('first', 'me@example.com'), await account('second', 'me@example.com'), await account('third', 'me@example.com'));

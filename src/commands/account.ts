@@ -196,6 +196,20 @@ async function settleReauthenticatedProfile(
   return left;
 }
 
+/** `existing` is the account a sign-in made in `fresh` turned out to be: it is signed in now, with that credential where it runs
+ * (settleReauthenticatedProfile; a profile it gave up goes to `touched`), and what it knew through its old credential is read again. */
+async function takeSignIn(
+  harness: AiLocalHarnessDefinition, existing: AiHarnessAccount, fresh: AiHarnessAccount['nativeProfile'], state: HarnessState, touched?: Set<string>,
+): Promise<void> {
+  existing.status = 'ready';
+  existing.signedInAt = new Date().toISOString();
+  delete existing.neverSignedIn;
+  existing.verification = undefined;
+  const left = await settleReauthenticatedProfile(harness, existing, fresh, state);
+  if (left) touched?.add(left);
+  forgetOldCredential(existing);
+}
+
 /** `from` is the same sign-in as `into`: its record goes, and its chats and usage follow `into`. The folder of a profile that keeps
  * chats stays on disk -- credentials moving never deletes history. */
 function foldAccountInto(state: HarnessState, from: AiHarnessAccount, into: AiHarnessAccount): void {
@@ -239,10 +253,24 @@ export async function syncAccountIdentityAfterLogin(
     await writeState(state);
     return account;
   }
+  return mergeSignedInIdentity(harness, account, state, derived);
+}
+
+/**
+ * The ONE place a sign-in's identity is settled, whichever sign-in it was (a new account's, a re-sign-in's): `account` signed in as
+ * `derived` (the vendor's own identity). Another account of that identity takes it -- its credential moved to where it runs, every
+ * other copy of the identity folded in, `account`'s record folded into it -- and is returned; else `account` is named for it.
+ * `fold: false` (a pasted key, a credential of its own) only names it. `touched`: a profile an account gave up goes there, to be
+ * removed once nothing uses it (aiAccountSignIn).
+ */
+async function mergeSignedInIdentity(
+  harness: AiLocalHarnessDefinition, account: AiHarnessAccount, state: HarnessState, derived: string,
+  options: { fold?: boolean; touched?: Set<string> } = {},
+): Promise<AiHarnessAccount> {
   // The accounts as they are stored now: another sign-in (the other window, the phone bridge) may have stored this very
   // identity while this one waited on its browser, and matching against the list read when it began stored it a second time.
   for (const stored of (await loadIndex().catch(quiet('commands/account')))?.accounts ?? []) adoptStoredAccount(state, stored);
-  const existingMatch = await matchingVendorAccount(state.accounts, harness, derived, account.id);
+  const existingMatch = options.fold === false ? undefined : await matchingVendorAccount(state.accounts, harness, derived, account.id);
   if (existingMatch) {
     // One email, one stored account: any other record of this identity (made before this check could see it) is folded in too,
     // before the label is chosen -- a copy still stored would hold the name and push this one to "email (2)".
@@ -252,9 +280,7 @@ export async function syncAccountIdentityAfterLogin(
       foldAccountInto(state, copy, existingMatch);
     }
     existingMatch.label = nameAccount(state.accounts.filter((item) => item.id !== account.id), harness, derived, existingMatch.id);
-    existingMatch.status = 'ready';
-    existingMatch.signedInAt = account.signedInAt;
-    await settleReauthenticatedProfile(harness, existingMatch, account.nativeProfile, state);
+    await takeSignIn(harness, existingMatch, account.nativeProfile, state, options.touched);
     foldAccountInto(state, account, existingMatch);
     await writeState(state);
     // Old vendor profiles can hold native conversation history. A sign-in
@@ -305,7 +331,7 @@ async function signInAccount(harnessCommandName: string, label: string | undefin
   if (!harness) throw new Error(`unknown local harness: ${harnessCommandName}`);
   const state = await readState({ transcripts: [] });
   const explicit = label?.trim();
-  let accountLabel = explicit || nameAccount(state.accounts, harness);
+  const accountLabel = explicit || nameAccount(state.accounts, harness);
   if (!accountLabel) throw new Error('account label cannot be empty');
   // Resolve the signed-in identity before choosing a label. An existing
   // label may belong to this same identity, even when the caller supplied it.
@@ -391,48 +417,31 @@ async function signInAccount(harnessCommandName: string, label: string | undefin
   // A pasted key is a credential of its own: never folded into a sign-in
   // of the same email.
   const keyed = Object.keys(readProfileKey(profilePath)).length > 0;
+  const created: AiHarnessAccount = { id: accountId, provider: harness.provider, label: accountLabel, authKind: 'vendor-cli', models: [], status: 'ready', signedInAt: new Date().toISOString(), credentialRef: `native:${harness.binary}`, ...(nativeProfile ? { nativeProfile } : {}) };
   if (derived) {
-    const existingMatch = keyed ? undefined : await matchingVendorAccount(state.accounts, harness, derived);
-    if (existingMatch) {
-      existingMatch.label = nameAccount(state.accounts, harness, derived, existingMatch.id);
-      existingMatch.status = 'ready';
-      existingMatch.signedInAt = new Date().toISOString();
-      delete existingMatch.neverSignedIn;
-      const left = await settleReauthenticatedProfile(harness, existingMatch, nativeProfile, state);
-      if (left) touched.add(left);
-      existingMatch.verification = undefined;
-      forgetOldCredential(existingMatch);
-      await writeState(state);
-      emitHarnessOutput({ status: 'connected', harness: harness.command, account: existingMatch.label, credentialBoundary: 'local-only' });
-      return existingMatch;
-    }
-    accountLabel = nameAccount(state.accounts, harness, derived);
-  } else {
-    // A sign-in that reveals no identity (a key with no email behind it: OpenCode's own) re-authenticates the account it is for: the
-    // one the user named, or the provider's only account when that one needs a sign-in. A new key for an expired one became a second
-    // "OpenCode 2" beside it, the dead one kept.
-    const same = state.accounts.filter((account) => account.provider === harness.provider && account.authKind === 'vendor-cli');
-    const named = explicit ? same.find((account) => account.label.toLowerCase() === explicit.toLowerCase()) : undefined;
-    const onlyOne = !explicit && same.length === 1 && (same[0]!.status === 'needs_login' || same[0]!.verification) ? same[0] : undefined;
-    const again = named ?? onlyOne;
-    if (again) {
-      again.status = 'ready';
-      again.signedInAt = new Date().toISOString();
-      delete again.neverSignedIn;
-      const left = await settleReauthenticatedProfile(harness, again, nativeProfile, state);
-      if (left) touched.add(left);
-      again.verification = undefined;
-      forgetOldCredential(again);
-      await writeState(state);
-      emitHarnessOutput({ status: 'connected', harness: harness.command, account: again.label, credentialBoundary: 'local-only' });
-      return again;
-    }
-    accountLabel = nameAccount(state.accounts, harness, accountLabel);
+    // The identity decides which account this is (mergeSignedInIdentity, as for every sign-in).
+    state.accounts.push(created);
+    const signedIn = await mergeSignedInIdentity(harness, created, state, derived, { fold: !keyed, touched });
+    emitHarnessOutput({ status: 'connected', harness: harness.command, account: signedIn.label, credentialBoundary: 'local-only' });
+    return signedIn;
   }
-  const created: AiHarnessAccount = { id: accountId, provider: harness.provider, label: accountLabel, authKind: 'vendor-cli', models: [], status: 'ready', credentialRef: `native:${harness.binary}`, ...(nativeProfile ? { nativeProfile } : {}) };
+  // A sign-in that reveals no identity (a key with no email behind it: OpenCode's own) re-authenticates the account it is for: the
+  // one the user named, or the provider's only account when that one needs a sign-in. A new key for an expired one became a second
+  // "OpenCode 2" beside it, the dead one kept.
+  const same = state.accounts.filter((account) => account.provider === harness.provider && account.authKind === 'vendor-cli');
+  const named = explicit ? same.find((account) => account.label.toLowerCase() === explicit.toLowerCase()) : undefined;
+  const onlyOne = !explicit && same.length === 1 && (same[0]!.status === 'needs_login' || same[0]!.verification) ? same[0] : undefined;
+  const again = named ?? onlyOne;
+  if (again) {
+    await takeSignIn(harness, again, nativeProfile, state, touched);
+    await writeState(state);
+    emitHarnessOutput({ status: 'connected', harness: harness.command, account: again.label, credentialBoundary: 'local-only' });
+    return again;
+  }
+  created.label = nameAccount(state.accounts, harness, accountLabel);
   state.accounts.push(created);
   await writeState(state);
-  emitHarnessOutput({ status: 'connected', harness: harness.command, account: accountLabel, credentialBoundary: 'local-only' });
+  emitHarnessOutput({ status: 'connected', harness: harness.command, account: created.label, credentialBoundary: 'local-only' });
   return created;
 }
 
