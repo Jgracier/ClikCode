@@ -42,7 +42,7 @@ import { shownSettingsKey } from '../worker/protocol.js';
 import { liveSettingsOf } from '../turn/live-settings.js';
 import { IdePrompter, type IdeChannel } from './prompter.js';
 import { watchConversationList, type ListWatch } from '../session/list-watch.js';
-import { encodeTerminalSpec, type IdeEvent, type IdeFeature, type IdeRequest, type IdeTerminalSpec } from './protocol.js';
+import { encodeTerminalSpec, type IdeFeature, type IdeRequest, type IdeTerminalSpec } from './protocol.js';
 import { IDE_PROTOCOL } from './protocol-version.js';
 import { sessionEvent } from './session-event.js';
 import { SessionDeltaSender } from './session-delta.js';
@@ -69,8 +69,6 @@ const USAGE_REFRESH_MS = 15_000;
  * happening when the bridge waits to be quiet (bridge-retire.ts). One still
  * being answered holds it all the same. */
 const READ_ONLY_REQUESTS: ReadonlySet<IdeRequest['type']> = new Set(['query', 'visible', 'watch-conversations', 'activity-details', 'messages-page']);
-/** What the bridge sends by itself, on its own timers and watches: not activity either. */
-const HOUSEKEEPING_EVENTS: ReadonlySet<IdeEvent['type']> = new Set(['usage', 'conversations-changed', 'result']);
 
 /** The other chats a shared bridge process serves (bridge-mux.ts): what they
  * show is theirs. Leaving a conversation one of them still shows would drop
@@ -116,14 +114,16 @@ export class IdeBridge {
   private readonly channel: IdeChannel;
   /** Requests still being answered, and jobs queued or running (enqueue). */
   private inFlight = 0;
-  /** When the editor last asked for something, or anything was relayed to it:
-   * a newer build replaces this bridge only once this is old (bridge-retire.ts). */
+  /** When the editor last asked for something, or the last thing this bridge did for it ended: a newer build replaces
+   * this bridge only once this is old (bridge-retire.ts). What it relays of a turn the worker runs is not counted: the
+   * worker runs that turn, not this bridge, and an editor reconnecting mid-turn is shown where it got to by the new
+   * bridge's snapshot. Counting it kept a bridge that showed a chat whose agent streamed for hours on its old build
+   * through four installs (2026-12-22: pids 2431286, 2749142, 2758087). */
   lastActivityAt = Date.now();
 
   constructor(private readonly config: Conf, editor: IdeChannel, private readonly siblings?: BridgeSiblings) {
     this.channel = {
       send: (event) => {
-        if (!HOUSEKEEPING_EVENTS.has(event.type)) this.lastActivityAt = Date.now();
         // An editor that holds the conversation is sent only what it lacks (session-delta.ts).
         editor.send(this.features.has('session-delta') ? this.delta.slim(event) : event);
       },
@@ -178,10 +178,13 @@ export class IdeBridge {
   }
 
   /** What keeps a newer build from replacing this bridge now (bridge-retire.ts):
-   * anything it is doing for the editor. Undefined when nothing does. */
+   * anything it is doing for the editor. Undefined when nothing does.
+   * A turn it only follows is not one: the worker runs it, a bridge leaving only
+   * detaches from it, and the bridge the editor reconnects to follows it on and
+   * drains the queue at its end. A turn this bridge sent is a request still
+   * being answered until it ends. */
   retireBlocker(): string | undefined {
     if (this.inFlight > 0) return 'a request is being answered';
-    if (this.link.busy) return 'a turn is running';
     if (this.prompter.openCount > 0 || this.signIns.size > 0) return 'a picker or sign-in is open';
     if (this.searchKey) return '/search is open';
     return undefined;

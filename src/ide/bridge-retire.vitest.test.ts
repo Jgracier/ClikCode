@@ -1,7 +1,8 @@
 /** The editor's bridge leaves for a newer installed build the way a session
  * worker does: only once the build changed, and only while quiet -- nothing
- * it was asked still being answered, no turn it follows running, nothing
- * open in the editor, and nothing happening for the quiet time. */
+ * it was asked still being answered, nothing open in the editor, and nothing
+ * asked of it for the quiet time. A turn it only follows is the worker's, and
+ * does not hold it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type Conf from 'conf';
 import { watchForNewerBuild } from './bridge-retire.js';
@@ -109,17 +110,50 @@ describe('what holds a bridge where it is', () => {
     expect(bridge.lastActivityAt).toBeGreaterThan(0);
   });
 
-  it('a turn it follows (another client\'s, or the worker\'s own) holds it until it ends', async () => {
+  it('a turn it only follows (another client\'s, or the worker\'s own) does not hold it, nor does what it relays of it', () => {
     const { bridge, inner } = setup();
-    inner.drainQueue = async () => undefined;
+    bridge.lastActivityAt = 0;
     inner.onWorkerEvent('s1', {}, { type: 'waiting-start' } as WorkerEvent);
-    expect(bridge.retireBlocker()).toBe('a turn is running');
-    inner.onWorkerEvent('s1', {}, { type: 'waiting-stop' } as WorkerEvent);
-    // The drain the turn's end schedules is in flight until it has run.
+    inner.onWorkerEvent('s1', {}, { type: 'delta', text: 'hi', mode: 'append' } as WorkerEvent);
+    expect(bridge.retireBlocker()).toBeUndefined();
+    expect(bridge.lastActivityAt).toBe(0);
+  });
+
+  it('a turn it sent holds it until that turn ends', async () => {
+    const { bridge, inner } = setup();
+    let finish!: () => void;
+    inner.turns.send = () => new Promise<void>((resolve) => { finish = resolve; });
+    bridge.handle({ type: 'send', text: 'hello', id: 'm1' });
+    inner.onWorkerEvent('s1', {}, { type: 'waiting-start' } as WorkerEvent);
     expect(bridge.retireBlocker()).toBe('a request is being answered');
-    for (let i = 0; i < 5; i += 1) await inner.work;
+    finish();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(bridge.retireBlocker()).toBeUndefined();
+  });
+
+  it('leaves for a newer build while a turn it follows streams on for hours (2026-12-22)', () => {
+    vi.useFakeTimers();
+    try {
+      const { bridge, inner } = setup();
+      let build = 'old';
+      let clock = 0;
+      const retire = vi.fn();
+      const watch = watchForNewerBuild({
+        blocker: () => bridge.retireBlocker(), lastActivityAt: () => bridge.lastActivityAt, retire,
+        startBuild: 'old', currentBuild: () => build, quietMs: QUIET, watchMs: WATCH, now: () => clock,
+      });
+      bridge.lastActivityAt = 0;
+      inner.onWorkerEvent('s1', {}, { type: 'waiting-start' } as WorkerEvent);
+      build = 'new';
+      // The agent's turn never stops: a tool call and its output every few seconds.
+      for (clock = 0; clock < 3 * 3_600_000 && !retire.mock.calls.length; clock += 5_000) {
+        inner.onWorkerEvent('s1', {}, { type: 'delta', text: '.', mode: 'append' } as WorkerEvent);
+        watch.check();
+      }
+      expect(retire).toHaveBeenCalledTimes(1);
+      expect(clock).toBeLessThanOrEqual(QUIET + 5_000);
+      watch.stop();
+    } finally { vi.useRealTimers(); }
   });
 
   it('a picker open in the editor holds it', async () => {
@@ -132,15 +166,12 @@ describe('what holds a bridge where it is', () => {
     expect(bridge.retireBlocker()).toBeUndefined();
   });
 
-  it('counts what the editor does and what is relayed to it, not the polls of an idle chat', () => {
-    const { bridge, inner } = setup();
+  it('counts what the editor does, not the polls of an idle chat', () => {
+    const { bridge } = setup();
     bridge.lastActivityAt = 0;
     bridge.handle({ type: 'visible', visible: false });
     bridge.handle({ type: 'watch-conversations', on: false });
     expect(bridge.lastActivityAt).toBe(0);
-    inner.onWorkerEvent('s1', {}, { type: 'delta', text: 'hi', mode: 'append' } as WorkerEvent);
-    expect(bridge.lastActivityAt).toBeGreaterThan(0);
-    bridge.lastActivityAt = 0;
     bridge.handle({ type: 'approval-response', id: 'x', approved: true });
     expect(bridge.lastActivityAt).toBeGreaterThan(0);
   });
