@@ -100,6 +100,19 @@ export async function setBrowserDisplay(stateDir: string, display: BrowserDispla
   await writeSettings(stateDir, { display });
 }
 
+/** Off unless the person turned it on (`clikcode computer public on`): the live-view desk is published on the internet through their
+ * Tailscale Funnel, so a link opens from any device. Off, a link opens on this computer and the tailnet only. Unknown settings: off
+ * (nothing is made public on a read that failed). */
+export async function publicLinksAllowed(stateDir: string): Promise<boolean> {
+  const settings = await readComputerSettings(stateDir);
+  return settings.known && settings.value.publicLinks === true;
+}
+/** Why the desk is not public when the person has not chosen it: said with every link. */
+export const PUBLIC_LINKS_OFF = 'public links are off; `clikcode computer public on` publishes them through your Tailscale Funnel';
+export async function setPublicLinks(stateDir: string, on: boolean): Promise<void> {
+  await writeSettings(stateDir, { publicLinks: on });
+}
+
 export const COMPUTER_OFF = 'Computer use is off. Run `clikcode computer on` to enable it.';
 
 /** Off unless the user turned it on: a private prompt the browser tool would show (a password, a code, an account

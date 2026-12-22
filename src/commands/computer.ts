@@ -110,6 +110,23 @@ export async function computerDisplay(setting: string | undefined): Promise<void
   process.stdout.write(`${displayStatusText({ display, running, desktop, headless, platform: process.platform })}\n`);
 }
 
+/** `clikcode computer public on|off`: whether live-view links open from any device, through the person's Tailscale Funnel. Off (the
+ * default) they open on this computer and the tailnet only. On applies when the browser next starts; off withdraws a published desk
+ * within a minute. */
+export async function computerPublic(setting: string | undefined): Promise<void> {
+  const { publicLinksAllowed, setPublicLinks } = await import('../agent/computer/settings.js');
+  const dir = stateDirectory();
+  if (setting === 'on' || setting === 'off') await setPublicLinks(dir, setting === 'on');
+  else if (setting) throw new Error('Say on or off: clikcode computer public on');
+  const on = await publicLinksAllowed(dir);
+  const { readDeskInfo } = await import('../agent/computer/handoff-desk-store.js');
+  const info = await readDeskInfo(dir);
+  if (isJsonDefaultMode()) return emitResult({ computer: { publicLinks: on, ...(info ? { published: info.public ?? false, ...(info.publicWhy ? { notPublicBecause: info.publicWhy } : {}) } : {}) } });
+  process.stdout.write(on
+    ? `Public links are on: when ClikCode's browser starts, its live-view links are published through your Tailscale Funnel and open from any device; the link is the only key, and nothing stays published once the browser stops.${info && !info.public ? ` The browser running now is not public${info.publicWhy ? ` (${info.publicWhy})` : ''}: it is published when it next starts.` : ''} Turn off with \`clikcode computer public off\`.\n`
+    : `Public links are off (the default): live-view links open on this computer and your Tailscale network only.${info?.public ? ' The browser running now withdraws its public address within a minute.' : ''} Turn on with \`clikcode computer public on\`.\n`);
+}
+
 /** What `clikcode computer display` prints: the setting, what it will do from here, and what the browser running now is doing. */
 export function displayStatusText(state: { display: 'visible' | 'hidden'; running: 'visible' | 'hidden' | 'headless' | undefined; desktop: boolean; headless: boolean; platform: NodeJS.Platform }): string {
   const lines = [state.display === 'visible'

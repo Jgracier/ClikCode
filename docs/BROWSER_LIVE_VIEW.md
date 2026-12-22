@@ -8,7 +8,8 @@ separate `show` server. There is one server (the browser host's desk), one kind 
 - A link (a ticket) opens a live view of one tab: view only. A **Take over** button gives the user the mouse and keyboard.
   **Give back** hands the tab to the agent again. Nothing the user types is sent while the agent has the tab.
 - The same view opens from the ClikDeploy canvas and phone (the agent's link in chat), any browser, or `clikcode computer view`
-  in a plain terminal. Funnel (https, any device) when the computer has it, else the tailnet; no ClikDeploy needed.
+  in a plain terminal. The tailnet and this computer by default; from any device (https, through your Tailscale Funnel) only
+  after `clikcode computer public on`, and only while the browser runs (a foreground Funnel, gone with its host). No ClikDeploy needed.
 
 ## What the agent sees
 - Nothing changes while the user only watches.
@@ -34,7 +35,7 @@ separate `show` server. There is one server (the browser host's desk), one kind 
 ## Decisions made without asking
 - View only until Take over (input is refused by the server, not just hidden).
 - 30-minute sliding tickets, 12-hour cap; 5-minute abandoned take-over.
-- Funnel stays the only public route; no relay, no ClikDeploy dependency.
+- Funnel stays the only public route, and only by the user's choice; no relay, no ClikDeploy dependency.
 - ClikDeploy and the phone app show the link the agent posts for now; a native Watch button there is the same ticket request.
 
 ## What needs the user

@@ -147,6 +147,8 @@ interface DeskDeps {
   tabs?: () => Promise<TabView[] | undefined>;
   /** Publishes the port this desk listens on to the internet (funnel.ts `publishDesk`), or says why it cannot be. Absent: tailnet and loopback only. */
   publish?: (port: number, lane: string) => Promise<{ published: Published } | { why: string }>;
+  /** Whether the person still wants it public: read each tidy, and a published desk turned off is withdrawn then. */
+  stillPublic?: () => Promise<boolean>;
 }
 
 const GONE_TEXT = 'This link is not valid any more (it expired, or the agent closed it). Ask for a new one.';
@@ -319,12 +321,20 @@ export async function startHandoffDesk(deps: DeskDeps): Promise<{ readonly base:
   const { servers, port } = bound;
   // Published before the address is written, so whoever reads it never holds an address that is not yet true.
   const outcome = deps.publish ? await deps.publish(port, lane).catch((error: unknown) => ({ why: `Publishing failed: ${error instanceof Error ? error.message.slice(0, 120) : 'unknown error'}` })) : undefined;
-  const published = outcome && 'published' in outcome ? outcome.published : undefined;
-  const publicWhy = outcome && 'why' in outcome ? outcome.why : undefined;
+  let published = outcome && 'published' in outcome ? outcome.published : undefined;
+  let publicWhy = outcome && 'why' in outcome ? outcome.why : undefined;
   if (publicWhy) lifecycle('handoff.desk.not-public', { lane, why: publicWhy });
   const info = (): DeskInfo => ({ pid: process.pid, host, port, hosts: [...deps.hosts], lane, ...(published ? { public: published.base } : {}), ...(publicWhy ? { publicWhy } : {}) });
   await writeDeskInfo(stateDir, info());
   const tidy = async (): Promise<void> => {
+    if (published && deps.stillPublic && !await deps.stillPublic()) {
+      const was = published;
+      published = undefined;
+      publicWhy = 'public links were turned off';
+      await writeDeskInfo(stateDir, info());
+      await was.stop();
+      lifecycle('handoff.desk.withdrawn', { lane });
+    }
     await sweepTickets(stateDir, now(), lane);
     const pages = await livePages();
     await tidyTabStates(stateDir, new Set(pages.keys()), now(), lane);

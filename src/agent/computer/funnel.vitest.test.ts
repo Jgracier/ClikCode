@@ -82,3 +82,64 @@ it('a viewer that another window took over stops reconnecting and says so; a tap
   expect(page).toContain('open in another window or device');
   expect(page).toContain('did not reach the page');
 });
+
+it('a published desk the person turns off is withdrawn at the next tidy, and says why', async () => {
+  const { vi } = await import('vitest');
+  vi.useFakeTimers({ toFake: ['setInterval'] });
+  try {
+    let wanted = true;
+    const stopped: string[] = [];
+    const desk = await startHandoffDesk({
+      stateDir: dir, hosts: ['127.0.0.1'], port: 0, context: { pages: () => [] } as never,
+      publish: async () => ({ published: { base: 'https://linux.tail1.ts.net', stop: async () => { stopped.push('main'); } } }),
+      stillPublic: async () => wanted,
+    });
+    const read = async () => JSON.parse(await (await import('node:fs/promises')).readFile(path.join(dir, 'computer', 'desk', 'desk.json'), 'utf8')) as DeskInfo;
+    vi.advanceTimersByTime(30_000);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect((await read()).public).toBe('https://linux.tail1.ts.net');
+    wanted = false;
+    vi.advanceTimersByTime(30_000);
+    for (let i = 0; i < 50 && !stopped.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    expect(stopped).toEqual(['main']);
+    expect(await read()).toMatchObject({ publicWhy: 'public links were turned off' });
+    expect((await read()).public).toBeUndefined();
+    await desk!.stop();
+    expect(stopped).toEqual(['main']);
+  } finally { vi.useRealTimers(); }
+});
+
+it('Funnel runs in the foreground for as long as the desk is published, and ends a background one left on the desk\'s port first', async () => {
+  const { chmodSync, writeFileSync, readFileSync } = await import('node:fs');
+  const { publishDesk } = await import('./funnel.js');
+  const bin = path.join(dir, 'bin');
+  const log = path.join(dir, 'calls.log');
+  (await import('node:fs')).mkdirSync(bin);
+  writeFileSync(path.join(bin, 'tailscale'), `#!/bin/sh
+echo "$*" >> '${log}'
+case "$*" in
+  "status --json") echo '${JSON.stringify(READY)}' ;;
+  "funnel status --json") echo '{"Web":{"linux.tail1.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47811"}}}},"AllowFunnel":{"linux.tail1.ts.net:443":true}}' ;;
+  *" off") exit 0 ;;
+  "funnel --https=443 http://127.0.0.1:47811") echo "Available on the internet:"; echo "https://linux.tail1.ts.net/"; echo "Press Ctrl+C to exit."; trap 'echo stopped >> "${log}"; exit 0' TERM; while :; do sleep 0.05; done ;;
+  *) echo "refused: no such port" >&2; exit 1 ;;
+esac
+`);
+  chmodSync(path.join(bin, 'tailscale'), 0o755);
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}:${before}`;
+  try {
+    const outcome = await publishDesk(47811, 443);
+    expect(outcome).toHaveProperty('published');
+    const published = (outcome as { published: { base: string; stop(): Promise<void> } }).published;
+    expect(published.base).toBe('https://linux.tail1.ts.net');
+    let calls = readFileSync(log, 'utf8').trim().split('\n');
+    expect(calls).toContain('funnel --https=443 off');
+    expect(calls.some(call => call.includes('--bg'))).toBe(false);
+    await published.stop();
+    calls = readFileSync(log, 'utf8').trim().split('\n');
+    expect(calls.at(-1)).toBe('stopped');
+    // Tailscale's own refusal is the reason, and nothing is left running.
+    expect(await publishDesk(47999, 8443)).toMatchObject({ why: expect.stringContaining('refused: no such port') });
+  } finally { process.env.PATH = before; }
+});
