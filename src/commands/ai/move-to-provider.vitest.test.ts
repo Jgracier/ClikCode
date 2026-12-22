@@ -46,6 +46,38 @@ async function onClaude(fields: Partial<HarnessSession> = {}): Promise<void> {
 
 const stored = async (): Promise<HarnessSession[]> => (await readState()).sessions;
 
+describe('moveToProvider onto a provider whose account cannot take a turn right now', () => {
+  const claudeAccount = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, provider: 'anthropic', label: `${id}@example.com`, authKind: 'vendor-cli', models: [], status: 'ready', credentialRef: `native:claude:${id}`, ...extra,
+  }) as never;
+
+  // Moved off the Gateway (which clears the account) to Claude Code from a surface that cannot show a sign-in -- the phone bridge --
+  // the chat took the account preferredAccountId returned: none, since neither account could take a turn. The route and harness changed
+  // and the account stayed empty; the next message failed with "no account selected" (2026-12-22).
+  it('keeps the chat on one of the provider\'s accounts, signed out or spent, instead of leaving it with none', async () => {
+    await onClaude({ route: 'gateway', provider: 'gateway', nativeHarness: undefined, accountId: null, model: null, nativeSessionId: undefined, pendingTurn: undefined });
+    const state = await readState();
+    state.accounts.push(claudeAccount('signed-out', { status: 'needs_login' }));
+    await writeState(state);
+    await moveToProvider('s1', 'claude', { model: 'opus' });
+    const moved = (await stored())[0]!;
+    expect(moved).toMatchObject({ route: 'local', nativeHarness: 'claude' });
+    expect(moved.accountId).toBe('signed-out');
+  });
+
+  it('prefers a signed-in account that is out of usage over one that is signed out', async () => {
+    await onClaude({ route: 'gateway', provider: 'gateway', nativeHarness: undefined, accountId: null, model: null, nativeSessionId: undefined, pendingTurn: undefined });
+    const state = await readState();
+    state.accounts.push(
+      claudeAccount('signed-out', { status: 'needs_login' }),
+      claudeAccount('spent', { quotaState: 'exhausted', quotaExhaustedAt: new Date().toISOString(), quotaRetryAt: new Date(Date.now() + 3_600_000).toISOString() }),
+    );
+    await writeState(state);
+    await moveToProvider('s1', 'claude', { model: 'opus' });
+    expect((await stored())[0]!.accountId).toBe('spent');
+  });
+});
+
 describe('moveToProvider', () => {
   it('changes the provider of the one session and keeps who said what', async () => {
     await onClaude();

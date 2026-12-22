@@ -48,3 +48,15 @@ export function signedInAccountId(
   const rank = (account: AiHarnessAccount): number => (accountQuotaSpent(account) ? 2 : 0) + (account.verification ? 1 : 0);
   return [...pool].sort((left, right) => rank(left) - rank(right))[0]!.id;
 }
+
+/** The account a chat on `provider` keeps when none can take a turn right now: the best signed-in one (spent, or waiting on the
+ * vendor's verification), else a signed-out one. The turn says why it cannot run, or signs in. Null only for a provider with no
+ * account of that kind at all. A chat left with none fails with "no account selected" and nothing to act on. */
+export function providerAccountId(
+  state: HarnessState, provider: string, current?: string | null,
+  where: (account: AiHarnessAccount) => boolean = () => true,
+): string | null {
+  return signedInAccountId(state, provider, current, where)
+    ?? state.accounts.find((account) => account.provider === provider && where(account))?.id
+    ?? null;
+}

@@ -18,7 +18,7 @@ import type { LiveTurnInputBroker } from './live-input.js';
 import { LiveSettings } from './live-settings.js';
 import type { TurnObserver } from './observer.js';
 import { turnBackendForAccount } from './account-routing.js';
-import { signedInAccountId } from '../commands/ai/preferred-account.js';
+import { providerAccountId } from '../commands/ai/preferred-account.js';
 import { runAgentTurn } from './agent-turn.js';
 import { sendDirectApiTurn } from './direct-turn.js';
 import { sendVendorTurn } from './vendor-turn.js';
@@ -214,7 +214,7 @@ export function adoptProviderAccount(state: HarnessState, session: HarnessSessio
   if (session.accountId || !session.nativeHarness || !session.provider) return undefined;
   const provider = session.provider;
   const ofProvider = (account: AiHarnessAccount): boolean => account.provider === provider && turnBackendForAccount(account) === 'vendor';
-  const id = signedInAccountId(state, provider, null, ofProvider) ?? state.accounts.find(ofProvider)?.id;
+  const id = providerAccountId(state, provider, null, ofProvider);
   const taken = id ? state.accounts.find((account) => account.id === id) : undefined;
   if (!taken) return undefined;
   session.accountId = taken.id;

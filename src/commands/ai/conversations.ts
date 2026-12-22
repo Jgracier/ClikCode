@@ -17,7 +17,9 @@ import { consumeSessionTurn } from '../../turn/checkpoint.js';
 import { leaveProvider, parkNativeThread } from '../../session/native-thread.js';
 import { aiHarnessSelect } from './harness.js';
 import { prepareProviderSwitch, type ProviderSwitch } from './provider-switch.js';
-import { preferredAccountId } from './preferred-account.js';
+import { preferredAccountId, providerAccountId } from './preferred-account.js';
+import { turnBackendForAccount } from '../../turn/account-routing.js';
+import type { AiHarnessAccount } from '../../harness/definition.js';
 import { isClikCodeAgent, isGatewayService } from '../../session/route.js';
 import { resolveSessionModel } from '../../session/attach.js';
 
@@ -144,7 +146,8 @@ export async function moveToProvider(
   // turns the move is whole: the old thread is folded into the record.
   const running = await turnIsRunning(id);
   await synchronizeNativeTranscript(state, current);
-  const accountId = selection.accountId ?? preferredAccountId(state, harness.provider);
+  const vendorAccount = (item: AiHarnessAccount): boolean => turnBackendForAccount(item) === 'vendor';
+  const accountId = selection.accountId ?? preferredAccountId(state, harness.provider) ?? providerAccountId(state, harness.provider, null, vendorAccount);
   const account = accountId ? state.accounts.find((item) => item.id === accountId) : undefined;
   // Effort and permission mode are the conversation's, not the provider's.
   const efforts = harnessSupportsEffort(harness)
