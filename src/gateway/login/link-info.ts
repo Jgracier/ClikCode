@@ -20,14 +20,16 @@ export function loginCallbackPort(url: string): number | undefined {
   } catch { return undefined; } // fallback-ok: a link that does not parse has no localhost callback
 }
 
-/** Also drawn by the VS Code extension's webview, a browser page with no `process`: reading
- * `process.env` there threw and took the whole page down with the sign-in card. */
+/** How to get a loopback callback back to this machine, on a remote session only: at this computer the callback is already here.
+ * The remote test is browser-launch.ts remoteSession's, written out because this is also drawn by the VS Code extension's webview, a
+ * browser page with no `process` and no Node modules: reading `process.env` there threw and took the whole page down with the
+ * sign-in card. (The editor forwards a remote window's ports itself, so the webview has nothing to add.) */
 export function loginPortForwardHint(url: string, environment: NodeJS.ProcessEnv = typeof process === 'undefined' ? {} : process.env): string | undefined {
   const port = loginCallbackPort(url);
   if (!port) return undefined;
-  return environment.CLIKDEPLOY_REMOTE_TERMINAL === '1'
-    ? `Consent callback port ${port} · tap this link in ClikDeploy to forward automatically`
-    : `Consent callback port ${port} · over SSH forward with ssh -L ${port}:127.0.0.1:${port} <host>`;
+  if (environment.CLIKDEPLOY_REMOTE_TERMINAL === '1') return `Consent callback port ${port} · tap this link in ClikDeploy to forward automatically`;
+  if (environment.SSH_CONNECTION || environment.SSH_TTY) return `Consent callback port ${port} · over SSH forward with ssh -L ${port}:127.0.0.1:${port} <host>`;
+  return undefined;
 }
 
 /** The names a CLI opens a browser through: a sign-in records what they were asked to open, a probe makes them do nothing. */

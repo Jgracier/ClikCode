@@ -30,7 +30,7 @@ export async function gatewaySignIn(
   await login(config, { google: choice === 0, github: choice === 1 }, {
     log: () => undefined,
     sleep,
-    openBrowser: (url) => {
+    showLink: (url) => {
       if (screen) screen.show({ url });
       else show(`Sign in to ${GATEWAY_LABEL}: ${url}`);
     },

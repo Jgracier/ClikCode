@@ -10,7 +10,7 @@ describe('the Gateway sign-in a turn needs', () => {
   it('in a worker: asked of the window that runs sign-ins, its link never drawn in every window', async () => {
     const lines: string[] = [];
     const signIn = vi.fn(async () => undefined);
-    const login = vi.fn(async (_config: Conf, _options: unknown, deps: { openBrowser?: (url: string) => void }) => { deps.openBrowser?.('https://gateway.example/device'); return {}; });
+    const login = vi.fn(async (_config: Conf, _options: unknown, deps: { showLink?: (url: string) => void }) => { deps.showLink?.('https://gateway.example/device'); return {}; });
     const prompter = { activity: (line: string) => { lines.push(line); }, signIn } as unknown as TurnObserver;
     expect(await signInGatewayForTurn({} as Conf, prompter, undefined, login as never)).toBe(true);
     expect(signIn).toHaveBeenCalledWith({ kind: 'gateway', name: expect.any(String) }, undefined);

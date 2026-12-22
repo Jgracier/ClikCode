@@ -18,8 +18,7 @@ import { forgetMcpOAuth, mcpOAuthState, signInMcpServer, type McpSignInUi } from
 import { mcpServerNeedsSignIn } from '../harness/mcp-sign-in.js';
 import { userMcpServers } from '../agent/mcp/manager.js';
 import { stateDirectory } from '../session/store/paths.js';
-import { signInReach, loginLinkLine, loginUrlNotice, openLoginUrl } from '../gateway/login/url.js';
-import { loginPortForwardHint } from '../gateway/login/link-info.js';
+import { printLoginLink } from '../gateway/login/url.js';
 import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
 import { fallback } from '../runtime/lifecycle-log.js';
 
@@ -76,15 +75,16 @@ export function mcpSignInUiFor(screen: SignInScreen): McpSignInUi {
  * copied) either way, and a line read for the pasted address. Ctrl+C cancels. */
 function terminalSignInUi(name: string): McpSignInUi & { done(): void } {
   const cancel = new AbortController();
-  let opened = false;
+  /** The link already opened or copied: shown again, it is not delivered twice. */
+  let delivered: string | undefined;
   const onSigint = (): void => cancel.abort();
   process.once('SIGINT', onSigint);
   return {
     signal: cancel.signal,
     show: (link) => {
-      const local = signInReach().opensBrowserHere;
-      if (local && !opened) { opened = true; openLoginUrl(link.url); }
-      output.write(`${local ? '' : loginUrlNotice(link.url).clipboard}\n${chalk.bold(`Sign in to ${name}`)}${link.code ? ` \u00b7 confirm the code ${chalk.bold(link.code)}` : ''}\n${loginLinkLine(link.url)}\n${loginPortForwardHint(link.url) ? `${loginPortForwardHint(link.url)}\n` : ''}${chalk.dim(local ? 'opened in your browser' : 'full link copied to clipboard')}\n`);
+      output.write('\n');
+      void printLoginLink(name, link, (text) => output.write(text), process.env, delivered !== link.url);
+      delivered = link.url;
     },
     ask: async (prompt, signal) => {
       const reader = createInterface({ input, output });

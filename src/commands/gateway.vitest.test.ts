@@ -98,7 +98,7 @@ describe('gatewayLogin', () => {
     const opened: string[] = [];
 
     const user = await gatewayLogin(config, { github: true }, {
-      fetch: fetchMock, openBrowser: (u) => opened.push(u), sleep: async () => {}, log: () => {},
+      fetch: fetchMock, showLink: (u) => opened.push(u), sleep: async () => {}, log: () => {},
     });
 
     expect(user).toEqual({ email: 'u@x.com' });
@@ -121,26 +121,34 @@ describe('gatewayLogin', () => {
     const fetchMock = vi.fn(async (url: string | URL | Request) => String(url).endsWith('/device/init')
       ? jsonResponse({ flowId: 'f', authUrl: 'https://a' })
       : jsonResponse({ status: 'expired' })) as never as typeof fetch;
-    await expect(gatewayLogin(config, {}, { fetch: fetchMock, openBrowser: () => {}, sleep: async () => {}, log: () => {} }))
+    await expect(gatewayLogin(config, {}, { fetch: fetchMock, showLink: () => {}, sleep: async () => {}, log: () => {} }))
       .rejects.toMatchObject({ code: 'AUTH_EXPIRED' });
     expect(config._store.apiKey).toBeUndefined();
   });
 
-  it('prints the link instead of opening a browser when told there is none (a server, SSH)', async () => {
+  it('over SSH, shows the link as every sign-in does: printed, copied to the terminal\'s clipboard, and says so', async () => {
+    vi.stubEnv('SSH_CONNECTION', '192.0.2.1 22 192.0.2.2 4455');
+    const written: string[] = [];
+    // Stdout, or stderr where stdout is the JSON result's (a test's stdout is not a terminal).
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { written.push(String(chunk)); return true; });
+    const writeError = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => { written.push(String(chunk)); return true; });
     const config = makeConfig();
     const fetchMock = vi.fn(async (url: string | URL | Request) => {
       if (String(url).endsWith('/device/init')) return jsonResponse({ flowId: 'f', authUrl: 'https://a/auth?flow=f' });
       if (String(url).endsWith('/device/poll')) return jsonResponse({ status: 'complete', data: { apiKey: 'ck_live' } });
       return jsonResponse({ data: { user: { email: 'u@x.com' } } });
     }) as never as typeof fetch;
-    const lines: string[] = [];
-    const user = await gatewayLogin(config, {}, {
-      fetch: fetchMock, openBrowser: undefined, sleep: async () => {}, log: (line) => lines.push(line),
-    });
-    expect(user).toEqual({ email: 'u@x.com' });
-    expect(lines.join('\n')).toContain('Open this link in a browser on any device');
-    expect(lines.join('\n')).toContain('https://a/auth?flow=f');
-    expect(lines.join('\n')).not.toContain('Opening browser');
+    try {
+      const user = await gatewayLogin(config, {}, { fetch: fetchMock, sleep: async () => {}, log: () => {} });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(user).toEqual({ email: 'u@x.com' });
+      const shown = written.join('');
+      expect(shown).toContain('Sign in to ClikDeploy Gateway');
+      expect(shown).toContain('https://a/auth?flow=f');
+      expect(shown).toContain(`\u001b]52;c;${Buffer.from('https://a/auth?flow=f').toString('base64')}`);
+      expect(shown).toContain('full link copied to clipboard');
+      expect(shown).not.toContain('opened in your browser');
+    } finally { write.mockRestore(); writeError.mockRestore(); vi.unstubAllEnvs(); }
   });
 
   it('times out', async () => {
@@ -149,13 +157,13 @@ describe('gatewayLogin', () => {
       ? jsonResponse({ flowId: 'f', authUrl: 'https://a' })
       : jsonResponse({ status: 'pending' })) as never as typeof fetch;
     await expect(gatewayLogin(makeConfig(), {}, {
-      fetch: fetchMock, openBrowser: () => {}, sleep: async () => { t += 60_000; }, now: () => t, log: () => {},
+      fetch: fetchMock, showLink: () => {}, sleep: async () => { t += 60_000; }, now: () => t, log: () => {},
     })).rejects.toThrow(/timed out/);
   });
 
   it('surfaces a failed init', async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ error: { message: 'provider disabled' } }, 400)) as never as typeof fetch;
-    await expect(gatewayLogin(makeConfig(), {}, { fetch: fetchMock, openBrowser: () => {}, sleep: async () => {}, log: () => {} }))
+    await expect(gatewayLogin(makeConfig(), {}, { fetch: fetchMock, showLink: () => {}, sleep: async () => {}, log: () => {} }))
       .rejects.toThrow('provider disabled');
   });
 
@@ -167,7 +175,7 @@ describe('gatewayLogin', () => {
         polls += 1;
         return jsonResponse({ error: 'unknown flow' }, status);
       }) as never as typeof fetch;
-      await expect(gatewayLogin(makeConfig(), {}, { fetch: fetchMock, openBrowser: () => {}, sleep: async () => {}, log: () => {} })).rejects.toThrow('unknown flow');
+      await expect(gatewayLogin(makeConfig(), {}, { fetch: fetchMock, showLink: () => {}, sleep: async () => {}, log: () => {} })).rejects.toThrow('unknown flow');
       expect(polls).toBe(1);
     }
   });
@@ -183,14 +191,14 @@ describe('gatewayLogin', () => {
       if (polls === 3) return jsonResponse({}, 429);
       return jsonResponse({ status: 'complete', apiKey: 'k' });
     }) as never as typeof fetch;
-    await expect(gatewayLogin(makeConfig(), {}, { fetch: fetchMock, openBrowser: () => {}, sleep: async () => {}, log: () => {} })).rejects.toThrow('key revoked');
+    await expect(gatewayLogin(makeConfig(), {}, { fetch: fetchMock, showLink: () => {}, sleep: async () => {}, log: () => {} })).rejects.toThrow('key revoked');
     expect(polls).toBe(4);
   });
 
   it('a refused sign-in says which Gateway to check, and throws for the command error handler instead of exiting', async () => {
     const exit = vi.spyOn(process, 'exit');
     const fetchMock = vi.fn(async () => jsonResponse({ error: 'bad key' }, 401)) as never as typeof fetch;
-    await expect(gatewayLogin(makeConfig(), {}, { fetch: fetchMock, openBrowser: () => {}, sleep: async () => {}, log: () => {} })).rejects.toThrow(/bad key \(CLIKCODE_GATEWAY_URL/);
+    await expect(gatewayLogin(makeConfig(), {}, { fetch: fetchMock, showLink: () => {}, sleep: async () => {}, log: () => {} })).rejects.toThrow(/bad key \(CLIKCODE_GATEWAY_URL/);
     expect(exit).not.toHaveBeenCalled();
   });
 });

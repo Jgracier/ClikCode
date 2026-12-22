@@ -43,21 +43,29 @@ describe('gateway credit', () => {
     bindGlobalFlags({ json: true });
     const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ success: true, data: { url: 'https://checkout.stripe.com/c/pay/cs_1', amountCents: 2500 } }), { status: 200 }));
-    const open = vi.fn();
+    const open = vi.fn(async () => true);
     await aiGatewayCredit(config, { amount: '25' }, { fetchImpl: fetchImpl as never, open, environment: { DISPLAY: ':0' } });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
     expect(String(url)).toBe('https://clikdeploy.com/v1/credits/checkout');
     expect(init.method).toBe('POST');
     expect(JSON.parse(String(init.body))).toEqual({ amountUsd: 25 });
-    expect(open).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_1');
+    expect(open).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_1', { DISPLAY: ':0' });
     expect(JSON.parse(String(write.mock.calls[0]![0]))).toMatchObject({ checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_1', amountCents: 2500, opened: true });
+  });
+
+  it('says it did not open the page when the browser opener failed', async () => {
+    bindGlobalFlags({ json: true });
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ success: true, data: { url: 'https://checkout.stripe.com/c/pay/cs_3', amountCents: 1000 } }), { status: 200 }));
+    await aiGatewayCredit(config, {}, { fetchImpl: fetchImpl as never, open: async () => false, environment: { DISPLAY: ':0' } });
+    expect(JSON.parse(String(write.mock.calls[0]![0]))).toMatchObject({ checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_3', opened: false });
   });
 
   it('prints the link without opening anything on a headless box, and refuses an amount out of range', async () => {
     bindGlobalFlags({ json: true });
     const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ success: true, data: { url: 'https://checkout.stripe.com/c/pay/cs_2', amountCents: 1000 } }), { status: 200 }));
-    const open = vi.fn();
+    const open = vi.fn(async () => true);
     await aiGatewayCredit(config, {}, { fetchImpl: fetchImpl as never, open, environment: {} });
     expect(open).not.toHaveBeenCalled();
     expect(JSON.parse(String(write.mock.calls[0]![0]))).toMatchObject({ checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_2', opened: false });

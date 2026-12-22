@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
-  extractLoginUrl, hasLocalDisplay, loginLinkLine, loginUrlNotice, shortenLoginUrl,
+  deliverLoginLink, extractLoginUrl, hasLocalDisplay, loginLinkLine, printLoginLink, shortenLoginUrl,
 } from './url.js';
 import { stripAnsi } from '../../tui/render/width.js';
 import { loginCallbackPort, loginPortForwardHint } from './link-info.js';
@@ -66,6 +69,16 @@ describe('hasLocalDisplay', () => {
     expect(hasLocalDisplay({ WAYLAND_DISPLAY: 'wayland-0' })).toBe(true);
   });
 
+  it('finds the session\'s Wayland socket a service-started process has no variable for, as the computer\'s own check does', () => {
+    if (process.platform !== 'linux') return;
+    const runtime = mkdtempSync(join(tmpdir(), 'clikcode-runtime-'));
+    try {
+      expect(hasLocalDisplay({ XDG_RUNTIME_DIR: runtime })).toBe(false);
+      writeFileSync(join(runtime, 'wayland-0'), '');
+      expect(hasLocalDisplay({ XDG_RUNTIME_DIR: runtime })).toBe(true);
+    } finally { rmSync(runtime, { recursive: true, force: true }); }
+  });
+
   it('treats a ClikDeploy or SSH terminal as remote even when the host exports a display', () => {
     expect(hasLocalDisplay({ DISPLAY: ':0', CLIKDEPLOY_REMOTE_TERMINAL: '1' })).toBe(false);
     expect(hasLocalDisplay({ WAYLAND_DISPLAY: 'wayland-0', SSH_TTY: '/dev/pts/2' })).toBe(false);
@@ -82,35 +95,37 @@ describe('shortenLoginUrl', () => {
     expect(shortenLoginUrl('https://example.com/auth')).toBe('https://example.com/auth');
   });
 
-  it('never sends the URL anywhere: the clipboard gets it in full', () => {
-    const { clipboard } = loginUrlNotice(AUTH_URL, {});
+  it('never sends the URL anywhere: over SSH the terminal\'s clipboard gets it in full', async () => {
+    let clipboard = '';
+    expect(await deliverLoginLink(AUTH_URL, (text) => { clipboard += text; }, { SSH_TTY: '/dev/pts/1' })).toBe('copied');
     expect(Buffer.from(/\u001b\]52;c;([^\u0007]*)\u0007/.exec(clipboard)![1]!, 'base64').toString('utf8')).toBe(AUTH_URL);
   });
 });
 
-describe('loginUrlNotice', () => {
+describe('the sign-in link', () => {
   it('shows the full authorization URL as the clickable text', () => {
     expect(loginLinkLine(AUTH_URL, true)).toBe(`\u001b]8;;${AUTH_URL}\u001b\\${AUTH_URL}\u001b]8;;\u001b\\`);
     expect(loginLinkLine(AUTH_URL, false)).toBe(AUTH_URL);
   });
-  it('shows the loopback callback port and SSH forwarding command', () => {
+  it('shows the loopback callback port and SSH forwarding command over SSH only: at the computer the callback is already here', () => {
     const url = `https://provider.example/authorize?redirect_uri=${encodeURIComponent('http://127.0.0.1:49152/callback')}`;
     expect(loginCallbackPort(url)).toBe(49152);
-    expect(loginUrlNotice(url, {}).lines).toContain('Consent callback port 49152 · over SSH forward with ssh -L 49152:127.0.0.1:49152 <host>');
+    expect(loginPortForwardHint(url, { SSH_CONNECTION: '1 2 3 4' })).toBe('Consent callback port 49152 · over SSH forward with ssh -L 49152:127.0.0.1:49152 <host>');
+    expect(loginPortForwardHint(url, { DISPLAY: ':0' })).toBeUndefined();
     expect(loginCallbackPort('https://provider.example/authorize?redirect_uri=https%3A%2F%2Fexample.com%3A443%2Fcallback')).toBeUndefined();
-    expect(loginPortForwardHint(AUTH_URL)).toBeUndefined();
+    expect(loginPortForwardHint(AUTH_URL, { SSH_TTY: '/dev/pts/1' })).toBeUndefined();
   });
   it('shows the automatic callback behavior in a ClikDeploy terminal', () => {
     const url = `https://provider.example/authorize?redirect_uri=${encodeURIComponent('http://127.0.0.1:1455/auth/callback')}`;
     expect(loginPortForwardHint(url, { CLIKDEPLOY_REMOTE_TERMINAL: '1' })).toBe('Consent callback port 1455 · tap this link in ClikDeploy to forward automatically');
-    expect(loginUrlNotice(url, { CLIKDEPLOY_REMOTE_TERMINAL: '1' }).lines).toContain('Consent callback port 1455 · tap this link in ClikDeploy to forward automatically');
   });
-  it('tells a phone user to paste the code back', () => {
-    expect(loginUrlNotice(AUTH_URL, {}).lines.join(' ')).toContain("phone's browser");
-  });
-
-  it('tells a desktop user a browser should have opened', () => {
-    expect(loginUrlNotice(AUTH_URL, { DISPLAY: ':0' }).lines.join(' ')).toContain('should have opened');
+  it('on a plain terminal over SSH: the link, its code, and that it was copied (never that a browser opened)', async () => {
+    let shown = '';
+    expect(await printLoginLink('Example', { url: AUTH_URL, code: 'AB-CD' }, (text) => { shown += text; }, { SSH_TTY: '/dev/pts/1' })).toBe('copied');
+    expect(stripAnsi(shown)).toContain('Sign in to Example · confirm the code AB-CD');
+    expect(shown).toContain(AUTH_URL);
+    expect(shown).toContain('full link copied to clipboard');
+    expect(shown).not.toContain('opened in your browser');
   });
 });
 

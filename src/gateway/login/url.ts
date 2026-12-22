@@ -21,15 +21,17 @@
  * The full URL is shown and linked locally. Sending it to a third-party
  * shortener would hand it a working sign-in link for the user's account.
  */
-import { spawnPortable as spawn } from '../../harness/transport/spawn.js';
 import { osc52Sequence } from '../../session/attachments.js';
 import { loginPortForwardHint } from './link-info.js';
 export { shortenLoginUrl } from './link-info.js';
-import { HYPERLINK_CLOSE, hyperlinkOpen } from '../../tui/render/hyperlinks.js';
+import { HYPERLINK_CLOSE, hyperlinkOpen, linksOn } from '../../tui/render/hyperlinks.js';
 import { stripAnsi } from '../../tui/render/width.js';
+import { desktopSession, remoteSession } from '../../agent/computer/browser-launch.js';
+import { openOnDesktop } from '../../agent/computer/desktop-open.js';
+import type { LoginLink } from './vendor-sign-in.js';
 
-/** Show the exact authorization URL as both visible text and link target. */
-export function loginLinkLine(url: string, hyperlinked = Boolean(process.stdout.isTTY)): string {
+/** Show the exact authorization URL as both visible text and link target, where the terminal draws links (linksOn). */
+export function loginLinkLine(url: string, hyperlinked = linksOn()): string {
   return hyperlinked && /^https?:\/\//.test(url) && !/[\x00-\x1f\x7f]/.test(url)
     ? `${hyperlinkOpen(url)}${url}${HYPERLINK_CLOSE}`
     : url;
@@ -92,46 +94,46 @@ export function callbacksReachable(environment: NodeJS.ProcessEnv = process.env)
   return signInReach(environment).callbacks;
 }
 
-/** Is a browser on THIS machine any use? Over SSH it is not: opening one on
- * the server helps nobody sitting at a phone. */
+/** Is a browser on THIS machine any use: is the person at this computer's desktop? The computer's own answer (browser-launch.ts):
+ * not over SSH or ClikDeploy's remote terminal, whatever display variables they inherited, and on Linux a display this process
+ * names, or the session's Wayland socket. */
 export function hasLocalDisplay(environment: NodeJS.ProcessEnv = process.env): boolean {
-  // SSH and ClikDeploy's remote terminal can inherit the host's X/Wayland
-  // variables. A display on the computer does not mean the person opening
-  // this terminal can reach its browser callback, so prefer the terminal's
-  // actual remote-session signal over DISPLAY.
-  if (environment.CLIKDEPLOY_REMOTE_TERMINAL === '1' || environment.SSH_CONNECTION || environment.SSH_TTY) return false;
-  if (process.platform === 'darwin' || process.platform === 'win32') return true;
-  return Boolean(environment.DISPLAY || environment.WAYLAND_DISPLAY);
+  return !remoteSession(environment) && desktopSession({ env: environment }) !== undefined;
 }
 
-/** Open the URL with the desktop's own handler. Never called without a local
- * display: on a headless box this would silently do nothing useful. */
-export function openLoginUrl(url: string, platform: NodeJS.Platform = process.platform): void {
-  const [command, args] = platform === 'darwin'
-    ? ['open', [url]] as const
-    : platform === 'win32'
-      ? ['cmd', ['/c', 'start', '', url]] as const
-      : ['xdg-open', [url]] as const;
-  const child = spawn(command, [...args], { stdio: 'ignore', detached: true });
-  child.on('error', () => { /* fail-open-ok: no handler installed is not a login failure */ });
-  child.unref();
+/** Open the URL in the person's default browser on this computer's desktop (desktop-open.ts, the one opener). True only when the
+ * opener started and did not fail; false at once where the person is not at this desktop. */
+export function openLoginUrl(url: string, environment: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const session = remoteSession(environment) ? undefined : desktopSession({ env: environment });
+  return session ? openOnDesktop(url, session, { env: environment }) : Promise.resolve(false);
 }
 
-/** What to show once a sign-in URL has been seen, plus the escape sequence
- * that puts it on the clipboard of the terminal that is displaying this. */
-export function loginUrlNotice(url: string, environment: NodeJS.ProcessEnv = process.env): {
-  clipboard: string; lines: readonly string[];
-} {
-  const local = signInReach(environment).opensBrowserHere;
-  return {
-    clipboard: osc52Sequence(url, environment),
-    lines: [
-      `ClikCode · ${loginLinkLine(url)}`,
-      ...(loginPortForwardHint(url, environment) ? [loginPortForwardHint(url, environment)!] : []),
-      local
-        ? 'A browser should have opened here; paste the link if it did not.'
-        : 'Paste it into your phone\'s browser, then come back and paste any code below.',
-    ],
-  };
+/** How a sign-in link reached the person: opened in their browser here, or (not at this desktop, or no browser opened) put on the
+ * clipboard of the terminal showing it -- OSC 52 is the terminal's, so over SSH it lands on the phone or laptop holding it. */
+export type LoginLinkDelivery = 'opened' | 'copied';
+
+/** Gets a sign-in link to the person (LoginLinkDelivery), the clipboard sequence written with `write`. */
+export async function deliverLoginLink(
+  url: string, write: (text: string) => void, environment: NodeJS.ProcessEnv = process.env,
+): Promise<LoginLinkDelivery> {
+  if (signInReach(environment).opensBrowserHere && await openLoginUrl(url, environment)) return 'opened';
+  write(osc52Sequence(url, environment));
+  return 'copied';
 }
 
+/** The line that says how the link reached the person (`opening…` while that is not known yet). */
+export function loginDeliveryLine(delivery: LoginLinkDelivery | undefined): string {
+  return delivery === 'opened' ? 'opened in your browser' : delivery === 'copied' ? 'full link copied to clipboard' : 'opening…';
+}
+
+/** A sign-in link on a plain terminal (no screen of ClikCode's): what it is for, the link, the callback hint where one applies, and
+ * how it reached the person once that is known. Every plain-terminal sign-in (a vendor's, an MCP server's, the Gateway's) shows its
+ * link with this. `deliver`: false for a link already delivered (the same link shown again). */
+export function printLoginLink(
+  name: string, link: LoginLink, write: (text: string) => void, environment: NodeJS.ProcessEnv = process.env, deliver = true,
+): Promise<LoginLinkDelivery | undefined> {
+  const hint = loginPortForwardHint(link.url, environment);
+  write(`Sign in to ${name}${link.code ? ` \u00b7 confirm the code ${link.code}` : ''}\n${loginLinkLine(link.url)}\n${hint ? `${hint}\n` : ''}`);
+  if (!deliver) return Promise.resolve(undefined);
+  return deliverLoginLink(link.url, write, environment).then((delivery) => { write(`${loginDeliveryLine(delivery)}\n`); return delivery; });
+}

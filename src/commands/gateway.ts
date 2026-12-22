@@ -12,14 +12,13 @@
  * Not supported here on purpose (deployment-CLI-only): email/password, pasted
  * API keys, `--return-url`, `--exchange`.
  */
-import { spawn } from 'node:child_process';
-import { childEnvironment } from '../runtime/electron-env.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type Conf from 'conf';
 import { isJsonDefaultMode } from '../cli/output-mode.js';
 import { CLIKCODE_USER_AGENT } from '../version.js';
 import { getApiUrl, saveGatewayAuth } from '../gateway/credentials.js';
-import { hasLocalDisplay } from '../gateway/login/url.js';
+import { GATEWAY_LABEL } from '../session/route.js';
+import { printLoginLink } from '../gateway/login/url.js';
 import { sleep as sleepFor } from '../runtime/sleep.js';
 
 type GatewayLoginProvider = 'google' | 'github';
@@ -31,8 +30,9 @@ interface GatewayLoginOptions {
 
 interface GatewayLoginDeps {
   fetch?: typeof fetch;
-  /** Open the link on this machine's browser. Undefined: the link is only printed (over SSH, the browser is on the other side). */
-  openBrowser?: ((url: string) => void) | undefined;
+  /** Puts the sign-in link in front of the person (a sign-in screen's show). Default: the plain terminal's (url.ts printLoginLink:
+   * opened in the browser here when they are at this computer, else copied to the terminal's clipboard, and said which). */
+  showLink?: (url: string) => void;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   log?: (line: string) => void;
@@ -49,16 +49,6 @@ class GatewayHttpError extends Error {
     super(message);
     this.name = 'GatewayHttpError';
   }
-}
-
-function openBrowserDefault(url: string): void {
-  let cmd: string, args: string[];
-  if (process.platform === 'darwin') { cmd = 'open'; args = [url]; }
-  else if (process.platform === 'win32') { cmd = 'cmd'; args = ['/c', 'start', '', url]; }
-  else { cmd = 'xdg-open'; args = [url]; }
-  const child = spawn(cmd, args, { stdio: 'ignore', detached: true, env: childEnvironment(cmd) });
-  child.on('error', () => {});
-  child.unref();
 }
 
 async function requestJson(
@@ -153,15 +143,8 @@ async function runDeviceFlow(
   const authUrl = String(initPayload?.authUrl || '');
   if (!flowId || !authUrl) throw new Error('Failed to start auth flow');
 
-  const open = deps.openBrowser === undefined ? (hasLocalDisplay() ? openBrowserDefault : undefined) : deps.openBrowser;
-  if (open) {
-    open(authUrl);
-    deps.log('\nOpening browser for authentication...');
-    deps.log(`\nIf your browser did not open, visit:\n  ${authUrl}\n`);
-  } else {
-    // No browser on this machine can finish it (a server, SSH): the person opens the link elsewhere.
-    deps.log(`\nOpen this link in a browser on any device:\n  ${authUrl}\n`);
-  }
+  // The link goes where the person is, as every sign-in's does. In JSON mode stdout is the result's: the link goes to stderr.
+  (deps.showLink ?? ((url: string) => { void printLoginLink(GATEWAY_LABEL, { url }, (text) => (isJsonDefaultMode() ? process.stderr : process.stdout).write(text)); }))(authUrl);
   deps.log('Waiting for authentication...');
 
   const deadline = now() + (deps.timeoutMs ?? LOGIN_TIMEOUT_MS);

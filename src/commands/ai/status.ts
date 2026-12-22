@@ -129,7 +129,7 @@ export async function aiGatewayUsage(config: Conf, options: { days?: string } = 
 export async function aiGatewayCredit(
   config: Conf,
   options: { amount?: string; autoTopup?: string } = {},
-  deps: { fetchImpl?: typeof fetch; open?: (url: string) => void; environment?: NodeJS.ProcessEnv } = {},
+  deps: { fetchImpl?: typeof fetch; open?: (url: string, environment: NodeJS.ProcessEnv) => Promise<boolean>; environment?: NodeJS.ProcessEnv } = {},
 ): Promise<void> {
   const apiUrl = getApiUrl(config);
   const apiKey = getApiKeyForUrl(config, apiUrl);
@@ -153,8 +153,9 @@ export async function aiGatewayCredit(
     throw Object.assign(new Error(`ClikDeploy Gateway credit: ${gatewayErrorReason(body, response.status, 'this Gateway does not sell credit yet')}`), { statusCode: response.status });
   }
   const { signInReach, openLoginUrl } = await import('../../gateway/login/url.js');
-  const opened = signInReach(deps.environment ?? process.env).opensBrowserHere;
-  if (opened) (deps.open ?? openLoginUrl)(url);
+  const environment = deps.environment ?? process.env;
+  // What really happened: a browser opener that failed is not reported as opened.
+  const opened = signInReach(environment).opensBrowserHere && await (deps.open ?? openLoginUrl)(url, environment);
   emitResult({ apiUrl, checkoutUrl: url, amountCents: body?.data?.amountCents ?? null, opened });
 }
 

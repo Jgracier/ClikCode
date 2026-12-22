@@ -27,9 +27,9 @@ vi.mock('../agent/turn-recovery.js', async (importOriginal) => ({
 }));
 vi.mock('../gateway/mcp.js', () => ({ routeMcpServers: () => [] }));
 vi.mock('../commands/gateway.js', () => ({
-  gatewayLogin: async (_config: unknown, _options: unknown, deps: { openBrowser?: (url: string) => void }) => {
+  gatewayLogin: async (_config: unknown, _options: unknown, deps: { showLink?: (url: string) => void }) => {
     gateway.logins += 1;
-    deps.openBrowser?.('https://gw.test/device');
+    deps.showLink?.('https://gw.test/device');
     gateway.key = 'fresh';
     return { email: 'me@test' };
   },

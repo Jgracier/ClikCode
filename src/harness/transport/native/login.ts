@@ -11,8 +11,7 @@ import { runVendorSignIn, SEARCH_CHOICE, type SignInScreen, type SignInUi } from
 import { keyProviders, localHarnessForCommand } from '../../../runtime/lazy-bridge.js';
 import type { AiHarnessKeyRoute, AiKeyProvider, AiKeyProviderId, AiLocalHarnessDefinition } from '../../definition.js';
 import { pickSignInMethod } from '../../../gateway/login/method.js';
-import { signInReach, loginLinkLine, loginUrlNotice, openLoginUrl } from '../../../gateway/login/url.js';
-import { loginPortForwardHint } from '../../../gateway/login/link-info.js';
+import { signInReach, printLoginLink } from '../../../gateway/login/url.js';
 import { NativeHarnessSpec } from './binary.js';
 import { captureNativeHarnessOutput } from './command.js';
 import { ensureNativeHarness } from './inspect.js';
@@ -29,9 +28,10 @@ export function withSignInScreen<T>(screen: SignInScreen, work: () => Promise<T>
 }
 
 /** No screen of ClikCode's: the link printed (copied where no browser is
- * local, opened where one is), questions read from stdin. */
+ * local, opened where one is: url.ts printLoginLink), questions read from stdin. */
 function plainSignInScreen(name: string, environment: NodeJS.ProcessEnv = process.env): SignInScreen {
-  let opened = false;
+  /** The link already opened or copied: shown again, it is not delivered twice. */
+  let delivered: string | undefined;
   const controller = new AbortController();
   // One question holds stdin at a time: a new one withdraws the one before
   // (answered '' -- its asker has moved on), and so does the end of the
@@ -55,10 +55,8 @@ function plainSignInScreen(name: string, environment: NodeJS.ProcessEnv = proces
   return {
     signal: controller.signal,
     show: (link) => {
-      const local = signInReach(environment).opensBrowserHere;
-      if (local && !opened) { opened = true; openLoginUrl(link.url); }
-      const hint = loginPortForwardHint(link.url, environment);
-      process.stdout.write(`${local ? '' : loginUrlNotice(link.url, environment).clipboard}Sign in to ${name}:\n${loginLinkLine(link.url)}\n${hint ? `${hint}\n` : ''}${link.code ? `Code: ${link.code}\n` : ''}`);
+      void printLoginLink(name, link, (text) => process.stdout.write(text), environment, delivered !== link.url);
+      delivered = link.url;
     },
     ask: (prompt) => line(`${prompt}: `),
     choose: async (title, choices) => {
