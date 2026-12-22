@@ -53,7 +53,21 @@ async function settleThread(ctx: VendorTurnContext): Promise<void> {
       broken = true;
     }
   }
+  // A thread that last measured more than the model's whole window cannot go on: every turn is
+  // over the limit before it starts, and the vendor compacts it again and again a little at a
+  // time. It is let go, and the conversation is taken up again, fitted to the model.
+  if (session.nativeSessionId && !broken && overWindow(session.lastUsage)) {
+    lifecycle('thread.over-window', { harness: harness.command, context: session.lastUsage!.contextUsed, window: session.lastUsage!.contextWindow, thread: session.nativeSessionId });
+    await closePersistentTransport(session.id);
+    forgetNativeThread(session);
+    broken = true;
+  }
   if (outcome === 'carried' || outcome === 'forgotten' || session.nativeThreadAccountId !== held || broken) await ctx.checkpoint.persistNow();
+}
+
+/** The last reading put more in the thread than the model's window holds. */
+export function overWindow(usage: { contextUsed?: number; contextWindow?: number } | undefined): boolean {
+  return (usage?.contextWindow ?? 0) > 0 && (usage?.contextUsed ?? 0) > usage!.contextWindow!;
 }
 
 /** Everything before the first attempt: the thread and account the turn starts on. */

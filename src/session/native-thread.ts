@@ -14,6 +14,11 @@ export function forgetNativeThread(session: HarnessSession): void {
   const thread = session.nativeSessionId && session.nativeHarness ? `${session.nativeHarness}:${session.nativeSessionId}` : undefined;
   if (thread && !session.ownedThreads?.includes(thread)) session.ownedThreads = [...session.ownedThreads ?? [], thread];
   if (session.nativeHarness && session.nativeThreads) delete session.nativeThreads[session.nativeHarness];
+  // How full the thread was is the thread's: the next one is measured by its own first reading.
+  if (session.lastUsage) {
+    delete session.lastUsage.contextUsed;
+    delete session.lastUsage.contextPercent;
+  }
   clearActiveNativeThread(session);
 }
 
