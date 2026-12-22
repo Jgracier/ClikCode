@@ -23,7 +23,7 @@ import { placeArtifact } from '../../carry-artifact.js';
 import { atomicWriteFile } from '../../store/files.js';
 import { check, fallback } from '../../../runtime/lifecycle-log.js';
 
-const CLAUDE_TESTED_VERSIONS = ['2.1.288'] as const;
+const CLAUDE_TESTED_VERSIONS = ['2.1.288', '2.1.337'] as const;
 
 /** The account's config dir: its CLAUDE_CONFIG_DIR, else the `.claude` of the
  *  HOME it runs under -- never this process's own unless that is the one. */

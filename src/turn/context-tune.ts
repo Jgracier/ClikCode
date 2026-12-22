@@ -145,9 +145,23 @@ export function contextThreshold(settings: { compactAt?: unknown } | undefined, 
  * this harness and model were measured to leave (turn/vendor-floors.ts) and by `window`, the
  * model's context window where the caller knows it, else the smallest one it has reported. */
 export function modelThreshold(settings: { compactAt?: unknown } | undefined, harness: string, model: string | null | undefined, window?: number): number | undefined {
+  return contextThreshold(settings, harness, model, modelBounds(harness, model, window));
+}
+
+function modelBounds(harness: string, model: string | null | undefined, window?: number): TuneBounds {
   const known = knownVendorMeasures(harness, model);
   const bound = window ?? known.window;
-  return contextThreshold(settings, harness, model, { ...(known.floor !== undefined ? { floor: known.floor } : {}), ...(bound ? { window: bound } : {}) });
+  return { ...(known.floor !== undefined ? { floor: known.floor } : {}), ...(bound ? { window: bound } : {}) };
+}
+
+/** How much of a conversation `harness` on `model` works with: a set threshold, else this model's
+ * tuned level (bounded as modelThreshold is) -- with compaction off too, where it decides nothing
+ * else. A provider switch carries this much (turn/vendor-thread-takeup.ts), never the window's
+ * share: a 1M-window thread opened at 720k tokens cost a full cache write and was compacted on its
+ * first turn (2026-12-22). What is older stays reachable (hindsight, the record file). */
+export function workingSize(settings: { compactAt?: unknown } | undefined, harness: string, model: string | null | undefined, window?: number): number {
+  const setting = compactSetting(settings);
+  return typeof setting === 'number' ? setting : tunedLevel(harness, model, modelBounds(harness, model, window));
 }
 
 /** Count one turn's signals; under auto, step when the counts call for it. Returns the change. */

@@ -104,7 +104,7 @@ describe('claudeThreadRecords', () => {
     ]);
     record.turns[1]!.attachments = ['/w/spec.md'];
     record.turns[1]!.origin = { ...record.turns[1]!.origin, provider: 'openai', model: 'gpt-5.5' };
-    // The Codex turn keeps its model and is introduced by the boundary note.
+    // The Codex turn is introduced by the boundary note; every message names the model the thread goes on with.
     const records = claudeThreadRecords(record, {
       sessionId: 'sess', cwd, model: 'claude-haiku-4-5', version: '2.1.288', now: new Date('2026-10-04T12:00:00.000Z'), uuid: counter(),
     });
@@ -159,7 +159,7 @@ describe('writers', () => {
     expect(testedVersion(['codex-cli 0.155.1'])({ version: 'codex-cli 0.155.4' })).toBe(true);
     expect(testedVersion(['1.51.0'])({ version: undefined })).toBe(false);
     expect(testedVersion([])({ version: '1.0.0' })).toBe(false);
-    expect(claudeSessionStore.writer!.testedVersions).toEqual(['2.1.288']);
+    expect(claudeSessionStore.writer!.testedVersions).toEqual(['2.1.288', '2.1.337']);
     expect(gooseSessionStore.writer!.testedVersions).toEqual(['1.51.0']);
     expect(hermesSessionStore.writer!.testedVersions).toEqual(['0.20.5']);
   });

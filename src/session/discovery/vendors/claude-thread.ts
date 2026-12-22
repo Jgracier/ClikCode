@@ -37,10 +37,12 @@ interface ClaudeThreadOptions {
   sessionId: string;
   /** The folder the thread resumes in (absolute). */
   cwd: string;
-  /** Recorded on assistant messages whose turn has no model of its own; the
-   *  resume picks its own model. A turn's producing model is recorded on its
-   *  messages, whoever produced it (Claude Code 2.1.288 resumed a thread
-   *  whose messages named a GPT model). */
+  /** Recorded on every assistant message: the Claude model the thread goes on
+   *  with, else UNNAMED_MODEL. Claude Code 2.1.337 restores a resumed session's
+   *  model from its transcript and, finding a name it does not know (a gateway
+   *  model, an alias like `opus`) or a retired one, warns and falls back to
+   *  another until one is set. Which model produced each turn stays in
+   *  ClikCode's own record. */
   model: string | null;
   /** The Claude Code build the records claim to come from. */
   version: string;
@@ -55,7 +57,11 @@ interface ClaudeThreadOptions {
   toolCalls?: 'blocks' | 'text';
 }
 
-const DEFAULT_MODEL = 'claude-sonnet-4-5';
+/** What Claude Code itself records on an assistant message no model produced. A
+ *  resume restores no model from it and says nothing; the turn's model is set
+ *  as the turn starts. A fixed Claude id here was retired in time (2.1.337:
+ *  "claude-sonnet-4-5 could not be restored (retired)"), MEASURED 2026-12-22. */
+const UNNAMED_MODEL = '<synthetic>';
 /** Most output lines an unmapped call's text line repeats. */
 const TEXT_LINE_OUTPUT_LINES = 20;
 
@@ -306,12 +312,12 @@ export function claudeThreadRecords(record: CanonicalRecord, options: ClaudeThre
   const compact = (): string => uuid().replace(/-/g, '');
   type Pending = { blocks: Block[]; model: string } | { results: { id: string; content: string; isError: boolean }[] } | { user: string };
   const entries: Pending[] = [];
-  const model = options.model ?? DEFAULT_MODEL;
+  const model = options.model ?? UNNAMED_MODEL;
 
   record.turns.forEach((turn, index) => {
     if (turn.user.trim() || turn.attachments.length) entries.push({ user: userText(turn) });
     else if (!entries.length) entries.push({ user: '(continued)' });
-    const turnModel = turn.origin.model ?? model;
+    const turnModel = model;
     let blocks: Block[] = [];
     const flushBlocks = (): void => {
       if (blocks.length) entries.push({ blocks, model: turnModel });

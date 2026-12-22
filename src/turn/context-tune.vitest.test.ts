@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyCounts, type SignalCounts } from './context-signals.js';
 import {
-  TUNE_MIN_TURNS, TUNE_STEP, applyStep, contextThreshold, decideStep, levelBounds, noteTurnSignals, startTune, tunedLevel, tunedModels,
+  TUNE_MIN_TURNS, TUNE_STEP, applyStep, contextThreshold, decideStep, levelBounds, noteTurnSignals, startTune, tunedLevel, tunedModels, workingSize,
 } from './context-tune.js';
 
 const counts = (turns: number, add: Partial<SignalCounts> = {}): SignalCounts => ({ ...emptyCounts(), turns, ...add });
@@ -71,6 +71,15 @@ describe('context auto-tune', () => {
     expect(contextThreshold(auto, 'claude', 'm', bounds)).toBe(105_000);
     expect(contextThreshold(auto, 'claude', 'other', bounds)).toBe(120_000);
     expect(tunedModels().find((item) => item.model === 'm')!.tune.log.at(-1)!.why).toMatch(/^down/);
+  });
+
+  it('gives a handoff the working size with compaction off too, never the window\'s share', () => {
+    // Off decides no compaction, yet a 1M-window model still works with its tuned level.
+    const size = workingSize({}, 'claude', 'fresh', 1_000_000);
+    expect(size).toBe(tunedLevel('claude', 'fresh', { window: 1_000_000 }));
+    expect(size).toBeLessThanOrEqual(150_000);
+    expect(workingSize({ compactAt: 'off' }, 'claude', 'fresh', 1_000_000)).toBe(size);
+    expect(workingSize({ compactAt: 300_000 }, 'claude', 'fresh', 1_000_000)).toBe(300_000);
   });
 });
 

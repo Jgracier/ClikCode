@@ -4,9 +4,7 @@ import { recordReachFor, writeFullRecord } from '../session/full-record.js';
 import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { startConversationThread } from './thread-start.js';
-import { DEFAULT_COMPACT_AT_TOKENS } from './compaction.js';
-import { modelThreshold } from './context-tune.js';
-import { vendorDefaultTrigger } from './context-shadow.js';
+import { workingSize } from './context-tune.js';
 import { targetContextWindow } from './transfer.js';
 import { canonicalRecord } from '../session/canonical.js';
 import { nativeSessionStore } from '../session/discovery/registry.js';
@@ -60,10 +58,10 @@ export async function takeUp(
   // of it is never put in place of turns: a handoff carries the conversation itself.
   const recordPath = record.turns.length ? await writeFullRecord(view, stateDirectory()) : undefined;
   const reach = recordReachFor(reachesBuiltInMcp(harness, transport), recordPath);
-  // Never more than the compaction threshold; a compaction ClikCode does itself (no native one,
-  // compaction-run.ts compactByRewrite) fits it to half of that, so it is not due again at once.
-  const threshold = modelThreshold(state.globalSettings, harness.command, ctx.model, contextWindow)
-    ?? vendorDefaultTrigger(contextWindow, harness.compactThreshold?.unit === 'claude-window') ?? DEFAULT_COMPACT_AT_TOKENS;
+  // What the model works with (context-tune.ts workingSize), as if the conversation had begun
+  // there; a compaction ClikCode does itself (no native one, compaction-run.ts compactByRewrite)
+  // fits it to half of that, so it is not due again at once.
+  const threshold = workingSize(state.globalSettings, harness.command, ctx.model, contextWindow);
   const rewrite = Boolean(session.compaction?.rewrite);
   const capTokens = rewrite ? Math.floor(threshold / 2) : threshold;
   const start = await startConversationThread({
