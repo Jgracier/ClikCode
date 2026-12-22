@@ -38,13 +38,18 @@ export function contextGaugeInfo(session: HarnessSession | undefined, model?: st
 /** `1M`, not `1.0M`. */
 const count = (tokens: number): string => compactCount(tokens).replace(/\.0(?=[kM])/, '');
 
-/** Where ClikCode compacts this conversation (worker/worker-turn.ts): undefined with compaction off. */
+/** Where ClikCode compacts this conversation: undefined with compaction off. The one rule for every route
+ * (turn/compaction.ts): a vendor is launched to compact there (worker/worker-turn.ts), ClikCode's own agent
+ * holds the view it reads within it (turn/agent-turn.ts), named by its route as there. */
 function compactPoint(session: HarnessSession, window: number | undefined): number | undefined {
-  if (isClikCodeAgent(session) || !session.nativeHarness) return undefined;
+  const agent = isClikCodeAgent(session);
+  const harness = agent ? session.route : session.nativeHarness;
+  if (!harness) return undefined;
   try {
     const model = session.model ?? session.reported?.model ?? null;
-    const level = modelThreshold({ compactAt: currentCompactAt() }, session.nativeHarness, model, window);
-    return level === undefined ? undefined : effectiveThreshold(level, session.compaction);
+    const level = modelThreshold({ compactAt: currentCompactAt() }, harness, model, window);
+    if (level === undefined) return undefined;
+    return agent ? level : effectiveThreshold(level, session.compaction);
   } catch (error) {
     quiet('tui/context-gauge')(error);
     return undefined;

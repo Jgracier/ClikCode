@@ -30,7 +30,7 @@ import type { HarnessTurnObserver } from '../harness/events/turn-observer.js';
 import type { TurnObserver } from '../turn/observer.js';
 import { askPrivateLogin, askPrivateSecret } from '../agent/computer/private-login-prompt.js';
 
-interface AgentSessionTurnInput extends HarnessTurnObserver, Pick<AgentTurnInput, 'onRemembered' | 'onSteersUndelivered'> {
+interface AgentSessionTurnInput extends HarnessTurnObserver, Pick<AgentTurnInput, 'onRemembered' | 'onSteersUndelivered' | 'contextLimit'> {
   session: HarnessSession;
   prompt: string;
   prompter?: TurnObserver;
@@ -126,6 +126,7 @@ export async function runAgentSessionTurn(
     ...(input.currentSandbox ? { currentSandbox: input.currentSandbox } : {}),
     ...(input.currentPlanMode ? { currentPlanMode: input.currentPlanMode } : {}),
     modelClient,
+    ...(input.contextLimit ? { contextLimit: input.contextLimit } : {}),
     ...(input.modelClientForStep ? { modelClientForStep: input.modelClientForStep } : {}),
     stateDir,
     ...(mcp.tools.length ? { extraTools: mcp.tools } : {}),

@@ -1,8 +1,11 @@
 /** ClikCode's one compaction: when and how a conversation is compacted, for every harness.
  *
- * One threshold per harness and model (globalSettings.compactAt: `auto`, opt-in, tuned per
- * model by turn/context-tune.ts; a number for every model; or `off`; `/compact auto|off|<tokens>`
- * sets it). What a handoff to another provider may carry is capped by turn/vendor-thread-takeup.ts.
+ * The rule: `off` (the default) leaves compaction to each provider's own rules. Otherwise one
+ * threshold, per harness and model (turn/context-tune.ts modelThreshold: `auto`, tuned per model,
+ * or a number for every model; `/compact auto|off|<tokens>` sets it), decides for every route --
+ * a vendor is launched to compact there (below), ClikCode's own agent holds the view its model
+ * reads within it (agent/turn-runtime.ts readBudgetFor), and a handoff to another provider carries
+ * no more than it (turn/vendor-thread-takeup.ts, turn/agent-history.ts).
  *
  * Automatic: the vendor's own agent loop is the one place that sees the context before every
  * model call, so wherever a vendor has an auto-compaction threshold (catalog `compactThreshold`)

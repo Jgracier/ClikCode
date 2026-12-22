@@ -47,6 +47,14 @@ describe('contextGaugeLabel', () => {
     expect(contextGaugeLabel(session())).toBe('41k/1M');
   });
 
+  it("ClikCode's own agent follows the same rule: the threshold when set, the window when off", () => {
+    const agent = session({ route: 'gateway', nativeHarness: undefined } as Partial<HarnessSession>);
+    noteCompactAt({ compactAt: 150_000 });
+    expect(contextGaugeLabel(agent)).toBe('41k/150k');
+    noteCompactAt({ compactAt: 'off' });
+    expect(contextGaugeLabel(agent)).toBe('41k/1M');
+  });
+
   it('nothing measured yet: no gauge', () => {
     expect(contextGaugeLabel(session({ lastUsage: undefined }))).toBeUndefined();
   });

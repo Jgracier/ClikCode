@@ -12,7 +12,7 @@ import { classifyModelError, modelStartWaitSeconds, pause, retryDelaySeconds, ST
 import { abortable, categoryForTool, withUniqueIds } from './turn-support.js';
 import { recordUsage } from './usage.js';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
-import type { TurnRuntime } from './turn-runtime.js';
+import { readBudgetFor, type TurnRuntime } from './turn-runtime.js';
 import type { OwnModelStart, OwnModelStatus } from '../gateway/own-models.js';
 import { FINDING_SERVER_PHASE, STARTING_MODEL_PHASE } from '../harness/protocol/turn-pace.js';
 import type { StartReading } from './turn-recovery.js';
@@ -44,7 +44,7 @@ export async function runModelStep(rt: TurnRuntime, modelClient: ModelClient, sy
     if (rt.budgetClient !== modelClient) {
       rt.budgetClient = modelClient;
       rt.contextWindow = modelClient.contextHints?.contextWindow;
-      rt.readBudget = modelClient.contextHints?.readableTokens;
+      rt.readBudget = readBudgetFor(modelClient, rt.input.contextLimit);
       rt.contextScale = 1;
     }
     // Once per turn, before the first request: if the user's own model is not up, the status says what it is

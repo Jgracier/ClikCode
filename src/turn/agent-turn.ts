@@ -24,6 +24,8 @@ import { usageExhaustedMessage } from './usage-exhausted.js';
 import { signInGatewayForTurn } from '../gateway/sign-in-for-turn.js';
 import { seedAgentConversation } from './agent-history.js';
 import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
+import { modelThreshold } from './context-tune.js';
+import { readBudgetFor } from '../agent/turn-runtime.js';
 import { ConversationStore } from '../agent/conversation.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { lifecycle, fallback } from '../runtime/lifecycle-log.js';
@@ -183,10 +185,14 @@ async function runAgentTurnOn(input: {
   // The coding agent runs here, on this machine; the model server supplies
   // the model step and nothing else. A server that cannot serve one fails the
   // turn with its own reason (for-session.ts gatewayErrorMessage).
+  // One compaction rule for every conversation (turn/compaction.ts): with a threshold set, what this agent's model reads
+  // is held within it, as a vendor is launched to compact at it; off, only the model's own limits bound it.
+  const contextLimit = modelThreshold(state.globalSettings, attributedTo, session.model ?? null, modelClient.contextHints?.contextWindow);
+  const readLimit = readBudgetFor(modelClient, contextLimit);
   try {
     held = await seedAgentConversation({
       session, stateDir: stateDirectory(), ...(modelClient.contextHints?.contextWindow ? { contextWindow: modelClient.contextHints.contextWindow } : {}),
-      ...(modelClient.contextHints?.readableTokens ? { readableTokens: modelClient.contextHints.readableTokens } : {}),
+      ...(readLimit ? { readableTokens: readLimit } : {}),
     });
     if (held.seeded) lifecycle('thread.take-up', { harness: attributedTo, how: 'agent-memory', turns: held.total, seeded: held.seeded });
     session.agentThreadTurns = held.total;
@@ -195,7 +201,7 @@ async function runAgentTurnOn(input: {
     // What the agent's view of its memory has left behind and the request clearly points at, after the
     // request (search/recall.ts). Time-boxed; most turns add nothing.
     const hints = modelClient.contextHints;
-    const readable = hints?.readableTokens ?? (hints?.contextWindow ? Math.floor(hints.contextWindow * 0.75) : undefined);
+    const readable = readLimit ?? (hints?.contextWindow ? Math.floor(hints.contextWindow * 0.75) : undefined);
     const { agentRecallBoundary, withRecall } = await import('../search/recall.js');
     agentText = await withRecall({
       sessionId: session.id, query: text, hasHindsight: true,
@@ -216,6 +222,7 @@ async function runAgentTurnOn(input: {
     for (;;) {
       harnessTurn = await runAgentSessionTurn({
         session, prompt: agentText, modelClient, modelClientForStep,
+        ...(contextLimit ? { contextLimit } : {}),
         currentPermissionMode: async () => liveSettings.permissionMode,
         currentSandbox: () => sessionSandboxMode(liveSettings.sandbox),
         currentPlanMode: () => liveSettings.planMode === true,

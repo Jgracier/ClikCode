@@ -27,7 +27,9 @@ import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
  * is the only bound: there is no fixed ceiling in tokens, so a 1M-window model is handed what a
  * 1M window can carry. (A fixed 120k cap used to stop it at a fifth of that; what it saved was
  * the first step's price on a long conversation, which is the price of that conversation.) The
- * agent's context view (agent/context-view.ts) still fits every request to the model's window. */
+ * agent's context view (agent/context-view.ts) still fits every request to the model's window.
+ * `readableTokens`: what the model reads before it answers, held within ClikCode's compaction
+ * threshold where one is set (agent/turn-runtime.ts readBudgetFor) -- the cap a vendor's handoff has. */
 export function agentSeedBudget(contextWindow?: number, readableTokens?: number): number {
   const byWindow = nativeThreadBudget(contextWindow);
   // A local model is also bounded by what it can read in about two minutes (local-models/read-budget.ts): there the window is

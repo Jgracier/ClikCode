@@ -135,6 +135,13 @@ function readLivePlan(input: AgentTurnInput): boolean | undefined {
   try { return input.currentPlanMode?.(); } catch { /* fallback-ok: the plan mode the turn started with stands */ return undefined; }
 }
 
+/** What the model reads before it answers: what it can read (a local model's ContextHints.readableTokens),
+ * held within ClikCode's compaction threshold where one is set. Undefined: only the window bounds it. */
+export function readBudgetFor(client: { contextHints?: { readableTokens?: number } }, contextLimit: number | undefined): number | undefined {
+  const limits = [client.contextHints?.readableTokens, contextLimit].filter((value): value is number => value !== undefined && value > 0);
+  return limits.length ? Math.min(...limits) : undefined;
+}
+
 export async function openTurn(input: AgentTurnInput): Promise<{ rt: TurnRuntime; promptBlocked: string | undefined }> {
   const signal = input.signal;
   const throwIfAborted = (): void => { if (signal?.aborted) throw turnCancelledError(); };
@@ -251,7 +258,7 @@ export async function openTurn(input: AgentTurnInput): Promise<{ rt: TurnRuntime
     }),
     steerQueue: [], steerWaiters: new Set(), steerOpen: true, callsOpen: 0, foregroundSteers: new Map(), items, ledger, lastStepUsage: undefined, itemsAtLastUsage: items.length,
     contextWindow: input.modelClient.contextHints?.contextWindow ?? input.contextWindow,
-    readBudget: input.modelClient.contextHints?.readableTokens,
+    readBudget: readBudgetFor(input.modelClient, input.contextLimit),
     servedModel: undefined, segments, needsSeparator: false, steps: 0, stall: new StallGuard(), repeats: new RepeatGuard(), repeatedCall: undefined, stalledCall: undefined,
     stepRetries: 0, retryWaitedSeconds: 0, contextScale: 1, contextRefits: 0, budgetClient: input.modelClient, lastRequestEstimate: 0, modelStartingSince: undefined, modelStartChecked: false, livePlanSeen: readLivePlan(input), lengthContinues: 0, stopContinues: 0,
     shownCalls: new Map(), continuesCutAnswer: false, lastContext: { contextProfile: profile.name },
