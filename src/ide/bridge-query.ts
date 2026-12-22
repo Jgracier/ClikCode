@@ -20,6 +20,16 @@ export async function answerQuery(host: BridgeHost, requestId: string, query: Id
     const session = host.sessionId ? state.sessions.find((item) => item.id === host.sessionId) : undefined;
     switch (query) {
       case 'slash-commands': {
+        // With no chat open (a client that has not started one yet): ClikCode's own commands, which need no chat to be listed.
+        // Opening a chat only to list them made a blank one on every ask (and warmed a vendor for it).
+        if (!host.sessionId) {
+          const own: PaletteEntry[] = slashPalette(undefined, undefined, { omit: TERMINAL_ONLY_COMMANDS });
+          answer(own.map((row) => ({
+            command: row.value, description: row.detail ?? '', ...(row.argHint ? { argHint: row.argHint } : {}), group: row.group,
+            ...(row.aliases?.length ? { aliases: row.aliases } : {}),
+          } satisfies IdeSlashCommand)));
+          return;
+        }
         const { session: current } = await host.current();
         const harness = sessionHarness(current);
         // The terminal palette's own values (withArgValues): the vendor

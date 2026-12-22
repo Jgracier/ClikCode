@@ -306,6 +306,18 @@ describe('the bridge\'s revision-2 requests', () => {
     expect(sent.find((item) => item.type === 'notice')).toMatchObject({ message: expect.stringContaining('/select is for the terminal') });
   });
 
+  it('lists ClikCode\'s own commands with no chat open, without opening one', async () => {
+    await home({ sessions: [] });
+    const { bridge, inner, result } = bridgeFor();
+    bridge.handle({ type: 'query', requestId: 'c', query: 'slash-commands' });
+    const answer = (await result('c'))!;
+    expect(answer.ok).toBe(true);
+    const commands = (answer.data as Array<{ command: string }>).map((row) => row.command);
+    expect(commands).toContain('/copy');
+    expect(commands).not.toContain('/exit');
+    expect(inner.sessionId).toBeUndefined();
+  });
+
   it('copies on the editor\'s clipboard when the editor says it can', async () => {
     await home({ sessions: [session('s1', { status: 'active', messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'the answer' }] })] });
     const { bridge, inner, sent } = bridgeFor();
