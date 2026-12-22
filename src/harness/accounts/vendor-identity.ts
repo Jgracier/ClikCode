@@ -394,9 +394,29 @@ const read = (paths: (profilePath: string | undefined) => string[], parse: (cont
 /** `profilePath` when the account has one, else the vendor's default directory. */
 const under = (profilePath: string | undefined, fallback: string): string => profilePath ?? join(homedir(), fallback);
 
+/** The first source that names someone. */
+const firstOf = (...sources: IdentitySource[]): IdentitySource => async (harness, profilePath) => {
+  for (const source of sources) {
+    const found = await source(harness, profilePath).catch(fallback('harness/accounts/vendor-identity', undefined));
+    if (found) return found;
+  }
+  return undefined;
+};
+
+/** The email Claude Code records in its own `.claude.json` (`oauthAccount.emailAddress`) when a login completes. */
+export function parseClaudeAccountFile(contents: string): string | undefined {
+  const account = (json(contents) as { oauthAccount?: { emailAddress?: unknown } } | undefined)?.oauthAccount;
+  return text(account?.emailAddress);
+}
+
 const IDENTITY: Readonly<Partial<Record<string, IdentitySource>>> = {
-  // `claude auth status` prints JSON with this profile's own email.
-  claude: ask(['auth', 'status'], (output) => text((json(output) as { email?: unknown } | undefined)?.email)),
+  // `claude auth status` prints JSON with this profile's own email. It is a process, bounded at PROBE_DEADLINE_MS, and
+  // says nothing for a profile signed out or when the machine is too loaded to answer in time -- and an account with no
+  // identity skips the check that stops one email being stored twice. The login's own record of who it is stays on disk.
+  claude: firstOf(
+    ask(['auth', 'status'], (output) => text((json(output) as { email?: unknown } | undefined)?.email)),
+    read((profilePath) => [join(profilePath ?? homedir(), '.claude.json')], parseClaudeAccountFile),
+  ),
   kiro: ask(['whoami', '--format', 'json'], parseKiroWhoami),
   kilo: ask(['profile', '--json'], parseKiloProfile),
   amp: ask(['usage'], parseAmpUsage),

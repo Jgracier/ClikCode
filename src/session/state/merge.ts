@@ -269,6 +269,15 @@ export function refreshAccount(state: HarnessState, stored: AiHarnessAccount): v
   if (baseline && at >= 0) baseline.accounts[at] = cloneData(stored);
 }
 
+/** Take on an account another window stored since this copy was read, as if read with it: not this copy's own change to write
+ * back. Nothing is done for one this copy already holds (see refreshAccount). */
+export function adoptStoredAccount(state: HarnessState, stored: AiHarnessAccount): void {
+  if (state.accounts.some((account) => account.id === stored.id)) return;
+  state.accounts.push(cloneData(stored));
+  const baseline = (state as BaselinedState)[STATE_BASELINE];
+  if (baseline && !baseline.accounts.some((account) => account.id === stored.id)) baseline.accounts.push(cloneData(stored));
+}
+
 export function rememberBaseline(state: HarnessState, baseline: StateBaselineData = baselineOf(state)): HarnessState {
   return hidden(state, STATE_BASELINE, baseline);
 }

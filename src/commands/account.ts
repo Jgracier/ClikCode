@@ -22,6 +22,8 @@ import { stateDirectory } from '../session/store/paths.js';
 import { readState } from '../session/state/read.js';
 import { accountView } from '../session/state/views.js';
 import { writeState } from '../session/state/write.js';
+import { loadIndex } from '../session/state/index-file.js';
+import { adoptStoredAccount } from '../session/state/merge.js';
 import { accountUsageCanBeAsked, accountUsageLabel, accountUsageReading, probeInFlight } from '../harness/accounts/account-usage.js';
 import { USAGE_RECHECK_MS, accountCanTakeTurn, clearQuotaMark, usageAskedAt, usageResetLabel } from '../harness/accounts/usage-reading.js';
 import type { AiHarnessAccount, AiHarnessAuthKind, AiLocalHarnessDefinition } from '../harness/definition.js';
@@ -194,6 +196,14 @@ async function settleReauthenticatedProfile(
   return left;
 }
 
+/** `from` is the same sign-in as `into`: its record goes, and its chats and usage follow `into`. The folder of a profile that keeps
+ * chats stays on disk -- credentials moving never deletes history. */
+function foldAccountInto(state: HarnessState, from: AiHarnessAccount, into: AiHarnessAccount): void {
+  state.accounts = state.accounts.filter((item) => item.id !== from.id);
+  for (const session of state.sessions) if (session.accountId === from.id) session.accountId = into.id;
+  for (const invocation of state.invocations) if (invocation.accountId === from.id) invocation.accountId = into.id;
+}
+
 /**
  * After ANY successful native-CLI login -- not just the explicit "add
  * another account" flow -- checks whether the account's real identity, as
@@ -229,15 +239,23 @@ export async function syncAccountIdentityAfterLogin(
     await writeState(state);
     return account;
   }
+  // The accounts as they are stored now: another sign-in (the other window, the phone bridge) may have stored this very
+  // identity while this one waited on its browser, and matching against the list read when it began stored it a second time.
+  for (const stored of (await loadIndex().catch(quiet('commands/account')))?.accounts ?? []) adoptStoredAccount(state, stored);
   const existingMatch = await matchingVendorAccount(state.accounts, harness, derived, account.id);
   if (existingMatch) {
+    // One email, one stored account: any other record of this identity (made before this check could see it) is folded in too,
+    // before the label is chosen -- a copy still stored would hold the name and push this one to "email (2)".
+    for (;;) {
+      const copy = await matchingVendorAccount(state.accounts.filter((item) => item.id !== existingMatch.id), harness, derived, account.id);
+      if (!copy) break;
+      foldAccountInto(state, copy, existingMatch);
+    }
     existingMatch.label = nameAccount(state.accounts.filter((item) => item.id !== account.id), harness, derived, existingMatch.id);
     existingMatch.status = 'ready';
     existingMatch.signedInAt = account.signedInAt;
     await settleReauthenticatedProfile(harness, existingMatch, account.nativeProfile, state);
-    state.accounts = state.accounts.filter((item) => item.id !== account.id);
-    for (const session of state.sessions) if (session.accountId === account.id) session.accountId = existingMatch.id;
-    for (const invocation of state.invocations) if (invocation.accountId === account.id) invocation.accountId = existingMatch.id;
+    foldAccountInto(state, account, existingMatch);
     await writeState(state);
     // Old vendor profiles can hold native conversation history. A sign-in
     // merge must never delete that history just because credentials moved.
