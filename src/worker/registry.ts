@@ -56,21 +56,19 @@ export interface WorkerRuntimeRecord {
   runningTurn?: { since: string };
 }
 
-/** What identifies the worker runtime: the content of the entry file it loads, plus the shared MCP config it provisions
- * into vendor sessions. Changing that config retires idle workers just like replacing the entry file, so a new MCP
+/** What identifies the worker runtime: the program the entry names, plus the shared MCP config it provisions into
+ * vendor sessions. Changing that config retires idle workers just like installing another program, so a new MCP
  * server is available on the next turn.
  *
  * Not the version string -- the whole problem is two processes running different code with the SAME version between
  * two releases. Not the file's modification time either: that changes whenever the file is written, and a reinstall of
  * the same program, or a build from another checkout of identical code, rewrote it and replaced every worker for
  * nothing (three rounds in two minutes on 2026-11-20). The built entry is a few hundred bytes that name the program
- * (scripts/build.mjs writes its content id into it), so its content says whether the program is the same. A file too
- * large to be that stub is compared by modification time and size, as before, rather than read on every check.
- *
- * Both sides read the same path deliberately: the worker's own entry IS the script a client would spawn, so a test
- * pointing CLIKCODE_WORKER_ENTRY at a real build still compares like with like. Undefined when the entry cannot be
- * read at all, and an unknown build never retires anything. */
+ * (scripts/build.mjs writes its digest into it), and that name is the build. An entry that names none (a test's, a
+ * run from source) is named by its content; a file too large to be a stub by modification time and size, rather than
+ * read on every check. */
 const ENTRY_CONTENT_LIMIT_BYTES = 1024 * 1024;
+const PROGRAM_MARK = /^\/\/ ClikCode \(program ([0-9a-f]+)\)/m;
 const entryIds = new Map<string, { stamp: string; id: string }>();
 function entryIdentity(entry: string): string {
   const stats = statSync(entry);
@@ -79,23 +77,46 @@ function entryIdentity(entry: string): string {
   // Read again only when the file changed: the watch looks every few seconds in every worker.
   const known = entryIds.get(entry);
   if (known?.stamp === stamp) return known.id;
-  const id = `${createHash('sha256').update(readFileSync(entry)).digest('hex').slice(0, 24)}:${stats.size}`;
+  const content = readFileSync(entry);
+  const program = PROGRAM_MARK.exec(content.toString('utf8'))?.[1];
+  const id = program ? programBuild(program) : `${createHash('sha256').update(content).digest('hex').slice(0, 24)}:${stats.size}`;
   entryIds.set(entry, { stamp, id });
   return id;
 }
 
+function programBuild(program: string): string {
+  return `program-${program}`;
+}
+
+function mcpIdentity(): string {
+  try { return createHash('sha256').update(readFileSync(mcpConfigFilePath(stateDirectory()))).digest('hex'); }
+  catch { /* fail-open-ok: no config yet, or a transient write; the next check sees the completed file */ return 'missing'; }
+}
+
+/** The build installed now: what a process started now would run (the entry at CLIKCODE_WORKER_ENTRY, or this
+ * process's own entry path, as installed at this moment). Compared with runningBuild() to see that a newer build was
+ * installed, and with another process's recorded build. Undefined while it cannot be read (an install swapping it). */
 export function currentWorkerBuild(): string | undefined {
   const entry = process.env.CLIKCODE_WORKER_ENTRY ?? process.argv[1];
   if (!entry) return undefined;
   try {
-    const identity = entryIdentity(entry);
-    let mcp = 'missing';
-    try { mcp = createHash('sha256').update(readFileSync(mcpConfigFilePath(stateDirectory()))).digest('hex'); }
-    catch { /* fail-open-ok: no config yet, or a transient write; the next check sees the completed file */ }
-    return `${identity}:mcp-${mcp}`;
-  } catch { /* fallback-ok: no build identity: no worker is retired as stale on it */
+    return `${entryIdentity(entry)}:mcp-${mcpIdentity()}`;
+  } catch { /* fallback-ok: nothing installed at that path at this moment: no newer build is seen until there is */
     return undefined;
   }
+}
+
+/** The build this process runs: the program its entry named as it was loaded (scripts/build.mjs has the entry set it
+ * before it imports the program), with the MCP config as it was then. Never a re-read of the install path, which an
+ * install swaps by renames: a process that read it as it started saw nothing between them, or the next build when the
+ * install finished first, and then never saw a newer build again (a terminal window ran the build of 06:38 all day).
+ * A process not started from a built entry (a test, a run from source) has only its entry file to go by. */
+let running: string | undefined;
+export function runningBuild(): string | undefined {
+  const program = (globalThis as { __clikcodeProgram?: unknown }).__clikcodeProgram;
+  if (typeof program !== 'string' || !program) return currentWorkerBuild();
+  running ??= `${programBuild(program)}:mcp-${mcpIdentity()}`;
+  return running;
 }
 
 export function workersDirectory(): string {

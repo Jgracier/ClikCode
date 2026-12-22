@@ -151,19 +151,24 @@ await build({
 // lives in the user cache directory whatever CLIKCODE_HOME says
 // (NODE_COMPILE_CACHE, if set, wins).
 const programFiles = Object.keys(index.metafile.outputs).filter((path) => path.endsWith('.js')).sort();
-const programHash = createHash('sha256');
-for (const path of programFiles) programHash.update(path).update(await readFile(path));
-const programDigest = programHash.digest('hex').slice(0, 16);
-await writeFile('dist/index.js', `#!/usr/bin/env node
-// ClikCode (program ${programDigest}). Written by scripts/build.mjs; the program is cli.js.
+// The entry also names the program to the process that runs it, before the program is loaded: the build a process
+// runs is the code it loaded, never a re-read of an install path that an install may be swapping or has already
+// replaced (src/worker/registry.ts runningBuild). The template is part of the digest, so a change to it is a new build.
+const entryFor = (digest) => `#!/usr/bin/env node
+// ClikCode (program ${digest}). Written by scripts/build.mjs; the program is cli.js.
 import module from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+globalThis.__clikcodeProgram = '${digest}';
 try {
   module.enableCompileCache?.(join(process.env.XDG_CACHE_HOME?.trim() || join(homedir(), '.cache'), 'clikcode', 'node-compile-cache'));
 } catch { /* fail-open-ok: no cache is only a slower start. */ }
 await import('./cli.js');
-`);
+`;
+const programHash = createHash('sha256').update(entryFor(''));
+for (const path of programFiles) programHash.update(path).update(await readFile(path));
+const programDigest = programHash.digest('hex').slice(0, 16);
+await writeFile('dist/index.js', entryFor(programDigest));
 
 const catalog = await build({
   ...common,

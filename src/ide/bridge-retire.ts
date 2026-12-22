@@ -8,8 +8,8 @@
  * installed another -- the fix just installed did not run, while a worker it
  * started ran the new code.
  *
- * So it records its build at start and looks again every BUILD_WATCH_MS.
- * Once the installed build differs it leaves, but only while quiet: nothing
+ * So it compares the build it runs (the program it loaded) with the installed
+ * one every BUILD_WATCH_MS. Once the installed build differs it leaves, but only while quiet: nothing
  * it was asked is still being answered, no turn it relays or follows is
  * running, no picker or sign-in is open, and nothing has happened for
  * RETIRE_QUIET_MS. Leaving says so first (`retiring` / `host-retiring`), so
@@ -17,7 +17,7 @@
  * instead of showing an error. */
 import { lifecycle } from '../runtime/lifecycle-log.js';
 import { BUILD_WATCH_MS, RETIRE_QUIET_MS } from '../worker/build-retire.js';
-import { currentWorkerBuild } from '../worker/registry.js';
+import { currentWorkerBuild, runningBuild } from '../worker/registry.js';
 
 /** The lifecycle log's reason for a bridge that left for a newer build. */
 const BRIDGE_RETIRE_REASON = 'replaced by a newer ClikCode build';
@@ -29,7 +29,7 @@ interface BridgeRetireOptions {
   lastActivityAt(): number;
   /** Leave: tell the client, close every chat, exit. Called once. */
   retire(): void;
-  /** The build this process started with; currentWorkerBuild() at start by default. */
+  /** The build this process runs; runningBuild() by default. */
   startBuild?: string | undefined;
   currentBuild?: () => string | undefined;
   watchMs?: number;
@@ -44,7 +44,7 @@ interface BridgeRetireWatch {
 }
 
 export function watchForNewerBuild(options: BridgeRetireOptions): BridgeRetireWatch {
-  const startBuild = 'startBuild' in options ? options.startBuild : currentWorkerBuild();
+  const startBuild = 'startBuild' in options ? options.startBuild : runningBuild();
   const currentBuild = options.currentBuild ?? currentWorkerBuild;
   const quietMs = options.quietMs ?? RETIRE_QUIET_MS;
   const now = options.now ?? Date.now;
@@ -58,7 +58,7 @@ export function watchForNewerBuild(options: BridgeRetireOptions): BridgeRetireWa
   const check = (): void => {
     if (done || !startBuild) return;
     const live = currentBuild();
-    // An entry that cannot be read (mid-install) is not a new build yet.
+    // An entry that cannot be read (mid-install) is not a new build yet: the next look sees it.
     if (!live || live === startBuild) return;
     const blocker = options.blocker();
     if (blocker) { note(`held: ${blocker}`); return; }

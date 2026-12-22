@@ -71,6 +71,34 @@ describe('worker registry', () => {
     }
   });
 
+  it('a built process knows the build it runs from the entry it loaded, even while the install path cannot be read', async () => {
+    await isolatedHome();
+    const entry = join(root!, 'entry.js');
+    const saved = process.env.CLIKCODE_WORKER_ENTRY;
+    process.env.CLIKCODE_WORKER_ENTRY = entry;
+    vi.resetModules();
+    const global = globalThis as { __clikcodeProgram?: string };
+    try {
+      // Started between the install's two renames: nothing at the path, but the stub it ran named its program.
+      global.__clikcodeProgram = 'aaaa';
+      const fresh = await import('./registry.js');
+      expect(fresh.currentWorkerBuild()).toBeUndefined();
+      const running = fresh.runningBuild();
+      expect(running).toMatch(/^program-aaaa:mcp-/);
+      // The same program installed reads as the same build; the next one as a newer one.
+      await writeFile(entry, '// ClikCode (program aaaa). Written by scripts/build.mjs\nawait import("./cli.js");\n');
+      expect(fresh.currentWorkerBuild()).toBe(running);
+      await writeFile(entry, '// ClikCode (program bbbb). Written by scripts/build.mjs\nawait import("./cli.js");\n');
+      expect(fresh.currentWorkerBuild()).not.toBe(running);
+      // And what it runs does not follow the install.
+      expect(fresh.runningBuild()).toBe(running);
+    } finally {
+      delete global.__clikcodeProgram;
+      if (saved === undefined) delete process.env.CLIKCODE_WORKER_ENTRY; else process.env.CLIKCODE_WORKER_ENTRY = saved;
+      vi.resetModules();
+    }
+  });
+
   it('lists every worker record and skips owner files', async () => {
     await isolatedHome();
     const one = { pid: 1, sessionId: 'one', socketPath: socketPathFor('one'), installationId: 'install', startedAt: new Date().toISOString(), token: 'a', build: '1:1' };

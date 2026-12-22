@@ -1,7 +1,7 @@
 /** Opening a window: the terminal, the attached and claimed conversation, its first frame, the usage tick and the newer-build watch. */
 import { registerBuildReplacer, shouldTellStale } from './build-replace.js';
 import { quiet } from '../../../runtime/lifecycle-log.js';
-import { currentWorkerBuild } from '../../../worker/registry.js';
+import { currentWorkerBuild, runningBuild } from '../../../worker/registry.js';
 import { isClikCodeAgent, isGatewayService } from '../../../session/route.js';
 import { gatewayConversationUsageLabel, gatewayCreditLabel } from '../../../gateway/credit-label.js';
 import { conversationCost } from '../../../tui/slash/usage-report.js';
@@ -210,20 +210,6 @@ export function createUsageRefresher(config: Conf, terminal: TerminalHarnessProm
 }
 
 /** Watch for a newer build on disk and keep the usage fresh: the 15 s tick and the two ways out of the window. */
-/** The installed build's fingerprint, read again for a moment while there is none: the install swaps its directory with two
- * renames (install-local.mjs), and a window that started between them -- as one reloading onto that very install does -- read
- * nothing. With no fingerprint to compare, it never saw a newer build again: no automatic reload, and `/restart` said it was
- * already on the newest (a window ran the build of 06:38 all day, every sign-in fix missing). */
-function settledBuild(): string | undefined {
-  const pause = new Int32Array(new SharedArrayBuffer(4));
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    const build = currentWorkerBuild();
-    if (build !== undefined) return build;
-    Atomics.wait(pause, 0, 0, 20);
-  }
-  return undefined;
-}
-
 function startBuildWatch(
   terminal: TerminalHarnessPrompter | undefined, ref: WindowRef, refreshUsage: ChatWindow['refreshUsage'], stopLockNotices: (() => void) | undefined,
 ): Pick<ChatWindow, 'beginBuildReplace' | 'releaseWindow'> {
@@ -231,7 +217,7 @@ function startBuildWatch(
   // config (registry.ts). The terminal cannot hot-swap either after startup.
   // When either changes, this process re-execs onto the same chat at a quiet
   // moment: an idle composer, or the board after running chats finish.
-  const startupBuild = settledBuild();
+  const startupBuild = runningBuild();
   let updateSeen = false;
   let usageInterval: ReturnType<typeof setInterval> | undefined;
   /** Let go on both ways out: leaving, and handing over to a newer build. */
@@ -248,7 +234,8 @@ function startBuildWatch(
     // on (the exit hook covers a hard exit).
     await reconcileLocalModelLeases(undefined).catch(quiet('commands/ai/interactive/window'));
   };
-  const newerBuild = (): boolean => Boolean(startupBuild && currentWorkerBuild() !== startupBuild);
+  // An entry that cannot be read (an install swapping it) is no build to move to yet.
+  const newerBuild = (): boolean => { const installed = currentWorkerBuild(); return Boolean(startupBuild && installed && installed !== startupBuild); };
   const beginBuildReplace = (force = false): Promise<void> | undefined => {
     if (!terminal || (!force && !newerBuild())) return undefined;
     const sessionId = ref.id;

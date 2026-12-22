@@ -37,7 +37,7 @@ import type { HarnessInstallReporter } from '../harness/transport/native/install
 import { followModelDownloadsInEditor, reconcileLocalModelLeases } from '../commands/ai/local-model.js';
 import { conversationCost } from '../tui/slash/usage-report.js';
 import { autoSelectSessionHarness } from '../tui/pickers/engine.js';
-import { currentWorkerBuild, readWorkerRecord, workerIsReachable } from '../worker/registry.js';
+import { readWorkerRecord, runningBuild, workerIsReachable } from '../worker/registry.js';
 import { shownSettingsKey } from '../worker/protocol.js';
 import { liveSettingsOf } from '../turn/live-settings.js';
 import { IdePrompter, type IdeChannel } from './prompter.js';
@@ -173,7 +173,7 @@ export class IdeBridge {
     const usage = setInterval(() => { if (this.shown) void this.refreshUsage(true).catch(quiet('ide/bridge')); }, USAGE_REFRESH_MS);
     usage.unref();
     this.timers.push(usage);
-    const build = currentWorkerBuild();
+    const build = runningBuild();
     this.channel.send({ type: 'ready', version: CLIKCODE_VERSION, protocol: IDE_PROTOCOL.version, revision: IDE_PROTOCOL.revision, ...(build ? { build } : {}), pid: process.pid });
   }
 

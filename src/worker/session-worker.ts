@@ -48,7 +48,7 @@ import { startStuckWatchdog } from './stuck-watchdog.js';
 import { LiveSettings } from '../turn/live-settings.js';
 import { sessionState } from '../agent/session-state.js';
 import { stateDirectory } from '../session/store/paths.js';
-import { CONVERSATION_HANDOFF_REASON, announceWorkerReady, conversationHandoffRequested, takeWorkerReadyFd, watchHandoffRequest, generateWorkerToken, socketPathFor, takeConversation, workerIsReachable, writeWorkerRecord, currentWorkerBuild, type ConversationHold, type WorkerRuntimeRecord } from './registry.js';
+import { CONVERSATION_HANDOFF_REASON, announceWorkerReady, conversationHandoffRequested, takeWorkerReadyFd, watchHandoffRequest, generateWorkerToken, socketPathFor, takeConversation, workerIsReachable, writeWorkerRecord, runningBuild, type ConversationHold, type WorkerRuntimeRecord } from './registry.js';
 import { persistentWorkRunning } from '../turn/vendor-process.js';
 import type { ConnectionState, WorkerContext } from './worker-context.js';
 import { createWorkerIo } from './worker-io.js';
@@ -155,7 +155,7 @@ export async function runSessionWorker(sessionId: string, options: { warm?: bool
     connections: new Map<ConnectionState['socket'], ConnectionState>(),
     // Gone only when known gone or replaced: a home that cannot be stat'd now (EACCES, EIO) does not end the worker.
     homeGone: () => { const now = homeIdentity(); return started.known && now.known && now.value !== startedHome; },
-    spawnedBuild: currentWorkerBuild(),
+    spawnedBuild: runningBuild(),
     turnRunning: false, activeQueuedTurnId: undefined, draining: false, queuedUserTurn: false, stalledQueuedTurnId: undefined,
     idleTimer: undefined, activeController: undefined, activeLiveInput: undefined, activeSubmissions: undefined,
     activeRestoreDraft: undefined, submitsInFlight: 0, shuttingDown: false, pendingCancel: undefined, stopAnnounced: false, resumingTurn: false, retireWhenIdle: false, recordWrite: Promise.resolve(),
@@ -281,7 +281,7 @@ export async function runSessionWorker(sessionId: string, options: { warm?: bool
   }
   const record = {
     pid: process.pid, sessionId, socketPath, installationId: state.installationId, startedAt: new Date().toISOString(), token,
-    ...(currentWorkerBuild() ? { build: currentWorkerBuild() } : {}),
+    ...(runningBuild() ? { build: runningBuild() } : {}),
   };
   await writeWorkerRecord(record);
   // Listening, and findable: the window that started this worker stops waiting now.

@@ -11,7 +11,7 @@ import type { BroadcastObserver } from './broadcast-observer.js';
 import type { FrameDecoder } from './protocol.js';
 import type { createResumeWaiter } from './resume-wait.js';
 import type { createVendorBackgroundRunner } from './vendor-background.js';
-import type { ConversationHold, currentWorkerBuild } from './registry.js';
+import type { ConversationHold, runningBuild } from './registry.js';
 import type { IdleControl } from './worker-idle.js';
 import type { WorkerIo } from './worker-io.js';
 import type { WorkerQueue } from './worker-queue.js';
@@ -42,10 +42,10 @@ export interface WorkerContext {
   readonly connections: Map<Socket, ConnectionState>;
   /** The state directory this worker started in is gone (by identity). */
   readonly homeGone: () => boolean;
-  /** The entry this process loaded. Re-stat'd while idle: a rebuild changes
-   * mtime/size, and a worker nobody has reattached to would otherwise keep
-   * the old code for its whole IDLE_EXIT_MS lifetime. */
-  readonly spawnedBuild: ReturnType<typeof currentWorkerBuild>;
+  /** The build this process runs (registry.ts runningBuild). Compared with the
+   * installed one while idle: a worker nobody has reattached to would otherwise
+   * keep the old code for its whole IDLE_EXIT_MS lifetime. */
+  readonly spawnedBuild: ReturnType<typeof runningBuild>;
 
   /** Set the moment a turn is decided on (startTurn), synchronously, and
    * cleared when the turn ends: the one guard that keeps two turns from

@@ -24,7 +24,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type Conf from 'conf';
 import { lifecycle, setLifecycleSessionSource, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { setHarnessInstallReporter } from '../harness/transport/native/install.js';
-import { currentWorkerBuild } from '../worker/registry.js';
+import { runningBuild } from '../worker/registry.js';
 import { CLIKCODE_COMMIT, CLIKCODE_VERSION } from '../version.js';
 import { readState } from '../session/state/read.js';
 import { IdeBridge, captureStdout, ideInstallReporter, type BridgeSiblings } from './bridge.js';
@@ -188,7 +188,7 @@ export async function runMultiplexedBridge(config: Conf, send: NonNullable<typeo
     readState({ transcripts: [] }).then((state) => state.installationId, fallback('ide/bridge-mux', undefined)),
     new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2000).unref()),
   ]);
-  const build = currentWorkerBuild();
+  const build = runningBuild();
   send({
     type: 'host-ready', version: CLIKCODE_VERSION, protocol: IDE_PROTOCOL.version, revision: IDE_PROTOCOL.revision,
     ...(build ? { build } : {}), pid: process.pid,

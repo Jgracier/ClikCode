@@ -4,6 +4,9 @@
  * asked of it for the quiet time. A turn it only follows is the worker's, and
  * does not hold it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type Conf from 'conf';
 import { watchForNewerBuild } from './bridge-retire.js';
 import { IdeBridge } from './bridge.js';
@@ -69,6 +72,42 @@ describe('watching for a newer build', () => {
     state.blocker = undefined;
     await vi.advanceTimersByTimeAsync(WATCH);
     expect(retire).toHaveBeenCalledTimes(1);
+  });
+
+  it('started while the install path could not be read, it still leaves once a newer build is installed (2026-12-22)', async () => {
+    // The real defaults: the build it runs comes from the entry it loaded, the installed one from the path.
+    const home = await mkdtemp(join(tmpdir(), 'clikcode-bridge-retire-'));
+    const entry = join(home, 'index.js');
+    const saved = { entry: process.env.CLIKCODE_WORKER_ENTRY, home: process.env.CLIKCODE_HOME };
+    const global = globalThis as { __clikcodeProgram?: string };
+    process.env.CLIKCODE_WORKER_ENTRY = entry;
+    process.env.CLIKCODE_HOME = home;
+    global.__clikcodeProgram = 'aaaa';
+    vi.resetModules();
+    try {
+      const { watchForNewerBuild: watchFresh } = await import('./bridge-retire.js');
+      const retire = vi.fn();
+      // Nothing at the entry path as it starts: the install is between its two renames.
+      const watch = watchFresh({ blocker: () => undefined, lastActivityAt: () => 0, retire, quietMs: 0, now: () => 1 });
+      watch.check();
+      expect(retire).not.toHaveBeenCalled();
+      // That install lands (the program it runs): still nothing to leave for.
+      await writeFile(entry, '// ClikCode (program aaaa). Written by scripts/build.mjs\nawait import("./cli.js");\n');
+      watch.check();
+      expect(retire).not.toHaveBeenCalled();
+      // The next install: it leaves.
+      await writeFile(entry, '// ClikCode (program bbbb). Written by scripts/build.mjs\nawait import("./cli.js");\n');
+      watch.check();
+      expect(retire).toHaveBeenCalledTimes(1);
+      watch.stop();
+    } finally {
+      delete global.__clikcodeProgram;
+      for (const [key, value] of [['CLIKCODE_WORKER_ENTRY', saved.entry], ['CLIKCODE_HOME', saved.home]] as const) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+      vi.resetModules();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it('does not take an entry it cannot read (an install under way) for a new build', async () => {
