@@ -67,7 +67,10 @@ async function readStored(stateDir: string, name: string): Promise<Stored | unde
   try { const s = JSON.parse(text) as Stored; return s.refreshToken && s.email ? s : undefined; } catch { return undefined; }
 }
 async function saveStored(stateDir: string, s: Stored): Promise<void> {
-  await saveIdentitySecret(stateDir, s.email, 'access-token', JSON.stringify(s), { vendor: 'gmail', owner: s.email, env: 'oauth', aliases: [mailboxSecretName(s.email)] });
+  const old = mailboxSecretName(s.email);
+  await saveIdentitySecret(stateDir, s.email, 'access-token', JSON.stringify(s), { vendor: 'gmail', owner: s.email, env: 'oauth', aliases: [old] });
+  // An address has one mailbox: a record still saved under the old name is the consent this one replaces, and the old name now reads this one.
+  if ((await namedSecretNames(stateDir)).some(name => name.toLowerCase() === old)) await deleteNamedSecret(stateDir, old);
 }
 
 /** The single-mailbox record of before (`email/gmail`) becomes one entry of the new shape, once. */

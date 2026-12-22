@@ -75,6 +75,15 @@ describe('several mailboxes', () => {
     expect((await emailStatus(dir)).mailboxes).toHaveLength(2);
   });
 
+  it('a reconnect replaces a mailbox still saved under its old name', async () => {
+    await saveNamedSecret(dir, 'email/gmail/me_example.com', JSON.stringify({ refreshToken: 'expired', email: ME, connectedAt: '2026-10-01T00:00:00.000Z' }));
+    expect(await connect('me')).toBe(ME);
+    const status = await emailStatus(dir);
+    expect(status.mailboxes).toHaveLength(1);
+    expect(status.connectedAt).not.toBe('2026-10-01T00:00:00.000Z');
+    expect(await readNamedSecret(dir, 'email/gmail/me_example.com')).toContain('rt1'); // the old name reads the new consent
+  });
+
   it('moves the old single-mailbox record to the new shape', async () => {
     await saveNamedSecret(dir, EMAIL_TOKEN_SECRET, JSON.stringify({ refreshToken: 'rt1', email: ME, connectedAt: '2026-10-01T00:00:00.000Z' }));
     expect(await emailStatus(dir)).toMatchObject({ connected: true, email: ME, connectedAt: '2026-10-01T00:00:00.000Z' });
