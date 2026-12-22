@@ -751,10 +751,12 @@ SCENARIOS = {
         'steps': [
             ('settle', 2), ('snap', 'closed'),
             ('type', '/machine'), ('wait_for', 'Move this chat to', 15), ('wait_for', 'macbook', 10), ('settle', 1), ('keys', '\x1b[B'), ('snap', 'list'),
-            # Tailscale gives the machine, not the account on it: which user is asked first, typed, nothing suggested.
-            ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5), ('snap', 'user'),
+            # Tailscale gives the machine, not the account on it: the likely users are offered (ssh's default, the
+            # Tailscale login), with Another user… to type one.
+            ('keys', '\r'), ('wait_for', 'Another user…', 15), ('settle', 0.5), ('snap', 'suggested'),
+            ('keys', '\x1b[A'), ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5), ('snap', 'user'),
             ('type', 'bad user'), ('wait_for', 'is not a user name', 10), ('settle', 0.5), ('snap', 'user-invalid'),
-            ('type', 'dev'), ('wait_for', 'devbox is added', 60), ('type', '/machine'), ('wait_for', 'Move this chat to', 20), ('wait_for', 'devbox', 10), ('keys', '\x1b[B'), ('keys', '\r'), ('wait_for', 'devbox  •', 30), ('settle', 1), ('snap', 'installed'),
+            ('type', 'dev'), ('wait_for', 'devbox is added', 60), ('wait_for', 'devbox  •', 30), ('settle', 1), ('snap', 'installed'),
             # Left from the chat on devbox: devbox's chats; Left again: the machines, on devbox.
             ('keys', '\x1b[D'), ('wait_for', 'Fix the login page', 20), ('settle', 0.5), ('snap', 'board'),
             ('wait_for', 'now it submits twice', 20), ('settle', 0.5), ('snap', 'board-updated'),
@@ -770,9 +772,10 @@ SCENARIOS = {
         'watch': [],
         'snap_contains': {
             'list': ['Move this chat to', 'On your tailnet', 'devbox', 'imac', 'macbook', 'winbox  · windows · add: install ClikCode', 'Add by SSH address'],
+            'suggested': ['Log in to devbox as', 'me', 'Another user…'],
             'user': ['Log in to devbox as which user?'],
             'user-invalid': ['"bad user" is not a user name.', 'Log in to devbox as which user?'],
-            # Added from /machine, the (empty) chat starts there.
+            # Added from /machine, the (empty) chat starts there once the install is done, with no second /machine.
             'installed': ['devbox  •'],
             'machines': ['Machines', '❯ devbox'],
             'board': ['Fix the login page', 'the button does nothing', 'Write the migration tests'],
@@ -806,7 +809,7 @@ SCENARIOS = {
             ('type', '/machine'), ('wait_for', 'Move this chat to', 15), ('wait_for', 'On your tailnet', 10), ('wait_for', 'macbook', 10), ('settle', 1), ('snap', 'machine'),
             ('keys', '\x1b'), ('settle', 1),
             ('keys', '\x1b[D'), ('wait_for', '← machines', 20), ('keys', '\x1b[D'), ('wait_for', 'On your tailnet', 20), ('settle', 1), ('snap', 'machines'),
-            ('keys', '\x1b[B'), ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5), ('snap', 'user'),
+            ('keys', '\x1b[B'), ('keys', '\r'), ('wait_for', 'Another user…', 15), ('settle', 0.5), ('keys', '\x1b[A'), ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5), ('snap', 'user'),
             ('type', 'root'), ('wait_for', 'devbox is added', 60), ('keys', '\x1b[D'), ('wait_for', 'Fix the login page', 20), ('settle', 1), ('snap', 'board'),
             ('keys', '\x1b[D'), ('wait_for', 'Machines', 10), ('wait_for', 'devbox  · connected', 20), ('settle', 0.5), ('snap', 'added'),
         ],
@@ -1009,7 +1012,7 @@ SCENARIOS = {
         'steps': [
             ('settle', 2),
             ('type', '/machine'), ('wait_for', 'Move this chat to', 15), ('wait_for', 'macbook', 10), ('settle', 1), ('keys', '\x1b[B'),
-            ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5),
+            ('keys', '\r'), ('wait_for', 'Another user…', 15), ('settle', 0.5), ('keys', '\x1b[A'), ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5),
             ('type', 'dev'), ('wait_for', 'add it again.', 30), ('settle', 1), ('snap', 'refused'),
         ],
         'watch': [],
@@ -1029,8 +1032,8 @@ SCENARIOS = {
         'steps': [
             ('settle', 2),
             ('type', '/machine'), ('wait_for', 'Move this chat to', 15), ('wait_for', 'macbook', 10), ('settle', 1), ('keys', '\x1b[B'),
-            ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5),
-            ('type', 'dev'), ('wait_for', 'devbox is added', 90), ('type', '/machine'), ('wait_for', 'Move this chat to', 20), ('wait_for', 'devbox', 10), ('keys', '\x1b[B'), ('keys', '\r'), ('wait_for', 'devbox  •', 30), ('settle', 1), ('snap', 'installed'),
+            ('keys', '\r'), ('wait_for', 'Another user…', 15), ('settle', 0.5), ('keys', '\x1b[A'), ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5),
+            ('type', 'dev'), ('wait_for', 'devbox is added', 90), ('wait_for', 'devbox  •', 30), ('settle', 1), ('snap', 'installed'),
         ],
         'watch': [],
         # Each step is said as it happens; then the chat opens there.
@@ -1086,9 +1089,9 @@ SCENARIOS = {
         'steps': [
             ('settle', 2),
             ('type', '/machine'), ('wait_for', 'Move this chat to', 15), ('wait_for', 'macbook', 10), ('settle', 1), ('keys', '\x1b[B'),
-            ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5),
-            # Added from /machine, its chat opens there at once, and says so.
-            ('type', 'dev'), ('wait_for', 'devbox is added', 60), ('type', '/machine'), ('wait_for', 'Move this chat to', 20), ('wait_for', 'devbox', 10), ('keys', '\x1b[B'), ('keys', '\r'), ('wait_for', 'devbox  •', 30), ('wait_for', 'runs another ClikCode build', 60), ('settle', 1), ('snap', 'opened'),
+            ('keys', '\r'), ('wait_for', 'Another user…', 15), ('settle', 0.5), ('keys', '\x1b[A'), ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5),
+            # Added from /machine, its chat opens there once installed, and says so.
+            ('type', 'dev'), ('wait_for', 'devbox is added', 60), ('wait_for', 'devbox  •', 30), ('wait_for', 'runs another ClikCode build', 60), ('settle', 1), ('snap', 'opened'),
         ],
         'watch': [],
         'snap_contains': {'opened': ['devbox runs another ClikCode build than this one']},

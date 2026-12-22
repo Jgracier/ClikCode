@@ -50,6 +50,8 @@ export interface DiscoveredMachine {
   online: boolean;
   /** When it was last seen (absent while online). */
   lastSeen?: string;
+  /** The Tailscale login that owns it (the user's own: `name@example.com`), a likely name for the account on it. */
+  login?: string;
 }
 
 /** Tailnet nodes not already in the saved machine list. */
@@ -80,6 +82,7 @@ export function discoverMachines(status: TailscaleStatus, now = Date.now()): Dis
   const self = status.Self;
   if (!self || self.UserID === undefined) return [];
   const own = Object.values(status.Peer ?? {}).filter((node) => node.UserID === self.UserID && !node.ShareeNode);
+  const login = status.User?.[String(self.UserID)]?.LoginName || undefined;
   const candidates = own.flatMap((node): DiscoveredMachine[] => {
     const os = DESKTOP_OS[(node.OS ?? '').toLowerCase()];
     if (!os || !node.ID) return [];
@@ -90,7 +93,7 @@ export function discoverMachines(status: TailscaleStatus, now = Date.now()): Dis
     const label = dnsName?.split('.')[0];
     const hostName = node.HostName ?? label ?? node.ID;
     return [{
-      nodeId: node.ID, name: label || hostName, ...(dnsName ? { dnsName } : {}), hostName, os, online,
+      nodeId: node.ID, name: label || hostName, ...(dnsName ? { dnsName } : {}), hostName, os, online, ...(login ? { login } : {}),
       ...(Number.isFinite(seen) ? { lastSeen: new Date(seen).toISOString() } : {}),
     }];
   });

@@ -6,8 +6,8 @@
  * The machines listed are this one, the ones added, and the
  * user's own Tailscale knows of and not added yet (tailscale.ts); one that
  * does not answer is listed as offline and moves nothing. Choosing one from
- * the tailnet adds it first: which user to log in as, then
- * the install. */
+ * the tailnet adds it first: which user to log in as, then the install, and
+ * the move goes on when the install is done. */
 import { fallback, quiet } from '../runtime/lifecycle-log.js';
 import Conf from 'conf';
 import type { HarnessPrompter, PickerOption } from '../harness/prompter.js';
@@ -128,10 +128,11 @@ function readTailnet(added: readonly RemoteMachine[]): Tailnet {
 }
 
 /** Which machine to move to; undefined when it stays (Esc, its own machine, an
- * offline one). The list is also where machines are kept: Tab on an added one
- * updates ClikCode there, switches how it is kept up to date, or removes it, and
- * the list opens again as it is now; a machine on the tailnet, one whose install
- * did not finish, or one added by SSH address is installed first. */
+ * offline one, an install that failed or was not waited for). The list is also
+ * where machines are kept: Tab on an added one updates ClikCode there, switches
+ * how it is kept up to date, or removes it, and the list opens again as it is
+ * now; a machine on the tailnet, one whose install did not finish, or one added
+ * by SSH address is installed first, and is the answer once it is ready. */
 async function pickMachine(prompter: HarnessPrompter, current: string, links: MachinesHold | undefined): Promise<{ id: string; machine?: RemoteMachine } | undefined> {
   const { addByAddress, addDiscoveredMachine, machineAction, machineActions, remoteHostOf } = await import('../tui/pickers/remote.js');
   const host = remoteHostOf(prompter);
@@ -154,12 +155,16 @@ async function pickMachine(prompter: HarnessPrompter, current: string, links: Ma
     const row = list.rows().find((item) => item.value === picked);
     if (row?.offline) throw new Error(`${row.label} is ${row.offline}: the chat stays here.`);
     if (picked === 'local') return { id: 'local' };
-    // Adding or finishing one installs it in the background: the chat stays
-    // here, and the user can go on meanwhile (tui/pickers/remote.ts).
-    const added = async (adding: Promise<{ notice?: string }>): Promise<undefined> => {
-      const { notice } = await adding;
+    // Adding or finishing one installs it (tui/pickers/remote.ts), and the
+    // chat moves there once it is ready. Esc stops waiting: the chat stays
+    // here and the install goes on in the background.
+    const added = async (adding: Promise<{ notice?: string; ready?: Promise<string | undefined> }>): Promise<{ id: string; machine: RemoteMachine } | undefined> => {
+      const { notice, ready } = await adding;
       if (notice) host.line(notice);
-      return undefined;
+      if (!ready) return undefined;
+      const id = await host.waitFor('installing ClikCode: this chat moves there when it is ready (Esc: it stays here, the install goes on)', ready);
+      const machine = id ? (await readMachines()).find((item) => item.id === id && item.ready) : undefined;
+      return machine && machine.id !== current ? { id: machine.id, machine } : undefined;
     };
     if (picked === ADDRESS) {
       const typed = await host.ask('SSH address (user@host, host, or a Host alias)');

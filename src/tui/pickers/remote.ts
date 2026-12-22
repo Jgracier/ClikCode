@@ -29,6 +29,8 @@ interface RemoteHost {
   /** A one-line question; undefined when Esc cancelled it. */
   ask(label: string): Promise<string | undefined>;
   withBusy<T>(label: string, work: () => Promise<T>): Promise<T>;
+  /** Waits for `work` on the band; Esc stops waiting (undefined), and `work` goes on by itself. */
+  waitFor<T>(label: string, work: Promise<T>): Promise<T | undefined>;
   /** A line in the chat (each install step). */
   line(text: string): void;
 }
@@ -44,6 +46,11 @@ export function remoteHostOf(prompter: HarnessPrompter & Partial<WaitingBand>): 
       throw error;
     }),
     withBusy: (label, work) => withSlowWait(prompter.startWaiting && prompter.stopWaiting ? prompter as WaitingBand : undefined, label, work),
+    waitFor: (label, work) => {
+      let stop: () => void = () => undefined;
+      const stopped = new Promise<undefined>((resolve) => { stop = () => resolve(undefined); });
+      return withSlowWait(prompter.startWaiting && prompter.stopWaiting ? prompter as WaitingBand : undefined, label, () => Promise.race([work, stopped]), stop);
+    },
     line: (text) => { if (prompter.activity) prompter.activity(text); else process.stderr.write(`${text}\n`); },
   };
 }
@@ -90,13 +97,13 @@ function stepLines(host: RemoteHost, progress: (step: string, index: number, tot
  * Returns what to say now. */
 function startInstall(
   host: RemoteHost, machine: RemoteMachine, update: boolean,
-  finished: (outcome: InstallOutcome) => Promise<string | undefined>,
-): string {
+  finished: (outcome: InstallOutcome) => Promise<{ notice?: string; ready?: string }>,
+): { notice: string; ready?: Promise<string | undefined> } {
   const commit = update ? localBuildCommit() : undefined;
   const target = machine.sshTarget;
   const verb = update ? 'Updating' : 'Installing';
   // The job is the whole of it, its last line included: when it ends, all is said.
-  const running = runInstallJob(machine.id, update ? 'update' : 'install', async (progress) => {
+  const running = runInstallJob(machine.id, update ? 'update' : 'install', async (progress): Promise<{ ready?: string; refusedLogin?: boolean }> => {
     try {
       const outcome = await (update
         ? updateRemoteMachine(machine, stepLines(host, progress), commit ? { commit } : {})
@@ -107,23 +114,36 @@ function startInstall(
         say(host, chalk.red('✗'), `${verb} ClikCode on ${machine.name} · ${outcome.step}: ${outcome.message}${who}${again}`);
         return { refusedLogin: Boolean(outcome.auth) };
       }
-      const notice = await finished(outcome);
+      const { notice, ready } = await finished(outcome);
       if (notice) say(host, chalk.green('✓'), notice);
+      return { ...(ready ? { ready } : {}) };
     } catch (error) {
       say(host, chalk.red('✗'), `${verb} ClikCode on ${machine.name} stopped: ${error instanceof Error ? error.message : String(error)}`);
     }
     return {};
   });
-  if (!running) return `ClikCode is already being ${update ? 'updated' : 'installed'} on ${machine.name}: /machine shows how far it is.`;
-  return `${verb} ClikCode on ${machine.name} (${target}) ${commit ? `to this build's commit ${commit.slice(0, 8)}` : 'from GitHub main'} in the background: ← for other chats meanwhile; /machine shows how far it is.`;
+  if (!running) return { notice: `ClikCode is already being ${update ? 'updated' : 'installed'} on ${machine.name}: /machine shows how far it is.` };
+  return {
+    notice: `${verb} ClikCode on ${machine.name} (${target}) ${commit ? `to this build's commit ${commit.slice(0, 8)}` : 'from GitHub main'} in the background: /machine shows how far it is.`,
+    ready: running.then((result) => result.ready),
+  };
 }
 
-/** Which user to log in to `name` as: a plain question, typed, nothing
- * suggested or assumed -- Tailscale gives the machine and the name it is
- * reached at, never the account on it, and only the user knows which one is
- * theirs. A name that is not one says why and is asked again. Returns
- * `user@host` for `target`; undefined: Esc, add nothing. */
-async function askLoginUser(host: RemoteHost, name: string, target: string): Promise<string | undefined> {
+/** Which user to log in to `name` as. Tailscale gives the machine and the name it is reached at, never the account on it, so the
+ * likely ones are offered -- ssh's own default for that host (its ~/.ssh/config User, else this computer's user) and the name of the
+ * Tailscale login -- with "Another user…" to type one. A typed name that is not one says why and is asked again. Returns
+ * `user@host` for `target`; undefined: Esc, add nothing. `not`: a user the machine refused, not offered again. */
+async function askLoginUser(host: RemoteHost, name: string, target: string, suggested: { tailscaleLogin?: string; not?: string } = {}): Promise<string | undefined> {
+  const likely = [...new Set([await defaultLoginUser(targetHost(target)), suggested.tailscaleLogin?.split('@')[0]?.toLowerCase()])]
+    .filter((user): user is string => Boolean(user) && user !== suggested.not && USER_NAME.test(user!));
+  if (likely.length) {
+    const picked = await chooseOption(host.prompter, `Log in to ${name} as`, [
+      ...likely.map((user) => ({ label: user, detail: `· ${user}@${targetHost(target)}`, value: user })),
+      { label: 'Another user…', value: ANOTHER_USER },
+    ]);
+    if (picked === undefined) return undefined;
+    if (picked !== ANOTHER_USER) return withUser(target, picked);
+  }
   for (;;) {
     const typed = await host.ask(`Log in to ${name} as which user?`);
     if (typed === undefined) return undefined;
@@ -135,10 +155,14 @@ async function askLoginUser(host: RemoteHost, name: string, target: string): Pro
     }
   }
 }
+const ANOTHER_USER = '__another__';
+const USER_NAME = /^[a-z_][a-z0-9_.-]{0,31}$/i;
 
 /** What adding a machine came to: what to say (the install, if one was
- * started, goes on in the background -- or the machine was already added). */
-interface AddedMachine { notice?: string }
+ * started, goes on in the background -- or the machine was already added),
+ * and, for an install started, the id of the machine it made ready when it
+ * ends (undefined: it did not). */
+interface AddedMachine { notice?: string; ready?: Promise<string | undefined> }
 
 /** Adds a machine Tailscale found (tailscale.ts), wherever machines are
  * listed (/machine, the board's Machines): asks which user to log in
@@ -150,7 +174,7 @@ export async function addDiscoveredMachine(host: RemoteHost, found: DiscoveredMa
   if (existing?.ready) return { notice: `${existing.name} is already added: its chats are on the board.` };
   let target = existing?.sshTarget ?? validateSshTarget(found.dnsName ?? found.hostName);
   if (!targetUser(target)) {
-    const typed = await askLoginUser(host, found.name, target);
+    const typed = await askLoginUser(host, found.name, target, found.login ? { tailscaleLogin: found.login } : {});
     if (!typed) return {};
     target = typed;
   }
@@ -178,13 +202,14 @@ async function installNew(host: RemoteHost, machine: RemoteMachine, recorded = f
   if (!recorded) await updateMachines((machines) => [...machines, machine]);
   // Its last install was refused the login: which user, before trying again.
   if (loginWasRefused(machine.id)) {
-    const retried = await askLoginUser(host, machine.name, machine.sshTarget);
+    const refusedUser = targetUser(machine.sshTarget) ?? await defaultLoginUser(machine.sshTarget);
+    const retried = await askLoginUser(host, machine.name, machine.sshTarget, { not: refusedUser });
     if (!retried) return {};
     machine.sshTarget = retried;
     await updateMachine(machine.id, (record) => { record.sshTarget = retried; });
   }
-  const notice = startInstall(host, machine, false, async (outcome) => {
-    if (!outcome.ok) return undefined;
+  return startInstall(host, machine, false, async (outcome) => {
+    if (!outcome.ok) return {};
     const { info } = outcome;
     // The same ClikCode installation already added under another name or
     // address is the same machine: one record of it.
@@ -193,15 +218,14 @@ async function installNew(host: RemoteHost, machine: RemoteMachine, recorded = f
       await forgetMachine(machine.id);
       await updateMachine(existing.id, (record) => installedRecord(record, info, outcome.probe));
       reconnectWindowMachine(existing.id);
-      return `${machine.name} is ${existing.name}, already added: it is up to date now.`;
+      return { notice: `${machine.name} is ${existing.name}, already added: it is up to date now.`, ready: existing.id };
     }
     await updateMachine(machine.id, (record) => {
       installedRecord(record, info, outcome.probe);
       record.lastSeen = new Date().toISOString();
     });
-    return `${machine.name} is added. Its chats are on the board (← on an empty prompt, ← again for machines); sign in to providers there from its own chats.`;
+    return { notice: `${machine.name} is added. Its chats are on the board (← on an empty prompt, ← again for machines); sign in to providers there from its own chats.`, ready: machine.id };
   });
-  return { notice };
 }
 
 /** An added machine's options (Tab on its row in /machine). */
@@ -217,13 +241,10 @@ export function machineActions(machine: RemoteMachine): Array<{ label: string; v
 /** One of machineActions, done: an update to this build's commit (else GitHub
  * main), finishing an install, switching how it is kept up to date, or removing
  * it (and optionally ClikCode there). */
-export async function machineAction(host: RemoteHost, machine: RemoteMachine, action: string): Promise<{ notice?: string }> {
+export async function machineAction(host: RemoteHost, machine: RemoteMachine, action: string): Promise<AddedMachine> {
   const auto = updatePolicy(machine) === 'auto';
   if (machine.updateError && action === 'update') say(host, chalk.yellow('!'), `The last update of ${machine.name} failed: ${machine.updateError}`);
-  if (action === 'install') {
-    const { notice } = await installNew(host, machine, true);
-    return notice ? { notice } : {};
-  }
+  if (action === 'install') return installNew(host, machine, true);
   if (action === 'policy') {
     const updates = auto ? 'ask' : 'auto';
     await updateMachine(machine.id, (record) => { record.updates = updates; });
@@ -233,11 +254,11 @@ export async function machineAction(host: RemoteHost, machine: RemoteMachine, ac
   }
   if (action === 'update') {
     return { notice: startInstall(host, machine, true, async (outcome) => {
-      if (!outcome.ok) return undefined;
+      if (!outcome.ok) return {};
       // The window's connection there goes to the new build.
       reconnectWindowMachine(machine.id);
-      return `ClikCode on ${machine.name} is updated${outcome.info.commit ? ` to ${outcome.info.commit.slice(0, 8)}` : ''}; its chats switch over once they are quiet.`;
-    }) };
+      return { notice: `ClikCode on ${machine.name} is updated${outcome.info.commit ? ` to ${outcome.info.commit.slice(0, 8)}` : ''}; its chats switch over once they are quiet.` };
+    }).notice };
   }
   if (action !== 'remove') return {};
   const how = await chooseOption(host.prompter, `Remove ${machine.name}`, [
