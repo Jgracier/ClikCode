@@ -34,7 +34,7 @@ export async function connectEmail(stateDir: string, page: Page, options: { emai
       const url = page.url();
       if (/^http:\/\/127\.0\.0\.1:\d+\/callback/.test(url)) return;
       if (options.email && chosen !== url && await click(page.locator(`[data-identifier="${options.email}"]`))) { chosen = url; options.progress?.('Chose the account.\n'); }
-      else if (await click(page.getByRole('link', { name: /go to .*\(unsafe\)/i }))) options.progress?.('Continued past the unverified-app notice.\n');
+      else if (await click(page.getByRole('button', { name: /go to .*\(unsafe\)/i }).or(page.getByRole('link', { name: /go to .*\(unsafe\)/i })))) options.progress?.('Continued past the unverified-app notice.\n');
       else if (await click(page.getByText(/^advanced$/i))) options.progress?.('');
       else if (await click(page.getByRole('button', { name: /^(continue|allow)$/i }))) options.progress?.('Allowed read access to mail.\n');
       await page.waitForTimeout(1_000).catch(quiet('agent/computer/email-consent'));

@@ -27,7 +27,7 @@ it.skipIf(!enabled)('chooses the named account, passes the unverified-app notice
     res.writeHead(200, { 'content-type': 'text/html' }).end(`<body>
       <div id="s1"><div data-identifier="me@example.com" role="link" tabindex="0" onclick="show(2)">me@example.com</div><div data-identifier="other@example.com" role="link" tabindex="0" onclick="document.title='wrong'">other@example.com</div></div>
       <div id="s2" hidden><span onclick="show(3)">Advanced</span></div>
-      <div id="s3" hidden><a href="#" onclick="show(4);return false">Go to ClikCode (unsafe)</a></div>
+      <div id="s3" hidden><button onclick="show(4)">Go to ClikCode (unsafe)</button></div>
       <div id="s4" hidden><button onclick="location='${redirect}?code=good&state=${state}'">Continue</button></div>
       <script>function show(n){for(let i=1;i<=4;i++)document.getElementById('s'+i).hidden=i!==n}</script></body>`);
   });
