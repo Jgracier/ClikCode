@@ -5,8 +5,7 @@ import { compactCount } from '../../harness/protocol/format.js';
 import type { HarnessSession } from '../../session/model.js';
 import { isClikCodeAgent } from '../../session/route.js';
 import { contextTokens, currentCompactAt, effectiveThreshold } from '../../turn/compaction.js';
-import { contextThreshold } from '../../turn/context-tune.js';
-import { knownVendorMeasures } from '../../turn/vendor-floors.js';
+import { modelThreshold } from '../../turn/context-tune.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
 
 /** What the gauge measures: tokens held, against `limit` (where it compacts, else the model's window; absent when neither is known). */
@@ -44,11 +43,7 @@ function compactPoint(session: HarnessSession, window: number | undefined): numb
   if (isClikCodeAgent(session) || !session.nativeHarness) return undefined;
   try {
     const model = session.model ?? session.reported?.model ?? null;
-    const known = knownVendorMeasures(session.nativeHarness, model);
-    const level = contextThreshold({ compactAt: currentCompactAt() }, session.nativeHarness, model, {
-      ...(known.floor !== undefined ? { floor: known.floor } : {}),
-      ...(known.window ?? window ? { window: known.window ?? window } : {}),
-    });
+    const level = modelThreshold({ compactAt: currentCompactAt() }, session.nativeHarness, model, window);
     return level === undefined ? undefined : effectiveThreshold(level, session.compaction);
   } catch (error) {
     quiet('tui/context-gauge')(error);

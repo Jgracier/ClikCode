@@ -20,6 +20,7 @@ import { stateDirectory } from '../session/store/paths.js';
 import { quiet } from '../runtime/lifecycle-log.js';
 import { AUTO_COMPACT_MAX_TOKENS, AUTO_COMPACT_MIN_TOKENS, COMPACTION_HEADROOM, DEFAULT_COMPACT_AT_TOKENS, MIN_COMPACT_AT_TOKENS, compactSetting } from './compaction.js';
 import { addCounts, emptyCounts, type SignalCounts } from './context-signals.js';
+import { knownVendorMeasures } from './vendor-floors.js';
 
 /** Turns each group needs before a step is decided. */
 export const TUNE_MIN_TURNS = 20;
@@ -138,6 +139,15 @@ export function contextThreshold(settings: { compactAt?: unknown } | undefined, 
   if (setting === 'off') return undefined;
   if (setting === 'auto') return tunedLevel(harness, model, bounds);
   return setting;
+}
+
+/** Where ClikCode compacts `harness` on `model` (undefined for off): the setting, bounded by what
+ * this harness and model were measured to leave (turn/vendor-floors.ts) and by `window`, the
+ * model's context window where the caller knows it, else the smallest one it has reported. */
+export function modelThreshold(settings: { compactAt?: unknown } | undefined, harness: string, model: string | null | undefined, window?: number): number | undefined {
+  const known = knownVendorMeasures(harness, model);
+  const bound = window ?? known.window;
+  return contextThreshold(settings, harness, model, { ...(known.floor !== undefined ? { floor: known.floor } : {}), ...(bound ? { window: bound } : {}) });
 }
 
 /** Count one turn's signals; under auto, step when the counts call for it. Returns the change. */

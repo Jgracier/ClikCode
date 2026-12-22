@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import {
   CODEX_COMPACT_PROMPT, COMPACTED, COMPACTING, COMPACT_INSTRUCTIONS, DEFAULT_COMPACT_AT_TOKENS, claudeCompactSettings, compactDescription, compactFailedLine, compactionMechanism, contextTokens,
-  claudeCompactWindow, compactionHeadroom, effectiveThreshold, noteContextStep, type CompactionRecord, nextCompactionRecord, CLAUDE_MIN_TRIGGER, isCompactRequest, noteCompactAt, noteContextAfterCompaction, noteVendorFloor, vendorTrigger, parseCompactAt, shouldCompact,
+  claudeCompactWindow, compactionHeadroom, effectiveThreshold, noteContextStep, type CompactionRecord, nextCompactionRecord, isCompactRequest, noteCompactAt, noteContextAfterCompaction, noteVendorFloor, vendorTrigger, parseCompactAt, shouldCompact,
   turnsSinceCompaction, vendorThresholdPlan,
 } from './compaction.js';
 
@@ -125,7 +125,6 @@ describe('a vendor\'s own threshold, in its own terms', () => {
     expect(plan('claude', 150_000)).toEqual({ kind: 'env', env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '183000' } });
     // A threshold under what Claude Code's own compaction leaves plus headroom is launched at that
     // (95k) so it does not compact again within a few calls; the default (125k) is above it.
-    expect(CLAUDE_MIN_TRIGGER).toBe(95_000);
     expect(plan('claude', DEFAULT_COMPACT_AT_TOKENS)).toEqual({ kind: 'env', env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '158000' } });
     expect(plan('claude', 500_000, 200_000)).toEqual({ kind: 'env', env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '533000' } });
     // 40k: the floor window (100k) leaves 80k after the output room; 50% of it is 40k.
@@ -151,7 +150,7 @@ describe('a vendor\'s own threshold, in its own terms', () => {
     const next = nextCompactionRecord({ ...record, after: 90_000 }, 9, {});
     expect(next.vendorFloor).toBe(52_000);
     expect(effectiveThreshold(50_000, next)).toBe(87_000);
-    expect(vendorTrigger(setting, 50_000)).toBe(CLAUDE_MIN_TRIGGER);
+    expect(vendorTrigger(setting, 50_000)).toBe(95_000);
   });
 
   it('Claude Code: headroom keeps two of the chat\'s largest calls clear of its thrash rule', () => {
@@ -174,7 +173,7 @@ describe('a vendor\'s own threshold, in its own terms', () => {
 
   it('Claude Code: a new chat starts from the floor measured for its harness and model', () => {
     const setting = harness('claude').compactThreshold;
-    expect(vendorTrigger(setting, 50_000, undefined, {})).toBe(CLAUDE_MIN_TRIGGER);
+    expect(vendorTrigger(setting, 50_000, undefined, {})).toBe(95_000);
     expect(vendorTrigger(setting, 50_000, undefined, { floor: 52_000 })).toBe(87_000);
     expect(vendorTrigger(setting, 50_000, undefined, { floor: 52_000, step: 27_000 })).toBe(111_000);
     expect(vendorTrigger(setting, 200_000, undefined, { floor: 52_000 })).toBe(200_000);

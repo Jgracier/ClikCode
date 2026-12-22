@@ -144,6 +144,14 @@ export function contextTokens(usage: { contextUsed?: number; contextPercent?: nu
   return undefined;
 }
 
+/** A reading past the model's whole window. No model call reads more than its window, so this is
+ * no call's context: it is a vendor's estimate of a thread that outgrew the model (Claude Code's
+ * compaction metadata reported 15.4M tokens in a 1M window). Such a thread cannot go on
+ * (vendor-turn.ts), and the number measures nothing (vendor-observer.ts). */
+export function overWindow(usage: { contextUsed?: number; contextWindow?: number } | undefined): boolean {
+  return (usage?.contextWindow ?? 0) > 0 && (usage?.contextUsed ?? 0) > usage!.contextWindow!;
+}
+
 /** How `/compact` compacts the conversation now. */
 export type CompactionMechanism =
   /** The vendor's compact operation on its server (Codex `thread/compact/start`), sent as a turn. */
@@ -208,22 +216,17 @@ const CLAUDE_MIN_WINDOW = 100_000;
 /** What Claude Code's own compaction leaves: its summary, system prompt and tools. MEASURED
  * 2026-11-23: 37-57k. */
 const CLAUDE_COMPACTION_FLOOR = 60_000;
-/** The lowest trigger Claude Code is launched with. Its process compacts itself many times in one
- * turn, so the floor-aware threshold (effectiveThreshold) reaches it only at its next launch; a
- * 62.5k trigger over a ~55k floor refilled within three calls three times running, and Claude Code
- * stopped the turn ("Autocompact is thrashing"). Sonnet at 100k answered 91.7% vs 89.8% at 50k. */
-export const CLAUDE_MIN_TRIGGER = CLAUDE_COMPACTION_FLOOR + COMPACTION_HEADROOM;
-/** The threshold (tokens) a vendor is launched with for ClikCode's `threshold`. */
+/** The threshold (tokens) a vendor is launched with for ClikCode's `threshold`. Claude Code's is
+ * set past what its own compaction leaves: the floor measured in this conversation, else the one
+ * measured for this harness and model in recent conversations (turn/vendor-floors.ts), else the
+ * fixed estimate; plus headroom for its largest calls. A trigger too close to its floor refilled
+ * within three calls three times running, and Claude Code stopped the turn ("Autocompact is
+ * thrashing"). Sonnet at 100k answered 91.7% vs 89.8% at 50k. */
 export function vendorTrigger(setting: VendorThresholdSetting | undefined, threshold: number, record?: CompactionRecord, known: VendorMeasures = {}): number {
   if (setting?.unit !== 'claude-window') return threshold;
-  // Measured in this conversation: its floor plus the headroom (effectiveThreshold). Else the
-  // floor measured for this harness and model in recent conversations (turn/vendor-floors.ts),
-  // and the fixed estimate only where nothing has been measured yet.
-  if (record?.vendorFloor !== undefined) return effectiveThreshold(threshold, { ...record, largestStep: Math.max(record.largestStep ?? 0, known.step ?? 0) || undefined });
+  const floor = record?.vendorFloor ?? known.floor ?? CLAUDE_COMPACTION_FLOOR;
   const step = Math.max(record?.largestStep ?? 0, known.step ?? 0) || undefined;
-  const floor = known.floor ?? CLAUDE_COMPACTION_FLOOR;
-  const trigger = floor + compactionHeadroom(step);
-  return Math.max(threshold, cappedTrigger(known.floor !== undefined ? trigger : Math.max(trigger, CLAUDE_MIN_TRIGGER), floor));
+  return Math.max(threshold, cappedTrigger(floor + compactionHeadroom(step), floor));
 }
 /** A floor-driven trigger stops at AUTO_COMPACT_MAX_TOKENS, except for the minimum headroom past a
  * floor that is itself that high: one outlier call widens the headroom, not the context. */

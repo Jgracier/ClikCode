@@ -1,7 +1,7 @@
 /** What one vendor turn's transports report, folded into the checkpoint and the
  * screen: the shared observer, usage and pending work. */
 import { diagnostic, lifecycle, quiet } from '../runtime/lifecycle-log.js';
-import { COMPACTED, contextTokens, nextCompactionRecord, noteContextStep, noteVendorFloor } from './compaction.js';
+import { COMPACTED, contextTokens, nextCompactionRecord, noteContextStep, noteVendorFloor, overWindow } from './compaction.js';
 import { knownVendorMeasures, rememberVendorMeasure } from './vendor-floors.js';
 import { addToTally, emptyTally, noteShadowReading, noteVendorCompaction, vendorDefaultTrigger, type ContextTally } from './context-shadow.js';
 import { catalogContextWindow } from '../harness/accounts/model-catalog.js';
@@ -43,6 +43,7 @@ export function createVendorObserver(ctx: VendorTurnContext) {
   let floorPending = false;
   let lastContext: number | undefined;
   let largestStep = 0;
+  let toldOverWindow = false;
   // A vendor that says only how full its window is (Kiro's percentage) is read against the
   // window its own model list states: without one there were no tokens, and no compaction.
   let catalogWindow: number | undefined;
@@ -82,8 +83,15 @@ export function createVendorObserver(ctx: VendorTurnContext) {
     if (turnUsage.contextPercent !== undefined && !turnUsage.contextWindow && catalogWindow) turnUsage.contextWindow = catalogWindow;
     const shown = turnUsage!;
     const used = contextTokens(shown);
+    // Past the whole window it is no call's reading: kept on lastUsage, where the next turn lets
+    // the thread go (vendor-turn.ts), but no floor, step or shadow is measured from it.
+    const impossible = overWindow(shown);
+    if (impossible && !toldOverWindow) {
+      toldOverWindow = true;
+      lifecycle('turn.context-over-window', { harness: harness.command, context: shown.contextUsed, window: shown.contextWindow });
+    }
     // A compaction's own readings are of the summarizing call, not of the conversation.
-    if (used !== undefined && !compacting) noteContext(used);
+    if (used !== undefined && !compacting && !impossible) noteContext(used);
     if ((shown.contextWindow ?? 0) > 0) remember({ window: shown.contextWindow });
     session.lastUsage = { ...shown, at: new Date().toISOString() };
     prompter?.setTurnUsage(shown);

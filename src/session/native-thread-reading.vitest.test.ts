@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HarnessSession } from './model.js';
 import { forgetNativeThread } from './native-thread.js';
-import { overWindow } from '../turn/vendor-turn.js';
+import { overWindow } from '../turn/compaction.js';
 
 describe('a thread past its window', () => {
   it('is over its window only when a known window is exceeded', () => {

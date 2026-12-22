@@ -20,7 +20,7 @@ import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
 import { createVendorTurnContext, type VendorTurnContext } from './vendor-turn-context.js';
 import { withMoveNote, withRoleNote } from './resource-notes.js';
 import { withCompactionNote } from './compaction-run.js';
-import { recallBoundary } from './compaction.js';
+import { overWindow, recallBoundary } from './compaction.js';
 import { noteAccountSwitch } from './account-switch-note.js';
 
 /** The thread under the account this turn runs on (session/carry.ts). */
@@ -63,11 +63,6 @@ async function settleThread(ctx: VendorTurnContext): Promise<void> {
     broken = true;
   }
   if (outcome === 'carried' || outcome === 'forgotten' || session.nativeThreadAccountId !== held || broken) await ctx.checkpoint.persistNow();
-}
-
-/** The last reading put more in the thread than the model's window holds. */
-export function overWindow(usage: { contextUsed?: number; contextWindow?: number } | undefined): boolean {
-  return (usage?.contextWindow ?? 0) > 0 && (usage?.contextUsed ?? 0) > usage!.contextWindow!;
 }
 
 /** Everything before the first attempt: the thread and account the turn starts on. */

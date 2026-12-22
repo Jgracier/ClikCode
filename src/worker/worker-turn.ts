@@ -22,8 +22,7 @@ import { consumeQueuedTurn } from './consume-queued.js';
 import type { ClientCommand } from './protocol.js';
 import type { WorkerContext } from './worker-context.js';
 import type { ReturnedDraft } from './returned-drafts.js';
-import { contextThreshold } from '../turn/context-tune.js';
-import { knownVendorMeasures } from '../turn/vendor-floors.js';
+import { modelThreshold } from '../turn/context-tune.js';
 import { VENDOR_THRESHOLD_BACKSTOP, COMPACT_REQUEST, COMPACTING, NOTHING_TO_COMPACT, compactFailedLine, isCompactRequest, noteContextAfterCompaction, shouldCompact } from '../turn/compaction.js';
 import { compactThresholdLaunch, hasThreadToCompact } from '../turn/compaction-run.js';
 import { persistentWorkRunning } from '../turn/vendor-process.js';
@@ -172,8 +171,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     const account = state.accounts.find((item) => item.id === session.accountId);
     const model = session.model ?? account?.models[0] ?? session.reported?.model ?? null;
     // Off: compaction is the vendor's alone.
-    const known = knownVendorMeasures(harness.command, model);
-    const level = contextThreshold(state.globalSettings, harness.command, model, { ...(known.floor !== undefined ? { floor: known.floor } : {}), ...(known.window ? { window: known.window } : {}) });
+    const level = modelThreshold(state.globalSettings, harness.command, model);
     if (level === undefined) return false;
     const launch = account && turnBackendForAccount(account) === 'vendor'
       ? await compactThresholdLaunch(harness, state, model, session) : undefined;
