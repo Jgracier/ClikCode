@@ -18,6 +18,7 @@ import type { LiveTurnInputBroker } from './live-input.js';
 import { LiveSettings } from './live-settings.js';
 import type { TurnObserver } from './observer.js';
 import { turnBackendForAccount } from './account-routing.js';
+import { signedInAccountId } from '../commands/ai/preferred-account.js';
 import { runAgentTurn } from './agent-turn.js';
 import { sendDirectApiTurn } from './direct-turn.js';
 import { sendVendorTurn } from './vendor-turn.js';
@@ -204,11 +205,29 @@ function where(session: HarnessSession): string {
   return [session.route, session.nativeHarness ?? '', session.accountId ?? ''].join('|');
 }
 
+/** A chat on a vendor harness with no account: its route and harness changed while the account was not set. Moving a chat off the
+ * Gateway clears its account, and a switch to the provider whose sign-in then did not finish (cancelled on one surface, running on
+ * another) left the harness changed and the account empty -- the turn then failed with "no account selected", and nothing said what to
+ * do. It takes one of its provider's accounts: a signed-in one first, else any (a signed-out one, whose turn signs in or moves on --
+ * vendor-attempt.ts). Undefined, and nothing changed, for a chat with an account, one on no vendor harness, or a provider with none. */
+export function adoptProviderAccount(state: HarnessState, session: HarnessSession): AiHarnessAccount | undefined {
+  if (session.accountId || !session.nativeHarness || !session.provider) return undefined;
+  const provider = session.provider;
+  const ofProvider = (account: AiHarnessAccount): boolean => account.provider === provider && turnBackendForAccount(account) === 'vendor';
+  const id = signedInAccountId(state, provider, null, ofProvider) ?? state.accounts.find(ofProvider)?.id;
+  const taken = id ? state.accounts.find((account) => account.id === id) : undefined;
+  if (!taken) return undefined;
+  session.accountId = taken.id;
+  lifecycle('turn.account-adopted', { harness: session.nativeHarness, account: taken.id.slice(0, 8), status: taken.status });
+  return taken;
+}
+
 /** A turn through the session's account: its harness, or a model API.
  * `'switch'` means the user moved it before the next attempt, and the caller continues the same request. */
 async function runAccountTurn(
   state: HarnessState, session: HarnessSession, prompt: string, signal: AbortSignal | undefined, run: TurnRunOptions,
 ): Promise<'switch' | void> {
+  adoptProviderAccount(state, session);
   if (!session.accountId) throw new Error('local AI session has no account selected');
   const account = state.accounts.find((item) => item.id === session.accountId);
   if (!account) throw new Error('local AI session account was removed');
