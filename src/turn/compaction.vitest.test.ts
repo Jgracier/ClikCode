@@ -326,3 +326,25 @@ describe('a vendor that compacts by itself, mid-turn', () => {
     expect(own.compaction).toBeUndefined();
   });
 });
+
+describe('the context shadow, with compaction off', () => {
+  it('is neither kept nor written: each reading counts as itself', async () => {
+    const { createVendorObserver } = await import('./vendor-observer.js');
+    const run = (globalSettings: object, session: import('../session/model.js').HarnessSession) => {
+      const ctx = {
+        session, harness: { command: 'claude' }, prompter: undefined, run: {}, state: { globalSettings }, account: { id: 'a' }, model: null, startedAt: 0,
+        checkpoint: { touch: () => undefined, persistNow: async () => undefined, response: () => undefined, activity: () => undefined },
+      } as never;
+      const observer = createVendorObserver(ctx);
+      observer.sharedObserver.onUsage({ contextUsed: 40_000, contextWindow: 200_000 });
+      observer.sharedObserver.onUsage({ contextUsed: 50_000, contextWindow: 200_000 });
+      return observer.contextTally();
+    };
+    const off = { id: 'off', messages: turns(1), contextShadow: { removed: 9_000, last: 30_000 } } as never as import('../session/model.js').HarnessSession;
+    expect(run({}, off)).toEqual({ calls: 2, contextSum: 90_000, shadowSum: 90_000 });
+    expect(off.contextShadow).toBeUndefined();
+    const on = { id: 'on', messages: turns(1) } as never as import('../session/model.js').HarnessSession;
+    run({ compactAt: 100_000 }, on);
+    expect(on.contextShadow).toMatchObject({ last: 50_000 });
+  });
+});

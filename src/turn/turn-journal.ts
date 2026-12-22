@@ -394,6 +394,12 @@ export class DurableTurnCheckpoint {
     this.schedule(true);
   }
 
+  /** The running turn's own record (pendingTurn) changed and nothing on the
+   *  session's row did: the transcript alone, debounced, as for a delta. */
+  pendingChanged(): void {
+    this.schedule();
+  }
+
   private schedule(row = false): void {
     this.dirty = true;
     if (row) this.rowDirty = true;

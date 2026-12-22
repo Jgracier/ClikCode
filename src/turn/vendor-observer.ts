@@ -1,7 +1,7 @@
 /** What one vendor turn's transports report, folded into the checkpoint and the
  * screen: the shared observer, usage and pending work. */
 import { diagnostic, lifecycle, quiet } from '../runtime/lifecycle-log.js';
-import { COMPACTED, contextTokens, nextCompactionRecord, noteContextStep, noteVendorFloor, overWindow } from './compaction.js';
+import { COMPACTED, compactSetting, contextTokens, nextCompactionRecord, noteContextStep, noteVendorFloor, overWindow } from './compaction.js';
 import { knownVendorMeasures, rememberVendorMeasure } from './vendor-floors.js';
 import { addToTally, emptyTally, noteShadowReading, noteVendorCompaction, vendorDefaultTrigger, type ContextTally } from './context-shadow.js';
 import { catalogContextWindow } from '../harness/accounts/model-catalog.js';
@@ -56,6 +56,14 @@ export function createVendorObserver(ctx: VendorTurnContext) {
   const claudeWindow = harness.compactThreshold?.unit === 'claude-window';
   const defaultTrigger = (): number | undefined => vendorDefaultTrigger(turnUsage?.contextWindow || catalogWindow || knownVendorMeasures(harness.command, ctx.model).window, claudeWindow);
   const noteShadow = (used: number): void => {
+    // The shadow is what ClikCode's own threshold took out. With compaction off there is none: each
+    // call reads what it would have, and nothing is kept on the conversation for it -- it changed on
+    // every call and was carried by every write of the row (state.write.slow, 2026-12-22).
+    if (compactSetting(ctx.state.globalSettings) === 'off') {
+      delete session.contextShadow;
+      addToTally(tally, used, used);
+      return;
+    }
     const shadow = session.contextShadow ??= { removed: 0 };
     addToTally(tally, used, noteShadowReading(shadow, used, session.compaction?.at, defaultTrigger()));
   };
@@ -166,7 +174,7 @@ export function createVendorObserver(ctx: VendorTurnContext) {
         const kept = mergeBackgroundWork(undefined, ends);
         if (kept) session.pendingTurn.background = kept; else delete session.pendingTurn.background;
         if (kept?.agents) session.pendingTurn.pendingBackground = kept.agents; else delete session.pendingTurn.pendingBackground;
-        checkpoint.touch();
+        checkpoint.pendingChanged();
       }
       prompter?.setBackgroundWork?.(backgroundNow);
     },
