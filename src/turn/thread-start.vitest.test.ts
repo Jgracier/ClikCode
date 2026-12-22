@@ -39,7 +39,7 @@ describe('startConversationThread', () => {
   it('writes the native thread and sends only the request when a writer takes this build', async () => {
     const { writer, seen } = fakeWriter();
     const start = await startConversationThread(input({ writer }));
-    expect(start).toEqual({ kind: 'native', written: { nativeId: 'native-1' }, prompt: 'now run the tests' });
+    expect(start).toEqual({ kind: 'native', written: { nativeId: 'native-1' }, prompt: 'now run the tests', omitted: 0 });
     // Written in the taking-over account's profile, for this workspace and model.
     expect(seen).toEqual([{ harness, workspace: '/w', environment: { HOME: '/profiles/fake-2' }, model: 'm1', version: '1.2.3' }]);
   });
@@ -218,12 +218,36 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(older.parts.at(-1)).toMatchObject({ type: 'text' });
   });
 
-  it('writes every canonical turn into the provider thread without fitting or summarizing it', async () => {
-    let written = 0;
-    const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (record) => { written = record.turns.length; return { nativeId: 'n' }; } };
-    const start = await startConversationThread(input({ record: long, writer, contextWindow: 1_000 }));
+  it('writes only the newest whole turns that fit the receiving model, never summarised', async () => {
+    let carried: typeof long | undefined;
+    const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (written) => { carried = written; return { nativeId: 'n' }; } };
+    const start = await startConversationThread(input({ record: long, writer, contextWindow: 2_000, recordReach: { tool: 'hindsight' } }));
     expect(start.kind).toBe('native');
-    expect(written).toBe(long.turns.length);
+    expect(start.omitted).toBeGreaterThan(0);
+    expect(start.omitted + carried!.turns.length).toBe(long.turns.length);
+    // Each kept turn is exactly as it happened; only the first carries the one line saying where the rest is.
+    expect(carried!.turns.slice(1)).toEqual(long.turns.slice(start.omitted + 1));
+    expect(carried!.turns[0]!.parts).toEqual(long.turns[start.omitted]!.parts);
+    expect(carried!.turns[0]!.user).toMatch(new RegExp(`^\\[ClikCode: the ${start.omitted} earlier turns are not in this thread\\. .*hindsight tool`));
+    expect(carried!.turns[0]!.user).not.toContain('What was asked');
+  });
+
+  it('writes the whole conversation, untouched, when it fits', async () => {
+    let carried: typeof long | undefined;
+    const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (written) => { carried = written; return { nativeId: 'n' }; } };
+    const start = await startConversationThread(input({ record: long, writer, contextWindow: 1_000_000 }));
+    expect(start.omitted).toBe(0);
+    expect(carried).toBe(long);
+  });
+
+  it('never carries a transfer past its budget', async () => {
+    const huge = { ...long, turns: long.turns.map((turn) => ({ ...turn, parts: [{ type: 'text' as const, text: 'y'.repeat(8_000) }] })) };
+    const start = await startConversationThread(input({ record: huge, contextWindow: 1_000_000, capTokens: 2_000 }));
+    expect(start.kind).toBe('transfer');
+    expect(start.omitted).toBeGreaterThan(0);
+    expect(start.prompt).toContain('request 19');
+    expect(start.prompt).not.toContain('request 0\n');
+    expect(start.kind === 'transfer' && Buffer.byteLength(start.prompt, 'utf8')).toBeLessThanOrEqual(48 * 1024 + 4_096);
   });
 
   it('keeps a compact request and outcome for every turn in a long conversation', () => {

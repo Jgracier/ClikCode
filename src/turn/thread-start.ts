@@ -60,9 +60,9 @@ export function rememberStatelessRoute(
 
 type ThreadStart =
   /** Resume `written.nativeId`; send `prompt` (the request itself). */
-  | { kind: 'native'; written: NativeThreadWritten; prompt: string }
+  | { kind: 'native'; written: NativeThreadWritten; prompt: string; omitted: number }
   /** A fresh thread; send `prompt` (the transfer, ending in the request). */
-  | { kind: 'transfer'; prompt: string; budget: number };
+  | { kind: 'transfer'; prompt: string; budget: number; omitted: number };
 
 export interface ThreadStartInput {
   record: CanonicalRecord;
@@ -87,6 +87,9 @@ export interface ThreadStartInput {
   session?: { statelessRoutes?: readonly string[] };
   /** The writer for this harness, if any (registry: nativeSessionStore). */
   writer?: NativeThreadWriter;
+  /** Where the whole conversation is (session/full-record.ts), named in one line
+   * when older turns do not fit the receiving model. */
+  recordReach?: RecordReach;
   /** The installed vendor build (first line of `--version`). */
   version?: () => Promise<string | undefined>;
   /** Told why a writer was not used, for the lifecycle log. */
@@ -263,9 +266,33 @@ export function fitRecord(record: CanonicalRecord, maxBytes: number, options: { 
   return { record: { ...record, turns: [{ ...kept[0]!, user: `${note}${kept[0]!.user}` }, ...kept.slice(1)] }, omitted: first, summarised };
 }
 
-async function written(input: ThreadStartInput): Promise<{ written: NativeThreadWritten } | undefined> {
+/** The newest turns that fit `maxBytes`, each exactly as it happened -- never shortened,
+ * summarised or outlined -- and the newest always. A provider switch is a clean continuation:
+ * the receiving provider holds the conversation's latest turns as its own. What does not fit
+ * stays in ClikCode's record, and one line on the first kept turn says where (`recordReach`).
+ *
+ * Written whole regardless, a long chat outran the model before it began: 1,496 turns went
+ * into a 1M-token Claude thread as 15.6M tokens, and Claude Code compacted it on every turn,
+ * shedding a few hundred thousand tokens each time. */
+export function newestTurnsThatFit(record: CanonicalRecord, maxBytes: number, recordReach?: RecordReach): { record: CanonicalRecord; omitted: number } {
+  if (writtenRecordBytes(record.turns) <= maxBytes) return { record, omitted: 0 };
+  const note = (omitted: number): string =>
+    `[ClikCode: the ${omitted} earlier turn${omitted === 1 ? ' is' : 's are'} not in this thread.${recordReach ? ` ${fullRecordNote(recordReach)}` : ''}]\n\n`;
+  const room = maxBytes - Buffer.byteLength(note(record.turns.length), 'utf8');
+  let first = record.turns.length - 1;
+  let used = writtenBytes(record.turns[first]!);
+  while (first > 0 && used + writtenBytes(record.turns[first - 1]!) <= room) {
+    first -= 1;
+    used += writtenBytes(record.turns[first]!);
+  }
+  if (first === 0) return { record, omitted: 0 };
+  const kept = record.turns.slice(first);
+  return { record: { ...record, turns: [{ ...kept[0]!, user: `${note(first)}${kept[0]!.user}` }, ...kept.slice(1)] }, omitted: first };
+}
+
+async function written(input: ThreadStartInput, record: CanonicalRecord): Promise<{ written: NativeThreadWritten } | undefined> {
   const writer = input.writer;
-  if (!writer || !input.record.turns.length) return undefined;
+  if (!writer || !record.turns.length) return undefined;
   if (keepsNoHistory(input.harness, input.model, input.session)) {
     input.onFallback?.(`${input.model} keeps no history: a written ${input.harness.command} thread would not reach it`);
     return undefined;
@@ -279,7 +306,7 @@ async function written(input: ThreadStartInput): Promise<{ written: NativeThread
       input.onFallback?.(`${input.harness.command} ${context.version ?? '(version unknown)'} is not a build its thread writer was verified against (${writer.testedVersions.join(', ') || 'none'})`);
       return undefined;
     }
-    const result = await writer.write(input.record, context);
+    const result = await writer.write(record, context);
     if (!result?.nativeId) input.onFallback?.(`${input.harness.command} thread writer declined`);
     return result?.nativeId ? { written: result } : undefined;
   } catch (error) {
@@ -290,15 +317,18 @@ async function written(input: ThreadStartInput): Promise<{ written: NativeThread
 }
 
 export async function startConversationThread(input: ThreadStartInput): Promise<ThreadStart> {
-  const native = await written(input);
-  if (native) return { kind: 'native', ...native, prompt: input.request };
+  const native = newestTurnsThatFit(input.record, nativeThreadBudget(input.contextWindow, input.capTokens), input.recordReach);
+  const wrote = await written(input, native.record);
+  if (wrote) return { kind: 'native', ...wrote, prompt: input.request, omitted: native.omitted };
   const budget = transferBudget({
     ...(input.contextWindow ? { contextWindow: input.contextWindow } : {}),
     ...(input.argvLimit ? { argvLimit: input.argvLimit } : {}),
     ...(input.capTokens ? { capTokens: input.capTokens } : {}),
   });
+  // The request travels with the turns, so it comes out of the same budget.
+  const carried = newestTurnsThatFit(input.record, Math.max(0, budget - Buffer.byteLength(input.request, 'utf8')), input.recordReach);
   return {
-    kind: 'transfer', budget,
-    prompt: transferPrompt(input.record, input.request, { interrupted: input.interrupted }),
+    kind: 'transfer', budget, omitted: carried.omitted,
+    prompt: transferPrompt(carried.record, input.request, { interrupted: input.interrupted }),
   };
 }

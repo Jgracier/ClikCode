@@ -1,6 +1,7 @@
 /** Taking a conversation up on a harness's fresh thread, and the edits a retry
  * makes to the answer written so far. */
-import { writeFullRecord } from '../session/full-record.js';
+import { recordReachFor, writeFullRecord } from '../session/full-record.js';
+import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { startConversationThread } from './thread-start.js';
 import { DEFAULT_COMPACT_AT_TOKENS } from './compaction.js';
@@ -59,6 +60,7 @@ export async function takeUp(
   // its window cannot hold is still within reach. A summary any provider made
   // of it is never put in place of turns: a handoff carries the conversation itself.
   const recordPath = record.turns.length ? await writeFullRecord(view, stateDirectory()) : undefined;
+  const reach = recordReachFor(reachesBuiltInMcp(harness, transport), recordPath);
   // Never more than the compaction threshold; a compaction ClikCode does itself (no native one,
   // compaction-run.ts compactByRewrite) fits it to half of that, so it is not due again at once.
   const known = knownVendorMeasures(harness.command, ctx.model);
@@ -72,16 +74,17 @@ export async function takeUp(
     workspace: session.workspace ?? process.cwd(), environment: turnEnvironment(harness, ctx.account),
     ...(contextWindow ? { contextWindow } : {}), ...(argvBound ? { argvLimit: maxPromptArgvBytes() } : {}), capTokens,
     ...(writer ? { writer } : {}),
+    ...(reach ? { recordReach: reach } : {}),
     version: async () => (await inspectNativeHarness(harness)).version,
     onFallback: (reason) => lifecycle('thread.writer-fallback', { harness: harness.command, reason }),
   });
   lifecycle('thread.take-up', {
-    harness: harness.command, how: start.kind, turns: record.turns.length, interrupted: options.interrupted,
+    harness: harness.command, how: start.kind, turns: record.turns.length, omitted: start.omitted, interrupted: options.interrupted,
     ...(recordPath ? { record: recordPath } : {}),
     ...(start.kind === 'transfer' ? { budget: start.budget, bytes: Buffer.byteLength(start.prompt, 'utf8'), contextWindow } : { contextWindow }),
   });
   // What the fresh thread holds only fitted, or not at all, is what recall searches (search/recall.ts).
-  const needsRecall = start.kind === 'transfer';
+  const needsRecall = start.kind === 'transfer' || start.omitted > 0;
   if (needsRecall) session.recallFrom = session.messages?.length ?? 0;
   else delete session.recallFrom;
   if (rewrite) delete session.compaction!.rewrite;
