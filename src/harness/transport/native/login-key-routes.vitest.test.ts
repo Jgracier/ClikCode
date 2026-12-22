@@ -54,7 +54,8 @@ describe('keyRoutedScreen', () => {
   });
 
   it('asks only for the key, then answers the menus from the first route that accepts it', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response('{}', { status: url.startsWith('https://us.') ? 401 : 404 })));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.startsWith('https://us.') ? new Response('{}', { status: 401 })
+      : new Response('{"error":{"code":"model_not_found","message":"The model `probe` does not exist"}}', { status: 404 }))));
     const own = screen();
     const ui = await keyRoutedScreen(spec, routes, own, KEY_PROVIDERS);
     expect(await ui.choose('Connect a Provider', ['Alibaba ModelStudio', 'Third-party Providers'])).toBe(0);
@@ -65,7 +66,7 @@ describe('keyRoutedScreen', () => {
   });
 
   it('hands any screen the route does not name to the user', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 400 })));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":{"message":"messages must not be empty"}}', { status: 400 })));
     const own = screen({ 'Model IDs': 'qwen3.6-plus' });
     const ui = await keyRoutedScreen(spec, routes, own, KEY_PROVIDERS);
     await ui.choose('Something new', ['A', 'B']);
@@ -77,6 +78,11 @@ describe('keyRoutedScreen', () => {
   it('refuses a key no route accepts', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
     await expect(keyRoutedScreen(spec, routes, screen(), KEY_PROVIDERS)).rejects.toThrow(/no provider Qwen Code signs in to accepts that key/);
+  });
+
+  it('an address that does not exist accepts no key: its bare 404 is not the endpoint taking the key', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.startsWith('https://us.') ? new Response('{"error":{"code":"invalid_api_key"}}', { status: 401 }) : new Response('', { status: 404 }))));
+    await expect(keyRoutedScreen(spec, routes, screen(), KEY_PROVIDERS)).rejects.toThrow(/could not reach the provider Qwen Code/);
   });
 
   it('a route that cannot be reached is said so, not blamed on the key', async () => {

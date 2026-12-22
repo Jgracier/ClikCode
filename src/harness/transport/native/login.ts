@@ -461,8 +461,9 @@ export function keyCandidates(
 }
 
 /** Whether a route's endpoint takes `key` (accepted / rejected / unknown: could not be asked), with no model run: a provider's
- * probe answers 2xx; the vendor's own chat endpoint, sent no messages, is
- * refused either for the key (401/403) or for being empty. */
+ * probe answers 2xx; the vendor's own chat endpoint, sent no messages, refuses the key first (401/403) and only past that answers
+ * the empty request with its own API error. A bare 404 is an address that does not exist (it refuses no key: checked against
+ * DashScope, 2026-12-22), never a verdict on the key. */
 async function acceptsKey(
   route: AiHarnessKeyRoute, key: string, providers: Readonly<Record<AiKeyProviderId, AiKeyProvider>>, signal: AbortSignal,
 ): Promise<'accepted' | 'rejected' | 'unknown'> {
@@ -477,12 +478,18 @@ async function acceptsKey(
         body: JSON.stringify({ model: 'probe', messages: [] }),
         signal,
       });
-    await response.body?.cancel();
     // Only the endpoint saying no to the key (401/403) rejects it. A rate limit, a server error or no answer says nothing of it.
-    if (response.status === 401 || response.status === 403) return 'rejected';
-    if (response.status === 429 || response.status >= 500) return 'unknown';
-    return provider && !response.ok ? 'unknown' : 'accepted';
+    if (response.status === 401 || response.status === 403) { await response.body?.cancel(); return 'rejected'; }
+    if (response.ok) { await response.body?.cancel(); return 'accepted'; }
+    if (provider || response.status === 429 || response.status >= 500) { await response.body?.cancel(); return 'unknown'; }
+    // The chat endpoint past its key check: the request itself refused, in the API's own error (`{ "error": ... }`).
+    return apiError(await response.text()) ? 'accepted' : 'unknown';
   } catch { /* fallback-ok: answers unknown (or rejected when cancelled), as it says */
     return signal.aborted ? 'rejected' : 'unknown';
   }
+}
+
+/** Whether a body is an API's own error answer. */
+function apiError(text: string): boolean {
+  try { return Boolean((JSON.parse(text) as { error?: unknown } | null)?.error); } catch { /* fail-open-ok: not JSON: not the API's answer */ return false; }
 }
