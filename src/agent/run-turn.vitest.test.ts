@@ -1071,8 +1071,8 @@ describe('runAgentLoop', () => {
     });
 
     it('refits a refused history on the same model, retaining the complete stored original', async () => {
-      const h = harness([{ error: gatewayError('CONTEXT_TOO_LARGE') }, { text: 'continued with bounded context' }], { contextWindow: 8192 });
-      Object.assign(h.client, { contextHints: { contextWindow: 8192 } });
+      const h = harness([{ error: gatewayError('CONTEXT_TOO_LARGE') }, { text: 'continued with bounded context' }], { contextWindow: 24_576 });
+      Object.assign(h.client, { contextHints: { contextWindow: 24_576 } });
       const store = new ConversationStore(stateDir, h.input.sessionId);
       await store.append({ type: 'text', role: 'assistant', text: 'older evidence '.repeat(500) });
       expect(await driven(runAgentLoop(h.input))).toMatchObject({ stopReason: 'completed' });

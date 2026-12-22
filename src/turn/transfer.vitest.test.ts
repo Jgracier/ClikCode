@@ -1,6 +1,7 @@
 /** The transfer handed to a provider with no native-thread writer: sized to
  * the model that receives it, and carrying what a provider needs first. */
 import { describe, expect, it } from 'vitest';
+import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,9 +24,9 @@ describe('transferBudget', () => {
   it('is half the receiving window (as a written thread gets), between 48 KB and 1 MB', () => {
     expect(transferBudget({})).toBe(TRANSFER_UNKNOWN_WINDOW_BYTES);
     expect(transferBudget({ contextWindow: 8_000 })).toBe(48 * KB);
-    expect(transferBudget({ contextWindow: 32_000 })).toBe(64_000);
-    expect(transferBudget({ contextWindow: 128_000 })).toBe(256_000);
-    expect(transferBudget({ contextWindow: 258_400 })).toBe(516_800);
+    expect(transferBudget({ contextWindow: 32_000 })).toBe(48 * KB);
+    expect(transferBudget({ contextWindow: 128_000 })).toBe(128_000 * 0.5 * BYTES_PER_TOKEN);
+    expect(transferBudget({ contextWindow: 258_400 })).toBe(258_400 * 0.5 * BYTES_PER_TOKEN);
     expect(transferBudget({ contextWindow: 1_000_000 })).toBe(TRANSFER_MAX_BYTES);
     expect(TRANSFER_MAX_BYTES).toBe(1024 * KB);
   });

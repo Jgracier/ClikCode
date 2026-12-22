@@ -9,6 +9,7 @@ import { readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 import { runSessionTurn } from './session-turn.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
@@ -204,10 +205,10 @@ describe('what the agent\'s memory is told', () => {
     };
 
     it('is derived from the target model\'s window: a very large window is handed what it can carry, newest turns kept', async () => {
-      const window = 1_000_000;
-      expect(agentSeedBudget(window)).toBe(window * 0.5 * 4);
+      const window = 2_000_000;
+      expect(agentSeedBudget(window)).toBe(window * 0.5 * BYTES_PER_TOKEN);
       const { bytes, text } = await seededBytes(window);
-      // The whole ~1.5 MB conversation fits half of a 1M window: nothing is left out.
+      // The whole ~1.5 MB conversation fits half of a 2M window: nothing is left out.
       expect(bytes).toBeGreaterThan(1_300_000);
       expect(text).toContain('Answer 0 ');
       expect(text).not.toMatch(/earlier turns? (is|are) not in this thread/);
@@ -215,10 +216,10 @@ describe('what the agent\'s memory is told', () => {
 
     it('is half the window where the conversation is longer than that, keeping the newest and saying what it left out', async () => {
       const window = 100_000;
-      expect(agentSeedBudget(window)).toBe(window * 0.5 * 4);
+      expect(agentSeedBudget(window)).toBe(window * 0.5 * BYTES_PER_TOKEN);
       const { bytes, text } = await seededBytes(window);
-      expect(bytes).toBeLessThanOrEqual(window * 0.5 * 4 + 2_000);
-      expect(bytes).toBeGreaterThan(window * 0.5 * 4 * 0.5);
+      expect(bytes).toBeLessThanOrEqual(window * 0.5 * BYTES_PER_TOKEN + 2_000);
+      expect(bytes).toBeGreaterThan(window * 0.5 * BYTES_PER_TOKEN * 0.5);
       expect(text).toContain('Request 1499');
       expect(text).not.toContain('Answer 0 ');
       expect(text).toMatch(/earlier turns? (is|are) not in this thread/);
@@ -234,12 +235,12 @@ describe('what the agent\'s memory is told', () => {
     };
 
     it('takes the smaller of the window\'s share and what it reads in the time', () => {
-      expect(agentSeedBudget(262_144, 15_000)).toBe(15_000 * 4);
+      expect(agentSeedBudget(262_144, 15_000)).toBe(15_000 * BYTES_PER_TOKEN);
       // A window smaller than the reading budget stays the bound.
-      expect(agentSeedBudget(8_000, 15_000)).toBe(8_000 * 0.5 * 4);
+      expect(agentSeedBudget(8_000, 15_000)).toBe(8_000 * 0.5 * BYTES_PER_TOKEN);
       // Hosted: no reading bound, so the window alone, as before.
-      expect(agentSeedBudget(262_144)).toBe(262_144 * 0.5 * 4);
-      expect(agentSeedBudget(262_144, 0)).toBe(262_144 * 0.5 * 4);
+      expect(agentSeedBudget(262_144)).toBe(262_144 * 0.5 * BYTES_PER_TOKEN);
+      expect(agentSeedBudget(262_144, 0)).toBe(262_144 * 0.5 * BYTES_PER_TOKEN);
     });
 
     it('seeds far less than the window would allow, newest turns first, and says what it left out and where the rest is', async () => {
@@ -247,8 +248,8 @@ describe('what the agent\'s memory is told', () => {
       const readable = 15_000;
       const text = await seeded({ contextWindow: window, readableTokens: readable });
       const bytes = Buffer.byteLength(text, 'utf8');
-      expect(bytes).toBeLessThanOrEqual(readable * 4 + 2_000);
-      expect(bytes).toBeLessThan(window * 0.5 * 4 / 4);
+      expect(bytes).toBeLessThanOrEqual(readable * BYTES_PER_TOKEN + 2_000);
+      expect(bytes).toBeLessThan(window * 0.5 * BYTES_PER_TOKEN / 4);
       expect(text).toContain('Request 1499');
       expect(text).not.toContain('Answer 0 ');
       expect(text).toMatch(/earlier turns? (is|are) not in this thread/);
@@ -256,8 +257,8 @@ describe('what the agent\'s memory is told', () => {
 
     it('is unchanged for a model that reads fast: the same window and no reading bound hand it the window\'s share', async () => {
       const text = await seeded({ contextWindow: 262_144 });
-      // ~1.5 MB of conversation against a 512 KB share of the window: far more than the local bound lets through.
-      expect(Buffer.byteLength(text, 'utf8')).toBeGreaterThan(400_000);
+      // ~1.5 MB of conversation against the window's share: the newest turns fill nearly all of it.
+      expect(Buffer.byteLength(text, 'utf8')).toBeGreaterThan(262_144 * 0.5 * BYTES_PER_TOKEN * 0.9);
     });
   });
 

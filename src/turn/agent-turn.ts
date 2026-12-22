@@ -23,7 +23,7 @@ import { agentTurnFailureKind } from './failover.js';
 import { usageExhaustedMessage } from './usage-exhausted.js';
 import { signInGatewayForTurn } from '../gateway/sign-in-for-turn.js';
 import { seedAgentConversation } from './agent-history.js';
-import { BYTES_PER_TOKEN } from './transfer.js';
+import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 import { ConversationStore } from '../agent/conversation.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { lifecycle, fallback } from '../runtime/lifecycle-log.js';

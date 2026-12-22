@@ -1,6 +1,7 @@
 /** The one start path: a native-thread writer where there is one that takes
  * the installed vendor build, the transfer everywhere else. */
 import { describe, expect, it } from 'vitest';
+import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 import type { AiLocalHarnessDefinition } from '../harness/definition.js';
 import type { HarnessSession } from '../session/model.js';
 import { canonicalRecord } from '../session/canonical.js';
@@ -157,14 +158,14 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
   } as HarnessSession);
 
   it('takes half the window, or a default when none is known', () => {
-    expect(nativeThreadBudget(100_000)).toBe(200_000);
+    expect(nativeThreadBudget(100_000)).toBe(100_000 * 0.5 * BYTES_PER_TOKEN);
     expect(nativeThreadBudget()).toBe(400 * 1024);
   });
 
   it('never carries more than the compaction threshold: min(threshold, half the window)', () => {
-    expect(nativeThreadBudget(1_000_000, 150_000)).toBe(600_000);
-    expect(nativeThreadBudget(200_000, 150_000)).toBe(400_000);
-    expect(nativeThreadBudget(undefined, 50_000)).toBe(200_000);
+    expect(nativeThreadBudget(1_000_000, 150_000)).toBe(150_000 * BYTES_PER_TOKEN);
+    expect(nativeThreadBudget(200_000, 150_000)).toBe(200_000 * 0.5 * BYTES_PER_TOKEN);
+    expect(nativeThreadBudget(undefined, 50_000)).toBe(50_000 * BYTES_PER_TOKEN);
   });
 
   it('names where the rest is, the file or the hindsight tool, and nothing of what was left out', () => {

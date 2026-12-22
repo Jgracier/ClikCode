@@ -8,6 +8,7 @@ import type { CanonicalRecord, CanonicalToolCall, CanonicalTurn } from '../sessi
 import type { HarnessSession } from '../session/model.js';
 import { escapeFailoverContent, FAILOVER_PREAMBLE } from './failover-prompt.js';
 import { fallback } from '../runtime/lifecycle-log.js';
+import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 
 /** Smallest budget: what every handoff had before it was sized to a model. */
 const TRANSFER_MIN_BYTES = 48 * 1024;
@@ -25,9 +26,6 @@ export const TRANSFER_MAX_BYTES = 1024 * 1024;
  * same half a written thread gets (thread-start.ts NATIVE_WINDOW_SHARE),
  * leaving the rest for the vendor's own system prompt, tools and the work. */
 const TRANSFER_WINDOW_SHARE = 0.5;
-/** UTF-8 bytes per token, for English prose and code alike (a conservative
- * average: tokenizers run 3.5-4.5). */
-export const BYTES_PER_TOKEN = 4;
 /** Room argv needs beside the prompt (flags, ids, paths). */
 const ARGV_HEADROOM_BYTES = 4 * 1024;
 
@@ -45,7 +43,7 @@ export function transferBudget(input: { contextWindow?: number; argvLimit?: numb
     ? Math.floor(input.contextWindow * TRANSFER_WINDOW_SHARE * BYTES_PER_TOKEN)
     : TRANSFER_UNKNOWN_WINDOW_BYTES;
   // Never more than the compaction threshold (turn/vendor-thread-takeup.ts).
-  const fromWindow = input.capTokens && input.capTokens > 0 ? Math.min(byWindow, input.capTokens * BYTES_PER_TOKEN) : byWindow;
+  const fromWindow = input.capTokens && input.capTokens > 0 ? Math.min(byWindow, Math.floor(input.capTokens * BYTES_PER_TOKEN)) : byWindow;
   const sized = Math.min(TRANSFER_MAX_BYTES, Math.max(TRANSFER_MIN_BYTES, fromWindow));
   return input.argvLimit ? Math.min(sized, Math.max(8 * 1024, input.argvLimit - ARGV_HEADROOM_BYTES)) : sized;
 }

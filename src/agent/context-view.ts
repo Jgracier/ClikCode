@@ -2,6 +2,7 @@
  * transcript rewrite or alteration of user instructions is involved. */
 import type { ConversationItem, ToolSpec } from './model-client.js';
 import { CORE_TOOLS } from './on-demand-tools.js';
+import { BYTES_PER_TOKEN } from './token-measure.js';
 
 export const UNKNOWN_CONTEXT_WINDOW = 32_768;
 /** The estimate is learned from what the provider counts, in both directions; it never drops below half the cautious figure. */
@@ -38,12 +39,11 @@ function requestBytes(system: string, items: readonly ConversationItem[], tools:
 }
 
 /** One estimate of a request's size, used wherever a request is measured (fitting, room for a reply, the gauge):
- * three bytes per token over the whole request (the low side for code and JSON, where a token is often 3 or 4
- * characters), 8 tokens per item and per tool for their framing, IMAGE_TOKENS per image (its data is opaque and
+ * BYTES_PER_TOKEN over the whole request (agent/token-measure.ts, measured on real conversations), 8 tokens per item and per tool for their framing, IMAGE_TOKENS per image (its data is opaque and
  * not counted as text), and 32 for the request itself. A conservative fallback, not a tokenizer claim. */
 export function estimateRequestTokens(system: string, items: readonly ConversationItem[], tools: readonly ToolSpec[]): number {
   const images = items.reduce((n, item) => n + ((item.type === 'text' || item.type === 'tool_result') ? item.images?.length ?? 0 : 0), 0);
-  return Math.ceil(requestBytes(system, items, tools) / 3)
+  return Math.ceil(requestBytes(system, items, tools) / BYTES_PER_TOKEN)
     + items.length * 8 + tools.length * 8 + images * IMAGE_TOKENS + 32;
 }
 

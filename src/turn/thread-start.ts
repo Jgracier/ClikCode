@@ -23,7 +23,8 @@ import { type CanonicalRecord, type CanonicalTurn } from '../session/canonical.j
 import { fullRecordNote, type RecordReach } from '../session/full-record.js';
 import type { NativeSessionEnvironment, NativeThreadWriter, NativeThreadWritten } from '../session/discovery/stores.js';
 import { modelProvider } from '../runtime/lazy-bridge.js';
-import { BYTES_PER_TOKEN, transferBudget, transferPrompt } from './transfer.js';
+import { transferBudget, transferPrompt } from './transfer.js';
+import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 
 /** The model runs behind a provider that keeps no history between one-shot
  * turns (catalog `turn.statelessProviders`: Goose's `claude-code`). Its
@@ -108,7 +109,7 @@ const NATIVE_DEFAULT_BYTES = 400 * 1024;
  * threshold), so a conversation never arrives past the size it would be compacted at. */
 export function nativeThreadBudget(contextWindow?: number, capTokens?: number): number {
   const byWindow = contextWindow && contextWindow > 0 ? Math.floor(contextWindow * NATIVE_WINDOW_SHARE * BYTES_PER_TOKEN) : NATIVE_DEFAULT_BYTES;
-  return capTokens && capTokens > 0 ? Math.min(byWindow, capTokens * BYTES_PER_TOKEN) : byWindow;
+  return capTokens && capTokens > 0 ? Math.min(byWindow, Math.floor(capTokens * BYTES_PER_TOKEN)) : byWindow;
 }
 
 /** What a writer serializes of a turn: the request and the ordered parts.

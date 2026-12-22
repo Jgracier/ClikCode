@@ -19,7 +19,7 @@ import type { HarnessSession } from '../session/model.js';
 import { recordReachFor, writeFullRecord } from '../session/full-record.js';
 import { ranNote } from '../agent/ran-note.js';
 import { nativeThreadBudget, newestTurnsThatFit } from './thread-start.js';
-import { BYTES_PER_TOKEN } from './transfer.js';
+import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 
 /** Bytes of history the agent is seeded with: half the target model's window, as for any
  * written thread (thread-start.ts nativeThreadBudget), so the first request leaves the other
@@ -32,7 +32,7 @@ export function agentSeedBudget(contextWindow?: number, readableTokens?: number)
   const byWindow = nativeThreadBudget(contextWindow);
   // A local model is also bounded by what it can read in about two minutes (local-models/read-budget.ts): there the window is
   // not the limit. What does not fit stays in the full record, which the agent can search and read.
-  return readableTokens && readableTokens > 0 ? Math.min(byWindow, readableTokens * BYTES_PER_TOKEN) : byWindow;
+  return readableTokens && readableTokens > 0 ? Math.min(byWindow, Math.floor(readableTokens * BYTES_PER_TOKEN)) : byWindow;
 }
 
 /** One turn as the two messages the agent's memory holds. */
