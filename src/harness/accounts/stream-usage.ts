@@ -2,8 +2,7 @@
  * probe: the quota lines vendors emit mid-stream. */
 
 import { quiet } from '../../runtime/lifecycle-log.js';
-import { readState } from '../../session/state/read.js';
-import { writeState } from '../../session/state/write.js';
+import { publishAccountReading } from '../../session/state/account-readings.js';
 import type { HarnessSession } from '../../session/model.js';
 import { claudeStreamReading, codexRateLimitsReading } from './usage-probes.js';
 import { AccountUsageReading, UsageCacheEntry, UsageReading, UsageWindow, nativeUsageCache, usageCacheKey, usageReading, usageWindow } from './usage-reading.js';
@@ -75,7 +74,7 @@ export function accountUsageFrom(entry: UsageCacheEntry): AccountUsageReading {
   };
 }
 
-/** How often one account's stream reading is written to the shared index.
+/** How often one account's stream reading is published to every window.
  * Vendors repeat their quota on every message; this terminal sees each one at
  * once (nativeUsageCache), other terminals a minute later at most. */
 const PUBLISH_INTERVAL_MS = 60_000;
@@ -108,14 +107,9 @@ async function storeAccountUsage(accountId: string, entry: UsageCacheEntry): Pro
   const slot = published.get(accountId);
   if (slot) slot.at = Date.now();
   else published.set(accountId, { at: Date.now() });
-  // The index only: no transcript is needed to update an account.
-  const state = await readState({ transcripts: [] });
-  const account = state.accounts.find((item) => item.id === accountId);
-  if (!account) return;
-  account.usage = accountUsageFrom(entry);
-  // writeState merges usage by newest `at`, so this cannot disturb another
-  // terminal or be reverted by one holding an older snapshot.
-  await writeState(state).catch(quiet('harness/accounts/stream-usage'));
+  // Beside the index, newest `at` winning (account-readings.ts): this cannot
+  // disturb another terminal or be reverted by one holding an older snapshot.
+  await publishAccountReading({ id: accountId, usage: accountUsageFrom(entry) });
 }
 
 /** Read usage off a turn's own output line, if this harness reports it there.

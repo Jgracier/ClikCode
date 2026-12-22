@@ -13,7 +13,7 @@ import { pidIsAlive } from '../store/locks.js';
 import { resetSessionStoreCache } from '../store/records.js';
 import { loadInvocationLog, resetInvocationLogCache, storeInvocationLog, type Invocation, type InvocationLog, type InvocationRollup } from './invocations.js';
 import { hydrateAccountModels, resetAccountModelsCache, storeAccountModels } from './model-lists.js';
-import { hydrateAccountReadings, loadReadings, storeAccountReadings, type Readings } from './account-readings.js';
+import { hydrateAccountReadings, loadReadings, type Readings } from './account-readings.js';
 import type { SessionMeta } from './merge.js';
 import { HARNESS_STATE_VERSION, harnessIndexPath } from './paths.js';
 
@@ -111,7 +111,9 @@ export function indexStructureChanged(previous: StateIndex | undefined, next: St
 
 /** Writes the index and the files beside it, under the caller's state lock.
  * Its parts go first (the invocation log, the model lists), index.json last:
- * a record moved out of the index is always somewhere.
+ * a record moved out of the index is always somewhere. Accounts come without
+ * their usage readings (writeState): those are published on their own
+ * (account-readings.ts), never here.
  *
  * `backup` also refreshes `index.json.bak`, loadIndex's fallback for a
  * damaged primary -- written atomically like the primary, and only when
@@ -122,7 +124,7 @@ export async function storeIndex(index: StateIndex, options: { backup: boolean; 
   await storeInvocationLog(index.invocations);
   const { invocations: _logged, ...rest } = index;
   const replacing = await indexFile.load().catch(quiet('session/state/index-file'));
-  const file = { ...rest, accounts: await storeAccountReadings(await storeAccountModels(index.accounts, replacing?.accounts)) };
+  const file = { ...rest, accounts: await storeAccountModels(index.accounts, replacing?.accounts) };
   const raw = `${JSON.stringify(file)}\n`;
   // What is there already says the same: a rename would only wake every
   // list watching the directory, and the backup is no newer either.

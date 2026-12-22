@@ -16,6 +16,10 @@ vi.mock('./usage-probes.js', async (original) => ({
   NATIVE_USAGE_PROBES: { claude, grok, amp },
 }));
 vi.mock('../../session/state/write.js', () => ({ writeState: vi.fn(async () => undefined) }));
+vi.mock('../../session/state/account-readings.js', async (original) => ({
+  ...(await original<typeof import('../../session/state/account-readings.js')>()),
+  publishAccountReading: vi.fn(async () => undefined),
+}));
 
 const { cachedAccountUsageLabel, nativeUsageReading } = await import('./account-usage.js');
 const { nativeUsageCache } = await import('./usage-reading.js');

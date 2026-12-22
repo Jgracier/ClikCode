@@ -8,6 +8,7 @@ import type { HarnessDefaultSettings, HarnessSession, HarnessState } from '../mo
 import { cloneData, hidden, mergeFields, sameData } from '../store/data.js';
 import { lifecycle } from '../../runtime/lifecycle-log.js';
 import { transcriptOf, type SessionTranscript } from '../store/transcripts.js';
+import { withoutReading } from './account-readings.js';
 import { nextTombstones } from './deletions.js';
 import type { StateIndex } from './index-file.js';
 import type { Invocation } from './invocations.js';
@@ -23,11 +24,6 @@ function mergeAccount(baseline: AiHarnessAccount | undefined, working: AiHarness
   // The profile is several independent facts (path, env, extraEnv), not one.
   if (working.nativeProfile && disk.nativeProfile) {
     merged.nativeProfile = mergeFields(baseline?.nativeProfile, working.nativeProfile, disk.nativeProfile);
-  }
-  // A usage reading is a timestamped observation: the newest one is the truth
-  // no matter which terminal happened to write last.
-  if (working.usage && disk.usage) {
-    merged.usage = (Date.parse(working.usage.at) || 0) >= (Date.parse(disk.usage.at) || 0) ? working.usage : disk.usage;
   }
   // An estimate older ClikCode kept on the account is no longer read or written.
   delete (merged as { usageLearning?: unknown }).usageLearning;
@@ -257,13 +253,14 @@ export function baselineOf(state: HarnessState, previous?: StateBaselineData): S
  * it, as if just read: in the working copy (the same object, so whoever holds
  * it sees it) and in the baseline, so a later write does not store its fields
  * as this copy's own change over a newer one. A record this copy changed and
- * has not written yet is left as it is. */
+ * has not written yet is left as it is -- its usage reading aside, which was
+ * published the moment it was taken (account-readings.ts). */
 export function refreshAccount(state: HarnessState, stored: AiHarnessAccount): void {
   const working = state.accounts.find((account) => account.id === stored.id);
   if (!working || working === stored) return;
   const baseline = (state as BaselinedState)[STATE_BASELINE];
   const at = baseline ? baseline.accounts.findIndex((account) => account.id === stored.id) : -1;
-  if (baseline && at >= 0 && !sameData(baseline.accounts[at], working)) return;
+  if (baseline && at >= 0 && !sameData(withoutReading(baseline.accounts[at]!), withoutReading(working))) return;
   for (const key of Object.keys(working)) delete (working as unknown as Record<string, unknown>)[key];
   Object.assign(working, cloneData(stored));
   if (baseline && at >= 0) baseline.accounts[at] = cloneData(stored);

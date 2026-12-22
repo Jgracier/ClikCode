@@ -11,6 +11,8 @@ import { LOCK_TUNING, lockLooksStale } from '../../session/store/locks.js';
 import { stateDirectory } from '../../session/store/paths.js';
 import { readState } from '../../session/state/read.js';
 import { writeState } from '../../session/state/write.js';
+import { publishAccountReading, withoutReading } from '../../session/state/account-readings.js';
+import { cloneData, sameData } from '../../session/store/data.js';
 import { nativeAccountEnvironment, nativeProfileEnvironment } from '../transport/profile-environment.js';
 import { localHarnessForProvider } from '../../runtime/lazy-bridge.js';
 import type { AiHarnessAccount } from '../definition.js';
@@ -123,10 +125,10 @@ async function reportedNativeUsageReading(
     return entry?.label === undefined ? undefined : { windows: entry.windows ?? [], label: entry.label };
   }
   account.usageCheckedAt = new Date().toISOString();
-  // Written before the vendor is asked, not after it answers: a probe that
+  // Published before the vendor is asked, not after it answers: a probe that
   // never answers must still be seen as asked by every other process, or each
   // list would start another one.
-  if (probe) await writeState(state).catch(quiet('harness/accounts/account-usage'));
+  if (probe) await publishAccountReading(account).catch(quiet('harness/accounts/account-usage'));
   // The same environment a turn on this account gets: a key exported in
   // ClikCode's shell must not answer for a profile signed in on its own.
   const harness = localHarnessForProvider(account.provider);
@@ -137,6 +139,7 @@ async function reportedNativeUsageReading(
     // failed probe itself is not stored as usage.
     const carried = entry && usageReadingIsCurrent(entry) ? entry : undefined;
     const probedAt = Date.now();
+    const record = cloneData(withoutReading(account));
     const next: UsageCacheEntry = reading?.label !== undefined
       ? { at: probedAt, label: reading.label, ...(reading.windows.length ? { windows: reading.windows } : {}) }
       : { at: probedAt, failed: true, ...(carried?.label === undefined ? {} : { label: carried.label }), ...(carried?.windows?.length ? { windows: carried.windows } : {}) };
@@ -161,9 +164,12 @@ async function reportedNativeUsageReading(
     } else if (!carried?.windows?.length) {
       account.usage = accountUsageFrom(next);
     }
-    // writeState merges per field, so publishing this reading cannot disturb
-    // anything another terminal changed meanwhile.
-    await writeState(state).catch(quiet('harness/accounts/account-usage'));
+    // The reading on its own; the account's record only when the answer
+    // changed it (plan, sign-in, verification, a quota mark cleared).
+    // writeState merges per field, so neither can disturb anything another
+    // terminal changed meanwhile.
+    await publishAccountReading(account).catch(quiet('harness/accounts/account-usage'));
+    if (!sameData(record, withoutReading(account))) await writeState(state).catch(quiet('harness/accounts/account-usage'));
     const shown = !reading?.label && carried?.windows?.length ? carried : next;
     return {
       windows: shown.windows ?? [],

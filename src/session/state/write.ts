@@ -10,6 +10,7 @@ import { withStateLock } from '../store/locks.js';
 import { forgetSessionArtifacts } from '../store/forget.js';
 import { deleteSessionTranscript, readSessionTranscript, writeOwnTranscript, writeSessionTranscript } from '../store/transcripts.js';
 import { clearDeletions, pendingDeletions } from './deletions.js';
+import { withoutReading } from './account-readings.js';
 import { HarnessStateVersionError, indexStructureChanged, loadIndex, storeIndex, type StateIndex } from './index-file.js';
 import { capInvocations } from './invocations.js';
 import { BaselinedState, DRAFT_BASELINE, STATE_BASELINE, StateBaselineData, baselineOf, baselineSession, indexFromWorking, mergedDraft, mergedIndex, rememberBaseline } from './merge.js';
@@ -45,7 +46,7 @@ export async function writeState(state: HarnessState): Promise<void> {
   const deferred: string[] = [];
   await withStateLock(async (held) => {
     // Where a slow write spends its time (state.write.slow): every window waits while it holds the lock.
-    const clock = { start: Date.now(), index: 0, snapshot: 0, transcripts: 0, store: 0, wrote: 0, loaded: 0 };
+    const clock = { start: Date.now(), index: 0, snapshot: 0, merge: 0, transcripts: 0, store: 0, wrote: 0, loaded: 0 };
     const disk = await loadIndex();
     if (disk && disk.version > HARNESS_STATE_VERSION) throw new HarnessStateVersionError(disk.version);
     clock.index = Date.now() - clock.start;
@@ -106,6 +107,11 @@ export async function writeState(state: HarnessState): Promise<void> {
     const tombstoned = new Set(Object.keys(disk?.deletedSessions ?? {}));
     next.version = HARNESS_STATE_VERSION;
     capInvocations(next);
+    // Usage readings are not the index's: they are published on their own (account-readings.ts), and
+    // loadIndex only lends them to the accounts it returns. Compared and stored without them.
+    next.accounts = next.accounts.map(withoutReading);
+    const stored = disk && { ...disk, accounts: disk.accounts.map(withoutReading) };
+    clock.merge = Date.now() - clock.start - clock.index - clock.snapshot;
 
     // 1. Transcripts first: a session must never be listed before it is readable.
     for (const session of persisted) {
@@ -151,18 +157,18 @@ export async function writeState(state: HarnessState): Promise<void> {
       await writeSessionTranscript(held, session.id, transcript, base ? { base } : {});
       clock.wrote += 1;
     }
-    clock.transcripts = Date.now() - clock.start - clock.index - clock.snapshot;
+    clock.transcripts = Date.now() - clock.start - clock.index - clock.snapshot - clock.merge;
     clock.loaded = persisted.filter((session) => session.messages !== undefined).length;
 
     // 2. The index, only when its content really differs. A change that is only
     // when a chat was touched, or the usage it last reported, is not fsynced:
     // those two fields were most of state.write.slow, and losing the last one
     // costs a sort order, not the conversation.
-    const cache = Boolean(disk && indexWriteIsCache(disk, next));
-    if (!disk || !sameData(next, disk)) await storeIndex(next, { backup: indexStructureChanged(disk, next), durable: !cache });
-    clock.store = Date.now() - clock.start - clock.index - clock.snapshot - clock.transcripts;
+    const cache = Boolean(stored && indexWriteIsCache(stored, next));
+    if (!stored || !sameData(next, stored)) await storeIndex(next, { backup: indexStructureChanged(stored, next), durable: !cache });
+    clock.store = Date.now() - clock.start - clock.index - clock.snapshot - clock.merge - clock.transcripts;
     const total = Date.now() - clock.start;
-    if (total >= 300) lifecycle('state.write.slow', { ms: total, indexMs: clock.index, snapshotMs: clock.snapshot, transcriptsMs: clock.transcripts, storeMs: clock.store, wrote: clock.wrote, loaded: clock.loaded, sessions: persisted.length, ...(clock.store > 100 && disk ? { changed: indexChanges(disk, next) } : {}) });
+    if (total >= 300) lifecycle('state.write.slow', { ms: total, indexMs: clock.index, snapshotMs: clock.snapshot, mergeMs: clock.merge, transcriptsMs: clock.transcripts, storeMs: clock.store, wrote: clock.wrote, loaded: clock.loaded, sessions: persisted.length, ...(clock.store > 100 && stored ? { changed: indexChanges(stored, next) } : {}) });
 
     // 3. Deliberate deletions last, children materialized before the parent goes. Only what a caller
     // deleted: a conversation absent from the state, or from the index, is not a deletion.

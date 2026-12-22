@@ -7,6 +7,7 @@ import type { AiHarnessAccount } from '../definition.js';
 import type { HarnessState } from '../../session/model.js';
 import { readState } from '../../session/state/read.js';
 import { writeState } from '../../session/state/write.js';
+import { publishAccountReading } from '../../session/state/account-readings.js';
 import { recheckRecoveredAccounts } from './account-usage.js';
 
 const previousHome = process.env.CLIKCODE_HOME;
@@ -24,11 +25,9 @@ const held = (id: string): AiHarnessAccount => ({
   quotaState: 'exhausted', quotaExhaustedAt: new Date(Date.now() - 30 * 60_000).toISOString(),
 });
 
-/** What a real probe leaves: the shared clock stamped on the stored account. */
+/** What a real probe leaves: the shared clock stamped beside the stored account. */
 async function stamp(id: string): Promise<void> {
-  const state = await readState({ transcripts: [] });
-  state.accounts.find((item) => item.id === id)!.usageCheckedAt = new Date().toISOString();
-  await writeState(state);
+  await publishAccountReading({ id, usageCheckedAt: new Date().toISOString() });
 }
 
 describe('re-reading held accounts', () => {

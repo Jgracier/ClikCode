@@ -1,14 +1,16 @@
 /** What the vendors last said about each account's usage, kept beside the index rather than in it.
  *
  * A usage reading is a cache: every window re-asks within a minute, and losing the last one costs
- * one more question. Stored in index.json it was the most frequent reason the index was rewritten
- * -- twice per probe, from every window and editor tab -- and each rewrite fsynced the 380 KB index
- * and its directory under the lock all of them share: 400-800 ms a time, measured 2026-10-18
- * (state.write.slow), while every other window waited. Here it is written without fsync (a crash
- * loses at most the last reading), and the index changes only when something real did.
+ * one more question. It is written here, one account at a time (publishAccountReading), under this
+ * file's own lock and without fsync -- never through writeState. Moving only where readings were
+ * stored (2026-10-18) left every probe calling writeState twice, the stamp before it asks and the
+ * reading after: the shared state lock, the index loaded, merged with 240 conversations and 11k
+ * invocations, and stringified, to find index.json unchanged. On 2026-12-22 that was 174 of 354
+ * state.write.slow events in two hours (832 ms median), every other window waiting on the lock.
  *
- * In memory nothing changes: `account.usage` and `account.usageCheckedAt` are where they were. An
- * older build still writes them into index.json; the newer of the two copies wins. */
+ * In memory nothing changes: `account.usage` and `account.usageCheckedAt` are where they were,
+ * hydrated onto each account as the index is read. index.json never holds them (withoutReadings);
+ * an older build may still write them there, and the newer of the two copies wins. */
 
 import { quiet } from '../../runtime/lifecycle-log.js';
 import { join } from 'node:path';
@@ -16,6 +18,7 @@ import type { AiHarnessAccount } from '../../harness/definition.js';
 import { cachedFile } from '../store/cached-file.js';
 import { sameData } from '../store/data.js';
 import { atomicWriteFile } from '../store/files.js';
+import { withFileLock } from '../store/locks.js';
 import { stateDirectory } from '../store/paths.js';
 
 type Reading = Pick<AiHarnessAccount, 'usage' | 'usageCheckedAt'>;
@@ -42,31 +45,41 @@ const time = (at: string | undefined): number => {
   return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
 };
 
+/** Each field from whichever reading is newer. */
+function newer(left: Reading | undefined, right: Reading | undefined): Reading {
+  const usage = time(right?.usage?.at) > time(left?.usage?.at) ? right?.usage : left?.usage;
+  const checked = time(right?.usageCheckedAt) > time(left?.usageCheckedAt) ? right?.usageCheckedAt : left?.usageCheckedAt;
+  return { ...(usage ? { usage } : {}), ...(checked ? { usageCheckedAt: checked } : {}) };
+}
+
 /** Accounts as read, with their readings: each field from whichever copy is newer. */
 export function hydrateAccountReadings(accounts: readonly AiHarnessAccount[], readings: Readings): AiHarnessAccount[] {
   if (readings === EMPTY) return accounts as AiHarnessAccount[];
   return accounts.map((account) => {
     const stored = readings[account.id];
-    if (!stored) return account;
-    const usage = time(stored.usage?.at) > time(account.usage?.at) ? stored.usage : account.usage;
-    const checked = time(stored.usageCheckedAt) > time(account.usageCheckedAt) ? stored.usageCheckedAt : account.usageCheckedAt;
-    return { ...account, ...(usage ? { usage } : {}), ...(checked ? { usageCheckedAt: checked } : {}) };
+    return stored ? { ...account, ...newer(account, stored) } : account;
   });
 }
 
-/** Accounts as the index stores them: their readings written to their own file first (under the
- * state lock, like the index), and left off the index. */
-export async function storeAccountReadings(accounts: readonly AiHarnessAccount[]): Promise<AiHarnessAccount[]> {
-  const readings: Record<string, Reading> = {};
-  const stored = accounts.map((account) => {
-    const { usage, usageCheckedAt, ...rest } = account;
-    if (usage || usageCheckedAt) readings[account.id] = { ...(usage ? { usage } : {}), ...(usageCheckedAt ? { usageCheckedAt } : {}) };
-    return rest as AiHarnessAccount;
-  });
-  if (!sameData(await loadReadings(), readings)) {
+/** An account without its reading: what index.json holds, and what a write compares. */
+export function withoutReading(account: AiHarnessAccount): AiHarnessAccount {
+  if (account.usage === undefined && account.usageCheckedAt === undefined) return account;
+  const { usage: _usage, usageCheckedAt: _checked, ...rest } = account;
+  return rest as AiHarnessAccount;
+}
+
+/** Stores this account's reading as it is on the account now, beside the index, for every window.
+ * Its own lock and no fsync: a 16 KB file, held for one read and one write. Newest per field wins,
+ * so a window publishing an older reading cannot replace a newer one. */
+export async function publishAccountReading(account: Pick<AiHarnessAccount, 'id' | 'usage' | 'usageCheckedAt'>): Promise<void> {
+  const path = readingsPath();
+  await withFileLock(`${path}.lock`, async () => {
+    const stored = await loadReadings();
+    const next = newer(stored[account.id], account);
+    if (sameData(stored[account.id], next)) return;
+    const readings = { ...stored, [account.id]: next };
     const raw = JSON.stringify({ accounts: readings });
-    await atomicWriteFile(readingsPath(), raw, { durable: false });
+    await atomicWriteFile(path, raw, { durable: false });
     await readingsFile.remember(raw, readings);
-  }
-  return stored;
+  });
 }
