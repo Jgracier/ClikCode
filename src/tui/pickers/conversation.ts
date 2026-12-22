@@ -7,32 +7,29 @@ import type { HarnessPrompter } from '../../harness/prompter.js';
 import { readState } from '../../session/state/read.js';
 import { writeState } from '../../session/state/write.js';
 import { synchronizeNativeTranscript } from '../../turn/handoff.js';
-import { TerminalHarnessPrompter } from '../prompter.js';
 import { moveToProvider, turnIsRunning } from '../../commands/ai/conversations.js';
 import type { ProviderSwitch } from '../../commands/ai/provider-switch.js';
 import { leaveProvider, parkNativeThread } from '../../session/native-thread.js';
 import { applyClikCodeAgentSessionPolicy } from '../../commands/ai/sessions.js';
-import { chooseOption } from './choose.js';
+import { gatewaySignInWhereShown } from '../../gateway/sign-in-for-turn.js';
+import { signInOutcomeSaid } from '../../commands/account.js';
+import { SignInCancelled } from '../../gateway/login/vendor-sign-in.js';
 
-/** `cancelled`: the user closed the sign-in choice, nothing moves. `local`: they chose a model on this computer, which needs no
- * sign-in; the caller opens the hosted AI list. Only offered where the user picked the provider by hand (`offerLocal`): a
- * model on this computer is hosted AI under the Gateway, and a signed-out or offline user must still be able to reach it. */
+/** `cancelled`: the user closed the sign-in choice, or the sign-in did not finish (said where it ran); nothing moves. `local`: they
+ * chose a model on this computer, which needs no sign-in; the caller opens the hosted AI list. Only offered where the user picked the
+ * provider by hand (`offerLocal`): a model on this computer is hosted AI under the Gateway, and a signed-out or offline user must still
+ * be able to reach it. The sign-in is the Gateway's one (sign-in-for-turn.ts), on the window's own sign-in screen. */
 async function ensureGatewayLogin(config: Conf, rl: HarnessPrompter, offerLocal: boolean): Promise<'signed-in' | 'local' | 'cancelled'> {
   const apiUrl = getApiUrl(config);
   if (getApiKeyForUrl(config, apiUrl)) return 'signed-in';
-  const provider = await chooseOption(rl, 'Sign in to ClikDeploy Gateway', [
-    { label: 'Continue with Google', value: 'google' as const },
-    { label: 'Continue with GitHub', value: 'github' as const },
-    ...(offerLocal ? [{ label: 'Use a model on this computer', detail: 'Free, works offline, no sign-in', value: 'local' as const }] : []),
-  ]);
-  if (!provider) return 'cancelled';
-  if (provider === 'local') return 'local';
-  if (rl instanceof TerminalHarnessPrompter) await rl.suspend();
+  let outcome: 'signed-in' | 'local';
   try {
-    await gatewayLogin(config, { google: provider === 'google', github: provider === 'github' });
-  } finally {
-    if (rl instanceof TerminalHarnessPrompter) rl.resume();
+    outcome = await gatewaySignInWhereShown(config, rl, undefined, gatewayLogin, offerLocal);
+  } catch (error) {
+    if (signInOutcomeSaid(error) || error instanceof SignInCancelled) return 'cancelled';
+    throw error;
   }
+  if (outcome === 'local') return 'local';
   if (!getApiKeyForUrl(config, apiUrl)) throw new Error('ClikDeploy OAuth completed without storing a ClikDeploy Gateway credential.');
   return 'signed-in';
 }
