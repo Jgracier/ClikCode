@@ -58,13 +58,13 @@ const showHolding = () => {
   n.textContent = T.holding ? 'You have the tab. The agent is paused.' : T.other ? 'Another window has this tab.' : (T.help ? 'The agent asks: ' + T.help : T.canTake === false ? 'Watching (this link cannot take the tab).' : 'Watching. The agent has the tab.');
   b.textContent = T.holding ? 'Give back' : 'Take over';
   b.disabled = Boolean(T.other);
-  // A watch-only link (one an agent handed out) cannot take the tab: the button is not offered, and the words say where control is.
+  // A watch-only link (one an agent showed, or made from its shell) cannot take the tab: the button is not offered, and the words say where control is.
   b.hidden = T.canTake === false && !T.holding;
 };
 let seq = 0;
 const input = (o) => {
   // Watching, nothing the person does reaches the page until they take the tab: said, not dropped quietly.
-  if (!T.holding) { say(T.other ? 'Another window has this tab. Take over there to use it here.' : T.canTake === false ? 'Watch-only link. To click and type, open this tab from your own computer: clikcode computer browsers open (or /browsers).' : 'View only: press Take over to click and type. The agent pauses while you do.'); return false; }
+  if (!T.holding) { say(T.other ? 'Another window has this tab. Take over there to use it here.' : T.canTake === false ? 'Watch-only link. To click and type, open this tab with /browsers open in your chat.' : 'View only: press Take over to click and type. The agent pauses while you do.'); return false; }
   if (!sentAt) sentAt = performance.now();
   // Numbered, so the computer can tell input that never arrived from input that was never sent: a number that jumps is logged there.
   o.q = ++seq;

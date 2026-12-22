@@ -15,8 +15,10 @@ const SHAPE = /^[A-Za-z0-9_-]{32,64}$/;
 
 /** `tab`: the live view of the tab with this id. `all`: the list of every tab and a view of any (the user's interactive terminal only). */
 export type TicketScope = { kind: 'tab'; targetId: string } | { kind: 'all' };
-/** `watch`: the live view only. `control`: may also take the tab (click and type while the agent waits). Control is minted only for the user's own
- * terminal or desktop browser, never for a link an agent hands out in a chat, which is where links travel and leak. */
+/** `watch`: the live view only. `control`: may also take the tab (click and type while the agent waits). Control is minted only where the person is
+ * the one being handed the tab: their own /browsers or terminal, the copy opened in their desktop browser, and an agent's handoff that asks them for
+ * a step. A link an agent shows only to be watched (`show`), or one made from an agent's shell, watches. Every link binds to the first browser that
+ * opens it, so the person who opens it is the one who has it. */
 export type TicketGrant = 'watch' | 'control';
 
 export interface Ticket {

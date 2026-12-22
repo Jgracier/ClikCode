@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { computerHostFile, computerProfile, processRunning, profileChromePid, VIRTUAL_DISPLAY_ENV } from './browser-host.js';
-import { browserHostFailure, desktopSession, hostStatusFile, installingMessage, liveHostStatus, readHostStatus } from './browser-launch.js';
+import { browserHostFailure, desktopSession, hostStatusFile, installingMessage, liveHostStatus, readHostStatus, remoteSession } from './browser-launch.js';
 import { browserHostLaunch } from './browser-host-scope.js';
 import { allLanes, browserLane, LANE_ENV, laneDir, laneUnit, withLane } from './browser-lane.js';
 import { sharedState } from './shared-state.js';
@@ -23,9 +23,9 @@ import { contextEgress, egressOfPage, egressServer, ownChromePages, pageEgress }
 import { EgressNotServed, requestHostedContext, requestSeparateProfile } from './egress-host.js';
 import { joinVideoRecording } from './video-recordings.js';
 import { joinRecording } from './network-recordings.js';
-import { deskSharedBase, readDeskInfo, ticketLink, type DeskInfo } from './handoff-desk-store.js';
+import { deskLocalBase, deskSharedBase, readDeskInfo, ticketLink, type DeskInfo } from './handoff-desk-store.js';
 import { askForHelp, CONTROL_IDLE_MS, heldTabs, readTabState, reclaimIfAbandoned, releasedNote, takeReleased, userHolds, watchTabStates, type HelpKind } from './tab-control.js';
-import { mintTicket } from './view-tickets.js';
+import { mintTicket, type TicketGrant, type TicketScope } from './view-tickets.js';
 
 type Connected = { browser: Browser; context: BrowserContext };
 const running = sharedState('browser-running', () => new Map<string, Promise<Connected>>());
@@ -929,18 +929,43 @@ async function notDeskHeld(stateDir: string, pages: readonly Page[]): Promise<Pa
   return free;
 }
 
-/** A link to the live view of this chat's tab: a ticket for that one tab on the desk the browser host serves (view-tickets.ts). The user watches it
- * and takes it over when they want; nothing waits. With `help`, the tab is also marked as asked-for (a captcha, a code), which keeps it open for
- * them even if this chat ends. Undefined when the desk is not being served (no browser host of this build, no tailnet) or the tab is in the cloud. */
-export async function liveViewLink(stateDir: string, tab: string | undefined, by: string, help?: { label: string; kind?: HelpKind; note?: string; resume?: string }): Promise<{ link: string; info: DeskInfo; targetId: string; expiresAt: number } | undefined> {
+/** The one way a live-view link is made (the chat's handoff and show, `computer view`, `/browsers open`): a ticket on the desk for `scope`.
+ * When the person may be at this computer (a desktop session, not ssh; CLIKCODE_HANDOFF_DESKTOP=0 turns it off) the view is opened in their
+ * own browser there, on a ticket of its own (`desktopGrant`, default `grant`): a link binds to the first browser that opens it. `shared` is
+ * the link for any other device, at the address the person reaches the desk by (deskSharedBase); it is left out only when the desk is on
+ * loopback alone and the view is already open here, as nothing else could open it. */
+export async function liveViewLinks(stateDir: string, info: DeskInfo, request: { scope: TicketScope; by: string; grant: TicketGrant; desktopGrant?: TicketGrant; lane?: string }, deps: { env?: NodeJS.ProcessEnv; open?: (url: string, session: Record<string, string>) => Promise<boolean> } = {}): Promise<{ desktop?: string; shared?: string; expiresAt: number }> {
+  const env = deps.env ?? process.env;
+  const mint = (grant: TicketGrant) => mintTicket(stateDir, request.scope, request.by, undefined, request.lane, grant);
+  let desktop: string | undefined;
+  let expiresAt = 0;
+  const session = env.CLIKCODE_HANDOFF_DESKTOP === '0' || remoteSession(env) ? undefined : desktopSession({ env });
+  if (session) {
+    const made = await mint(request.desktopGrant ?? request.grant);
+    const link = ticketLink(deskLocalBase(info), made.ticket);
+    const open = deps.open ?? (await import('./desktop-open.js')).openOnDesktop;
+    if (await open(link, session).catch(fallback('agent/computer/browser', false))) { desktop = link; expiresAt = made.expiresAt; }
+    lifecycle('browser.handoff.desktop', { opened: Boolean(desktop) });
+  }
+  const sharedBase = deskSharedBase(info, env);
+  if (desktop && new URL(sharedBase).hostname === '127.0.0.1' && env.CLIKDEPLOY_REMOTE_TERMINAL !== '1') return { desktop, expiresAt };
+  const made = await mint(request.grant);
+  return { ...(desktop ? { desktop } : {}), shared: ticketLink(sharedBase, made.ticket), expiresAt: made.expiresAt };
+}
+
+/** A link to the live view of this chat's tab (liveViewLinks). With `help` the person is the one being handed to: the tab is marked as
+ * asked-for (a captcha, a code), which keeps it open for them even if this chat ends, and the link lets them take it over. Without, it is
+ * a link to watch. The copy opened on this computer's desktop is theirs alone and always may take over. Undefined when the desk is not
+ * being served (no browser host of this build) or the tab is in the cloud. */
+export async function liveViewLink(stateDir: string, tab: string | undefined, by: string, help?: { label: string; kind?: HelpKind; note?: string; resume?: string }): Promise<{ shared?: string; desktop?: string; info: DeskInfo; targetId: string; expiresAt: number } | undefined> {
   const info = await readDeskInfo(stateDir);
   const page = mine(stateDir, tab);
   if (!info || !page || page.isClosed() || cloudPages.has(page)) return undefined;
   const targetId = await targetIdOf(page).catch(quiet('agent/computer/browser'));
   if (!targetId) return undefined;
   if (help) await askForHelp(stateDir, { targetId, url: page.url(), ...help });
-  const made = await mintTicket(stateDir, { kind: 'tab', targetId }, by);
-  return { link: ticketLink(deskSharedBase(info), made.ticket), info, targetId, expiresAt: made.expiresAt };
+  const links = await liveViewLinks(stateDir, info, { scope: { kind: 'tab', targetId }, by, grant: help ? 'control' : 'watch', desktopGrant: 'control' });
+  return { ...links, info, targetId };
 }
 
 /** How long one call waits for a user who has taken the tab before it says so and returns. The user may be a while; the agent may do other work. */

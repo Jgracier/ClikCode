@@ -125,37 +125,12 @@ export function displayStatusText(state: { display: 'visible' | 'hidden'; runnin
   return lines.join('\n');
 }
 
-/** `clikcode computer view [tab]`: a link to the live view of a tab (or, with no tab, of every tab), the same from a phone, any browser, or this terminal, with no
- * ClikDeploy involved. The link is a ticket: it expires (30 minutes, extended while it is open), opens one tab, and the view is view-only until the person presses Take
- * over. The list of every tab is only minted at the person's own terminal, never by an agent. */
+/** `clikcode computer view [tab]`: the live view of a tab (or, with no tab or --all, of every tab), as `computer browsers open` makes it
+ * (browserTabAction): one way to make a link. */
 export async function computerView(which: string | undefined, flags: { all?: boolean } = {}): Promise<void> {
-  const dir = stateDirectory();
-  const { readDeskInfo, deskLocalBase, deskSharedBase, deskReach, ticketLink } = await import('../agent/computer/handoff-desk-store.js');
-  const { mintTicket } = await import('../agent/computer/view-tickets.js');
-  const info = await readDeskInfo(dir);
-  if (!info) {
-    const text = 'The live view is not being served. It starts with ClikCode\'s browser: use the browser once (any browser_use call), then run this again. A computer on a Tailscale network with Funnel on is reachable from any device; otherwise it opens on this computer.';
-    if (isJsonDefaultMode()) return emitResult({ computer: { view: { serving: false, why: text } } });
-    process.stdout.write(`${text}\n`);
-    return;
-  }
-  const interactive = Boolean(process.stdin.isTTY) && !process.env.CLIKCODE_WORKER_PID;
-  const base = deskSharedBase(info);
-  let link: string;
-  let what: string;
-  if (!which || flags.all) {
-    if (!interactive) throw new Error('The list of every tab is only given at your own terminal. Name a tab (a number from `clikcode computer browsers`): `clikcode computer view 2`.');
-    link = ticketLink(base, (await mintTicket(dir, { kind: 'all' }, 'the user\'s terminal', undefined, undefined, 'control')).ticket);
-    what = 'every agent tab';
-  } else {
-    const { browsersOverview, pickTab } = await import('../agent/computer/browsers-overview.js');
-    const tab = pickTab(await browsersOverview(dir), which);
-    link = ticketLink(base, (await mintTicket(dir, { kind: 'tab', targetId: tab.id }, interactive ? 'the user\'s terminal' : 'an agent\'s shell', undefined, undefined, interactive ? 'control' : 'watch')).ticket);
-    what = `tab ${tab.n} (${tab.url.slice(0, 80)})`;
-  }
-  if (isJsonDefaultMode()) return emitResult({ computer: { view: { serving: true, link, public: Boolean(info.public), opens: deskReach(info), expiresInMinutes: 30, takeOver: interactive, ...(info.publicWhy ? { notPublicBecause: info.publicWhy } : {}), local: ticketLink(deskLocalBase(info), link.split('/').at(-2)!) } } });
-  const how = interactive ? 'It is view-only until you press Take over. While you hold a tab its agent pauses; Give back lets it go on.' : 'It is watch-only: made outside your own terminal, it cannot take the tab. To click and type, run this at your own terminal.';
-  process.stdout.write(`Live view of ${what} (opens ${deskReach(info)}; expires in 30 minutes, extended while it is open; works in the one browser that opens it first): ${link}\n${how}\n`);
+  const done = await browserTabAction(stateDirectory(), 'open', flags.all ? undefined : which);
+  if (isJsonDefaultMode()) return emitResult({ computer: { view: done } });
+  process.stdout.write(`${done.text}\n`);
 }
 
 /** `clikcode computer tab-stream <tab id>`: one agent tab's live view over stdin/stdout (tab-stream.ts), for the ClikDeploy agent's
@@ -667,37 +642,37 @@ export async function computerBrowsers(action: string | undefined, which: string
     process.stdout.write(`${browsersText(overview, BROWSERS_HOW)}\n`);
     return;
   }
-  const done = await browserTabAction(dir, action, which, { stay: true });
+  const done = await browserTabAction(dir, action, which);
   if (isJsonDefaultMode()) return emitResult({ computer: { browsers: done } });
   process.stdout.write(`${done.text}\n`);
 }
 
 export const BROWSERS_HOW = 'Watch one live (and take it over when you want): clikcode computer browsers open <n> (opens it in your browser; also prints the link for your phone) · open (every tab) · front <n> · close <n>. A tab is named by its number, tab name or id. --json for all of it.';
 
-/** One action on one tab, for the CLI and `/browsers`. `open` mints a ticket for the tab and opens its live view in the person's browser when they are at this
- * computer; the link is the same one any other device can use (view-tickets.ts). */
-export async function browserTabAction(dir: string, action: string, which: string | undefined, _options: { stay?: boolean } = {}): Promise<{ text: string; tab?: string; address?: string; opened?: boolean }> {
+/** One action on one tab, for the CLI and `/browsers`. `open` makes the live view of the tab (or of every tab) with liveViewLinks: opened in the
+ * person's browser when they are at this computer, and a link for any other device. `person`: the person asked (they typed /browsers, or ran
+ * the command at their own terminal), so the link may take the tab over; a command run from an agent's shell gets a link to watch. */
+export async function browserTabAction(dir: string, action: string, which: string | undefined, options: { person?: boolean } = {}): Promise<{ text: string; tab?: string; address?: string; opened?: boolean }> {
   const { browsersOverview, pickTab } = await import('../agent/computer/browsers-overview.js');
   if (!['open', 'watch', 'show', 'close', 'front'].includes(action)) throw new Error('Say open, close or front and a tab: clikcode computer browsers open 2');
-  const { readDeskInfo, deskLocalBase, deskBase, ticketLink } = await import('../agent/computer/handoff-desk-store.js');
-  const { mintTicket } = await import('../agent/computer/view-tickets.js');
-  const interactive = Boolean(process.stdin.isTTY) && !process.env.CLIKCODE_WORKER_PID;
-  const openHere = async (address: string): Promise<boolean> => {
-    const { openOnDesktop } = await import('../agent/computer/desktop-open.js');
-    const { desktopSession, remoteSession } = await import('../agent/computer/browser-launch.js');
-    const session = remoteSession() ? undefined : desktopSession();
-    return session ? openOnDesktop(address, session) : false;
+  const { readDeskInfo, deskReach } = await import('../agent/computer/handoff-desk-store.js');
+  const { liveViewLinks } = await import('../agent/computer/browser.js');
+  const person = options.person ?? (Boolean(process.stdin.isTTY) && !process.env.CLIKCODE_WORKER_PID);
+  const request = { by: person ? 'the user' : 'an agent\'s shell', grant: person ? 'control' as const : 'watch' as const };
+  const told = (what: string, info: import('../agent/computer/handoff-desk-store.js').DeskInfo, links: { desktop?: string; shared?: string }): { text: string; address?: string; opened: boolean } => {
+    const lines: string[] = [];
+    if (links.desktop) lines.push(`Opened ${what} in your browser: ${links.desktop}`);
+    if (links.shared) lines.push(`${links.desktop ? 'From your phone or another device' : `Live view of ${what}`} (opens ${deskReach(info)}): ${links.shared}`);
+    lines.push(person ? 'Press Take over to click and type; the agent pauses while you hold the tab and goes on when you give it back.' : 'It is watch-only: made outside your own terminal, it cannot take the tab. To click and type, run /browsers open <n> in the chat, or this command at your own terminal.');
+    lines.push('Each link works in the one browser that opens it first, and expires in 30 minutes (extended while it is open).');
+    const address = links.desktop ?? links.shared;
+    return { ...(address ? { address } : {}), opened: Boolean(links.desktop), text: lines.join('\n') };
   };
   if (action === 'open' && !which) {
     const info = await readDeskInfo(dir);
     if (!info) throw new Error('ClikCode\'s browser is not running (or started before this version): use the browser once, then run this again.');
-    if (!interactive) throw new Error('The list of every tab is only opened at your own terminal. Name a tab: clikcode computer browsers open 2.');
-    const made = await mintTicket(dir, { kind: 'all' }, 'the user\'s terminal', undefined, undefined, 'control');
-    const here = ticketLink(deskLocalBase(info), made.ticket);
-    const opened = await openHere(here);
-    // A link binds to the first browser that opens it: the phone gets a ticket of its own when this one was opened here.
-    const phone = info.host === '127.0.0.1' ? undefined : opened ? (await mintTicket(dir, { kind: 'all' }, 'the user\'s terminal (for another device)', undefined, undefined, 'control')).ticket : made.ticket;
-    return { address: here, opened, text: `${opened ? 'Opened every agent tab in your browser' : 'Every agent tab, live'}: ${here}${opened ? '' : '\nOpen it in a browser on this computer.'}${phone ? `\nFrom your phone or another device: ${ticketLink(deskBase(info), phone)}` : ''}\nEach link works in the one browser that opens it first, and expires in 30 minutes (extended while it is open).` };
+    if (!person) throw new Error('The list of every tab is only opened by you: name a tab (clikcode computer browsers open 2), or use /browsers open in the chat.');
+    return told('every agent tab', info, await liveViewLinks(dir, info, { ...request, scope: { kind: 'all' } }));
   }
   if (!which) throw new Error(`Name the tab: clikcode computer browsers ${action} <n> (its number in the list).`);
   const tab = pickTab(await browsersOverview(dir), which);
@@ -716,10 +691,5 @@ export async function browserTabAction(dir: string, action: string, which: strin
   // A tab of another lane is served by that lane's host.
   const info = await readDeskInfo(dir, undefined, tab.lane);
   if (!info) throw new Error(`The live view for ${label} is not being served (its browser host is not running, or started before this version).`);
-  const made = await mintTicket(dir, { kind: 'tab', targetId: tab.id }, interactive ? 'the user\'s terminal' : 'an agent\'s shell', undefined, tab.lane, interactive ? 'control' : 'watch');
-  const address = ticketLink(deskLocalBase(info), made.ticket);
-  const opened = await openHere(address);
-  const phone = info.host === '127.0.0.1' ? undefined : opened ? (await mintTicket(dir, { kind: 'tab', targetId: tab.id }, `${interactive ? 'the user\'s terminal' : 'an agent\'s shell'} (for another device)`, undefined, tab.lane, interactive ? 'control' : 'watch')).ticket : made.ticket;
-  const how = interactive ? 'It is view-only until you press Take over; the agent pauses while you hold the tab and goes on when you give it back.' : 'It is watch-only: made outside your own terminal, it cannot take the tab. To click and type, run this at your own terminal.';
-  return { tab: tab.id, address, opened, text: `${opened ? 'Opened a live view of' : 'Live view of'} ${label}${opened ? ' in your browser' : ''}: ${address}${opened ? '' : '\nOpen it in a browser on this computer.'}${phone ? `\nFrom your phone or another device: ${ticketLink(deskBase(info), phone)}` : ''}\n${how} Each link works in the one browser that opens it first, and expires in 30 minutes (extended while it is open).` };
+  return { tab: tab.id, ...told(label, info, await liveViewLinks(dir, info, { ...request, scope: { kind: 'tab', targetId: tab.id }, lane: tab.lane })) };
 }

@@ -95,7 +95,8 @@ export const settingsHandlers = {
       if (!key) throw new Error('Name the notice: /browsers dismiss <key> (its key is in /browsers).');
       return emitHarnessOutput({ panel: 'browsers', text: await clearNotice(stateDirectory(), key) ? `Dismissed the notice ${key}.` : `No notice ${key} is open.` });
     }
-    const done = await browserTabAction(stateDirectory(), action, words[1]);
+    // Typed by the person in their chat (wherever it runs: a terminal, the IDE, another machine): theirs to take over.
+    const done = await browserTabAction(stateDirectory(), action, words[1], { person: true });
     return emitHarnessOutput({ panel: 'browsers', ...done, text: done.text });
   },
   // Global, not this chat's: how mid-turn messages go is the user's habit.

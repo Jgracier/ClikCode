@@ -2213,17 +2213,18 @@ async function liveViewAction(args: Pick<WebArgs, 'tab' | 'clear' | 'label' | 't
   const { liveViewLink } = await import('../computer/browser.js');
   const made = await liveViewLink(ctx.stateDir, args.tab, 'the agent (browser tool)', asking ? { label: label || 'Browser step', kind: 'other', ...(typeof args.text === 'string' && args.text.trim() ? { note: args.text } : {}), ...(resume ? { resume } : {}) } : undefined);
   if (!made) {
-    throw new Error('There is no live view to give: ClikCode\'s browser host is not serving it (an older host still running, no Tailscale on this computer, or this tab is in the cloud browser). Use the browser once with this version, or `clikcode computer view` at the user\'s terminal; for a cloud tab the user uses `clikcode computer browser-use view`.');
+    throw new Error('There is no live view to give: ClikCode\'s browser host is not serving it (an older host still running, or this tab is in the cloud browser). Use the browser once with this version, or the user runs /browsers open <n>; for a cloud tab the user uses `clikcode computer browser-use view`.');
   }
-  const { deskReach, deskLocalBase, ticketLink } = await import('../computer/handoff-desk-store.js');
-  // The desktop copy is a ticket of its own: a link binds to the first browser that opens it, so the one in the chat stays free for the user's phone.
-  const here = await openHandoffHere(async () => {
-    const { mintTicket } = await import('../computer/view-tickets.js');
-    return ticketLink(deskLocalBase(made.info), (await mintTicket(ctx.stateDir, { kind: 'tab', targetId: made.targetId }, 'the user\'s desktop (opened for them)', undefined, undefined, 'control')).ticket);
-  });
+  const { deskReach } = await import('../computer/handoff-desk-store.js');
   if (asking && !named) wakeWhenGivenBack(ctx.stateDir, ctx.session, resume!, label, args.tab);
-  const ask = asking ? `You asked for them${label ? ` (${label})` : ''}: they will see it listed as asking, with the link. Do NOT wait for them: carry on with other work, or end your turn${named ? '' : '; when they give the tab back, you are woken with a message saying so'}. ` : '';
-  return { output: `${solverNote}Live view of this tab (${deskReach(made.info)}; expires in 30 minutes and is extended while it is open): ${made.link}${here}\nThis link is watch-only (it may travel, so it cannot click or type). To click and type, the user presses Take over in the copy opened on their desktop${here ? '' : ', or runs `clikcode computer browsers open <n>` (or /browsers) at their own terminal'}. ${ask}While they hold the tab your next call on it waits, and when they give it back that call goes on and starts by telling you what changed. Close it with ${asking ? 'handoff' : 'show'} and clear: true.` };
+  const lines: string[] = [];
+  if (made.shared) lines.push(`Live view of this tab (${deskReach(made.info)}; expires in 30 minutes and is extended while it is open): ${made.shared}`);
+  if (made.desktop) lines.push(`It is ${made.shared ? 'also ' : ''}open on this computer's desktop now, in the user's own browser: they can watch and take over there (that copy is theirs alone).`);
+  lines.push(asking
+    ? `${made.shared ? 'The link works in the one browser that opens it first; there the user presses Take over to click and type. ' : ''}You asked for them${label ? ` (${label})` : ''}: they will see it listed as asking. Do NOT wait for them: carry on with other work, or end your turn${named ? '' : '; when they give the tab back, you are woken with a message saying so'}.`
+    : `${made.shared ? 'This link is watch-only. ' : ''}To click and type, the user presses Take over in the copy on their desktop, or opens the tab with /browsers open <n>; or hand it to them with handoff.`);
+  lines.push(`While they hold the tab your next call on it waits, and when they give it back that call goes on and starts by telling you what changed. Close it with ${asking ? 'handoff' : 'show'} and clear: true.`);
+  return { output: `${solverNote}${lines.join('\n')}` };
 }
 
 /** The resume name of this chat's ask on a tab: one per chat and tab, so asking again on the same tab is the same ask. */
@@ -2247,21 +2248,6 @@ export function wakeWhenGivenBack(stateDir: string, session: ToolContext['sessio
       quiet('agent/tools/computer-web'),
     ), lane),
   });
-}
-
-/** When the user may be at this computer (a desktop session, not ssh), the live view is opened on the desktop too, in their own browser, so the tab is
- * in front of them as well as a link away. Bounded by the opener's own settle time;
- * CLIKCODE_HANDOFF_DESKTOP=0 turns it off. Returns the sentence to add for the agent, or nothing. */
-export async function openHandoffHere(url: string | (() => Promise<string>), deps: { env?: NodeJS.ProcessEnv; open?: (url: string, session: Record<string, string>) => Promise<boolean> } = {}): Promise<string> {
-  const env = deps.env ?? process.env;
-  if (env.CLIKCODE_HANDOFF_DESKTOP === '0') return '';
-  const { desktopSession, remoteSession } = await import('../computer/browser-launch.js');
-  const session = remoteSession(env) ? undefined : desktopSession({ env });
-  if (!session) return '';
-  const open = deps.open ?? (await import('../computer/desktop-open.js')).openOnDesktop;
-  const opened = await open(typeof url === 'string' ? url : await url(), session).catch(fallback('agent/tools/computer-web', false));
-  lifecycle('browser.handoff.desktop', { opened });
-  return opened ? '\nIt is also open on this computer\'s desktop now, in the user\'s own browser: they can watch and take over there (that copy is theirs alone).' : '';
 }
 
 /** A native dialog or separate popup window is outside the page, so a click

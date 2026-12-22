@@ -467,23 +467,40 @@ describe('show while the chat is busy', () => {
   });
 });
 
-describe('a handoff on a computer the user may be at', () => {
-  it('opens the link on the desktop, and not over ssh or when turned off', async () => {
-    const { openHandoffHere } = await import('./computer-web.js');
-    const opened: string[] = [];
-    const open = async (url: string) => { opened.push(url); return true; };
-    expect(await openHandoffHere('http://100.1.2.3:4000/t/x/', { env: { DISPLAY: ':0' }, open })).toContain('also open on this computer\'s desktop');
-    expect(await openHandoffHere('http://a/', { env: { DISPLAY: ':0', SSH_CONNECTION: '1 2 3 4' }, open })).toBe('');
-    expect(await openHandoffHere('http://b/', { env: { DISPLAY: ':0', CLIKCODE_HANDOFF_DESKTOP: '0' }, open })).toBe('');
-    expect(await openHandoffHere('http://c/', { env: { DISPLAY: ':0' }, open: async () => false })).toBe('');
-    // A desktop link made on demand: minted only when there is a desktop to open it on (a link binds to the browser that opens it first).
-    let minted = 0;
-    const mint = async () => { minted++; return 'http://127.0.0.1:4000/own/'; };
-    expect(await openHandoffHere(mint, { env: { DISPLAY: ':0', SSH_CONNECTION: '1 2 3 4' }, open })).toBe('');
-    expect(minted).toBe(0);
-    expect(await openHandoffHere(mint, { env: { DISPLAY: ':0' }, open })).toContain('also open');
-    expect(minted).toBe(1);
-    expect(opened).toEqual(['http://100.1.2.3:4000/t/x/', 'http://127.0.0.1:4000/own/']);
+describe('a live-view link', () => {
+  it('opens on the desktop on a ticket of its own, and gives a link for another device unless only this computer could open it', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const path = await import('node:path');
+    const { liveViewLinks } = await import('../computer/browser.js');
+    const { listTickets } = await import('../computer/view-tickets.js');
+    const stateDir = await mkdtemp(path.join(tmpdir(), 'ck-links-'));
+    try {
+      const opened: string[] = [];
+      const open = async (url: string) => { opened.push(url); return true; };
+      const tailnet = { pid: 1, host: '100.1.2.3', port: 4000, hosts: ['100.1.2.3', '127.0.0.1'] };
+      const loopback = { pid: 1, host: '127.0.0.1', port: 4000, hosts: ['127.0.0.1'] };
+      const request = { scope: { kind: 'tab' as const, targetId: 'T1' }, by: 'test', grant: 'control' as const };
+      // At the desktop, on a tailnet: open here (loopback), and a separate link for the phone.
+      const both = await liveViewLinks(stateDir, tailnet, request, { env: { DISPLAY: ':0' }, open });
+      expect(both.desktop).toMatch(/^http:\/\/127\.0\.0\.1:4000\/[\w-]+\/$/);
+      expect(both.shared).toMatch(/^http:\/\/100\.1\.2\.3:4000\/[\w-]+\/$/);
+      expect(opened).toEqual([both.desktop]);
+      // Loopback only and already open here: nothing else could open a second link.
+      expect(await liveViewLinks(stateDir, loopback, request, { env: { DISPLAY: ':0' }, open })).not.toHaveProperty('shared');
+      // ClikDeploy's remote terminal forwards loopback to the phone, so the link is given.
+      expect((await liveViewLinks(stateDir, loopback, request, { env: { DISPLAY: ':0', CLIKDEPLOY_REMOTE_TERMINAL: '1' }, open })).shared).toMatch(/^http:\/\/127\.0\.0\.1:4000\//);
+      // Over ssh, or turned off: nothing is opened, only the link is made.
+      opened.length = 0;
+      expect(await liveViewLinks(stateDir, tailnet, request, { env: { DISPLAY: ':0', SSH_CONNECTION: '1 2 3 4' }, open })).not.toHaveProperty('desktop');
+      expect(await liveViewLinks(stateDir, tailnet, request, { env: { DISPLAY: ':0', CLIKCODE_HANDOFF_DESKTOP: '0' }, open })).not.toHaveProperty('desktop');
+      expect(opened).toEqual([]);
+      // A watch link keeps its own grant; the copy on the person's desktop may take over.
+      const before = new Set((await listTickets(stateDir)).map(ticket => ticket.id));
+      await liveViewLinks(stateDir, tailnet, { ...request, grant: 'watch', desktopGrant: 'control' }, { env: { DISPLAY: ':0' }, open });
+      const grants = (await listTickets(stateDir)).filter(ticket => !before.has(ticket.id)).map(ticket => ticket.grant).sort();
+      expect(grants).toEqual(['control', 'watch']);
+    } finally { await rm(stateDir, { recursive: true, force: true }); }
   });
 });
 

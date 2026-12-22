@@ -15,14 +15,18 @@ separate `show` server. There is one server (the browser host's desk), one kind 
 - When the user takes over, the agent's next browser call on that tab waits (it finishes the step it is in). When the user gives
   back, that call goes on and its result starts with one line saying the user used the tab, for how long, and that the page may
   have changed (what it showed before, what it shows now): observe before acting.
-- `handoff` is now "ask for help": it mints the link, notes why (a captcha, a code), and returns at once. It never waits.
-  The agent carries on with other work or ends its turn; `resume` still wakes it when the user gives the tab back.
+- `handoff` is now "ask for help": it mints the link (one the user may take over with), notes why (a captcha, a code), and
+  returns at once. It never waits. The agent carries on with other work or ends its turn; when the user gives the tab back the
+  chat is woken (a caller that named its own `resume` reads it from `computer desk finished` instead). `show` mints a watch link.
+- Every link is made one way (browser.ts liveViewLinks): `handoff`, `show`, `/browsers open` and `clikcode computer view` alike.
 - A user who leaves without giving back (no viewer for 5 minutes) returns the tab to the agent, with a message saying so.
 
 ## Security
 - A ticket is random, shown once (only its hash is stored), good for **one tab**, expires after 30 minutes and is extended while
   a viewer is connected (never past 12 hours). Without a valid ticket the view answers 404; nothing lists tabs without one.
-- The list of every tab is its own ticket kind that only the user's interactive terminal can mint, never an agent.
+- The list of every tab is its own ticket kind that only the user (their /browsers or own terminal) can mint, never an agent.
+- A link may take the tab over only where the user is the one handed it: their /browsers or terminal, the desktop copy, an
+  agent's `handoff`. Each binds to the first browser that opens it.
 - Every ticket minted, watch started or ended, take-over and give-back is a lifecycle-log line: ticket id (a hash prefix, not the
   ticket), the tab, who asked, the viewer's device and address, when. Typed text and tickets are never logged; input is logged as
   counts, positions and the kind of element hit (handoff.input).

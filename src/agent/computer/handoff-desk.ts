@@ -1,7 +1,7 @@
 /** The live view of every tab of ClikCode's browser, served by the browser host for as long as the browser runs, on this computer (127.0.0.1),
  * on the user's Tailscale network when there is one, and on Funnel when that is on. There is no address without a ticket (view-tickets.ts):
  * a ticket opens the live view of one tab (or, from the user's own terminal, a list of every tab). The view is view-only until the user
- * takes the tab (tab-control.ts), which only a control ticket may (minted for the user's own terminal or desktop, never for a link an agent hands out); the agent pauses while they hold it. Every ticket refused, watch and take-over is logged: who, when,
+ * takes the tab (tab-control.ts), which only a control ticket may (minted where the person is the one handed the tab: view-tickets.ts TicketGrant); the agent pauses while they hold it. Every ticket refused, watch and take-over is logged: who, when,
  * from what. Never the ticket and never what was typed. Nothing here answers a challenge: it only brings the user to the tab. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';

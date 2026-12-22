@@ -162,10 +162,10 @@ simply not recorded, rather than recorded wrong.
   one a site refuses is asked about next time.
 - `/computer login [url] [--new]` does it from the command line; `/computer logins` lists and
   removes saved logins (the model sees only a count).
-- A CAPTCHA, a card, or MFA that needs hands: `handoff` returns a one-use link at once, served from
-  this computer's Tailscale address, so your phone (or any device on the same tailnet, this computer
-  included) connects directly: no relay, no third-party host. The agent gives you the link, then calls
-  `handoff` again to wait until you press Done. Without Tailscale a handoff says so and points to `show`.
+- A CAPTCHA, a card, or MFA that needs hands: `handoff` returns a link at once (opened in your own
+  browser too when you are at this computer). It is yours to take over: it works in the one browser
+  that opens it first, where Take over gives you the tab. When you press Give back the chat is woken
+  and carries on from the page. `show` gives a link to watch only.
 - Watching: on Linux the browser runs on a hidden display, so there is no window to look at. Ask the
   agent to show you the tab: `show` opens a live view of the chat's tab in your own default browser on
   your desktop (served on `127.0.0.1` only, at a random path) and returns at once. The agent keeps
