@@ -3,10 +3,14 @@ import { handBrowserSession } from '../computer/browser-session.js';
 import { approach, holdMs } from '../computer/human-input.js';
 import { pickLink, describeLink, type LinkPick } from '../computer/email-links.js';
 import { check, checkFailed, fallback, knownAs, lifecycle, quiet, type Check } from '../../runtime/lifecycle-log.js';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { defineTool } from '../tool-contract.js';
+import { cancelWakeupFor, scheduleWakeup } from '../session-state.js';
+import { browserLane } from '../computer/browser-lane.js';
+import { HELP_MS, takeResumeFor, watchTabStates } from '../computer/tab-control.js';
 import { detectHumanCheck, passHumanCheck, type HumanCheckResult } from '../computer/human-check.js';
 import { quarantineComputerPages, keepComputerPagesActive, adoptPage, allTabs, arrivedPages, closeComputerPage, ownedPages, computerPage, moveTabToCloud, moveTabToLocal, moveTabFromProfile, moveTabToProfile, tabIsInCloud, openComputerPage, openNewComputerPage, recoverComputerPage, startComputerBrowser, tabProfile, targetIdOf, userControlGate } from '../computer/browser.js';
 import { checkKey, clickExtras, clickWith, closeTab, dragStep, fillTarget, hoverStep, listTabs, PAGE_ACTIONS, PAGE_DESCRIPTION, PAGE_PARAMETERS, pageAction, scrollStep, waitForState, WAIT_DEFAULT_S, withScreenshot, type PageAction, type PageArgs, type ScrollDirection, type StepExtras } from '../computer/page-control.js';
@@ -2175,7 +2179,7 @@ export async function humanCheckBeforeHandoff(url: string, key: string, tried: S
  * (other tabs, other work, or ending its turn). While the user holds the tab the agent's next call on it waits, and the first call after tells it what
  * changed (browser.ts userControlGate). `show` is the same link without the ask. It runs OUTSIDE the chat's call queue: it only looks at the tab, and the
  * user asked to watch now. `clear: true` ends the links to the tab (and the ask). */
-async function liveViewAction(args: Pick<WebArgs, 'tab' | 'clear' | 'label' | 'text' | 'resume' | 'action'>, ctx: Pick<ToolContext, 'stateDir' | 'signal'>): Promise<ToolRunResult> {
+async function liveViewAction(args: Pick<WebArgs, 'tab' | 'clear' | 'label' | 'text' | 'resume' | 'action'>, ctx: Pick<ToolContext, 'stateDir' | 'signal' | 'session'>): Promise<ToolRunResult> {
   const asking = args.action === 'handoff';
   if (args.clear === true) {
     const page = ownedPages(ctx.stateDir, args.tab).current;
@@ -2185,6 +2189,7 @@ async function liveViewAction(args: Pick<WebArgs, 'tab' | 'clear' | 'label' | 't
     const { withdrawHelp } = await import('../computer/tab-control.js');
     const ended = await revokeTicketsFor(ctx.stateDir, id);
     await withdrawHelp(ctx.stateDir, id);
+    cancelWakeupFor(ctx.session, givenBackReason(chatResumeName(ctx.session.sessionId, args.tab)));
     return { output: ended ? 'The live view links to this tab are closed. The tab is unchanged.' : 'No live view was open on this tab.' };
   }
   if (!(await computerEnabled(ctx.stateDir))) throw new Error(COMPUTER_OFF);
@@ -2201,7 +2206,10 @@ async function liveViewAction(args: Pick<WebArgs, 'tab' | 'clear' | 'label' | 't
   }
   await computerPage(ctx.stateDir, args.tab);
   const label = (typeof args.label === 'string' && args.label.trim()) || (typeof args.text === 'string' && args.text.trim()) || '';
-  const resume = typeof args.resume === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(args.resume) ? args.resume : undefined;
+  const named = typeof args.resume === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(args.resume) ? args.resume : undefined;
+  // A caller that named its own resume reads it from the desk (`computer desk finished`). Otherwise the ask is this chat's, and giving
+  // the tab back wakes the chat through the same resume record.
+  const resume = named ?? (asking ? chatResumeName(ctx.session.sessionId, args.tab) : undefined);
   const { liveViewLink } = await import('../computer/browser.js');
   const made = await liveViewLink(ctx.stateDir, args.tab, 'the agent (browser tool)', asking ? { label: label || 'Browser step', kind: 'other', ...(typeof args.text === 'string' && args.text.trim() ? { note: args.text } : {}), ...(resume ? { resume } : {}) } : undefined);
   if (!made) {
@@ -2213,8 +2221,32 @@ async function liveViewAction(args: Pick<WebArgs, 'tab' | 'clear' | 'label' | 't
     const { mintTicket } = await import('../computer/view-tickets.js');
     return ticketLink(deskLocalBase(made.info), (await mintTicket(ctx.stateDir, { kind: 'tab', targetId: made.targetId }, 'the user\'s desktop (opened for them)', undefined, undefined, 'control')).ticket);
   });
-  const ask = asking ? `You asked for them${label ? ` (${label})` : ''}: they will see it listed as asking, with the link. Do NOT wait for them: carry on with other work, or end your turn. ` : '';
+  if (asking && !named) wakeWhenGivenBack(ctx.stateDir, ctx.session, resume!, label, args.tab);
+  const ask = asking ? `You asked for them${label ? ` (${label})` : ''}: they will see it listed as asking, with the link. Do NOT wait for them: carry on with other work, or end your turn${named ? '' : '; when they give the tab back, you are woken with a message saying so'}. ` : '';
   return { output: `${solverNote}Live view of this tab (${deskReach(made.info)}; expires in 30 minutes and is extended while it is open): ${made.link}${here}\nThis link is watch-only (it may travel, so it cannot click or type). To click and type, the user presses Take over in the copy opened on their desktop${here ? '' : ', or runs `clikcode computer browsers open <n>` (or /browsers) at their own terminal'}. ${ask}While they hold the tab your next call on it waits, and when they give it back that call goes on and starts by telling you what changed. Close it with ${asking ? 'handoff' : 'show'} and clear: true.` };
+}
+
+/** The resume name of this chat's ask on a tab: one per chat and tab, so asking again on the same tab is the same ask. */
+export const chatResumeName = (sessionId: string, tab: string | undefined): string => `chat-${createHash('sha256').update(`${sessionId}#${tab ?? ''}`).digest('hex').slice(0, 16)}`;
+
+const givenBackReason = (resume: string): string => `the user gives back the browser tab (${resume})`;
+
+/** Wakes this chat when the person gives back the tab it asked them for (giveBack turns the ask's resume into a finished one, which is
+ * taken here), through the session's wakeup: a running turn hears it before its next step, an idle chat starts a turn with it. The ask
+ * lapses with the help itself (HELP_MS), and the chat is told that instead. One wakeup per ask. */
+export function wakeWhenGivenBack(stateDir: string, session: ToolContext['session'], resume: string, label: string, tab: string | undefined): void {
+  const reason = givenBackReason(resume);
+  if ([...session.wakeups.values()].some(wakeup => wakeup.reason === reason)) return;
+  const lane = browserLane();
+  const what = `${label ? ` (${label})` : ''}${tab ? ` in tab "${tab}"` : ''}`;
+  scheduleWakeup(session, {
+    reason, delayMs: HELP_MS,
+    prompt: `The user did not take the browser tab you asked them for help on${what} in ${HELP_MS / 3_600_000} hours, and the ask has lapsed. Decide how to go on without them, or ask again.`,
+    watch: fire => watchTabStates(stateDir, () => void takeResumeFor(stateDir, resume, lane).then(
+      taken => { if (taken) fire(`The user gave back the browser tab you asked them for help on${what}. Continue the task there: observe the page first, since they may have done the step.`); },
+      quiet('agent/tools/computer-web'),
+    ), lane),
+  });
 }
 
 /** When the user may be at this computer (a desktop session, not ssh), the live view is opened on the desktop too, in their own browser, so the tab is

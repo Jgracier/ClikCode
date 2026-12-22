@@ -54,6 +54,8 @@ interface PendingWakeup {
   /** Epoch ms it fires. */
   at: number;
   timer: NodeJS.Timeout;
+  /** Ends the watch that may fire it before `at`. */
+  stopWatch?: () => void;
 }
 
 export interface HarnessSessionState {
@@ -100,23 +102,46 @@ export function takeShellNotifications(state: HarnessSessionState): ShellNotific
 
 /** Fires `prompt` at the model after `delayMs`: queued as a notification, so a
  * running turn hears it before its next step and an idle worker starts a
- * follow-up turn with it. */
-export function scheduleWakeup(state: HarnessSessionState, request: { prompt: string; reason: string; delayMs: number }): PendingWakeup {
+ * follow-up turn with it. With `watch`, what it waits for can fire it sooner,
+ * with its own prompt (a browser tab the user gave back): `watch` is handed the
+ * fire function and returns how to stop watching. */
+export function scheduleWakeup(state: HarnessSessionState, request: { prompt: string; reason: string; delayMs: number; watch?: (fire: (prompt: string) => void) => () => void }): PendingWakeup {
   const id = `wake_${state.nextWakeupNumber++}`;
-  const timer = setTimeout(() => {
+  const fire = (prompt: string): void => {
+    const pending = state.wakeups.get(id);
+    if (!pending) return;
     state.wakeups.delete(id);
-    queueShellNotification(state, { kind: 'wakeup', shellId: id, command: request.reason, tail: request.prompt, at: Date.now() });
-  }, request.delayMs);
+    clearTimeout(pending.timer);
+    pending.stopWatch?.();
+    queueShellNotification(state, { kind: 'wakeup', shellId: id, command: request.reason, tail: prompt, at: Date.now() });
+  };
+  const timer = setTimeout(() => fire(request.prompt), request.delayMs);
   timer.unref();
   const wakeup: PendingWakeup = { id, prompt: request.prompt, reason: request.reason, at: Date.now() + request.delayMs, timer };
   state.wakeups.set(id, wakeup);
+  if (request.watch) {
+    wakeup.stopWatch = request.watch(fire);
+    if (!state.wakeups.has(id)) wakeup.stopWatch(); // it fired while the watch was being set up
+  }
   return wakeup;
+}
+
+/** Cancels the pending wakeup given for `reason` (what it waits for is no longer wanted); whether there was one. */
+export function cancelWakeupFor(state: HarnessSessionState, reason: string): boolean {
+  for (const wakeup of state.wakeups.values()) {
+    if (wakeup.reason !== reason) continue;
+    clearTimeout(wakeup.timer);
+    wakeup.stopWatch?.();
+    state.wakeups.delete(wakeup.id);
+    return true;
+  }
+  return false;
 }
 
 /** Cancels every pending wakeup; how many there were. */
 export function cancelWakeups(state: HarnessSessionState): number {
   const count = state.wakeups.size;
-  for (const wakeup of state.wakeups.values()) clearTimeout(wakeup.timer);
+  for (const wakeup of state.wakeups.values()) { clearTimeout(wakeup.timer); wakeup.stopWatch?.(); }
   state.wakeups.clear();
   return count;
 }

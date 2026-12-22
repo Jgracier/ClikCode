@@ -17,7 +17,6 @@ import { watchConsole } from './console-log.js';
 import { stopIfStillLoading, watchNavigations } from './navigation-watch.js';
 import { allTabs, closeTabsByLabel, closeTabsOfOwner, readTabRecords, sweepTabs, writeTabRecord, type TabRecord } from './tab-registry.js';
 import { sleep } from '../../runtime/sleep.js';
-import { StoppedError } from './stopped.js';
 import { browserDisplay, browserProvider, type BrowserDisplay } from './settings.js';
 import { browserUseConnection, stopBrowserUse } from './browser-use-cloud.js';
 import { contextEgress, egressOfPage, egressServer, ownChromePages, pageEgress } from './egress.js';
@@ -25,7 +24,7 @@ import { EgressNotServed, requestHostedContext, requestSeparateProfile } from '.
 import { joinVideoRecording } from './video-recordings.js';
 import { joinRecording } from './network-recordings.js';
 import { deskSharedBase, readDeskInfo, ticketLink, type DeskInfo } from './handoff-desk-store.js';
-import { askForHelp, heldTabs, readTabState, reclaimIfAbandoned, releasedNote, takeReleased, userHolds, type HelpKind } from './tab-control.js';
+import { askForHelp, CONTROL_IDLE_MS, heldTabs, readTabState, reclaimIfAbandoned, releasedNote, takeReleased, userHolds, watchTabStates, type HelpKind } from './tab-control.js';
 import { mintTicket } from './view-tickets.js';
 
 type Connected = { browser: Browser; context: BrowserContext };
@@ -955,14 +954,32 @@ export async function userControlGate(stateDir: string, tab: string | undefined,
   if (!id) return {};
   const began = Date.now();
   let noted = false;
-  for (;;) {
-    const state = await readTabState(stateDir, id);
-    if (!state?.control) break;
-    if (!userHolds(state, Date.now())) { await reclaimIfAbandoned(stateDir, id, page.url()); break; }
-    if (!noted) { noted = true; lifecycle('view.agent.paused', { tab: id }); }
-    if (Date.now() - began >= HELD_CALL_MS) return { held: `The user has taken over this tab (${Math.round((Date.now() - state.control.since) / 60_000)} min ago) and has not given it back. Nothing was done. Call again to keep waiting for them, or work on something else meanwhile.` };
-    try { await sleep(500, signal, () => new StoppedError()); } catch { return { held: 'Stopped while waiting for the user, who has taken over this tab. Nothing was done.' }; }
-  }
+  // Woken by the tab's state changing (the host writes the give back), or when the hold would lapse: no polling.
+  let wake: (() => void) | undefined;
+  let changed = false;
+  const stopWatch = watchTabStates(stateDir, () => { changed = true; wake?.(); });
+  try {
+    for (;;) {
+      changed = false;
+      const state = await readTabState(stateDir, id);
+      if (!state?.control) break;
+      const now = Date.now();
+      if (!userHolds(state, now)) { await reclaimIfAbandoned(stateDir, id, page.url()); break; }
+      if (!noted) { noted = true; lifecycle('view.agent.paused', { tab: id }); }
+      if (now - began >= HELD_CALL_MS) return { held: `The user has taken over this tab (${Math.round((now - state.control.since) / 60_000)} min ago) and has not given it back. Nothing was done. Call again to keep waiting for them, or work on something else meanwhile.` };
+      if (changed) continue;
+      const until = Math.min(state.control.beat + CONTROL_IDLE_MS, began + HELD_CALL_MS) - now;
+      const stopped = await new Promise<boolean>(resolve => {
+        const end = (wasStopped: boolean): void => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); wake = undefined; resolve(wasStopped); };
+        const onAbort = (): void => end(true);
+        const timer = setTimeout(() => end(false), Math.max(until, 0));
+        if (signal?.aborted) { end(true); return; }
+        signal?.addEventListener('abort', onAbort, { once: true });
+        wake = () => end(false);
+      });
+      if (stopped) return { held: 'Stopped while waiting for the user, who has taken over this tab. Nothing was done.' };
+    }
+  } finally { stopWatch(); }
   const released = await takeReleased(stateDir, id);
   if (released) lifecycle('view.agent.resumed', { tab: id, why: released.why, pausedSeconds: Math.round((Date.now() - began) / 1000) });
   return released ? { note: releasedNote(released) } : {};

@@ -52,3 +52,17 @@ it('forgets the state of a tab that is gone', async () => {
   expect((await readTabState(dir, 'T1'))).toBeUndefined();
   expect((await readTabState(dir, 'T2'))?.help?.label).toBe('B');
 });
+
+it('tells a watcher when a tab\'s state is written, until it stops watching', async () => {
+  const { watchTabStates } = await import('./tab-control.js');
+  let seen = 0;
+  const stop = watchTabStates(dir, () => { seen++; });
+  await takeControl(dir, 'T1', 'phone', undefined, 1_000);
+  for (let i = 0; i < 50 && !seen; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  expect(seen).toBeGreaterThan(0);
+  stop();
+  const before = seen;
+  await giveBack(dir, 'T1', 'given-back', undefined, 2_000);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(seen).toBe(before);
+});

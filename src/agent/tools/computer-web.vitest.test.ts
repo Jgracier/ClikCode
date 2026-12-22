@@ -542,3 +542,39 @@ describe('browser speed', () => {
     expect(sameAddress('about:blank', 'https://example.com')).toBe(false);
   });
 });
+
+describe('a handoff the user gives back', () => {
+  it('wakes the chat once through the ask\'s resume record, and a cleared ask wakes nothing', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const path = await import('node:path');
+    const { chatResumeName, wakeWhenGivenBack } = await import('./computer-web.js');
+    const { askForHelp, giveBack, takeControl } = await import('../computer/tab-control.js');
+    const { cancelWakeupFor, sessionState } = await import('../session-state.js');
+    const stateDir = await mkdtemp(path.join(tmpdir(), 'ck-giveback-'));
+    try {
+      const session = sessionState(stateDir, 'chat-1');
+      let woken = 0;
+      session.onNotification = () => { woken++; };
+      const resume = chatResumeName('chat-1', 'signup');
+      await askForHelp(stateDir, { targetId: 'T1', label: 'Acme captcha', resume });
+      wakeWhenGivenBack(stateDir, session, resume, 'Acme captcha', 'signup');
+      wakeWhenGivenBack(stateDir, session, resume, 'Acme captcha', 'signup');
+      expect(session.wakeups.size).toBe(1);
+      await takeControl(stateDir, 'T1', 'phone', undefined);
+      await new Promise(resolve => setTimeout(resolve, 200));
+      expect(woken).toBe(0);
+      await giveBack(stateDir, 'T1', 'given-back', 'https://acme.test/done');
+      for (let i = 0; i < 50 && !woken; i++) await new Promise(resolve => setTimeout(resolve, 20));
+      expect(woken).toBe(1);
+      expect(session.wakeups.size).toBe(0);
+      expect(session.notifications[0]).toMatchObject({ kind: 'wakeup' });
+      expect(session.notifications[0]!.tail).toContain('gave back the browser tab you asked them for help on (Acme captcha) in tab "signup"');
+
+      // Asked again, then cleared: the wakeup goes with the ask.
+      wakeWhenGivenBack(stateDir, session, resume, 'Acme captcha', 'signup');
+      expect(cancelWakeupFor(session, `the user gives back the browser tab (${resume})`)).toBe(true);
+      expect(session.wakeups.size).toBe(0);
+    } finally { await rm(stateDir, { recursive: true, force: true }); }
+  });
+});

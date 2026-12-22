@@ -5,6 +5,7 @@
  * takes it over when they want it. While they hold it the agent's next browser call on that tab waits; when they give it back that call
  * goes on and starts with one line saying what happened (`takeReleased`). A person who leaves without giving back loses the tab after
  * CONTROL_IDLE_MS of no viewer, and the agent is told so. */
+import { mkdirSync, watch } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
@@ -53,6 +54,17 @@ export async function listTabStates(stateDir: string, lane?: string): Promise<Ta
     catch (error) { swallowed('agent/computer/tab-control', error); }
   }
   return out;
+}
+
+/** Calls `changed` each time a tab's state in this lane is written: the browser host's take over and give back (handoff-live.ts), a
+ * viewer's beat. The state files are the one truth every process shares, so their directory is what is watched; returns how to stop. */
+export function watchTabStates(stateDir: string, changed: () => void, lane?: string): () => void {
+  const where = dir(stateDir, lane);
+  mkdirSync(where, { recursive: true, mode: 0o700 });
+  const watcher = watch(where, () => changed());
+  watcher.on('error', error => swallowed('agent/computer/tab-control', error));
+  watcher.unref();
+  return () => watcher.close();
 }
 
 /** Whether the user holds the tab right now: they took it, and a viewer was heard from recently enough. */
