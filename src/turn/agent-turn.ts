@@ -26,7 +26,6 @@ import { seedAgentConversation } from './agent-history.js';
 import { BYTES_PER_TOKEN } from './transfer.js';
 import { ConversationStore } from '../agent/conversation.js';
 import { stateDirectory } from '../session/store/paths.js';
-import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import { lifecycle, fallback } from '../runtime/lifecycle-log.js';
 import { withMoveNote, withResourceNotes, withRoleNote } from './resource-notes.js';
 
@@ -188,7 +187,6 @@ async function runAgentTurnOn(input: {
     held = await seedAgentConversation({
       session, stateDir: stateDirectory(), ...(modelClient.contextHints?.contextWindow ? { contextWindow: modelClient.contextHints.contextWindow } : {}),
       ...(modelClient.contextHints?.readableTokens ? { readableTokens: modelClient.contextHints.readableTokens } : {}),
-      displayName: (command) => localHarnessForCommand(command)?.displayName,
     });
     if (held.seeded) lifecycle('thread.take-up', { harness: attributedTo, how: 'agent-memory', turns: held.total, seeded: held.seeded });
     session.agentThreadTurns = held.total;

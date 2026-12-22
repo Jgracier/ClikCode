@@ -269,12 +269,12 @@ export function openCodeExport(record: CanonicalRecord, options: OpenCodeExportO
   const created = options.startMs;
   const messages: Array<{ info: Json; parts: Json[] }> = [];
   const workspace = options.workspace;
-  const turns = record.turns.filter((turn) => turn.user.trim() || turn.attachments.length || turn.parts.length || turn.providerNote);
+  const turns = record.turns.filter((turn) => turn.user.trim() || turn.attachments.length || turn.parts.length);
   const zeroTokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
 
   turns.forEach((turn: CanonicalTurn, position) => {
     const interrupted = turn.interrupted && position === turns.length - 1;
-    const request = [turn.providerNote ?? '', turn.user, ...(turn.attachments.length ? [`Attached files:\n${turn.attachments.map((file) => `- ${file}`).join('\n')}`] : [])]
+    const request = [turn.user, ...(turn.attachments.length ? [`Attached files:\n${turn.attachments.map((file) => `- ${file}`).join('\n')}`] : [])]
       .filter((part) => part.trim()).join('\n\n') || '(continued)';
     const produced = producingModel(turn, providerID, modelID);
     const userID = id('msg');

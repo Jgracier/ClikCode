@@ -109,8 +109,8 @@ describe('a conversation taken up by ClikCode\'s own agent', () => {
     expect(at('Fix the parser')).toBeLessThan(at('Fixed it in src/parser.ts.'));
     expect(at('Fixed it in src/parser.ts.')).toBeLessThan(at('Now add tests'));
     expect(at('Now add tests')).toBeLessThan(at('What were we doing?'));
-    // Said once, at the change of provider.
-    expect(text.filter((entry) => entry.includes('the following turns ran on'))).toHaveLength(1);
+    // The turns go in as they happened: no note at the change of provider.
+    expect(text.filter((entry) => entry.includes('the following turns ran on'))).toHaveLength(0);
     expect(text.at(-1)).toContain('What were we doing?');
     const session = await stored();
     expect(session.agentThreadTurns).toBe(3);
@@ -210,7 +210,7 @@ describe('what the agent\'s memory is told', () => {
       // The whole ~1.5 MB conversation fits half of a 1M window: nothing is left out.
       expect(bytes).toBeGreaterThan(1_300_000);
       expect(text).toContain('Answer 0 ');
-      expect(text).not.toMatch(/earlier turns? (is|are) left out/);
+      expect(text).not.toMatch(/earlier turns? (is|are) not in this thread/);
     });
 
     it('is half the window where the conversation is longer than that, keeping the newest and saying what it left out', async () => {
@@ -221,7 +221,7 @@ describe('what the agent\'s memory is told', () => {
       expect(bytes).toBeGreaterThan(window * 0.5 * 4 * 0.5);
       expect(text).toContain('Request 1499');
       expect(text).not.toContain('Answer 0 ');
-      expect(text).toMatch(/earlier turns? (is|are) left out/);
+      expect(text).toMatch(/earlier turns? (is|are) not in this thread/);
     });
   });
 
@@ -251,7 +251,7 @@ describe('what the agent\'s memory is told', () => {
       expect(bytes).toBeLessThan(window * 0.5 * 4 / 4);
       expect(text).toContain('Request 1499');
       expect(text).not.toContain('Answer 0 ');
-      expect(text).toMatch(/earlier turns? (is|are) left out/);
+      expect(text).toMatch(/earlier turns? (is|are) not in this thread/);
     });
 
     it('is unchanged for a model that reads fast: the same window and no reading bound hand it the window\'s share', async () => {
@@ -269,6 +269,6 @@ describe('what the agent\'s memory is told', () => {
     const text = items.map((item) => (item.type === 'text' ? item.text : '')).join('\n');
     expect(text).toContain('Request 39');
     expect(text).not.toContain('Request 0\n');
-    expect(text).toMatch(/earlier turns? (is|are) left out/);
+    expect(text).toMatch(/earlier turns? (is|are) not in this thread/);
   });
 });

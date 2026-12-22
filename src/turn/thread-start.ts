@@ -17,11 +17,10 @@
  * keeps no history (keepsNoHistory): a written thread would be resumed into
  * a provider that never sees it. */
 
-import { ranNote } from '../agent/ran-note.js';
 import { quiet } from '../runtime/lifecycle-log.js';
 import type { AiLocalHarnessDefinition } from '../harness/definition.js';
 import { type CanonicalRecord, type CanonicalTurn } from '../session/canonical.js';
-import { fullRecordNote, recordReachLabel, type RecordReach } from '../session/full-record.js';
+import { fullRecordNote, type RecordReach } from '../session/full-record.js';
 import type { NativeSessionEnvironment, NativeThreadWriter, NativeThreadWritten } from '../session/discovery/stores.js';
 import { modelProvider } from '../runtime/lazy-bridge.js';
 import { BYTES_PER_TOKEN, transferBudget, transferPrompt } from './transfer.js';
@@ -119,151 +118,8 @@ function writtenBytes(turn: CanonicalTurn): number {
   return Buffer.byteLength(turn.user, 'utf8') + Buffer.byteLength(JSON.stringify(turn.parts), 'utf8');
 }
 
-/** Calls named in an older turn's summary line, at most. */
-
-/** An older turn as its words, with what its calls did told on the USER side
- * of the same turn ("ClikCode note: ... ran: $ npm test; Edit src/a.ts"), and
- * no call records: the detail of old work is what a model needs least, and in
- * a long chat it was nearly all the bytes -- 5 MB of tool output and
- * arguments in one 256-turn conversation, against 0.8 MB of words. It was
- * once a `[Did: ...]` line at the end of the assistant's words; models took it
- * for their own style and wrote it under their answers (recap-line.ts). */
-function briefTurn(turn: CanonicalTurn): CanonicalTurn {
-  const ran = ranNote(turn.tools.map((call) => call.label));
-  return { ...turn, user: `${turn.user}${ran}`, parts: turn.assistant ? [{ type: 'text', text: turn.assistant }] : [], tools: [] };
-}
-
-function clipMiddle(text: string, limit: number): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  if (Buffer.byteLength(flat, 'utf8') <= limit) return flat;
-  if (limit < 24) return Buffer.from(flat).subarray(0, Math.max(0, limit)).toString('utf8').replace(/�+$/g, '');
-  const marker = ' … ';
-  const room = Math.max(0, limit - Buffer.byteLength(marker));
-  const head = Buffer.from(flat).subarray(0, Math.ceil(room * 0.65)).toString('utf8').replace(/�+$/g, '');
-  const tail = Buffer.from(flat).subarray(-Math.floor(room * 0.35)).toString('utf8').replace(/^�+/g, '');
-  return `${head}${marker}${tail}`;
-}
-
-/** A compact, attributable account of one old turn. Keeping its request,
- * outcome and work done means a long handoff loses detail gradually instead
- * of dropping whole chunks of history before the current request. */
-function compactTurn(turn: CanonicalTurn, maxBytes: number, recordReach?: RecordReach): CanonicalTurn {
-  const recordNote = turn.index === 0 && recordReach ? ` Full transcript: ${recordReachLabel(recordReach)}.` : '';
-  const lead = `[ClikCode history, turn ${turn.index + 1}] Request:${recordNote} `;
-  const room = Math.max(0, maxBytes - Buffer.byteLength(lead, 'utf8') - 44);
-  const requestLimit = Math.floor(room * 0.46);
-  const summaryLimit = Math.floor(room * 0.34);
-  const actionsLimit = Math.max(0, room - requestLimit - summaryLimit);
-  const request = clipMiddle(turn.user || '(continued work)', requestLimit);
-  const prose = turn.assistant.replace(/```[\s\S]*?```/g, ' ').replace(/\s+/g, ' ').trim();
-  const sentences = prose.split(/(?<=[.!?])\s+/).filter(Boolean);
-  const outcome = clipMiddle(sentences.length > 1 ? `${sentences[0]} … ${sentences.at(-1)}` : prose, summaryLimit);
-  const actionText = [...new Set([
-    ...turn.tools.map((tool) => `${tool.label}${tool.status === 'failed' ? ' (failed)' : ''}`),
-    ...turn.touchedFiles.map((file) => `changed ${file}`),
-  ])].join('; ');
-  const actions = actionText ? clipMiddle(actionText, actionsLimit) : '';
-  const user = `${lead}${request}${actions ? `\nWork: ${actions}` : ''}`;
-  const assistant = outcome || (turn.interrupted ? '[The turn was interrupted before a response.]' : '');
-  return {
-    ...turn, user, assistant,
-    parts: assistant ? [{ type: 'text', text: assistant }] : [],
-    tools: [], touchedFiles: turn.touchedFiles.slice(0, 8),
-  };
-}
-
 function writtenRecordBytes(turns: readonly CanonicalTurn[]): number {
   return turns.reduce((sum, turn) => sum + writtenBytes(turn), 0);
-}
-
-/** Share of a fitted thread's budget the outline of left-out requests may take. */
-const OUTLINE_SHARE = 0.1;
-/** What the note's own sentences and the file's path take, apart from the outline. */
-const NOTE_FIXED_BYTES = 600;
-
-/** What was asked in turns that did not fit, one clipped line each, oldest
- * first: the arc of the conversation when its words cannot all come. Every
- * request is listed, each clipped harder rather than any dropped, until even
- * the shortest line cannot fit; then the oldest are counted instead. */
-function requestsOutline(turns: readonly CanonicalTurn[], maxBytes: number): string {
-  const asked = turns.filter((turn) => turn.user.trim());
-  if (!asked.length || maxBytes < 256) return '';
-  const per = Math.max(40, Math.min(240, Math.floor(maxBytes / asked.length) - 12));
-  const lines = asked.map((turn) => {
-    const text = turn.user.replace(/\s+/g, ' ').trim();
-    return `${turn.index + 1}. ${text.length > per ? `${text.slice(0, per - 1)}…` : text}`;
-  });
-  let used = lines.reduce((sum, line) => sum + Buffer.byteLength(line, 'utf8') + 1, 0);
-  let dropped = 0;
-  while (used > maxBytes && dropped < lines.length - 1) { used -= Buffer.byteLength(lines[dropped]!, 'utf8') + 1; dropped += 1; }
-  return `${dropped ? `(${dropped} earlier request${dropped === 1 ? '' : 's'} not listed)\n` : ''}${lines.slice(dropped).join('\n')}`;
-}
-
-/** The most of the conversation that fits `maxBytes`: first as many turns
- * as fit with only their words and what their calls did (newest first, and
- * the newest always), then, with what room is left, the newest of those get
- * their tool output back. Turns are left out only when even their words do
- * not fit, and the first kept turn then says what was left out: a line for
- * each request, and where the whole conversation is. ClikCode's
- * record keeps every turn; nothing is deleted by being left out here. */
-export function fitRecord(record: CanonicalRecord, maxBytes: number, options: { recordReach?: RecordReach } = {}): { record: CanonicalRecord; omitted: number; summarised: number } {
-  const turns = record.turns;
-  const brief = turns.map(briefTurn);
-  let totalBytes = writtenRecordBytes(brief);
-  let compacted = 0;
-  const compactedIndices = new Set<number>();
-  // Compact oldest turns first, preserving the most recent full exchanges.
-  // A previous fitter simply omitted these turns; long-running conversations
-  // consequently reached a new provider with only an outline of old requests.
-  if (totalBytes > maxBytes && turns.length > 1) {
-    const perTurn = Math.floor((maxBytes - (options.recordReach ? Buffer.byteLength(recordReachLabel(options.recordReach), 'utf8') + 48 : 0)) / turns.length);
-    if (perTurn >= 192) {
-      for (let index = 0; index < turns.length - 1 && totalBytes > maxBytes; index += 1) {
-        const compact = compactTurn(turns[index]!, perTurn, options.recordReach);
-        const before = writtenBytes(brief[index]!);
-        const after = writtenBytes(compact);
-        if (after < before) {
-          brief[index] = compact;
-          totalBytes += after - before;
-          compacted += 1;
-          compactedIndices.add(index);
-        }
-      }
-    }
-  }
-  /** The newest turns that fit `room`: how many of the oldest are out, and the rest. */
-  const select = (room: number): { first: number; kept: CanonicalTurn[] } => {
-    let used = 0;
-    let first = turns.length;
-    while (first > 0 && (first === turns.length || used + writtenBytes(brief[first - 1]!) <= room)) {
-      used += writtenBytes(brief[first - 1]!);
-      first -= 1;
-    }
-    const kept = brief.slice(first);
-    for (let index = kept.length - 1; index >= 0; index -= 1) {
-      const full = turns[first + index]!;
-      const extra = writtenBytes(full) - writtenBytes(kept[index]!);
-      if (used + extra > room) break;
-      used += extra;
-      kept[index] = full;
-    }
-    return { first, kept };
-  };
-  let { first, kept } = select(maxBytes);
-  /** Kept turns that went in as their words and a line of what their calls did. */
-  const summarisedIn = (): number => kept.filter((turn, index) =>
-    !compactedIndices.has(first + index) && turn !== turns[first + index] && turns[first + index]!.tools.length > 0,
-  ).length;
-  if (first === 0 && compacted === 0 && kept.every((turn, index) => turn === turns[index])) return { record, omitted: 0, summarised: 0 };
-  if (first === 0) return { record: { ...record, turns: kept }, omitted: 0, summarised: compacted + summarisedIn() };
-  // Something is left out, so the note that says what comes out of the same
-  // budget as the turns: fitted again with its room held back, never on top.
-  const outlineRoom = Math.floor(maxBytes * OUTLINE_SHARE);
-  ({ first, kept } = select(Math.max(0, maxBytes - outlineRoom - NOTE_FIXED_BYTES)));
-  const summarised = compacted + summarisedIn();
-  const outline = requestsOutline(turns.slice(0, first), outlineRoom);
-  const note = `[ClikCode: the ${first} earlier turn${first === 1 ? ' is' : 's are'} left out to fit this model.${options.recordReach ? ` ${fullRecordNote(options.recordReach)}` : ''}${outline ? `\nWhat was asked in them, oldest first:\n${outline}` : ''}]\n\n`;
-  return { record: { ...record, turns: [{ ...kept[0]!, user: `${note}${kept[0]!.user}` }, ...kept.slice(1)] }, omitted: first, summarised };
 }
 
 /** The newest turns that fit `maxBytes`, each exactly as it happened -- never shortened,

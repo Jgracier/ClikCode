@@ -26,7 +26,6 @@ import type { HarnessSession, TranscriptMessage } from './model.js';
 import { messageOrigin, sessionTranscriptMessages, touchedFilesFromActivity, type PendingTurnWithHints } from '../turn/checkpoint.js';
 import { orderMarks } from '../harness/protocol/activity-view.js';
 import { readTurnActivities } from '../turn/turn-activities.js';
-import { providerBoundaryNote } from '../turn/failover-prompt.js';
 import { conversationIdFor } from './conversation-rows.js';
 
 const CANONICAL_RECORD_VERSION = 1;
@@ -103,10 +102,6 @@ export interface CanonicalTurn {
    * still in its journal). Whoever takes it over continues it. */
   interrupted: boolean;
   origin: CanonicalOrigin;
-  /** A line a writer puts before this turn's request (withProviderNote): set
-   * by markProviderBoundaries for ClikCode's own agent's seed. Never a provider-boundary
-   * note in a vendor's thread. */
-  providerNote?: string;
 }
 
 export interface CanonicalRecord {
@@ -252,41 +247,3 @@ export function canonicalRecord(session: HarnessSession): CanonicalRecord {
   };
 }
 
-/** Who produced a turn, as a note names it: `Kilo Code CLI
- * (kilo/cohere/north-mini-code:free)`. */
-function originLabel(origin: CanonicalOrigin, displayName?: (harness: string) => string | undefined): string {
-  const name = origin.harness ? displayName?.(origin.harness) ?? origin.harness : origin.route ?? origin.provider ?? 'ClikCode';
-  return `${name}${origin.model ? ` (${origin.model})` : ''}`;
-}
-
-function originKey(origin: CanonicalOrigin): string {
-  return origin.harness ?? `${origin.route}:${origin.provider ?? ''}`;
-}
-
-/** `record` with a providerNote on every turn where the provider changes:
- * the first turn when it ran somewhere other than `receiving` (the harness
- * command taking the thread up), and every later turn whose provider differs
- * from the one before it -- including the switch back to `receiving`. A
- * native thread reads as the receiving model's own history, so without these
- * it took another provider's turns for its own and denied the other existed;
- * one line per switch keeps the rest of the history its own. */
-export function markProviderBoundaries(
-  record: CanonicalRecord, receiving: string, displayName?: (harness: string) => string | undefined,
-): CanonicalRecord {
-  let previous = receiving;
-  const turns = record.turns.map((turn) => {
-    const key = originKey(turn.origin);
-    const boundary = key !== previous;
-    previous = key;
-    const { providerNote: _stale, ...rest } = turn;
-    return boundary ? { ...rest, providerNote: providerBoundaryNote(originLabel(turn.origin, displayName)) } : rest;
-  });
-  return { ...record, turns };
-}
-
-/** A turn's request as a writer puts it in the user message: the provider
- * note, if the turn has one, on its own line first. */
-export function withProviderNote(turn: Pick<CanonicalTurn, 'providerNote'>, request: string): string {
-  if (!turn.providerNote) return request;
-  return request.trim() ? `${turn.providerNote}\n\n${request}` : turn.providerNote;
-}

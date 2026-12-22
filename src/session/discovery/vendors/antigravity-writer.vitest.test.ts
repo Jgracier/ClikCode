@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { localHarnessForCommand } from '@clikcode/router/ai-local-harness';
-import { markProviderBoundaries, type CanonicalOrigin, type CanonicalPart, type CanonicalRecord, type CanonicalToolCall, type CanonicalTurn } from '../../canonical.js';
+import { type CanonicalOrigin, type CanonicalPart, type CanonicalRecord, type CanonicalToolCall, type CanonicalTurn } from '../../canonical.js';
 import { NATIVE_SESSION_STORES } from '../registry.js';
 import type { NativeThreadWriteContext } from '../stores.js';
 import { sequentialIds } from './thread-writer-files.js';
@@ -61,10 +61,10 @@ function fixtureRecord(): CanonicalRecord {
       { type: 'text', text: 'Fixed the typo in src/app.ts; no other occurrences.' },
     ], origin('claude', 'anthropic', 'claude-sonnet-4-6')),
   ];
-  return markProviderBoundaries({
+  return {
     version: 1, conversationId: 'conv-1', sessionId: 's-claude', workspace: WORKSPACE, turns,
     touchedFiles: ['src/app.ts'], attachments: [], pendingAttachments: [], openTodos: [],
-  }, 'codex', (command) => localHarnessForCommand(command)?.displayName);
+  };
 }
 
 /** Every string a protobuf message holds, depth first -- enough to read
@@ -128,7 +128,7 @@ describe('antigravity thread writer', () => {
     expect(text[0]).toContain('Remember the codeword PELICAN-73.');
     expect(text[1]).toContain('{"CommandLine":"cat notes.txt","Cwd":"/home/user/projects/app"');
     expect(text[2]).toContain('The command exited with code 0.\nOutput:\nlaunch window: Thursday');
-    expect(text[4]).toMatch(/^\[ClikCode: the following turns ran on .*\]\n\nFix the typo in src\/app.ts/m);
+    expect(text[4]).toMatch(/^Fix the typo in src\/app.ts/m);
     expect(text[5]).toContain('replace_file_content');
     expect(text[5]).toContain('"TargetFile":"/home/user/projects/app/src/app.ts"');
     // agy has no tool for a Grep: it is told in the answer.

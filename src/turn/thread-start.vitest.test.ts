@@ -5,7 +5,7 @@ import type { AiLocalHarnessDefinition } from '../harness/definition.js';
 import type { HarnessSession } from '../session/model.js';
 import { canonicalRecord } from '../session/canonical.js';
 import type { NativeThreadWriteContext, NativeThreadWriter } from '../session/discovery/stores.js';
-import { fitRecord, nativeThreadBudget, rememberStatelessRoute, startConversationThread, type ThreadStartInput } from './thread-start.js';
+import { nativeThreadBudget, newestTurnsThatFit, rememberStatelessRoute, startConversationThread, type ThreadStartInput } from './thread-start.js';
 import { failoverPromptRequest } from './failover-prompt.js';
 
 const harness = { command: 'fake', provider: 'fake', displayName: 'Fake' } as AiLocalHarnessDefinition;
@@ -45,14 +45,14 @@ describe('startConversationThread', () => {
   });
 
   it('writes no provider-boundary note into the vendor thread when the conversation came from another provider', async () => {
-    const written: Array<{ providerNote?: string }[]> = [];
+    const written: Array<{ user: string }[]> = [];
     const writer: NativeThreadWriter = {
       testedVersions: ['1.2.3'], versionOk: () => true,
       write: async (rec) => { written.push(rec.turns); return { nativeId: 'native-1' }; },
     };
     await startConversationThread(input({ writer }));
     expect(written).toHaveLength(1);
-    expect(written[0]!.some((turn) => turn.providerNote)).toBe(false);
+    expect(written[0]!.some((turn) => turn.user.includes('the following turns ran on'))).toBe(false);
   });
 
   it('transfers when there is no writer', async () => {
@@ -167,20 +167,16 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(nativeThreadBudget(undefined, 50_000)).toBe(200_000);
   });
 
-  it('keeps the newest turns that fit, and names the file that holds the rest and what was asked in it', () => {
-    const fitted = fitRecord(long, 3_000, { recordReach: { path: '/state/records/s2.md' } });
+  it('names where the rest is, the file or the hindsight tool, and nothing of what was left out', () => {
+    const fitted = newestTurnsThatFit(long, 3_000, { path: '/state/records/s2.md' });
     expect(fitted.omitted).toBeGreaterThan(0);
     expect(fitted.omitted + fitted.record.turns.length).toBe(20);
-    expect(fitted.record.turns.at(-1)!.user).toContain('request 19');
+    expect(fitted.record.turns.at(-1)).toEqual(long.turns.at(-1));
     const note = fitted.record.turns[0]!.user;
-    expect(note).toMatch(new RegExp(`^\\[ClikCode: the ${fitted.omitted} earlier turns are left out`));
+    expect(note).toMatch(new RegExp(`^\\[ClikCode: the ${fitted.omitted} earlier turns are not in this thread\\.`));
     expect(note).toContain('/state/records/s2.md');
-    // The tools it used to cite are not given to a provider, so it must not cite them.
-    expect(note).not.toMatch(/search_conversations|read_conversation/);
-    expect(note).toContain('What was asked in them, oldest first:');
-    expect(note).toContain('1. request 0');
-    // Where the harness has ClikCode's MCP server, the rest is in its hindsight tool instead.
-    const viaTool = fitRecord(long, 3_000, { recordReach: { tool: 'hindsight' } }).record.turns[0]!.user;
+    expect(note).not.toContain('request 0');
+    const viaTool = newestTurnsThatFit(long, 3_000, { tool: 'hindsight' }).record.turns[0]!.user;
     expect(viaTool).toContain('is in the hindsight tool');
     expect(viaTool).not.toContain('/state/records/');
   });
@@ -188,34 +184,13 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
   it('holds the note inside the budget, not on top of it', () => {
     const bytes = (turns: typeof long.turns) => turns.reduce((sum, turn) => sum + Buffer.byteLength(turn.user, 'utf8') + Buffer.byteLength(JSON.stringify(turn.parts), 'utf8'), 0);
     for (const budget of [3_000, 5_000, 9_000]) {
-      const fitted = fitRecord(long, budget, { recordReach: { path: '/state/records/s2.md' } });
-      // The newest turn is always kept, so a budget below it can be passed by that turn alone.
-      expect(bytes(fitted.record.turns), `budget ${budget}`).toBeLessThanOrEqual(budget + 1_200);
+      expect(bytes(newestTurnsThatFit(long, budget, { path: '/state/records/s2.md' }).record.turns), `budget ${budget}`).toBeLessThanOrEqual(budget);
     }
   });
 
-  it('writes the whole record when it fits, and the newest turn even when it alone does not', () => {
-    expect(fitRecord(long, 10_000_000)).toEqual({ record: long, omitted: 0, summarised: 0 });
-    expect(fitRecord(long, 1).record.turns).toHaveLength(1);
-  });
-
-  it("drops older turns' tool output before dropping the turns themselves", () => {
-    const call = { name: 'Bash', label: '$ npm test', status: 'done' as const, files: [], output: ['x'.repeat(2_000)] };
-    const heavy = { ...long, turns: long.turns.map((turn) => ({ ...turn, parts: [...turn.parts, { type: 'tool' as const, call }], tools: [call] })) };
-    // Room for every turn's words (20 KB) and one turn's output, not twenty (40 KB).
-    const fitted = fitRecord(heavy, 26_000);
-    expect(fitted.omitted).toBe(0);
-    // The newest keeps its call and output; older ones say what ran, in words.
-    const newest = fitted.record.turns[19]!.parts.at(-1);
-    expect(newest?.type === 'tool' ? newest.call.output : undefined).toHaveLength(1);
-    expect(fitted.record.turns[0]!.tools).toEqual([]);
-    // What ran is told on the user side, never as the assistant's own words.
-    const older = fitted.record.turns[0]!;
-    expect(older.user).toContain('the assistant ran $ npm test');
-    for (const turn of fitted.record.turns) {
-      for (const part of turn.parts) if (part.type === 'text') expect(part.text).not.toContain('[Did:');
-    }
-    expect(older.parts.at(-1)).toMatchObject({ type: 'text' });
+  it('carries the whole record when it fits, and the newest turn even when it alone does not', () => {
+    expect(newestTurnsThatFit(long, 10_000_000)).toEqual({ record: long, omitted: 0 });
+    expect(newestTurnsThatFit(long, 1).record.turns).toHaveLength(1);
   });
 
   it('writes only the newest whole turns that fit the receiving model, never summarised', async () => {
@@ -249,29 +224,6 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(start.prompt).not.toContain('request 0\n');
     expect(start.kind === 'transfer' && Buffer.byteLength(start.prompt, 'utf8')).toBeLessThanOrEqual(48 * 1024 + 4_096);
   });
-
-  it('keeps a compact request and outcome for every turn in a long conversation', () => {
-    const many = canonicalRecord({
-      id: 'long-history', route: 'local', accountId: null, provider: 'anthropic', model: 'opus', nativeHarness: 'claude', effort: 'high',
-      createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
-      messages: Array.from({ length: 1_420 }, (_, index) => [
-        { role: 'user' as const, content: `Request ${index + 1}: preserve this decision ${index}.` },
-        { role: 'assistant' as const, content: `Started work on item ${index + 1}. ${'Detailed intermediate context. '.repeat(30)}Completed item ${index + 1} successfully.` },
-      ]).flat(),
-    } as HarnessSession);
-    const fitted = fitRecord(many, 400 * 1024, { recordReach: { path: '/state/records/long-history.md' } });
-    const bytes = fitted.record.turns.reduce((sum, turn) => sum
-      + Buffer.byteLength(turn.user, 'utf8') + Buffer.byteLength(JSON.stringify(turn.parts), 'utf8'), 0);
-
-    expect(fitted.omitted).toBe(0);
-    expect(fitted.record.turns).toHaveLength(1_420);
-    expect(fitted.summarised).toBeGreaterThan(1_000);
-    expect(fitted.record.turns[0]!.user).toContain('Request 1: preserve this decision 0.');
-    expect(fitted.record.turns[0]!.assistant).toContain('successfully.');
-    expect(fitted.record.turns[0]!.user).toContain('/state/records/long-history.md');
-    expect(fitted.record.turns.at(-1)!.user).toContain('Request 1420: preserve this decision 1419.');
-    expect(bytes).toBeLessThanOrEqual(400 * 1024);
-  });
 });
 
 describe("a writer's version gate", () => {
@@ -280,30 +232,5 @@ describe("a writer's version gate", () => {
     expect(testedVersion(['1.74.1'])({ version: '1.74.3' })).toBe(true);
     expect(testedVersion(['1.74.1'], { exact: true })({ version: '1.74.3' })).toBe(false);
     expect(testedVersion(['1.74.1'], { exact: true })({ version: '1.74.1' })).toBe(true);
-  });
-});
-
-// Whatever of the conversation does not arrive whole is said in the chat.
-describe('what a person is told was carried', () => {
-  const call = { name: 'Bash', label: '$ npm test', status: 'done' as const, files: [], output: ['x'.repeat(2_000)] };
-  const heavy = (() => {
-    const base = canonicalRecord({
-      id: 's3', route: 'local', accountId: null, provider: 'anthropic', model: 'opus', nativeHarness: 'claude', effort: 'high',
-      createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
-      messages: Array.from({ length: 20 }, (_, index) => [
-        { role: 'user' as const, content: `request ${index}` }, { role: 'assistant' as const, content: 'x'.repeat(1000) },
-      ]).flat(),
-    } as HarnessSession);
-    return { ...base, turns: base.turns.map((turn) => ({ ...turn, parts: [...turn.parts, { type: 'tool' as const, call }], tools: [call] })) };
-  })();
-
-  it('counts the turns kept as words only (summarised) and the turns left out', () => {
-    const fitted = fitRecord(heavy, 26_000);
-    expect(fitted.omitted).toBe(0);
-    expect(fitted.summarised).toBeGreaterThan(0);
-    expect(fitted.summarised).toBeLessThan(20);
-    const tight = fitRecord(heavy, 100);
-    expect(tight.omitted).toBeGreaterThan(0);
-    expect(tight.omitted + tight.record.turns.length).toBe(20);
   });
 });

@@ -82,7 +82,7 @@ describe('handing a summarized conversation to the next provider', () => {
     const full = canonicalRecord(session(turns(8)));
     const harness = { command: 'other', displayName: 'Other' } as AiLocalHarnessDefinition;
     const written: string[] = [];
-    const writer = { testedVersions: ['1'], versionOk: () => true, write: async (record: typeof full) => { written.push(JSON.stringify(record.turns.map((turn) => [turn.providerNote ?? '', turn.user]))); return { nativeId: 'n' }; } };
+    const writer = { testedVersions: ['1'], versionOk: () => true, write: async (record: typeof full) => { written.push(JSON.stringify(record.turns.map((turn) => turn.user))); return { nativeId: 'n' }; } };
     await startConversationThread({ record: full, request: 'go on', interrupted: false, harness, workspace: '/w', environment: {}, model: null, writer });
     expect(written[0]).toContain('request number 3');
     expect(written[0]).not.toContain('Opening summarized.');

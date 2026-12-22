@@ -24,7 +24,7 @@
  * of assistant text saying what ran, so the history still says it happened. */
 
 import { randomUUID } from 'node:crypto';
-import { withProviderNote, type CanonicalRecord, type CanonicalToolCall, type CanonicalTurn } from '../../canonical.js';
+import { type CanonicalRecord, type CanonicalToolCall, type CanonicalTurn } from '../../canonical.js';
 import { absolutePath, shellQuote, unrecordedReadNote } from './thread-writer-files.js';
 
 /** The harness command whose calls are already Claude Code's own. */
@@ -292,7 +292,7 @@ function textLine(call: CanonicalToolCall): string {
 }
 
 function userText(turn: CanonicalTurn): string {
-  return withProviderNote(turn, turn.attachments.length ? `${turn.user}\n\nAttached files: ${turn.attachments.join(', ')}` : turn.user);
+  return turn.attachments.length ? `${turn.user}\n\nAttached files: ${turn.attachments.join(', ')}` : turn.user;
 }
 
 
@@ -309,7 +309,7 @@ export function claudeThreadRecords(record: CanonicalRecord, options: ClaudeThre
   const model = options.model ?? DEFAULT_MODEL;
 
   record.turns.forEach((turn, index) => {
-    if (turn.user.trim() || turn.attachments.length || turn.providerNote) entries.push({ user: userText(turn) });
+    if (turn.user.trim() || turn.attachments.length) entries.push({ user: userText(turn) });
     else if (!entries.length) entries.push({ user: '(continued)' });
     const turnModel = turn.origin.model ?? model;
     let blocks: Block[] = [];

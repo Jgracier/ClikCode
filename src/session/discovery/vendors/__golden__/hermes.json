@@ -38,7 +38,7 @@
     },
     {
       "role": "user",
-      "content": "[ClikCode: the following turns ran on Claude Code (claude-sonnet-4-6)]\n\nFix the typo in src/app.ts",
+      "content": "Fix the typo in src/app.ts",
       "timestamp": 1791115200.004
     },
     {

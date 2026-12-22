@@ -16,7 +16,7 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { localHarnessForCommand } from '@clikcode/router/ai-local-harness';
-import { markProviderBoundaries, type CanonicalOrigin, type CanonicalPart, type CanonicalRecord, type CanonicalToolCall, type CanonicalTurn } from '../../canonical.js';
+import { type CanonicalOrigin, type CanonicalPart, type CanonicalRecord, type CanonicalToolCall, type CanonicalTurn } from '../../canonical.js';
 import { nativeSessionStore } from '../registry.js';
 import type { NativeThreadWriteContext } from '../stores.js';
 import { sequentialIds } from './thread-writer-files.js';
@@ -72,10 +72,10 @@ function fixtureRecord(): CanonicalRecord {
       { type: 'text', text: 'Fixed the typo in src/app.ts; no other occurrences.' },
     ], origin('claude', 'anthropic', 'claude-sonnet-4-6')),
   ];
-  return markProviderBoundaries({
+  return {
     version: 1, conversationId: 'conv-1', sessionId: 's-claude', workspace: WORKSPACE, turns,
     touchedFiles: ['src/app.ts'], attachments: [], pendingAttachments: [], openTodos: [],
-  }, 'cursor', (command) => localHarnessForCommand(command)?.displayName);
+  };
 }
 
 function fixedStore() {
@@ -125,8 +125,8 @@ describe('cursor thread writer', () => {
     expect(calls[0].args).toEqual({ command: 'cat notes.txt' });
     expect(calls[1].args).toEqual({ path: `${WORKSPACE}/src/app.ts`, old_string: 'cosnt x = 1;', new_string: 'const x = 1;' });
     expect(messages[0]).toMatchObject({ role: 'user', content: [{ type: 'text', text: expect.stringContaining('PELICAN-73') }] });
-    // The provider switch to Claude is noted on its turn; the fetch is text.
-    expect(JSON.stringify(messages)).toContain('the following turns ran on Claude Code');
+    // A switch of provider is not noted: the thread reads as the receiving vendor's own. The fetch is text.
+    expect(JSON.stringify(messages)).not.toContain('the following turns ran on');
     expect(JSON.stringify(messages)).toContain('[Fetch https://example.com]');
   });
 

@@ -10,15 +10,15 @@
  *
  * Here the turns the agent has not seen are written into that memory as the
  * turns they were -- the request, then the answer with its calls as lines --
- * bounded to what the model's window can carry, with the same note at each
- * change of provider that a written vendor thread gets. */
+ * bounded to what the model's window can carry, exactly as a written vendor
+ * thread gets them. */
 import { ConversationStore } from '../agent/conversation.js';
 import type { ConversationItem } from '../agent/model-client.js';
-import { canonicalRecord, markProviderBoundaries, withProviderNote, type CanonicalTurn } from '../session/canonical.js';
+import { canonicalRecord, type CanonicalTurn } from '../session/canonical.js';
 import type { HarnessSession } from '../session/model.js';
 import { recordReachFor, writeFullRecord } from '../session/full-record.js';
 import { ranNote } from '../agent/ran-note.js';
-import { fitRecord, nativeThreadBudget } from './thread-start.js';
+import { nativeThreadBudget, newestTurnsThatFit } from './thread-start.js';
 import { BYTES_PER_TOKEN } from './transfer.js';
 
 /** Bytes of history the agent is seeded with: half the target model's window, as for any
@@ -48,7 +48,7 @@ export function agentItemsFromTurn(turn: CanonicalTurn): ConversationItem[] {
     }
   }
   if (turn.interrupted) lines.push(INTERRUPTED_NOTE);
-  const request = [withProviderNote(turn, turn.user), turn.attachments.length ? `[Attached files: ${turn.attachments.join(', ')}]` : '']
+  const request = [turn.user, turn.attachments.length ? `[Attached files: ${turn.attachments.join(', ')}]` : '']
     .filter((part) => part.trim()).join('\n\n');
   return [
     { type: 'text', role: 'user', text: `${request || '(no request)'}${ranNote(labels)}` },
@@ -78,7 +78,7 @@ async function noteInterruptedTail(store: ConversationStore, last: CanonicalTurn
  * the conversation's turns it now holds. `receiving` is the provider key the
  * agent's own turns carry (`gateway:gateway`, `clikcode-local:…`). */
 export async function seedAgentConversation(input: {
-  session: HarnessSession; stateDir: string; contextWindow?: number; readableTokens?: number; displayName?: (harness: string) => string | undefined;
+  session: HarnessSession; stateDir: string; contextWindow?: number; readableTokens?: number;
 }): Promise<{ total: number; seeded: number }> {
   const { session } = input;
   // The turn about to run is not a turn yet: only what came before it.
@@ -96,13 +96,11 @@ export async function seedAgentConversation(input: {
     await noteInterruptedTail(store, record.turns.at(-1));
     return { total, seeded: 0 };
   }
-  const receiving = `${session.route}:${session.provider ?? ''}`;
   const missing = { ...record, turns: record.turns.slice(through) };
-  // What does not fit is named with the hindsight tool, which ClikCode's agent
-  // always has; the record file is still written (session/full-record.ts). No
-  // provider's summary stands in for turns (a handoff carries the conversation).
+  // The turns it has not seen, as they happened: the newest that fit, never summarised.
+  // What does not fit is named with the hindsight tool, which ClikCode's agent always has.
   const recordReach = recordReachFor(true, await writeFullRecord(session, input.stateDir));
-  const fitted = fitRecord(markProviderBoundaries(missing, receiving, input.displayName), agentSeedBudget(input.contextWindow, input.readableTokens), recordReach ? { recordReach } : {});
+  const fitted = newestTurnsThatFit(missing, agentSeedBudget(input.contextWindow, input.readableTokens), recordReach);
   await store.append(...fitted.record.turns.flatMap(agentItemsFromTurn));
   return { total, seeded: missing.turns.length };
 }
