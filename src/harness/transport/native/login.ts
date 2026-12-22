@@ -3,6 +3,7 @@
  * withSignInScreen -- the CLI's, the VS Code panel's -- or, with none, plain
  * stdin/stdout (`clikcode accounts login` from a shell). */
 
+import { singleFlightSignIn } from './sign-in-single-flight.js';
 import { lifecycle, quiet } from '../../../runtime/lifecycle-log.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createInterface } from 'node:readline/promises';
@@ -70,10 +71,23 @@ function plainSignInScreen(name: string, environment: NodeJS.ProcessEnv = proces
 }
 
 /** Sign in to a harness through its own login, on ClikCode's screen. */
+/** One sign-in per account at a time (sign-in-single-flight.ts) for a vendor whose credential can be read back from disk: a second
+ * request -- another window, the phone bridge -- joins the one under way and uses what it leaves. Any other vendor runs as asked. */
+async function signInOnce(spec: NativeHarnessSpec, envOverrides: Record<string, string>, run: () => Promise<void>): Promise<void> {
+  if (!spec.authFiles?.length || spec.loginKeyCommand) { await run(); return; }
+  const harness = localHarnessForCommand(spec.command);
+  const profile = harness?.profileEnv ? envOverrides[harness.profileEnv] ?? '' : '';
+  const began = await authFilesStamp(spec, envOverrides);
+  await singleFlightSignIn({
+    key: `${spec.command}|${profile}`, displayName: spec.displayName, signal: screens.getStore()?.signal,
+    landedSince: async () => (await authFilesStamp(spec, envOverrides)) !== began && await authFilePresent(spec, envOverrides),
+  }, run);
+}
+
 export async function loginNativeHarness(spec: NativeHarnessSpec, envOverrides: Readonly<Record<string, string>> = {}): Promise<void> {
   lifecycle('signin.start', { harness: spec.command });
   try {
-    await loginNativeHarnessInner(spec, envOverrides);
+    await signInOnce(spec, envOverrides, () => loginNativeHarnessInner(spec, envOverrides));
     // "Signed in" is the vendor's word; the credential being there for this account is the proof (a Mac login the vendor could not save
     // to the Keychain ends well and stores nothing).
     const harness = localHarnessForCommand(spec.command);
