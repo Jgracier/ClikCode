@@ -13,6 +13,8 @@ import { TaskListTracker } from '../protocol/plan-events.js';
 import { nativeSessionIdsFromValues } from '../protocol/session-ids.js';
 import { nativeUsageFromValue, StreamUsageTally, type TurnUsage } from '../protocol/turn-usage.js';
 import { COMPACTED, COMPACTING } from '../../turn/compaction.js';
+import { vendorCompactionFacts } from './compaction-facts.js';
+import type { VendorCompactionFacts } from './turn-observer.js';
 
 interface NativeResponseUpdate { text: string; mode: 'append' | 'replace' }
 type Json = Record<string, unknown>;
@@ -286,6 +288,8 @@ interface ParsedHarnessLine {
   phase?: string;
   /** Something the user is told beside the answer (the context was compacted). */
   notice?: string;
+  /** The vendor's own record of that compaction (Claude's `compact_metadata`). */
+  compaction?: VendorCompactionFacts;
   /** The turn's usage so far, when this line changed it. */
   usage?: TurnUsage;
   sessionId?: string;
@@ -372,7 +376,8 @@ function parseHarnessValue(harness: AiLocalHarnessDefinition, value: Json, turn:
     ...(result ? { result } : {}),
     ...(response ? { response } : {}),
     ...(activities.length ? { activity: activities[0], activities } : {}),
-    ...(phase ? { phase } : {}), ...(compaction?.notice ? { notice: compaction.notice } : {}), ...(usage ? { usage } : {}),
+    ...(phase ? { phase } : {}), ...(compaction?.notice ? { notice: compaction.notice } : {}),
+    ...(compaction?.facts ? { compaction: compaction.facts } : {}), ...(usage ? { usage } : {}),
     ...(sessionId ? { sessionId } : {}), ...(error ? { error } : {}),
   };
 }
@@ -381,16 +386,19 @@ function parseHarnessValue(harness: AiLocalHarnessDefinition, value: Json, turn:
  * `system/status` with `status: "compacting"` while it works, and
  * `system/compact_boundary` (with `compact_metadata`) at the point the
  * history was replaced by a summary. Read for every Claude-shaped harness. */
-function claudeCompaction(value: Json): { phase?: string; notice?: string } | undefined {
+function claudeCompaction(value: Json): { phase?: string; notice?: string; facts?: VendorCompactionFacts } | undefined {
   if (value.type !== 'system' || typeof value.parent_tool_use_id === 'string') return undefined;
-  if (value.subtype === 'compact_boundary') return { notice: COMPACTED };
+  if (value.subtype === 'compact_boundary') {
+    const facts = vendorCompactionFacts(value.compact_metadata);
+    return { notice: COMPACTED, ...(facts ? { facts } : {}) };
+  }
   if (value.subtype === 'status' && value.status === 'compacting') return { phase: COMPACTING };
   return undefined;
 }
 
 /** Pi's json mode says when it compacts at its own threshold: `compaction_start`, then
  * `compaction_end` with the `result` (null when it was aborted or failed). */
-function piCompaction(value: Json): { phase?: string; notice?: string } | undefined {
+function piCompaction(value: Json): { phase?: string; notice?: string; facts?: VendorCompactionFacts } | undefined {
   if (value.type === 'compaction_start') return { phase: COMPACTING };
   if (value.type === 'compaction_end' && value.result && !value.aborted) return { notice: COMPACTED };
   return undefined;

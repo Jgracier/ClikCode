@@ -3,12 +3,13 @@
 import { diagnostic, lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { COMPACTED, compactSetting, contextTokens, nextCompactionRecord, noteContextStep, noteVendorFloor, overWindow } from './compaction.js';
 import { knownVendorMeasures, rememberVendorMeasure } from './vendor-floors.js';
+import { noteVendorCompactionFacts } from './vendor-compaction.js';
 import { addToTally, emptyTally, noteShadowReading, noteVendorCompaction, vendorDefaultTrigger, type ContextTally } from './context-shadow.js';
 import { catalogContextWindow } from '../harness/accounts/model-catalog.js';
 import { markTurn } from '../runtime/turn-latency.js';
 import type { ApprovalPreview } from '../tui/render/approval-block.js';
 import type { HarnessActivityEvent } from '../harness/prompter.js';
-import type { HarnessAvailableCommand, HarnessPlanEntry, HarnessTurnObserver } from '../harness/events/turn-observer.js';
+import type { HarnessAvailableCommand, HarnessPlanEntry, HarnessTurnObserver, VendorCompactionFacts } from '../harness/events/turn-observer.js';
 import { withWorkspacePaths } from '../harness/protocol/activity-view.js';
 import type { TurnUsage } from '../harness/protocol/turn-usage.js';
 import { thoughtLabel } from '../harness/protocol/activity-events.js';
@@ -54,7 +55,11 @@ export function createVendorObserver(ctx: VendorTurnContext) {
   // The same readings as the vendor's default compaction would have left them (context-shadow.ts).
   let tally: ContextTally = emptyTally();
   const claudeWindow = harness.compactThreshold?.unit === 'claude-window';
-  const defaultTrigger = (): number | undefined => vendorDefaultTrigger(turnUsage?.contextWindow || catalogWindow || knownVendorMeasures(harness.command, ctx.model).window, claudeWindow);
+  // Where the vendor compacts by itself: observed from its own compaction records (vendor-compaction.ts).
+  const defaultTrigger = (): number | undefined => {
+    const known = knownVendorMeasures(harness.command, ctx.model);
+    return vendorDefaultTrigger(turnUsage?.contextWindow || catalogWindow || known.window, claudeWindow, known.trigger);
+  };
   const noteShadow = (used: number): void => {
     // The shadow is what ClikCode's own threshold took out. With compaction off there is none: each
     // call reads what it would have, and nothing is kept on the conversation for it -- it changed on
@@ -194,6 +199,10 @@ export function createVendorObserver(ctx: VendorTurnContext) {
       }
       if (!compacting) prompter?.activity(message);
     },
+    onCompaction: (facts: VendorCompactionFacts) => noteVendorCompactionFacts({
+      harness: harness.command, model: ctx.model, conversation: session.id, settings: ctx.state.globalSettings,
+      window: turnUsage?.contextWindow || catalogWindow,
+    }, facts),
     onPlan: (entries: readonly HarnessPlanEntry[]) => {
       // Kept on the session too: a provider taking the conversation over is
       // told the todos still open (session/canonical.ts).

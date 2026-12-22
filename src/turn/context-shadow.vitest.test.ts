@@ -9,6 +9,12 @@ describe('context shadow', () => {
     expect(vendorDefaultTrigger(undefined, false)).toBeUndefined();
   });
 
+  it('takes where the vendor was observed to compact over any default', () => {
+    // Claude Code 2.1.337 on a 1M window compacted at ~367k, not at 967k.
+    expect(vendorDefaultTrigger(1_000_000, true, 367_114)).toBe(367_114);
+    expect(vendorDefaultTrigger(undefined, true, 367_114)).toBe(367_114);
+  });
+
   it('carries what a vendor compaction removed, reading its first boundary as the summary', () => {
     const shadow: ContextShadow = { removed: 0 };
     expect(noteShadowReading(shadow, 90_000, undefined, 360_000)).toBe(90_000);

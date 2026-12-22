@@ -1,5 +1,5 @@
 /** What a conversation would have carried had ClikCode left compaction to the vendor's default
- * (its own trigger near the top of the window): the "without auto-tune" side of `clikcode usage`.
+ * (its own trigger, as observed: vendorDefaultTrigger): the "without auto-tune" side of `clikcode usage`.
  *
  * Every model call reads the whole context, so a turn's input is about the sum of its calls'
  * context readings. The shadow is that reading plus everything ClikCode's earlier compactions took
@@ -28,14 +28,20 @@ export interface ContextTally {
   compactedEarly?: true;
 }
 
-/** Claude Code's room for its summary: min(output limit, 20k) + a 13k buffer (compaction.ts). */
+/** The documented defaults, for a model whose own automatic compaction has never been observed.
+ * Claude Code: its window less its summary's room, min(output limit, 20k) + a 13k buffer
+ * (compaction.ts) -- but its auto-compact window is the server's and the release's to pick (2.1.337
+ * lowered 1M models to 400k), so an observed point always replaces this. Other vendors: about 90%
+ * of the window (Codex's auto-compact limit, opencode, Gemini). */
 const CLAUDE_SUMMARY_ROOM = 33_000;
-/** Other vendors' default: about 90% of the window (Codex's auto-compact limit, opencode, Gemini). */
 const DEFAULT_TRIGGER_SHARE = 0.9;
 
-/** Where the vendor would have compacted by itself, for a model whose window is `window`. Undefined
- * without a window: then the shadow follows the real context and nothing is claimed as saved. */
-export function vendorDefaultTrigger(window: number | undefined, claudeWindow: boolean): number | undefined {
+/** Where the vendor would have compacted by itself: `observed`, the point its own compaction records
+ * put it at for this harness and model (turn/vendor-floors.ts `trigger`), else the documented default
+ * for a model whose window is `window`. Undefined with neither: then the shadow follows the real
+ * context and nothing is claimed as saved. */
+export function vendorDefaultTrigger(window: number | undefined, claudeWindow: boolean, observed?: number): number | undefined {
+  if (observed && observed > 0) return observed;
   if (!window || window <= 0) return undefined;
   return claudeWindow ? Math.max(window - CLAUDE_SUMMARY_ROOM, Math.round(window / 2)) : Math.round(window * DEFAULT_TRIGGER_SHARE);
 }

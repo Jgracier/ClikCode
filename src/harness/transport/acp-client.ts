@@ -39,6 +39,7 @@ import { classifyEvidence } from '../../turn/account-evidence.js';
 import { ACP_AUTH_REQUIRED_CODE } from '../../turn/failover.js';
 import { outputGuardHooks } from './output-guard.js';
 import { COMPACTED, COMPACTING, claudeCompactSettings, compactFailedLine } from '../../turn/compaction.js';
+import { vendorCompactionFacts } from '../events/compaction-facts.js';
 
 type Json = Record<string, any>;
 
@@ -1611,6 +1612,10 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
     // The vendor compacting itself mid-turn (its own threshold, set to ClikCode's: turn/compaction.ts)
     // reads as ClikCode's words. A `/compact` the person asked for keeps its row: its failure is read there.
     const compaction = acpVendorCompaction(update);
+    // Claude Code's own record of it (trigger, context before and after) rides the row's rawOutput,
+    // after its completion: for every compaction, the person's `/compact` too.
+    const facts = compaction ? vendorCompactionFacts(update.rawOutput) : undefined;
+    if (facts) input.onCompaction?.(facts);
     const manualCompaction = this.turn?.input.acp?.compactCommand;
     if (compaction && !(target === this.turn && manualCompaction && this.turn.input.prompt.startsWith(manualCompaction.prompt))) {
       if (compaction === 'running') input.onPhase?.(COMPACTING);

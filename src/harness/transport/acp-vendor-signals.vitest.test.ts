@@ -80,7 +80,12 @@ describe('ACP status updates and extension notifications', () => {
 
   it('reads a vendor compacting itself mid-turn, shown as a tool call, as "Compacting…" and "Compacted" (Claude Code, Vibe, Junie)', async () => {
     const activity: Array<Record<string, unknown>> = [];
+    const facts: Array<Record<string, unknown>> = [];
     const { notices, phases } = await run({ steps: [
+      // claude-agent-acp 0.115: `completed` first, then the boundary's facts on a status-less update.
+      update({ sessionUpdate: 'tool_call', toolCallId: 'k0', title: 'Compact conversation', kind: 'think', status: 'in_progress', _meta: { claudeCode: { toolName: 'compact' } } }),
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'k0', status: 'completed', _meta: { claudeCode: { toolName: 'compact' } } }),
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'k0', rawOutput: { trigger: 'automatic', preTokens: 367_114, postTokens: 17_418, durationMs: 61_000 }, _meta: { claudeCode: { toolName: 'compact' } } }),
       update({ sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Compact conversation', kind: 'think', status: 'in_progress', _meta: { claudeCode: { toolName: 'compact' } } }),
       // Told again with no status: not a row (it was one named "tool" that nothing ever ended).
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', _meta: { claudeCode: { toolName: 'compact' } } }),
@@ -88,10 +93,12 @@ describe('ACP status updates and extension notifications', () => {
       update({ sessionUpdate: 'tool_call', toolCallId: 'v1', title: 'Compacting context', kind: 'think', status: 'in_progress', _meta: { checkpoint_kind: 'compaction' } }),
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'completed', _meta: { checkpoint_kind: 'compaction' } }),
       update({ sessionUpdate: 'tool_call', toolCallId: 'j1', title: 'Context compaction', kind: 'think', status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'Compaction failed: out of usage' } }], _meta: { jetbrains: { contextCompaction: { trigger: 'auto' } } } }),
-    ] }, { onActivity: (event: Record<string, unknown>) => activity.push(event) });
-    expect(phases).toEqual(['Compacting…', 'Compacting…']);
-    expect(notices).toEqual(['Compacted', 'Compacted', 'Could not compact: out of usage']);
+    ] }, { onActivity: (event: Record<string, unknown>) => activity.push(event), onCompaction: (event: Record<string, unknown>) => facts.push(event) });
+    expect(phases).toEqual(['Compacting…', 'Compacting…', 'Compacting…']);
+    expect(notices).toEqual(['Compacted', 'Compacted', 'Compacted', 'Could not compact: out of usage']);
     expect(activity).toEqual([]);
+    // Claude Code's own record of each, in its own numbers; Vibe and Junie state none ClikCode reads.
+    expect(facts).toEqual([{ trigger: 'auto', preTokens: 367_114, postTokens: 17_418 }, { trigger: 'auto', preTokens: 150_100 }]);
   });
 
   it("keeps a background Agent's row running past its launch call, until its own task_notification", async () => {

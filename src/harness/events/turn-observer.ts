@@ -41,6 +41,15 @@ export interface HarnessAvailableCommand {
   hint?: string;
 }
 
+/** A vendor's compaction as the vendor states it. `auto`: its own threshold; `idle`: the ACP adapter
+ * compacting an idle conversation before its prompt cache expires (claude-agent-acp
+ * idle-compaction.js); `manual`: a `/compact`. Tokens are the vendor's own count. */
+export interface VendorCompactionFacts {
+  trigger: 'auto' | 'idle' | 'manual';
+  preTokens?: number;
+  postTokens?: number;
+}
+
 /** The turn's reporting surface. Implemented by the caller, called by the
  * transport. Ordering is the transport's: these are notifications, not a
  * protocol. */
@@ -63,6 +72,10 @@ export interface HarnessTurnObserver {
   /** Something about the turn the user should be told beside the answer: the
    * vendor substituting another model, compacting the conversation. */
   onNotice?: (message: string) => void;
+  /** The vendor's own record of a compaction it made (Claude Code's `compact_boundary`): what
+   * started it and the context before and after. Comes beside the "Compacted" notice, not instead
+   * of it -- over ACP after it (claude-agent-acp enriches the finished row with these). */
+  onCompaction?: (facts: VendorCompactionFacts) => void;
   /** What the vendor says is still running in the background, each time that
    * changes: a level, not an edge, and only the kinds the record names (0 is
    * "none"; see protocol/background-agents.ts). The turn's end says `Waiting
