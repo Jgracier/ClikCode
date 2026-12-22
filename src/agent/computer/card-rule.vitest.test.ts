@@ -1,9 +1,9 @@
-/** The standing card rule: a card only where nothing is charged until used, never for something that repeats. */
+/** The standing card rule: a page that names a charge is never offered a card; nothing on a page approves one. */
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { chargeTerms, MAX_RULE_USES_PER_DAY, recordCardUse, ruleAllowsCard, setCardRule } from './card-rule.js';
+import { cardRule, cardUses, chargeTerms, recordCardUse, setCardRule } from './card-rule.js';
 
 describe('what a payment page says it charges', () => {
   it.each([
@@ -38,26 +38,14 @@ describe('what a payment page says it charges', () => {
 });
 
 describe('the standing rule', () => {
-  it('is off until set, and stops after the day\'s cap', async () => {
+  it('is off until set; the page\'s words never approve a card, they only rule one out', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-card-rule-'));
-    const page = 'Your card is not charged. No charge today.';
-    expect((await ruleAllowsCard(dir, page)).allowed).toBe(false);
-    await setCardRule(dir, 'usage-only');
-    expect((await ruleAllowsCard(dir, page)).allowed).toBe(true);
-    const now = Date.parse('2026-11-16T12:00:00Z');
-    for (let i = 0; i < MAX_RULE_USES_PER_DAY; i++) await recordCardUse(dir, { at: new Date(now).toISOString(), host: 'a.example', card: 'Visa', why: 'test' });
-    expect(await ruleAllowsCard(dir, page, now)).toMatchObject({ allowed: false, why: expect.stringMatching(/spent/) });
-    await fs.rm(dir, { recursive: true, force: true });
-  });
-
-  it('allows no card when today\'s uses cannot be read (the cap cannot be checked)', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-card-rule-'));
-    const page = 'Your card is not charged. No charge today.';
-    await setCardRule(dir, 'usage-only');
-    await recordCardUse(dir, { at: new Date().toISOString(), host: 'a.example', card: 'Visa', why: 'test' });
-    const uses = path.join(dir, 'computer', 'card-uses.jsonl');
-    await fs.chmod(uses, 0o200);
-    try { expect(await ruleAllowsCard(dir, page)).toMatchObject({ allowed: false, why: expect.stringMatching(/cannot be read/) }); }
-    finally { await fs.chmod(uses, 0o600); await fs.rm(dir, { recursive: true, force: true }); }
+    try {
+      expect(await cardRule(dir)).toBe('off');
+      await setCardRule(dir, 'usage-only');
+      expect(await cardRule(dir)).toBe('usage-only');
+      await recordCardUse(dir, { at: '2026-11-16T12:00:00.000Z', host: 'a.example', card: 'Visa', why: 'approved by the user' });
+      expect(await cardUses(dir)).toEqual([{ at: '2026-11-16T12:00:00.000Z', host: 'a.example', card: 'Visa', why: 'approved by the user' }]);
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
   });
 });

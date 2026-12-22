@@ -605,18 +605,18 @@ export async function computerSms(setting: string | undefined): Promise<void> {
   process.stdout.write(where ? `Texted codes are read from ${where}.${check ? ` ${check}` : ''}\n` : 'No phone is set up to read texted codes. Run: clikcode computer sms twilio:+<number>:<account sid>, or clikcode computer sms <user@host>\n');
 }
 
-/** `clikcode computer cards [usage-only|off|uses]`: the standing rule for cards in unattended sign-ups (agent/computer/card-rule.ts). */
+/** `clikcode computer cards [usage-only|off|uses]`: the standing rule for cards (agent/computer/card-rule.ts), and the uses approved. */
 export async function computerCards(setting: string | undefined): Promise<void> {
   const dir = stateDirectory();
-  const { cardRule, cardUses, setCardRule, MAX_RULE_USES_PER_DAY } = await import('../agent/computer/card-rule.js');
+  const { cardRule, cardUses, setCardRule } = await import('../agent/computer/card-rule.js');
   if (setting === 'usage-only' || setting === 'off') await setCardRule(dir, setting);
   else if (setting && setting !== 'uses') throw new Error('Say usage-only, off or uses: clikcode computer cards usage-only');
   const rule = await cardRule(dir);
   const uses = setting === 'uses' ? await cardUses(dir) : [];
   if (isJsonDefaultMode()) return emitResult({ computer: { cardRule: rule, ...(setting === 'uses' ? { uses } : {}) } });
   process.stdout.write(rule === 'usage-only'
-    ? `Cards: a saved card may go into a payment page with no prompt when the page itself says nothing is charged until something is used, and names no subscription, renewal or amount due today; at most ${MAX_RULE_USES_PER_DAY} a day, each written down (clikcode computer cards uses). Turn off with: clikcode computer cards off\n`
-    : 'Cards: every use needs your approval in a private prompt, and none in an unattended run. Turn on the standing rule with: clikcode computer cards usage-only\n');
+    ? 'Cards: you are asked before each use, in a private prompt, and only on a payment page that says nothing is charged and names no subscription, renewal, usage billing or amount due today; any other page gets no card and you are not asked. None in an unattended run. Each use is written down (clikcode computer cards uses). Turn off with: clikcode computer cards off\n'
+    : 'Cards: every use needs your approval in a private prompt, and none in an unattended run. Each use is written down (clikcode computer cards uses). Only ask on pages that say nothing is charged: clikcode computer cards usage-only\n');
   for (const use of uses) process.stdout.write(`  ${use.at.slice(0, 16)}  ${use.host}  ${use.card}  ${use.why}\n`);
 }
 

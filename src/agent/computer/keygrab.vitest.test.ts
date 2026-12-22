@@ -824,21 +824,10 @@ describe('a payment page', () => {
     'https://vendor.example/keys': { text: 'API keys', controls: ['Create API key'], on: { 'Create API key': 'https://vendor.example/keys/made' } },
     'https://vendor.example/keys/made': { text: 'Your new key', controls: ['Copy'], key: true },
   };
-  it('is filled from the saved card and passed when the standing rule allows it, once', async () => {
-    const site = fakeSite(pages);
-    let asked = 0;
-    const done = await runKeygrab({ ...site.port, cardAllowed: async () => { asked++; return true; } }, { id: 'acme', url: 'https://vendor.example/', sleep: async () => undefined });
-    expect(site.filled).toEqual([['Card number', undefined], ['Expiry', undefined], ['CVC', undefined]]);
-    expect(site.log).toContain('click Continue');
-    expect(asked).toBe(1);
-    expect(done).toMatchObject({ ok: true });
-  });
-  it('stays the person\'s step when the rule does not allow it, or there is no rule', async () => {
-    const refused = fakeSite(pages);
-    expect(await runKeygrab({ ...refused.port, cardAllowed: async () => false }, { id: 'acme', url: 'https://vendor.example/', sleep: async () => undefined })).toMatchObject({ ok: false, stop: { kind: 'payment' } });
-    expect(refused.filled).toEqual([]);
+  it('is the person\'s step: the runner never types a card on the page\'s word', async () => {
     const none = fakeSite(pages);
     expect(await runKeygrab(none.port, { id: 'acme', url: 'https://vendor.example/', sleep: async () => undefined })).toMatchObject({ ok: false, stop: { kind: 'payment' } });
+    expect(none.filled).toEqual([]);
   });
 });
 

@@ -1216,34 +1216,30 @@ async function showsCardNumberBox(page: Page): Promise<boolean> {
 /**
  * The card a payment form on `host` may be filled from, or the reason it gets none. A card is typed into a page only when the
  * person says so: one private prompt names the site and the card (the picker a wallet shows), and the answer covers the same
- * form's other boxes for CARD_APPROVAL_MS. Never in an unattended run, and never in a chat that cannot ask privately: both
- * leave the boxes empty and say why. Nothing here shows the agent a number or a code.
+ * form's other boxes for CARD_APPROVAL_MS. The page's own words never approve a card (they are the vendor's, and say anything):
+ * under the person's standing rule (`clikcode computer cards usage-only`) they can only rule one out, so a page that names a
+ * charge is refused without asking. Never in an unattended run, and never in a chat that cannot ask privately: both leave the
+ * boxes empty and say why. Each approved use is written down. Nothing here shows the agent a number or a code.
  */
-async function approvedCard(ctx: ToolContext, host: string, prompt: <T>(wait: () => Promise<T>) => Promise<T>, pageText = ''): Promise<{ card: SavedCard; ruled?: string } | { refused: string }> {
+async function approvedCard(ctx: ToolContext, host: string, prompt: <T>(wait: () => Promise<T>) => Promise<T>, pageText = ''): Promise<{ card: SavedCard } | { refused: string }> {
   const cards = (await listCards(ctx.stateDir)).filter(card => !cardExpired(card));
   if (!cards.length) return { refused: 'no payment card is saved (or the saved ones have expired). The user adds one with: account_use action card, ask: true' };
-  // The user's standing rule (clikcode computer cards usage-only): a page that itself says nothing is charged until something is
-  // used, and names no recurring charge, gets the first saved card with no prompt. Every such use is written down.
-  const { ruleAllowsCard, recordCardUse } = await import('../computer/card-rule.js');
-  const rule = await ruleAllowsCard(ctx.stateDir, pageText);
-  if (rule.allowed) {
-    const card = cards[0]!;
-    // The log keeps the page's own wording and the brand: never the number, expiry or last digits.
-    await recordCardUse(ctx.stateDir, { at: new Date().toISOString(), host, card: card.brand, why: rule.quote ?? rule.why });
-    cardApprovals.set(`${ctx.stateDir}|${host}`, { cardId: card.id, until: Date.now() + CARD_APPROVAL_MS });
-    return { card, ruled: rule.quote ?? rule.why };
-  }
-  if (await unattendedEnabled(ctx.stateDir)) return { refused: `a payment card is used in an unattended run only under the standing rule, and here ${rule.why}` };
-  if (!ctx.requestPrivateLogin) return { refused: 'a payment card is used only with the user\'s approval, and this chat cannot ask them privately' };
   const key = `${ctx.stateDir}|${host}`;
   const standing = cardApprovals.get(key);
   const still = standing && standing.until > Date.now() ? cards.find(card => card.id === standing.cardId) : undefined;
   if (still) return { card: still };
+  const { cardRule, chargeTerms, recordCardUse } = await import('../computer/card-rule.js');
+  const terms = await cardRule(ctx.stateDir) === 'usage-only' ? chargeTerms(pageText) : undefined;
+  if (terms && !terms.allowed) return { refused: `under the user's standing card rule a card goes only into a page that says nothing is charged, now or later, and here ${terms.why}` };
+  if (await unattendedEnabled(ctx.stateDir)) return { refused: 'a payment card is typed only with the user\'s approval, which an unattended run cannot ask for' };
+  if (!ctx.requestPrivateLogin) return { refused: 'a payment card is used only with the user\'s approval, and this chat cannot ask them privately' };
   const labels = cards.map(card => `Use ${describeCard(card)}`);
   const answer = await prompt(() => ctx.requestPrivateLogin!(`https://${host}`, [{ index: -1, key: 'card', label: `Type a saved card into ${host}?`, kind: 'choice', required: true, options: [...labels, NO_CARD] }], ctx.signal));
   const card = cards[labels.indexOf(answer?.card ?? '')];
   if (!card) return { refused: 'the user did not approve using a card on this site' };
   cardApprovals.set(key, { cardId: card.id, until: Date.now() + CARD_APPROVAL_MS });
+  // The log keeps the page's own wording and the brand: never the number, expiry or last digits.
+  await recordCardUse(ctx.stateDir, { at: new Date().toISOString(), host, card: card.brand, why: terms?.quote ?? 'approved by the user' });
   return { card };
 }
 
@@ -1410,7 +1406,7 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
       if (!value) { skipped.set(field.step, `${name} left empty: the saved card has no value for it.`); continue; }
       if (cardKind === 'number' || cardKind === 'code') registerSecret(value);
       values.set(field.step, value);
-      if (!usedCard) { usedCard = true; report.push(card.ruled ? `Filled from the saved ${chosen.brand} card under the standing card rule. The page's own wording, the evidence that nothing is charged now or later: "${card.ruled}". The number and security code were not shown to you.` : `Filled from the saved card ${describeCard(chosen)}, which the user approved for this site. The number and security code were not shown to you.`); }
+      if (!usedCard) { usedCard = true; report.push(`Filled from the saved card ${describeCard(chosen)}, which the user approved for this site. The number and security code were not shown to you.`); }
       continue;
     }
     if (field.password && generated) { values.set(field.step, generated); continue; }

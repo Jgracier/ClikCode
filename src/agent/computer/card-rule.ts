@@ -1,20 +1,17 @@
-/** The user's standing rule for a card in an unattended sign-up (2026-11-16, made exact 2026-12-12: "if a vendor needs a card only to sign up
- * and no money will be spent, fill it in; if it is not clear, or a charge is possible at any point, do not enter it"). A saved card is typed
- * with no prompt only when the page itself SAYS nothing is charged, and names nothing that could charge later: no subscription or renewal, no
- * trial that turns into a plan, no usage, overage or pay-as-you-go billing, no automatic upgrade or top-up, no amount due today. A page that
- * only says "verify your card" says nothing about later charges, so it is not enough. Anything else is the person's to approve. A few uses a
- * day at most; each is written down with the page's own wording and never with the card's number, expiry or last digits. */
-import { check, swallowed, type Check } from '../../runtime/lifecycle-log.js';
+/** The user's standing rule for cards (2026-11-16, made exact 2026-12-12: "if a vendor needs a card only to sign up and no money will be
+ * spent, fill it in; if it is not clear, or a charge is possible at any point, do not enter it"). The page's words are the vendor's, and
+ * a page can say anything: they never approve a card. What they can do is rule one out. With the rule on, a page is offered a card only
+ * when it SAYS nothing is charged and names nothing that could charge later -- no subscription or renewal, no trial that turns into a
+ * plan, no usage, overage or pay-as-you-go billing, no automatic upgrade or top-up, no amount due today; a page that only says "verify
+ * your card" is not enough -- and even then the person approves it in a private prompt. Each approved use is written down with the
+ * page's own wording, never with the card's number, expiry or last digits. */
+import { swallowed } from '../../runtime/lifecycle-log.js';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { objectOrEmpty, updateJsonFile } from '../../session/store/json-file.js';
 import { computerSettingsPath } from './settings.js';
 
 export type CardRule = 'usage-only' | 'off';
-/** Most rule-approved card uses in one day. Raised from 6 to 60 on 2026-12-06 (owner: a card on file is what many free sign-ups want, and a
- * connector line publishing at volume met the cap within hours); the wording rules still decide each use, and every use is logged. */
-export const MAX_RULE_USES_PER_DAY = 60;
-
 export async function cardRule(stateDir: string): Promise<CardRule> {
   try { return (JSON.parse(await readFile(computerSettingsPath(stateDir), 'utf8')) as { cardRule?: unknown }).cardRule === 'usage-only' ? 'usage-only' : 'off'; }
   catch (error) { swallowed('agent/computer/card-rule', error); return 'off'; } // unreadable: off, the side that never uses a card
@@ -61,15 +58,9 @@ export function chargeTerms(pageText: string): ChargeTerms {
   return { allowed: true, why: `the page says "${free[0].trim()}" and names no recurring, usage, trial or upgrade charge`, quote: around(text, free.index, free[0].length).slice(0, 220) };
 }
 
-/** One rule-approved use. `card` is the brand only (never digits or expiry); `why` is the page's own wording, the evidence for this use. */
+/** One card use the person approved. `card` is the brand only (never digits or expiry); `why` is the page's own wording, when it said any. */
 export interface CardUse { at: string; host: string; card: string; why: string }
 const usesPath = (stateDir: string): string => path.join(stateDir, 'computer', 'card-uses.jsonl');
-
-/** How many rule-approved uses today (UTC): none when no use was ever recorded; unknown when the record cannot be read. */
-export async function ruleUsesToday(stateDir: string, now = Date.now()): Promise<Check<number>> {
-  const day = new Date(now).toISOString().slice(0, 10);
-  return check('agent/computer/card-rule', readFile(usesPath(stateDir), 'utf8').then(text => text.split('\n').filter(line => line.includes(`"at":"${day}`)).length), { absentAs: 0 });
-}
 
 export async function recordCardUse(stateDir: string, use: CardUse): Promise<void> {
   await mkdir(path.dirname(usesPath(stateDir)), { recursive: true, mode: 0o700 });
@@ -80,14 +71,4 @@ export async function cardUses(stateDir: string): Promise<CardUse[]> {
   // None recorded: []. One that cannot be read is not 'never used': its error stands.
   const text = await readFile(usesPath(stateDir), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return ''; throw error; });
   return text.split('\n').filter(Boolean).flatMap(line => { try { return [JSON.parse(line) as CardUse]; } catch { return []; } }); // fallback-ok: a torn line is skipped
-}
-
-/** May a card go into this payment page with no prompt? Only with the rule on, under today's cap, and when the page's own words allow it. */
-export async function ruleAllowsCard(stateDir: string, pageText: string, now = Date.now()): Promise<ChargeTerms> {
-  if (await cardRule(stateDir) !== 'usage-only') return { allowed: false, why: 'no standing card rule is set' };
-  // Today's uses unknown: no card, since the cap cannot be checked.
-  const used = await ruleUsesToday(stateDir, now);
-  if (!used.known) return { allowed: false, why: `today's card uses cannot be read (${used.reason}), so the standing rule's cap cannot be checked` };
-  if (used.value >= MAX_RULE_USES_PER_DAY) return { allowed: false, why: `the standing rule's ${MAX_RULE_USES_PER_DAY} card uses for today are spent` };
-  return chargeTerms(pageText);
 }
