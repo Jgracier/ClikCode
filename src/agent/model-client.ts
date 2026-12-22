@@ -217,6 +217,8 @@ export interface AgentTurnInput {
   onApproval?: (title: string, detail?: string, rule?: string, preview?: import('../tui/render/approval-block.js').ApprovalPreview) => Promise<boolean | 'always'>;
   /** Credential fields go from the terminal/panel to the local vault, never into model context. */
   onPrivateSecret?: (name: string, hint: string, signal?: AbortSignal) => Promise<string | undefined>;
+  /** ToolContext.signInMcp. */
+  onMcpSignIn?: (server: string, signal?: AbortSignal) => Promise<boolean>;
   onPrivateLogin?: (site: string, fields: readonly import('./computer/login-fields.js').LoginField[], signal?: AbortSignal) => Promise<Record<string, string> | undefined>;
   /** Published while the turn can be steered, and with nothing when it cannot (live-input.ts SteerPort). */
   onSteerReady?: (port?: import('../turn/live-input.js').SteerPort) => void;

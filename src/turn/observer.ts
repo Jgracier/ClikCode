@@ -82,4 +82,6 @@ export type SignInRequest =
   /** A vendor's own login. `command`: the harness, resolved again where it runs. */
   | { kind?: 'vendor'; command: string; argv: readonly string[]; environment: Record<string, string>; name: string; provider?: string }
   /** The Gateway's device sign-in (gateway/sign-in-for-turn.ts). */
-  | { kind: 'gateway'; name: string };
+  | { kind: 'gateway'; name: string }
+  /** An MCP server of ClikCode's own agent (agent/mcp/oauth.ts): `name` is the server's, as `clikcode mcp login <name>` takes it. */
+  | { kind: 'mcp'; name: string };

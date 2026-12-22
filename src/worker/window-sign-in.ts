@@ -1,5 +1,5 @@
 /** A sign-in the worker asked a window to run (`sign-in-request`: a vendor's
- * login, or the Gateway's), the same
+ * login, the Gateway's, or an MCP server's), the same
  * in every kind of window -- a terminal's turn view, the editor's panel
  * (local, or on a remote machine): run once however often it is asked, on
  * the window's own sign-in screen, and answered unless taken down.
@@ -18,6 +18,13 @@ import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import type { ClientCommand, WorkerEvent } from './protocol.js';
 
 type Request = Extract<WorkerEvent, { type: 'sign-in-request' }>;
+
+/** An MCP server's sign-in its worker asked for, on this window's sign-in screen (commands/mcp.ts loginMcpServer: the one sign-in). */
+async function mcpSignInHere(server: string, screen: SignInScreen | undefined): Promise<void> {
+  if (!screen) throw new Error(`Sign in from a terminal: clikcode mcp login ${server}`);
+  const { loginMcpServer, mcpSignInUiFor } = await import('../commands/mcp.js');
+  await loginMcpServer(server, mcpSignInUiFor(screen));
+}
 type Response = Extract<ClientCommand, { type: 'sign-in-response' }>;
 type Shown = Pick<HarnessPrompter, 'signInScreen' | 'activity'>;
 
@@ -28,6 +35,7 @@ export class WindowSignIns {
   constructor(
     private readonly login: typeof loginNativeHarness = loginNativeHarness,
     private readonly gateway: typeof gatewaySignInHere = gatewaySignInHere,
+    private readonly mcp: typeof mcpSignInHere = mcpSignInHere,
   ) {}
 
   /** Runs the request on `prompter`'s sign-in screen, unless it already
@@ -59,6 +67,7 @@ export class WindowSignIns {
     };
     void around(() => withSignIn(shown, event.name, async () => {
       if (event.kind === 'gateway') { await this.gateway(screen); return; }
+      if (event.kind === 'mcp') { await this.mcp(event.name, screen); return; }
       const harness = localHarnessForCommand(event.command);
       if (!harness) throw new Error(`unknown harness ${event.command}`);
       await this.login(withLoginArgv(harness, event.argv), event.environment);

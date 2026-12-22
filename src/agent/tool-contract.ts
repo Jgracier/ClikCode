@@ -29,6 +29,9 @@ export interface ToolContext {
   requestPrivateLogin?(site: string, fields: readonly import('./computer/login-fields.js').LoginField[], signal?: AbortSignal): Promise<Record<string, string> | undefined>;
   /** The same private prompt for an API key: the answer goes to the worker only. */
   requestPrivateSecret?(name: string, hint: string, signal?: AbortSignal): Promise<string | undefined>;
+  /** Signs in to MCP server `server` where the person is (the window's sign-in screen, as a vendor's sign-in): true when it finished.
+   * Absent with no one to ask. */
+  signInMcp?(server: string, signal?: AbortSignal): Promise<boolean>;
   /** Bytes of output the model will be given (context.ts toolOutputCap).
    * A tool that can say where it stopped should stop here itself rather than
    * have its middle cut out by the loop. */

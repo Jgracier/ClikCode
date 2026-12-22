@@ -150,7 +150,7 @@ export class McpManager {
       for (const info of state.tools) {
         const name = mcpToolName(state.spec.name, info.name, taken);
         taken.add(name);
-        tools.push(mcpToolDefinition(state.spec.name, info, name, (tool, args, signal) => this.call(state, tool, args, signal), state.spec.core?.includes(info.name) ?? false));
+        tools.push(mcpToolDefinition(state.spec.name, info, name, (tool, args, signal, signIn) => this.call(state, tool, args, signal, signIn), state.spec.core?.includes(info.name) ?? false));
       }
       if (state.client.hasResources) {
         const options = (signal?: AbortSignal) => ({ timeoutMs: this.timeouts.callMs, ...(signal ? { signal } : {}) });
@@ -274,7 +274,9 @@ export class McpManager {
   /** A call to a server that died since its tools were listed gets one
    * reconnect before failing: the model already chose this tool, and a
    * restart is cheaper than a wasted step. */
-  private async call(state: ServerState, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpCallResult> {
+  private async call(
+    state: ServerState, tool: string, args: Record<string, unknown>, signal?: AbortSignal, signIn?: (server: string, signal?: AbortSignal) => Promise<boolean>,
+  ): Promise<McpCallResult> {
     const started = Date.now();
     try {
       const result = await (await this.clientFor(state)).callTool(tool, args, { timeoutMs: this.timeouts.callMs, ...(signal ? { signal } : {}) });
@@ -282,9 +284,13 @@ export class McpManager {
       return result;
     } catch (error) {
       lifecycle('mcp.call', { server: state.spec.name, tool, ms: Date.now() - started, ok: false });
-      // Its sign-in ran out mid-conversation: the next turn says so instead
-      // of offering tools that will only be refused.
-      if (isMcpSignInRequired(error)) await this.fail(state, error);
+      // Its sign-in ran out mid-conversation: the person is asked to sign in again where they are (as for a vendor's), and the call
+      // runs once more on the new sign-in. With no one to ask, or not signed in, the next turn says so instead of offering tools that
+      // will only be refused.
+      if (isMcpSignInRequired(error)) {
+        await this.fail(state, error);
+        if (signIn && await signIn(state.spec.name, signal)) return this.call(state, tool, args, signal);
+      }
       throw error;
     }
   }

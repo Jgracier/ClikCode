@@ -755,7 +755,7 @@ export class BroadcastObserver implements TurnObserver {
     if (signal?.aborted) return Promise.reject(new SignInEnded('stopped', 'cancelled'));
     // The window that sent the turn draws worker-run sign-ins (the canvas's one-call bridge): the worker runs the login itself, once.
     const drawsHere = this.turnSender && this.clients.has(this.turnSender) ? this.signInStateWindows.has(this.turnSender) : this.signInStateWindows.size > 0;
-    if (request.kind !== 'gateway' && drawsHere) return this.ownedSignIn(request, signal);
+    if ((request.kind === undefined || request.kind === 'vendor') && drawsHere) return this.ownedSignIn(request, signal);
     const id = randomUUID();
     const event = { type: 'sign-in-request' as const, id, ...request };
     const runner = this.turnSender && this.clients.has(this.turnSender) ? this.turnSender : undefined;

@@ -88,3 +88,16 @@ describe('the Gateway sign-in a window runs for its worker', () => {
     expect(answers).toEqual([{ type: 'sign-in-response', id: 'g' }]);
   });
 });
+
+describe('an MCP server\'s sign-in a window runs for its worker', () => {
+  it('runs on the window\'s own sign-in screen, for that server, and is answered like a vendor\'s', async () => {
+    const answers: ClientCommand[] = [];
+    const mcp = vi.fn(async (_server: string, _screen: SignInScreen | undefined) => undefined);
+    const signIns = new WindowSignIns(async () => { throw new Error('not a vendor'); }, async () => { throw new Error('not the Gateway'); }, mcp);
+    const shown = window();
+    signIns.run({ type: 'sign-in-request', id: 'm', kind: 'mcp', name: 'linear' }, shown, (response) => { answers.push(response); });
+    await settle();
+    expect(mcp).toHaveBeenCalledWith('linear', shown.screens[0]);
+    expect(answers).toEqual([{ type: 'sign-in-response', id: 'm' }]);
+  });
+});

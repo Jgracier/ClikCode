@@ -157,6 +157,8 @@ export async function runAgentSessionTurn(
     ...(prompter ? { onApproval: async (title: string, detail?: string, rule?: string, preview?: ApprovalPreview) => approvalDecision(await prompter.approval(title, detail, preview, rule)) } : {}),
     ...(prompter?.askQuestions ? { onPrivateLogin: (site: string, fields: readonly import('../agent/computer/login-fields.js').LoginField[], signal?: AbortSignal) => askPrivateLogin(prompter, site, fields, signal) } : {}),
     ...(prompter?.askQuestions ? { onPrivateSecret: (name: string, hint: string, signal?: AbortSignal) => askPrivateSecret(prompter, name, hint, signal) } : {}),
+    // An MCP server whose sign-in ran out during a call: signed in again where the person is, as a vendor turn's account is.
+    ...(prompter ? { onMcpSignIn: async (server: string, signal?: AbortSignal) => (await import('../commands/mcp.js')).signInMcpForTurn(server, prompter, signal) } : {}),
     ...(input.onSteerReady ? { onSteerReady: input.onSteerReady } : {}),
     ...(input.onSteersUndelivered ? { onSteersUndelivered: input.onSteersUndelivered } : {}),
     ...(input.onRemembered ? { onRemembered: input.onRemembered } : {}),

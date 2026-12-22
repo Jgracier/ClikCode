@@ -142,6 +142,7 @@ export function createToolRunner(rt: TurnRuntime, runTurn: (input: AgentTurnInpu
     callId, emitOutput: (chunk: string) => emitOutput(scrubSecrets(chunk)),
     ...(input.onPrivateLogin ? { requestPrivateLogin: input.onPrivateLogin } : {}),
     ...(input.onPrivateSecret ? { requestPrivateSecret: input.onPrivateSecret } : {}),
+    ...(input.onMcpSignIn ? { signInMcp: input.onMcpSignIn } : {}),
     ...(input.subagent?.checkpoint ? { checkpoint: input.subagent.checkpoint } : {}),
     outputCap: toolOutputCap(rt.contextWindow, rt.profile.toolOutputBytes),
     ...(rt.stepAcceptsImages ? { acceptsImages: true } : {}),

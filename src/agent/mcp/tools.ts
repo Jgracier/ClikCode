@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { argumentSummary, formatToolRow } from '../../harness/protocol/tools.js';
 import { MAX_IMAGE_SIDE, MAX_TOOL_IMAGE_BYTES, sniffImage } from '../images.js';
-import { defineTool, type ToolDefinition, type ToolRunResult } from '../tool-contract.js';
+import { defineTool, type ToolContext, type ToolDefinition, type ToolRunResult } from '../tool-contract.js';
 import type { McpCallResult, McpContent, McpToolInfo } from './client.js';
 
 /** The strictest limit among the model APIs this loop feeds (OpenAI and
@@ -85,7 +85,7 @@ export function formatMcpResult(result: McpCallResult, acceptsImages = false): T
 }
 
 interface McpToolCaller {
-  (tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpCallResult>;
+  (tool: string, args: Record<string, unknown>, signal?: AbortSignal, signIn?: ToolContext['signInMcp']): Promise<McpCallResult>;
 }
 
 /** One MCP tool as a ToolDefinition.
@@ -114,6 +114,6 @@ export function mcpToolDefinition(server: string, info: McpToolInfo, name: strin
       return [`MCP server: ${server}`, `tool: ${info.name}`, 'arguments:',
         json.length > MAX_PREVIEW_ARGS ? `${json.slice(0, MAX_PREVIEW_ARGS)}\n… truncated` : json].join('\n');
     },
-    run: async (args, ctx) => formatMcpResult(await call(info.name, args, ctx.signal), ctx.acceptsImages),
+    run: async (args, ctx) => formatMcpResult(await call(info.name, args, ctx.signal, ctx.signInMcp), ctx.acceptsImages),
   });
 }

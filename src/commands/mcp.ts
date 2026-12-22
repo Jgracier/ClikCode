@@ -20,6 +20,8 @@ import { userMcpServers } from '../agent/mcp/manager.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { printLoginLink } from '../gateway/login/url.js';
 import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import type { TurnObserver } from '../turn/observer.js';
+import { withSignIn } from './account.js';
 import { fallback } from '../runtime/lifecycle-log.js';
 
 interface McpAddOptions { clientId?: string; callbackPort?: string; scope?: string }
@@ -104,6 +106,27 @@ export async function loginMcpServer(name: string, ui: McpSignInUi, stateDir: st
   if (!spec) throw new Error(`${name} is not recorded in ClikCode; add it with \`clikcode mcp add ${name} <url>\``);
   if (spec.transport === 'stdio') throw new Error(`${name} is a local server; there is nothing to sign in to`);
   await signInMcpServer({ stateDir, spec, ui, ...(environment ? { environment } : {}) });
+}
+
+/** An MCP server's sign-in a turn of ClikCode's own agent needs (its sign-in ran out during a call): asked where the person is, as a
+ * vendor's is (turn/vendor-sign-in.ts) -- a worker asks a window showing the conversation (`sign-in-request`, worker/window-sign-in.ts),
+ * a window runs it on its own sign-in screen. True when it finished; false when there was no one to ask or it did not finish (said
+ * where it ran). */
+export async function signInMcpForTurn(
+  server: string, prompter: Pick<TurnObserver, 'signIn'> & { signInScreen?(name: string): SignInScreen; activity?(message: string): void }, signal?: AbortSignal,
+): Promise<boolean> {
+  try {
+    if (prompter.signIn) await prompter.signIn({ kind: 'mcp', name: server }, signal);
+    else if (prompter.signInScreen) {
+      let screen: SignInScreen | undefined;
+      await withSignIn({ signInScreen: (name) => { screen = prompter.signInScreen!(name); return screen; }, ...(prompter.activity ? { activity: (message: string) => prompter.activity!(message) } : {}) },
+        server, () => loginMcpServer(server, mcpSignInUiFor(screen!)));
+    } else return false;
+    return true;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return false;
+  }
 }
 
 /** `clikcode mcp login <name>`: only ever run because the user asked. */

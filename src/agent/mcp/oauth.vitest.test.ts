@@ -405,6 +405,38 @@ describe('a connection with a stored sign-in', () => {
     const record = JSON.parse(await readFile(mcpOAuthFile(dir, 'fake'), 'utf8'));
     expect(record.tokens).toBeUndefined();
   });
+
+  it('asks the person to sign in again where they are when a call is refused, then runs that call on the new sign-in', async () => {
+    const fake = await fakeOAuthMcp({ refreshFails: true });
+    await signInMcpServer({ stateDir: dir, spec: fake.spec, ui: browserUi() });
+    const subject = manager(fake.spec);
+    expect(await callWhoami(subject)).toContain('token at-1');
+    fake.revokeAll();
+    const asked: string[] = [];
+    const signInMcp = async (server: string): Promise<boolean> => {
+      asked.push(server);
+      await signInMcpServer({ stateDir: dir, spec: fake.spec, ui: browserUi() });
+      return true;
+    };
+    const { tools } = await subject.toolset();
+    const result = await tools.find((entry) => entry.name === 'mcp__fake__whoami')!.run({}, { signInMcp } as unknown as ToolContext);
+    expect(asked).toEqual(['fake']);
+    expect(JSON.stringify(result)).toContain('token at-');
+    expect(JSON.stringify(result)).not.toContain('at-1');
+  });
+
+  it('with the sign-in not finished, the call says the server needs one, once', async () => {
+    const fake = await fakeOAuthMcp({ refreshFails: true });
+    await signInMcpServer({ stateDir: dir, spec: fake.spec, ui: browserUi() });
+    const subject = manager(fake.spec);
+    await callWhoami(subject);
+    fake.revokeAll();
+    const signInMcp = vi.fn(async () => false);
+    const { tools } = await subject.toolset();
+    const result = await tools.find((entry) => entry.name === 'mcp__fake__whoami')!.run({}, { signInMcp } as unknown as ToolContext).catch((error: unknown) => ({ output: String(error) }));
+    expect(JSON.stringify(result)).toMatch(/needs sign-in/);
+    expect(signInMcp).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('never a sign-in in the background', () => {
