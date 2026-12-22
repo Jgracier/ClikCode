@@ -34,11 +34,16 @@ import { createPerplexity } from "@ai-sdk/perplexity";
 import { createBaseten } from "@ai-sdk/baseten";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { getAiProvider, type AiProviderSpec } from "./ai-provider-registry-public";
+import { withWellFormedJsonBody } from "./well-formed-text";
 
 interface FactoryOptions {
   apiKey?: string;
   baseURL?: string;
+  fetch?: typeof fetch;
 }
+
+/** Every provider lane's transport: a JSON request body with no unpaired surrogate (well-formed-text.ts). */
+const wellFormedFetch: typeof fetch = withWellFormedJsonBody();
 
 /** Returns the provider's own callable: `provider(modelId)` → LanguageModel. */
 type ProviderFactory = (
@@ -152,6 +157,7 @@ export function resolveLanguageModel(input: ResolveModelInput): LanguageModel {
   const opts: FactoryOptions = {
     apiKey: input.apiKey,
     ...(baseURL ? { baseURL } : {}),
+    fetch: wellFormedFetch,
   };
 
   const firstParty = FIRST_PARTY_FACTORIES[spec.id];
@@ -181,6 +187,7 @@ export function resolveLanguageModel(input: ResolveModelInput): LanguageModel {
     name: spec.id,
     apiKey: input.apiKey,
     baseURL,
+    fetch: wellFormedFetch,
     ...(spec.responseCostUsdPath
       ? { metadataExtractor: responseCostMetadataExtractor(spec.id, spec.responseCostUsdPath) }
       : {}),

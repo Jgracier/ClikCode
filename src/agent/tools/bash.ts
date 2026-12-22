@@ -15,6 +15,7 @@ import { formatToolRow } from '../../harness/protocol/tools.js';
 import { sandboxCommand, sandboxDenialHint, sandboxMissingNotice } from '../sandbox.js';
 import { describeShellChanges, shellChangesSince, snapshotBeforeShell, type ShellChanges, type ShellSnapshot } from '../shell-changes.js';
 import { sleep } from '../../runtime/sleep.js';
+import { dropLeadingSurrogate, dropTrailingSurrogate } from '../../runtime/well-formed-text.js';
 import { admitResourceWorkload, ResourceBusyError, resourceBusyResult } from '../../worker/resource-admission.js';
 
 interface BashArgs { command: string; timeout_ms?: number; run_in_background?: boolean; description?: string; sandbox?: boolean; resource_recovery?: boolean }
@@ -83,7 +84,9 @@ class CappedOutput {
       this.head += take;
       rest = rest.slice(take.length);
     }
-    if (rest) this.tail = (this.tail + rest).slice(-half);
+    // Cut the tail at a code-point boundary: cutting between the halves of a surrogate pair leaves a
+    // lone surrogate, which JSON.stringify escapes as invalid UTF-8 and the vendor refuses (HTTP 400).
+    if (rest) this.tail = dropLeadingSurrogate((this.tail + rest).slice(-half));
   }
 
   private write(text: string): void {
@@ -161,7 +164,7 @@ function registerBackgroundShell(child: BackgroundShell['child'], detached: bool
       const excess = held - BACKGROUND_BUFFER_CHARS;
       const first = chunks[0]!;
       if (first.length <= excess) chunks.shift();
-      else chunks[0] = first.slice(excess);
+      else chunks[0] = dropLeadingSurrogate(first.slice(excess));
       const dropped = Math.min(first.length, excess);
       held -= dropped;
       shell.droppedBytes += dropped;
@@ -340,7 +343,8 @@ function drainShell(shell: BackgroundShell): string {
   shell.droppedBytes = 0;
   const status = shell.status === 'running' ? 'running' : `${shell.status}${shell.exitCode !== undefined && shell.exitCode !== null ? ` (exit code ${shell.exitCode})` : shell.signal ? ` (${shell.signal})` : ''}`;
   const half = Math.floor(OUTPUT_CAPS.toolOutputBytes / 2);
-  const body = redactSecrets(text.length > OUTPUT_CAPS.toolOutputBytes ? `${text.slice(0, half)}\n… [${text.length - half * 2} characters truncated] …\n${text.slice(-half)}` : text);
+  // Half cuts on a code-point boundary: a split surrogate pair is invalid UTF-8 in the model request.
+  const body = redactSecrets(text.length > OUTPUT_CAPS.toolOutputBytes ? `${dropTrailingSurrogate(text.slice(0, half))}\n… [${text.length - half * 2} characters truncated] …\n${dropLeadingSurrogate(text.slice(-half))}` : text);
   return `[${shell.id}: ${status}]${dropped ? ` [${dropped} earlier characters dropped]` : ''}\n${body || '(no new output)'}`;
 }
 

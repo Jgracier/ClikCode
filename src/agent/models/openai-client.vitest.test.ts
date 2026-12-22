@@ -60,6 +60,16 @@ function request(items: ConversationItem[] = [{ type: 'text', role: 'user', text
 }
 
 describe('OpenAIModelClient', () => {
+  it('replaces an unpaired surrogate before it reaches the wire', async () => {
+    reply = { chunks: [delta({ content: 'ok' }, 'stop'), 'data: [DONE]\n\n'] };
+    const client = new OpenAIModelClient({ baseUrl, model: 'maple', contextWindow: 16384, apiKey: 'k' });
+    await client.step(request([{ type: 'text', role: 'user', text: 'cut \ud83d mid-emoji' }]));
+    expect(received[0].body.messages).toEqual([
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'cut \ufffd mid-emoji' },
+    ]);
+  });
+
   it('streams text, reasoning, usage and the served model', async () => {
     reply = { chunks: [
       delta({ role: 'assistant', reasoning_content: 'let me ' }),

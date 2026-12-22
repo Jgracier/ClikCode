@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toolOutputDir } from './security.js';
+import { dropLeadingSurrogate, dropTrailingSurrogate } from '../runtime/well-formed-text.js';
 
 export async function retainToolOutput(output: string, cap: number, stateDir: string, sessionId: string, callId: string): Promise<string> {
   if (Buffer.byteLength(output) <= cap) return output;
@@ -15,7 +16,8 @@ export async function retainToolOutput(output: string, cap: number, stateDir: st
   const note = `\n[Full output saved at ${file}. Use read_file with offset/limit or grep on that file to inspect the omitted evidence.]`;
   const remaining = Math.max(0, cap - Buffer.byteLength(note) - 20);
   const bytes = Buffer.from(output);
-  const head = bytes.subarray(0, Math.floor(remaining * 2 / 3)).toString('utf8').replace(/\uFFFD$/, '');
-  const tail = bytes.subarray(bytes.length - Math.floor(remaining / 3)).toString('utf8').replace(/^\uFFFD+/, '');
+  // Never cut between the halves of a surrogate pair: a lone surrogate is invalid UTF-8 in a model request.
+  const head = dropTrailingSurrogate(bytes.subarray(0, Math.floor(remaining * 2 / 3)).toString('utf8').replace(/\uFFFD$/, ''));
+  const tail = dropLeadingSurrogate(bytes.subarray(bytes.length - Math.floor(remaining / 3)).toString('utf8').replace(/^\uFFFD+/, ''));
   return `${head}\n[… omitted …]\n${tail}${note}`;
 }

@@ -6,6 +6,7 @@ import { estimateRequestTokens, outputRoom } from '../context-view.js';
 import type { ConversationItem, ImageInput, ModelClient, ReasoningBlock, ModelStepRequest, ModelStepResult, ModelToolCall, TokenUsage, ToolSpec } from '../model-client.js';
 import { turnCancelledError } from '../cancellation.js';
 import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
+import { wellFormedJsonStringify } from '../../runtime/well-formed-text.js';
 import type { ContextHints } from '../context-profile.js';
 import { ModelClientError, parseRetryAfter, readWithin, SseParser, STREAM_IDLE_TIMEOUT_MS, streamSilenceLimit, type SseEvent } from './gateway-client.js';
 
@@ -360,7 +361,10 @@ export class OpenAIModelClient implements ModelClient {
           ...(options.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}),
           ...options.headers,
         },
-        body: JSON.stringify({
+        // Every string on the wire is made well-formed: a lone surrogate (a truncation between the two
+        // halves of an emoji, say) would make JSON.stringify emit `\ud83d`, which a vendor's JSON parser
+        // rejects as the whole request (HTTP 400). See runtime/well-formed-text.ts.
+        body: wellFormedJsonStringify({
           ...options.body,
           model: options.model,
           messages,

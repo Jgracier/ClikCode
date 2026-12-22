@@ -11,6 +11,7 @@
  * A model that does not serve decisions is a clear refusal naming the model,
  * never a chat call in its place: the Gateway answers 404 model_not_found. */
 import { CLIKCODE_USER_AGENT } from '../../version.js';
+import { wellFormedJsonStringify } from '../../runtime/well-formed-text.js';
 import { ModelClientError, parseRetryAfter } from './gateway-client.js';
 
 export interface DecisionChoice { value: string; probability: number }
@@ -92,7 +93,8 @@ export async function askDecision(options: DecisionsOptions, input: unknown, que
         authorization: `Bearer ${options.apiKey}`, 'user-agent': CLIKCODE_USER_AGENT,
         ...options.headers,
       },
-      body: JSON.stringify({ model: options.model, input, questions }),
+      // No unpaired surrogate may reach the wire (runtime/well-formed-text.ts): the whole request would be refused.
+      body: wellFormedJsonStringify({ model: options.model, input, questions }),
       signal,
     });
     body = await response.json().catch(() => undefined) as typeof body;

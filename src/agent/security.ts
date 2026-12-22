@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { maskSecretText } from '../runtime/secret-mask.js';
+import { dropLeadingSurrogate, dropTrailingSurrogate } from '../runtime/well-formed-text.js';
 
 export interface PathScope {
   cwd: string;
@@ -194,8 +195,9 @@ export function capHeadTail(text: string, maxBytes: number = OUTPUT_CAPS.toolOut
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) return { text, truncated: false };
   const half = Math.floor(maxBytes / 2);
   const buffer = Buffer.from(text, 'utf8');
-  const head = buffer.subarray(0, half).toString('utf8').replace(/�$/, '');
-  const tail = buffer.subarray(buffer.length - half).toString('utf8').replace(/^�/, '');
+  // Drop a half surrogate pair left at either cut: JSON.stringify would write it as invalid UTF-8.
+  const head = dropTrailingSurrogate(buffer.subarray(0, half).toString('utf8').replace(/�$/, ''));
+  const tail = dropLeadingSurrogate(buffer.subarray(buffer.length - half).toString('utf8').replace(/^�/, ''));
   const dropped = buffer.length - half * 2;
   return { text: `${head}\n\n… [${dropped} bytes truncated${note ? `; ${note}` : ''}] …\n\n${tail}`, truncated: true };
 }
@@ -206,6 +208,6 @@ export function eventOutputPreview(text: string): { output: string[]; outputOmit
   const trimmed = redactSecrets(text).replace(/\r?\n$/, '');
   if (!trimmed.trim()) return undefined;
   const lines = trimmed.split(/\r?\n/);
-  const tail = lines.slice(-OUTPUT_CAPS.eventOutputLines).map((line) => line.length > OUTPUT_CAPS.eventLineChars ? `${line.slice(0, OUTPUT_CAPS.eventLineChars)}…` : line);
+  const tail = lines.slice(-OUTPUT_CAPS.eventOutputLines).map((line) => line.length > OUTPUT_CAPS.eventLineChars ? `${dropTrailingSurrogate(line.slice(0, OUTPUT_CAPS.eventLineChars))}…` : line);
   return { output: tail, ...(lines.length > tail.length ? { outputOmitted: lines.length - tail.length } : {}), outputTail: true };
 }

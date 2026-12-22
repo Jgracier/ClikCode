@@ -18,6 +18,7 @@ import type { NetworkSeams } from '../model-client.js';
 import { defineTool } from '../tool-contract.js';
 import { decodeHtmlEntities, fetchVetted } from './web-fetch.js';
 import { formatToolRow } from '../../harness/protocol/tools.js';
+import { dropTrailingSurrogate } from '../../runtime/well-formed-text.js';
 
 interface WebSearchArgs { query: string; max_results?: number }
 
@@ -43,7 +44,8 @@ function stripTags(html: string): string {
 }
 
 function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+  // Cut between code points, never between the halves of a surrogate pair.
+  return text.length > max ? `${dropTrailingSurrogate(text.slice(0, max - 1)).trimEnd()}…` : text;
 }
 
 /** DuckDuckGo wraps every result link as //duckduckgo.com/l/?uddg=<target>.
