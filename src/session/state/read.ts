@@ -44,7 +44,8 @@ async function assembleState(index: StateIndex, secrets: HarnessSecrets, transcr
     devicePublicKey: cloneData(index.devicePublicKey ?? {}),
     accounts: cloneData(index.accounts),
     sessions,
-    invocations: cloneData(index.invocations),
+    // The records are frozen and shared (invocations.ts): a copy is a list of the same records.
+    invocations: [...index.invocations],
     globalSettings: cloneData(index.globalSettings),
     providerSettings: cloneData(index.providerSettings ?? {}),
   } as HarnessState;
@@ -103,10 +104,10 @@ async function createIndex(): Promise<StateIndex> {
     await storeIndex({
       version: HARNESS_STATE_VERSION,
       installationId: randomUUID(),
-      accounts: [], sessions: [], invocations: [], invocationRollups: {},
+      accounts: [], sessions: [], invocationRollups: {},
       globalSettings: { ...HARNESS_DEFAULT_SETTINGS },
       providerSettings: {},
-    }, { backup: true });
+    }, { append: [] }, { backup: true });
   });
   const index = await loadIndex();
   if (!index) throw new Error('local AI harness state could not be created');

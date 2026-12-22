@@ -14,8 +14,6 @@ import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HarnessState } from '../model.js';
 import type { StateIndex } from './index-file.js';
-import { sameData } from '../store/data.js';
-import { cachedFile } from '../store/cached-file.js';
 import { atomicWriteFile, ensurePrivateDirectory } from '../store/files.js';
 import { stateDirectory } from '../store/paths.js';
 import { tokensWithoutTune } from '../../turn/context-shadow.js';
@@ -57,14 +55,19 @@ function rollupKey(invocation: Invocation): string {
   return [String(invocation.at).slice(0, 10), invocation.accountId, invocation.provider, invocation.model ?? ''].join('|');
 }
 
+/** Whether a log whose earliest record is `oldestAt`, holding `count` records, is due to fold:
+ * known from the log without looking at each record (InvocationLog.oldestAt). */
+export function foldDue(oldestAt: string | undefined, count: number, now: number = Date.now()): boolean {
+  const foldBefore = new Date(now - (RAW_RETENTION_DAYS + FOLD_SLACK_DAYS) * DAY_MS).toISOString();
+  return (oldestAt !== undefined && oldestAt < foldBefore) || count > RAW_HARD_CAP;
+}
+
 /** Folds records older than RAW_RETENTION_DAYS (and any beyond RAW_HARD_CAP)
  * into per-day totals, so usage totals stay exact while the log stops growing
  * with every request ever made. */
-export function capInvocations(index: StateIndex, now: number = Date.now()): void {
+export function capInvocations(index: Pick<StateIndex, 'invocations' | 'invocationRollups' | 'rolledThrough'>, now: number = Date.now()): void {
+  if (!foldDue(oldest(index.invocations, undefined), index.invocations.length, now)) return;
   const cutoff = new Date(now - RAW_RETENTION_DAYS * DAY_MS).toISOString();
-  const foldBefore = new Date(now - (RAW_RETENTION_DAYS + FOLD_SLACK_DAYS) * DAY_MS).toISOString();
-  const tooOld = index.invocations.some((invocation) => String(invocation.at) < foldBefore);
-  if (!tooOld && index.invocations.length <= RAW_HARD_CAP) return;
   const ordered = index.invocations
     .map((invocation, position) => ({ invocation, position }))
     .sort((left, right) => String(left.invocation.at).localeCompare(String(right.invocation.at)) || left.position - right.position);
@@ -107,64 +110,177 @@ function invocationLogPath(): string {
   return join(stateDirectory(), 'invocations.jsonl');
 }
 
+/** The log as stored. Its records are frozen and shared by every copy of the
+ * state that reads them: a record is never changed in place, only replaced,
+ * so a write tells what a copy changed by identity, not by comparing each
+ * record (see invocationChange in merge.ts). */
 export interface InvocationLog {
-  invocations: Invocation[];
+  readonly invocations: readonly Invocation[];
   /** Every line parsed and the file ends in a newline: safe to append to. A
    *  crash mid-append leaves a torn last line, which is skipped on read and
    *  dropped by the next (full) write. */
-  appendable: boolean;
+  readonly appendable: boolean;
+  /** The earliest `at` on record: whether old records are due to fold. */
+  readonly oldestAt: string | undefined;
+  /** Whether a record with this id is stored. */
+  has(id: string): boolean;
 }
 
-function parseLog(raw: string): InvocationLog {
-  const byId = new Map<string, Invocation>();
-  let appendable = raw === '' || raw.endsWith('\n');
-  for (const line of raw.split('\n')) {
+/** A record is frozen whole (its one nested object too) once it is stored or read. */
+export function freezeInvocation(record: Invocation): Invocation {
+  if (record.costBreakdown) Object.freeze(record.costBreakdown);
+  return Object.freeze(record);
+}
+
+const EMPTY_LOG: InvocationLog = { invocations: [], appendable: true, oldestAt: undefined, has: () => false };
+
+/** What this process has read of the log file. The file only grows between
+ * rewrites, and a rewrite is a new file (atomic rename), so while it is the
+ * same file (inode and birth time) the bytes up to `end` are those already
+ * parsed: a load reads only what was appended since. `end` is a line
+ * boundary; anything after it is a line still being written, read again
+ * next time. */
+interface LogRead {
+  path: string; ino: number; birth: number;
+  /** Bytes parsed, and the file's size when last looked at. */
+  end: number; size: number;
+  /** The last line parsed, newline included: checked again before a tail is
+   *  read, so a rewrite that reused the inode is never mistaken for growth. */
+  lastLine: Buffer;
+  log: InvocationLog;
+  /** Where each id sits in the log's list. Shared by every version of the
+   *  log read from this file, which only grows: an id is in a given version
+   *  when its position is inside that version's list. */
+  positions: Map<string, number>;
+  /** A line that did not parse: the file must be rewritten before it is appended to. */
+  damaged: boolean;
+}
+
+let logRead: LogRead | undefined;
+
+const NEWLINE = 0x0a;
+
+function parseLines(text: string): { records: Invocation[]; damaged: boolean } {
+  const records: Invocation[] = [];
+  let damaged = false;
+  for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     try {
       const record = JSON.parse(line) as Invocation;
-      if (record && typeof record.id === 'string') { byId.delete(record.id); byId.set(record.id, record); continue; }
+      if (record && typeof record.id === 'string') { records.push(freezeInvocation(record)); continue; }
     } catch { /* fail-open-ok: a torn line from a crash mid-append */ }
-    appendable = false;
+    damaged = true;
   }
-  return { invocations: [...byId.values()], appendable };
+  return { records, damaged };
 }
 
-const logFile = cachedFile(invocationLogPath, parseLog);
+export function oldest(records: readonly Invocation[], from: string | undefined): string | undefined {
+  let at = from;
+  for (const record of records) if (at === undefined || String(record.at) < at) at = String(record.at);
+  return at;
+}
 
+/** Where the line ending at `end` (just past its newline) starts. */
+function lastLineStart(bytes: Buffer, end: number): number {
+  return end >= 2 ? bytes.lastIndexOf(NEWLINE, end - 2) + 1 : 0;
+}
+
+function logVersion(invocations: readonly Invocation[], positions: Map<string, number>, appendable: boolean, oldestAt: string | undefined): InvocationLog {
+  const length = invocations.length;
+  return { invocations, appendable, oldestAt, has: (id) => (positions.get(id) ?? length) < length };
+}
+
+/** The whole file, parsed: the first load, and after a rewrite. A record
+ * stored twice is the later one, in the place of the later one. */
+function readWhole(path: string, info: { ino: number; birthtimeMs: number; size: number }, bytes: Buffer): LogRead {
+  const end = bytes.lastIndexOf(NEWLINE) + 1;
+  const { records, damaged } = parseLines(bytes.subarray(0, end).toString('utf8'));
+  const byId = new Map<string, Invocation>();
+  for (const record of records) { byId.delete(record.id); byId.set(record.id, record); }
+  const invocations = [...byId.values()];
+  const positions = new Map(invocations.map((record, position) => [record.id, position]));
+  const lastStart = lastLineStart(bytes, end);
+  return {
+    path, ino: info.ino, birth: info.birthtimeMs, end, size: bytes.length, lastLine: Buffer.from(bytes.subarray(lastStart, end)), positions, damaged,
+    log: logVersion(invocations, positions, !damaged && end === bytes.length, oldest(invocations, undefined)),
+  };
+}
+
+/** The log as it is now. An unchanged file costs one stat; a grown one, a
+ * read and parse of what was appended; only a new file is read whole. */
 export async function loadInvocationLog(): Promise<InvocationLog> {
-  return (await logFile.load()) ?? { invocations: [], appendable: true };
+  const path = invocationLogPath();
+  let handle;
+  try {
+    handle = await open(path, 'r');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    logRead = undefined;
+    return EMPTY_LOG;
+  }
+  try {
+    // Read through the handle that was stat'ed: the bytes are this file's even if it is replaced meanwhile.
+    const info = await handle.stat();
+    const held = logRead;
+    const same = held && held.path === path && held.ino === info.ino && held.birth === info.birthtimeMs && info.size >= held.end;
+    if (same && info.size === held.size) return held.log;
+    if (same) {
+      const from = held.end - held.lastLine.length;
+      const tail = Buffer.alloc(info.size - from);
+      const { bytesRead } = await handle.read(tail, 0, tail.length, from);
+      const bytes = tail.subarray(0, bytesRead);
+      if (bytes.subarray(0, held.lastLine.length).equals(held.lastLine)) {
+        const grown = bytes.subarray(held.lastLine.length);
+        const end = grown.lastIndexOf(NEWLINE) + 1;
+        const { records, damaged } = parseLines(grown.subarray(0, end).toString('utf8'));
+        // A record stored again moves to its later place: read whole, as parseLog always did.
+        const ids = new Set(records.map((record) => record.id));
+        if (ids.size === records.length && !records.some((record) => held.positions.has(record.id))) {
+          const before = held.log.invocations;
+          for (const [offset, record] of records.entries()) held.positions.set(record.id, before.length + offset);
+          const invocations = records.length ? before.concat(records) : before;
+          const lastStart = lastLineStart(grown, end);
+          logRead = {
+            ...held, end: held.end + end, size: from + bytes.length, damaged: held.damaged || damaged,
+            lastLine: end ? Buffer.from(grown.subarray(lastStart, end)) : held.lastLine,
+            log: logVersion(invocations, held.positions, !(held.damaged || damaged) && end === grown.length, oldest(records, held.log.oldestAt)),
+          };
+          return logRead.log;
+        }
+      }
+    }
+    logRead = readWhole(path, info, await handle.readFile());
+    return logRead.log;
+  } finally {
+    await handle.close();
+  }
 }
 
 export function resetInvocationLogCache(): void {
-  logFile.reset();
+  logRead = undefined;
 }
 
 const lines = (records: readonly Invocation[]): string => records.map((record) => `${JSON.stringify(record)}\n`).join('');
 
-/** Makes the log hold exactly `next`, under the caller's state lock: an
- * append when `next` only adds to what is stored, otherwise a rewrite. */
-export async function storeInvocationLog(next: readonly Invocation[]): Promise<void> {
-  const disk = await loadInvocationLog();
-  const stored = disk.invocations;
-  const appendOnly = disk.appendable && stored.length <= next.length
-    && stored.every((record, position) => record === next[position] || sameData(record, next[position]));
-  if (appendOnly) {
-    const added = next.slice(stored.length);
-    if (!added.length) return;
-    await ensurePrivateDirectory(stateDirectory());
-    const handle = await open(invocationLogPath(), 'a', 0o600);
-    try {
-      await handle.writeFile(lines(added), 'utf8');
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-  } else {
-    if (!next.length && !stored.length && disk.appendable) return;
-    await atomicWriteFile(invocationLogPath(), lines(next));
+/** Adds new calls to the end of the log, under the caller's state lock. The
+ * next load reads just these lines back. */
+export async function appendInvocations(added: readonly Invocation[]): Promise<void> {
+  if (!added.length) return;
+  await ensurePrivateDirectory(stateDirectory());
+  const handle = await open(invocationLogPath(), 'a', 0o600);
+  try {
+    await handle.writeFile(lines(added), 'utf8');
+    await handle.sync();
+  } finally {
+    await handle.close();
   }
-  // Re-read on the next load: cheap, and exact even if the append raced a reader.
-  logFile.reset();
+}
+
+/** Replaces the log with exactly `records`, under the caller's state lock:
+ * when an older record changed or went, old ones folded away, or the file
+ * needs repair. */
+export async function rewriteInvocationLog(records: readonly Invocation[]): Promise<void> {
+  await atomicWriteFile(invocationLogPath(), lines(records));
 }
 
 export const STATE_ROLLUPS = Symbol('clikcode.invocationRollups');

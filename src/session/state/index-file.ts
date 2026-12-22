@@ -11,7 +11,7 @@ import { atomicWriteFile } from '../store/files.js';
 import { cachedFile } from '../store/cached-file.js';
 import { pidIsAlive } from '../store/locks.js';
 import { resetSessionStoreCache } from '../store/records.js';
-import { loadInvocationLog, resetInvocationLogCache, storeInvocationLog, type Invocation, type InvocationLog, type InvocationRollup } from './invocations.js';
+import { appendInvocations, freezeInvocation, loadInvocationLog, resetInvocationLogCache, rewriteInvocationLog, type Invocation, type InvocationLog, type InvocationRollup } from './invocations.js';
 import { hydrateAccountModels, resetAccountModelsCache, storeAccountModels } from './model-lists.js';
 import { hydrateAccountReadings, loadReadings, type Readings } from './account-readings.js';
 import type { SessionMeta } from './merge.js';
@@ -26,14 +26,21 @@ export interface StateIndex {
   /** Conversations deleted on purpose, by id, with when (deletions.ts). A conversation is
    * never taken to be deleted for being absent from this list. */
   deletedSessions?: Record<string, string>;
-  /** Every invocation on record. Stored in invocations.jsonl, not in index.json. */
-  invocations: Invocation[];
+  /** Every invocation on record, frozen and shared (invocations.ts). Stored in invocations.jsonl, not in index.json. */
+  invocations: readonly Invocation[];
   invocationRollups: Record<string, InvocationRollup>;
   /** Newest `at` ever folded into a rollup; guards a re-import from double counting. */
   rolledThrough?: string;
   globalSettings: HarnessDefaultSettings;
   providerSettings: HarnessState['providerSettings'];
 }
+
+/** The index as a write stores it: index.json's part. The invocations go to the log on their own (InvocationChange). */
+export type StoredIndex = Omit<StateIndex, 'invocations'>;
+
+/** What a write does to the invocation log: add calls at its end -- every write but a rare one --
+ * or replace it whole (a record changed or removed, old ones folded, a damaged file repaired). */
+export type InvocationChange = { append: readonly Invocation[] } | { rewrite: readonly Invocation[] };
 
 export class HarnessStateVersionError extends Error {
   constructor(found: number) {
@@ -73,7 +80,7 @@ async function assemble(file: StateIndex): Promise<StateIndex> {
   let invocations = log.invocations;
   if (file.invocations.length) {
     const logged = new Set(invocations.map((invocation) => invocation.id));
-    invocations = [...invocations, ...file.invocations.filter((invocation) => !logged.has(invocation.id))];
+    invocations = [...invocations, ...file.invocations.filter((invocation) => !logged.has(invocation.id)).map(freezeInvocation)];
   }
   const index = { ...file, accounts: hydrateAccountReadings(await hydrateAccountModels(file.accounts), readings), invocations };
   assembled = { file, log, index, readings };
@@ -103,7 +110,7 @@ export async function loadIndex(): Promise<StateIndex | undefined> {
 
 /** Whether `next` adds, removes or reorders a conversation or an account
  * relative to `previous`: the changes a damaged index would be costly to lose. */
-export function indexStructureChanged(previous: StateIndex | undefined, next: StateIndex): boolean {
+export function indexStructureChanged(previous: StoredIndex | undefined, next: StoredIndex): boolean {
   if (!previous) return true;
   const ids = (list: readonly { id: string }[]): string => list.map((item) => item.id).join('\n');
   return ids(previous.sessions) !== ids(next.sessions) || ids(previous.accounts) !== ids(next.accounts);
@@ -119,10 +126,12 @@ export function indexStructureChanged(previous: StateIndex | undefined, next: St
  * damaged primary -- written atomically like the primary, and only when
  * asked (a structural change): copying it beside every field edit doubled
  * every index write for a file that is only read after damage. */
-export async function storeIndex(index: StateIndex, options: { backup: boolean; durable?: boolean }): Promise<void> {
+export async function storeIndex(index: StoredIndex, invocations: InvocationChange, options: { backup: boolean; durable?: boolean }): Promise<void> {
   const path = harnessIndexPath();
-  await storeInvocationLog(index.invocations);
-  const { invocations: _logged, ...rest } = index;
+  if ('rewrite' in invocations) await rewriteInvocationLog(invocations.rewrite);
+  else await appendInvocations(invocations.append);
+  // index.json never holds the calls, whatever index is passed (a loaded one lists them).
+  const { invocations: _logged, ...rest } = index as StoredIndex & { invocations?: unknown };
   const replacing = await indexFile.load().catch(quiet('session/state/index-file'));
   const file = { ...rest, accounts: await storeAccountModels(index.accounts, replacing?.accounts) };
   const raw = `${JSON.stringify(file)}\n`;

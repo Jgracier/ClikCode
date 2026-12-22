@@ -38,6 +38,16 @@ async function main(): Promise<void> {
       session.messages = [...(session.messages ?? []), { role: 'user', content: `${tag} ${step}` }];
       await writeState(state);
     }
+  } else if (scenario === 'calls-held' || scenario === 'calls-fresh') {
+    // Records `count` calls in `id`, from one long-lived snapshot (a worker's turns) or a fresh read
+    // each time; every other write also touches the chat's row, as a turn's end does.
+    let state = await readState({ transcripts: [] });
+    for (let step = 0; step < count; step += 1) {
+      if (scenario === 'calls-fresh') state = await readState({ transcripts: [] });
+      state.invocations.push({ id: `${tag}-${step}`, sessionId: id, accountId: 'a', provider: 'p', at: new Date().toISOString(), latencyMs: step });
+      if (step % 2) state.sessions.find((item) => item.id === id)!.updatedAt = new Date().toISOString();
+      await writeState(state);
+    }
   } else if (scenario === 'store-blank') {
     // Stores an empty chat for another process to use, as a window does for
     // its turn's worker (ensureSessionOnDisk).

@@ -29,7 +29,7 @@ describe('storing the index', () => {
     // Another process's copy: parsed fresh, so nothing is shared by identity.
     resetHarnessStateCaches();
     const index = await loadIndex();
-    await storeIndex(index!, { backup: true });
+    await storeIndex(index!, { append: [] }, { backup: true });
     const after = await stat(harnessIndexPath());
     expect(after.ino).toBe(before.ino);
     expect(after.mtimeMs).toBe(before.mtimeMs);

@@ -11,9 +11,9 @@ import { forgetSessionArtifacts } from '../store/forget.js';
 import { deleteSessionTranscript, readSessionTranscript, writeOwnTranscript, writeSessionTranscript } from '../store/transcripts.js';
 import { clearDeletions, pendingDeletions } from './deletions.js';
 import { withoutReading } from './account-readings.js';
-import { HarnessStateVersionError, indexStructureChanged, loadIndex, storeIndex, type StateIndex } from './index-file.js';
-import { capInvocations } from './invocations.js';
-import { BaselinedState, DRAFT_BASELINE, STATE_BASELINE, StateBaselineData, baselineOf, baselineSession, indexFromWorking, mergedDraft, mergedIndex, rememberBaseline } from './merge.js';
+import { HarnessStateVersionError, indexStructureChanged, loadIndex, storeIndex, type InvocationChange, type StateIndex, type StoredIndex } from './index-file.js';
+import { capInvocations, foldDue, loadInvocationLog, oldest, type InvocationLog } from './invocations.js';
+import { BaselinedState, DRAFT_BASELINE, STATE_BASELINE, StateBaselineData, baselineOf, baselineSession, indexFromWorking, invocationChange, mergedDraft, mergedIndex, rememberBaseline } from './merge.js';
 import { HARNESS_STATE_VERSION } from './paths.js';
 import { HarnessSecrets, readSecretsFile, sameSecret, writeSecretsFile } from './secrets.js';
 
@@ -49,6 +49,7 @@ export async function writeState(state: HarnessState): Promise<void> {
     const clock = { start: Date.now(), index: 0, snapshot: 0, merge: 0, transcripts: 0, store: 0, wrote: 0, loaded: 0 };
     const disk = await loadIndex();
     if (disk && disk.version > HARNESS_STATE_VERSION) throw new HarnessStateVersionError(disk.version);
+    const log = await loadInvocationLog();
     clock.index = Date.now() - clock.start;
 
     // What this write stores is taken here, in one synchronous step, and is
@@ -106,11 +107,11 @@ export async function writeState(state: HarnessState): Promise<void> {
     const next = baseline && disk ? mergedIndex(baseline, persistedState, disk, drafts, removed) : indexFromWorking(persistedState, disk, removed);
     const tombstoned = new Set(Object.keys(disk?.deletedSessions ?? {}));
     next.version = HARNESS_STATE_VERSION;
-    capInvocations(next);
+    const invocations = storedInvocations(invocationChange(baseline?.invocations ?? [], taken.invocations, log, disk?.invocations ?? []), next, disk, log);
     // Usage readings are not the index's: they are published on their own (account-readings.ts), and
     // loadIndex only lends them to the accounts it returns. Compared and stored without them.
     next.accounts = next.accounts.map(withoutReading);
-    const stored = disk && { ...disk, accounts: disk.accounts.map(withoutReading) };
+    const stored: StoredIndex | undefined = disk && (({ invocations: _logged, ...file }) => ({ ...file, accounts: disk.accounts.map(withoutReading) }))(disk);
     clock.merge = Date.now() - clock.start - clock.index - clock.snapshot;
 
     // 1. Transcripts first: a session must never be listed before it is readable.
@@ -164,11 +165,16 @@ export async function writeState(state: HarnessState): Promise<void> {
     // when a chat was touched, or the usage it last reported, is not fsynced:
     // those two fields were most of state.write.slow, and losing the last one
     // costs a sort order, not the conversation.
+    const logChanged = 'rewrite' in invocations || invocations.append.length > 0;
     const cache = Boolean(stored && indexWriteIsCache(stored, next));
-    if (!stored || !sameData(next, stored)) await storeIndex(next, { backup: indexStructureChanged(stored, next), durable: !cache });
+    if (!stored || logChanged || !sameData(next, stored)) await storeIndex(next, invocations, { backup: indexStructureChanged(stored, next), durable: !cache });
     clock.store = Date.now() - clock.start - clock.index - clock.snapshot - clock.merge - clock.transcripts;
     const total = Date.now() - clock.start;
-    if (total >= 300) lifecycle('state.write.slow', { ms: total, indexMs: clock.index, snapshotMs: clock.snapshot, mergeMs: clock.merge, transcriptsMs: clock.transcripts, storeMs: clock.store, wrote: clock.wrote, loaded: clock.loaded, sessions: persisted.length, ...(clock.store > 100 && stored ? { changed: indexChanges(stored, next) } : {}) });
+    if (total >= 300) {
+      const changed = [...(stored ? indexChanges(stored, next) : ['index+']),
+        ...('rewrite' in invocations ? [`invocations=${invocations.rewrite.length}`] : invocations.append.length ? [`invocations+${invocations.append.length}`] : [])];
+      lifecycle('state.write.slow', { ms: total, indexMs: clock.index, snapshotMs: clock.snapshot, mergeMs: clock.merge, transcriptsMs: clock.transcripts, storeMs: clock.store, wrote: clock.wrote, loaded: clock.loaded, sessions: persisted.length, changed });
+    }
 
     // 3. Deliberate deletions last, children materialized before the parent goes. Only what a caller
     // deleted: a conversation absent from the state, or from the index, is not a deletion.
@@ -271,11 +277,29 @@ export async function writeTranscriptCheckpoint(state: HarnessState, sessionId: 
   }
 }
 
+/** The change to the log, made whole when it cannot be an append: old records due to fold
+ * (foldDue, from the log's oldest record and count, not a look at each record), a file a crash
+ * left with a torn line, or an index an older build wrote with the calls still inside it (loadIndex
+ * lists those beside the log's). The fold moves totals onto `next`. */
+function storedInvocations(change: InvocationChange, next: StoredIndex, disk: StateIndex | undefined, log: InvocationLog): InvocationChange {
+  const onDisk = disk?.invocations ?? [];
+  if ('append' in change) {
+    const canAppend = log.appendable && onDisk.length === log.invocations.length
+      && !foldDue(oldest(change.append, log.oldestAt), log.invocations.length + change.append.length);
+    if (canAppend) return change;
+  }
+  const folding = { invocations: 'rewrite' in change ? [...change.rewrite] : [...onDisk, ...change.append], invocationRollups: next.invocationRollups, rolledThrough: next.rolledThrough };
+  capInvocations(folding);
+  next.invocationRollups = folding.invocationRollups;
+  if (folding.rolledThrough) next.rolledThrough = folding.rolledThrough;
+  return { rewrite: folding.invocations };
+}
+
 const CACHE_SESSION_FIELDS = new Set(['updatedAt', 'lastUsage']);
 
 /** True when the only difference is a session's `updatedAt` or `lastUsage`.
  * Anything else — a new chat, a model, a title, an account — is durable. */
-export function indexWriteIsCache(disk: StateIndex, next: StateIndex): boolean {
+export function indexWriteIsCache(disk: StoredIndex, next: StoredIndex): boolean {
   const keys = new Set<string>([...Object.keys(disk), ...Object.keys(next)]);
   for (const key of keys) {
     if (key === 'sessions') {
@@ -304,9 +328,9 @@ function sessionRowsAreCache(before: readonly { id: string }[], after: readonly 
 
 /** What a write changed on the index, by record and field ("accounts:a1b2.status"), for a slow
  * write's log line: the index is rewritten whole, and this says why it was. */
-function indexChanges(disk: StateIndex, next: StateIndex): string[] {
+function indexChanges(disk: StoredIndex, next: StoredIndex): string[] {
   const out: string[] = [];
-  for (const key of Object.keys(next) as Array<keyof StateIndex>) {
+  for (const key of Object.keys(next) as Array<keyof StoredIndex>) {
     if (key === 'accounts' || key === 'sessions') {
       const before = new Map((disk[key] as Array<{ id: string }> ?? []).map((item) => [item.id, item]));
       for (const item of next[key] as Array<{ id: string } & Record<string, unknown>>) {

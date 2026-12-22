@@ -88,6 +88,7 @@ describe('signing in as an identity that is already stored', () => {
     state.accounts.push(await account('keep', 'me@example.com'), await account('copy', 'me@example.com'));
     const now = new Date().toISOString();
     state.sessions.push({ id: 'chat', conversationId: 'chat', route: 'local', accountId: 'copy', provider: null, model: null, effort: 'medium', permissionMode: 'ask', createdAt: now, updatedAt: now, status: 'active' } as never);
+    state.invocations.push({ id: 'call', sessionId: 'chat', accountId: 'copy', provider: 'anthropic', at: now, latencyMs: 1 });
     await writeState(state);
     const login = await readState({ transcripts: ['chat'] });
     const fresh = await account('fresh', 'me@example.com', { status: 'needs_login' });
@@ -95,6 +96,7 @@ describe('signing in as an identity that is already stored', () => {
     const kept = await syncAccountIdentityAfterLogin(harness(), fresh, login);
     const after = await readState({ transcripts: [] });
     expect(after.sessions.find((item) => item.id === 'chat')!.accountId).toBe(kept.id);
+    expect(after.invocations.map((item) => item.accountId)).toEqual([kept.id]);
     expect(anthropic(after.accounts).map((item) => item.id)).toEqual([kept.id]);
   });
 

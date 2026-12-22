@@ -215,7 +215,8 @@ async function takeSignIn(
 function foldAccountInto(state: HarnessState, from: AiHarnessAccount, into: AiHarnessAccount): void {
   state.accounts = state.accounts.filter((item) => item.id !== from.id);
   for (const session of state.sessions) if (session.accountId === from.id) session.accountId = into.id;
-  for (const invocation of state.invocations) if (invocation.accountId === from.id) invocation.accountId = into.id;
+  // A stored call is never changed in place (session/state/invocations.ts): the moved ones are replaced.
+  state.invocations = state.invocations.map((invocation) => (invocation.accountId === from.id ? { ...invocation, accountId: into.id } : invocation));
 }
 
 /**

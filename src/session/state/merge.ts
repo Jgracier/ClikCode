@@ -10,8 +10,8 @@ import { lifecycle } from '../../runtime/lifecycle-log.js';
 import { transcriptOf, type SessionTranscript } from '../store/transcripts.js';
 import { withoutReading } from './account-readings.js';
 import { nextTombstones } from './deletions.js';
-import type { StateIndex } from './index-file.js';
-import type { Invocation } from './invocations.js';
+import type { InvocationChange, StateIndex, StoredIndex } from './index-file.js';
+import { freezeInvocation, type Invocation, type InvocationLog } from './invocations.js';
 import { HARNESS_STATE_VERSION } from './paths.js';
 
 export type SessionMeta = Omit<HarnessSession, 'messages' | 'pendingTurn'>;
@@ -151,8 +151,8 @@ interface ListSource<T> { list: readonly T[]; length: number; last: T | undefine
 /** A deep copy of `working` for a baseline, reusing `kept` when nothing in
  * it can have changed: the same array, as long as it was, ending in the same
  * element with the same contents. That takes the cost of an unchanged list
- * from its whole length to its last entry -- a conversation's history, or
- * the invocation log, on every 250 ms checkpoint of a streaming turn. Lists
+ * from its whole length to its last entry -- a conversation's history on
+ * every 250 ms checkpoint of a streaming turn. Lists
  * here only ever grow or are replaced: nothing rewrites an entry in the
  * middle of one in place. Any other change falls back to comparing the whole
  * list, and a copy only when it really differs -- of the entries that are not
@@ -180,12 +180,11 @@ export interface StateBaselineData {
   localApiToken?: string;
   devicePrivateKeyPem?: string;
   accounts: AiHarnessAccount[];
-  invocations: Invocation[];
+  /** The invocations as they were, in order: the records themselves (frozen), not copies. */
+  invocations: readonly Invocation[];
   globalSettings: HarnessDefaultSettings;
   providerSettings: HarnessState['providerSettings'];
   sessions: Map<string, BaselineSession>;
-  /** The working array `invocations` was copied from (baselineList). */
-  invocationsFrom?: ListSource<Invocation>;
 }
 
 /** The snapshot a state object was last known to agree with on disk. Writes
@@ -234,19 +233,39 @@ export function baselineSession(session: HarnessSession, kept: BaselineSession |
 export function baselineOf(state: HarnessState, previous?: StateBaselineData): StateBaselineData {
   const sessions = new Map<string, BaselineSession>();
   for (const session of state.sessions ?? []) sessions.set(session.id, baselineSession(session, previous?.sessions.get(session.id)));
-  const invocations = baselineList(state.invocations ?? [], previous?.invocations, previous?.invocationsFrom);
   return {
     installationId: state.installationId,
     devicePublicKey: cloneData(state.devicePublicKey),
     localApiToken: state.localApiToken,
     devicePrivateKeyPem: state.devicePrivateKeyPem,
     accounts: cloneData(state.accounts ?? []),
-    invocations: invocations.copy ?? [],
+    invocations: invocationSnapshot(state.invocations ?? []),
     globalSettings: cloneData(state.globalSettings),
     providerSettings: cloneData(state.providerSettings),
     sessions,
-    ...(invocations.from ? { invocationsFrom: invocations.from } : {}),
   };
+}
+
+/** The invocations as they are at this instant. A record is frozen once it is
+ * stored or read (invocations.ts), so this copy's own new calls are frozen here
+ * and every record is shared, never copied: what changes later is a record
+ * replaced, an identity the next write sees (invocationChange). */
+function invocationSnapshot(working: readonly Invocation[]): readonly Invocation[] {
+  for (const record of working) if (!Object.isFrozen(record)) freezeInvocation(record);
+  return working.slice();
+}
+
+/** What this write does to the invocation log, by identity. A call is only ever
+ * added at the end, so when the records this copy read are all still where they
+ * were -- the same objects -- the rest is new and is appended: those another
+ * writer has not stored already (the same copy written twice at once). Only a
+ * record replaced or taken out (an account folded into another) needs the
+ * whole list, merged by id with the log as it is now and stored whole. */
+export function invocationChange(baseline: readonly Invocation[], working: readonly Invocation[], log: InvocationLog, disk: readonly Invocation[]): InvocationChange {
+  let kept = working.length >= baseline.length;
+  for (let position = 0; kept && position < baseline.length; position += 1) kept = working[position] === baseline[position];
+  if (kept) return { append: working.slice(baseline.length).filter((record) => !log.has(record.id)) };
+  return { rewrite: mergeById(baseline, working, disk) };
 }
 
 /** Take `stored` -- an account as it is on disk now -- as this copy's record of
@@ -282,7 +301,7 @@ export function rememberBaseline(state: HarnessState, baseline: StateBaselineDat
 /** The index for a state that was not read from disk (no baseline to diff against). It stands for
  * what it holds and takes nothing away: a conversation or account on disk that it does not list
  * is kept, since a state built from scratch does not know what else is stored. */
-export function indexFromWorking(state: HarnessState, disk: StateIndex | undefined, removed: ReadonlySet<string> = new Set()): StateIndex {
+export function indexFromWorking(state: HarnessState, disk: StateIndex | undefined, removed: ReadonlySet<string> = new Set()): StoredIndex {
   const sessions = (state.sessions ?? []).map((session) => splitSession(session).meta);
   const accounts = state.accounts ?? [];
   const listed = new Set(sessions.map((session) => session.id));
@@ -295,7 +314,6 @@ export function indexFromWorking(state: HarnessState, disk: StateIndex | undefin
     accounts: [...(disk?.accounts ?? []).filter((account) => !known.has(account.id)), ...accounts],
     sessions: [...(disk?.sessions ?? []).filter((session) => !listed.has(session.id) && !removed.has(session.id)), ...sessions],
     ...(deletedSessions ? { deletedSessions } : {}),
-    invocations: state.invocations ?? [],
     // Rollups are derived on disk under the lock and never come from a snapshot.
     invocationRollups: disk?.invocationRollups ?? {},
     ...(disk?.rolledThrough ? { rolledThrough: disk.rolledThrough } : {}),
@@ -304,10 +322,10 @@ export function indexFromWorking(state: HarnessState, disk: StateIndex | undefin
   };
 }
 
-export function mergedIndex(baseline: StateBaselineData, state: HarnessState, disk: StateIndex, drafts?: ReadonlyMap<string, BaselineSession>, removed: ReadonlySet<string> = new Set()): StateIndex {
+export function mergedIndex(baseline: StateBaselineData, state: HarnessState, disk: StateIndex, drafts?: ReadonlyMap<string, BaselineSession>, removed: ReadonlySet<string> = new Set()): StoredIndex {
   const changed = <T>(before: T, after: T, onDisk: T): T => (!sameData(before, after) ? after : onDisk);
   const devicePublicKey = changed(baseline.devicePublicKey, state.devicePublicKey, disk.devicePublicKey);
-  const { devicePublicKey: _previousKey, deletedSessions: stored, ...rest } = disk;
+  const { devicePublicKey: _previousKey, deletedSessions: stored, invocations: _logged, ...rest } = disk;
   const sessions = mergeSessionRows(
     [...baseline.sessions.values()].map((entry) => entry.meta),
     (state.sessions ?? []).map((session) => splitSession(session).meta),
@@ -323,7 +341,6 @@ export function mergedIndex(baseline: StateBaselineData, state: HarnessState, di
     accounts: mergeById(baseline.accounts, state.accounts ?? [], disk.accounts ?? [], mergeAccount),
     sessions,
     ...(deletedSessions ? { deletedSessions } : {}),
-    invocations: mergeById(baseline.invocations, state.invocations ?? [], disk.invocations ?? []),
     globalSettings: mergeRecord(baseline.globalSettings, state.globalSettings, disk.globalSettings),
     providerSettings: mergeRecord(baseline.providerSettings, state.providerSettings, disk.providerSettings),
   };

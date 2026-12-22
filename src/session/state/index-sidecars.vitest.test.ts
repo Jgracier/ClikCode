@@ -3,8 +3,9 @@ import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readState } from './read.js';
+import { stat } from 'node:fs/promises';
 import { writeState } from './write.js';
-import { resetHarnessStateCaches } from './index-file.js';
+import { loadIndex, resetHarnessStateCaches } from './index-file.js';
 import { capInvocations } from './invocations.js';
 import type { AiHarnessAccount } from '../../harness/definition.js';
 
@@ -73,6 +74,76 @@ describe('the invocation log beside the index', () => {
     again.invocations.push(call('next', now));
     await writeState(again);
     expect(await lines()).toEqual(['ok', 'next']);
+  });
+
+  it('reads only what another process appended, and a rewritten log whole', async () => {
+    const now = new Date().toISOString();
+    await home({});
+    const state = await readState();
+    state.invocations.push(call('a1', now));
+    await writeState(state);
+    expect((await loadIndex())!.invocations.map((item) => item.id)).toEqual(['a1']);
+    // Another process appends one whole line and is mid-way through the next.
+    await appendFile(join(root, 'invocations.jsonl'), `${JSON.stringify(call('b1', now))}\n{"id":"b2","acc`);
+    const grown = await loadIndex();
+    expect(grown!.invocations.map((item) => item.id)).toEqual(['a1', 'b1']);
+    await appendFile(join(root, 'invocations.jsonl'), `ountId":"a","provider":"p","at":"${now}","latencyMs":1}\n`);
+    expect((await loadIndex())!.invocations.map((item) => item.id)).toEqual(['a1', 'b1', 'b2']);
+    // A rewrite is a new file: read whole, not taken for growth.
+    await writeFile(join(root, 'invocations.jsonl.new'), `${JSON.stringify(call('r1', now))}\n${JSON.stringify(call('r2', now))}\n${JSON.stringify(call('r3', now))}\n${JSON.stringify(call('r4', now))}\n`);
+    const { rename } = await import('node:fs/promises');
+    await rename(join(root, 'invocations.jsonl.new'), join(root, 'invocations.jsonl'));
+    expect((await loadIndex())!.invocations.map((item) => item.id)).toEqual(['r1', 'r2', 'r3', 'r4']);
+  });
+
+  it('appends a call once when one copy is written twice at once', async () => {
+    const now = new Date().toISOString();
+    await home({});
+    const state = await readState();
+    state.invocations.push(call('once', now));
+    await Promise.all([writeState(state), writeState(state)]);
+    expect(await lines()).toEqual(['once']);
+  });
+
+  it('stores a replaced record (an account folded into another) by rewriting the log', async () => {
+    const now = new Date().toISOString();
+    await home({});
+    const setup = await readState();
+    setup.invocations.push(call('x', now, 'old'), call('y', now, 'keep'));
+    await writeState(setup);
+    const other = await readState();
+    other.invocations.push(call('z', now, 'old'));
+    await writeState(other);
+    const before = (await stat(join(root, 'invocations.jsonl'))).ino;
+    // A stored record is frozen: it is replaced, never changed in place.
+    expect(() => { (setup.invocations[0] as { accountId: string }).accountId = 'new'; }).toThrow(TypeError);
+    setup.invocations = setup.invocations.map((item) => (item.accountId === 'old' ? { ...item, accountId: 'new' } : item));
+    await writeState(setup);
+    expect((await stat(join(root, 'invocations.jsonl'))).ino).not.toBe(before);
+    // The other copy's call, which this one never read, stays as stored.
+    resetHarnessStateCaches();
+    expect((await readState()).invocations.map((item) => `${item.id}:${item.accountId}`)).toEqual(['x:new', 'y:keep', 'z:old']);
+  });
+
+  it('folds old calls on a save that only appends, onto the index and out of the log', async () => {
+    const now = new Date().toISOString();
+    const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+    await home({});
+    await writeFile(join(root, 'invocations.jsonl'), `${JSON.stringify(call('old', old))}\n${JSON.stringify(call('kept', now))}\n`);
+    resetHarnessStateCaches();
+    const state = await readState();
+    state.invocations.push(call('new', now));
+    await writeState(state);
+    expect(await lines()).toEqual(['kept', 'new']);
+    const index = await json('index.json');
+    expect(index.rolledThrough).toBe(old);
+    expect(Object.values(index.invocationRollups)).toEqual([expect.objectContaining({ calls: 1, inputTokens: 1 })]);
+    // The next save has nothing due: an append again.
+    const file = (await stat(join(root, 'invocations.jsonl'))).ino;
+    state.invocations.push(call('next', now));
+    await writeState(state);
+    expect((await stat(join(root, 'invocations.jsonl'))).ino).toBe(file);
+    expect(await lines()).toEqual(['kept', 'new', 'next']);
   });
 
   it('keeps thirty days of calls and folds older ones into exact daily totals', () => {

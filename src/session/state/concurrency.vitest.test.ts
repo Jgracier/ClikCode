@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HarnessSession } from '../model.js';
@@ -10,6 +10,7 @@ import { listStoredSessionIds } from '../store/records.js';
 import { STORED_BLANK_GRACE_MS, discardIfBlank } from '../blank.js';
 import { openConversation } from '../attach.js';
 import { deleteConversations } from './deletions.js';
+import { loadIndex, resetHarnessStateCaches } from './index-file.js';
 
 const now = () => new Date().toISOString();
 const message = (content: string, role: 'user' | 'assistant' = 'user') => ({ role, content });
@@ -154,4 +155,35 @@ describe('an empty chat another process stored for its worker', () => {
     expect(ids).toContain('kept');
     expect(ids).not.toContain('leftover');
   }, 60_000);
+});
+
+describe('processes recording calls at once', () => {
+  it('appends every call from every writer, each in its order, without rewriting the log', async () => {
+    const home = await freshHome();
+    const setup = await readState();
+    setup.sessions.push(chat('s', [message('start')]));
+    setup.invocations.push({ id: 'first', sessionId: 's', accountId: 'a', provider: 'p', at: now(), latencyMs: 0 });
+    await writeState(setup);
+    const log = join(home, 'invocations.jsonl');
+    const file = await stat(log);
+    // This process read the log before the others wrote: its next load reads only what they appended.
+    expect((await loadIndex())!.invocations.map((item) => item.id)).toEqual(['first']);
+
+    const results = await Promise.all([
+      runChild(home, ['calls-held', 's', 'a', '30']),
+      runChild(home, ['calls-held', 's', 'b', '30']),
+      runChild(home, ['calls-fresh', 's', 'c', '30']),
+    ]);
+    for (const result of results) expect(result, result.stderr).toMatchObject({ code: 0 });
+
+    const ids = (await loadIndex())!.invocations.map((item) => item.id);
+    for (const tag of ['a', 'b', 'c']) expect(ids.filter((id) => id.startsWith(`${tag}-`))).toEqual(Array.from({ length: 30 }, (_, step) => `${tag}-${step}`));
+    expect(ids).toHaveLength(91);
+    // Appended to, never replaced: the same file, one line per call.
+    expect((await stat(log)).ino).toBe(file.ino);
+    expect((await readFile(log, 'utf8')).trim().split('\n')).toHaveLength(91);
+    // What this process put together from the appended tails is what a fresh read finds.
+    resetHarnessStateCaches();
+    expect((await loadIndex())!.invocations.map((item) => item.id)).toEqual(ids);
+  }, 120_000);
 });
