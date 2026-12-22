@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatPermissionMode, createClikDeployProxy, SIGN_IN_AGAIN } from './clikdeploy-mcp-serve.js';
 import type { ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
 
@@ -16,11 +16,14 @@ let seen: { method: string; headers: IncomingHttpHeaders; params: Json }[];
 let status = 200;
 /** Keys the stand-in refuses (the others are accepted). */
 let dead: Set<string>;
+/** Answers a tools/call in place of the stand-in's own (undefined: its own). */
+let answerCall: ((params: Json) => Json | undefined) | undefined;
 
 beforeEach(async () => {
   seen = [];
   status = 200;
   dead = new Set();
+  answerCall = undefined;
   server = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk) => { body += chunk; });
@@ -36,7 +39,7 @@ beforeEach(async () => {
           { name: 'call_tool', description: 'call', inputSchema: { type: 'object' } },
           { name: 'some_pinned_extra', description: 'not core', inputSchema: { type: 'object' } },
         ] }
-        : { content: [{ type: 'text', text: `ran ${message.params.name}` }] };
+        : answerCall?.(message.params) ?? { content: [{ type: 'text', text: `ran ${message.params.name}` }] };
       response.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's1' }).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
     });
   });
@@ -52,21 +55,21 @@ const call = async (proxy: ReturnType<typeof createClikDeployProxy>, name: strin
 
 describe('the ClikDeploy proxy', () => {
   it('lists the core and search tools under stable clikdeploy_ names, with their annotations', async () => {
-    const tools = await list(createClikDeployProxy({ connection: () => connection(), permissionMode: async () => undefined }));
+    const tools = await list(createClikDeployProxy({ connections: () => [connection()], permissionMode: async () => undefined }));
     expect(tools.map((tool) => tool.name)).toEqual(['clikdeploy_list_apps', 'clikdeploy_search_tools', 'clikdeploy_call_tool']);
     expect(tools[0]!.annotations).toEqual({ readOnlyHint: true });
     expect(seen.find((entry) => entry.method === 'tools/list')!.headers.authorization).toBe('Bearer k-1');
   });
 
   it('lists a lean chat all the platform chose for it, each loaded from the start', async () => {
-    const tools = await list(createClikDeployProxy({ connection: () => ({ ...connection(), chat: true, lean: true }), permissionMode: async () => undefined }));
+    const tools = await list(createClikDeployProxy({ connections: () => [{ ...connection(), chat: true, lean: true }], permissionMode: async () => undefined }));
     expect(tools.map((tool) => tool.name)).toEqual(['clikdeploy_list_apps', 'clikdeploy_search_tools', 'clikdeploy_call_tool', 'clikdeploy_some_pinned_extra']);
     expect(tools.every((tool) => tool._meta?.['anthropic/alwaysLoad'] === true)).toBe(true);
   });
 
   it('runs a call upstream under its own name, telling the platform the chat\'s mode as it is at that call', async () => {
     let mode = 'bypass';
-    const proxy = createClikDeployProxy({ connection: () => connection(), permissionMode: async () => mode });
+    const proxy = createClikDeployProxy({ connections: () => [connection()], permissionMode: async () => mode });
     expect(await call(proxy, 'clikdeploy_call_tool', { name: 'gmail_send', arguments: { to: 'a' } })).toEqual({ content: [{ type: 'text', text: 'ran call_tool' }] });
     const first = seen.filter((entry) => entry.method === 'tools/call');
     expect(first[0]!.params).toEqual({ name: 'call_tool', arguments: { name: 'gmail_send', arguments: { to: 'a' } } });
@@ -77,18 +80,18 @@ describe('the ClikDeploy proxy', () => {
   });
 
   it('leaves the mode header out when the chat has none', async () => {
-    await call(createClikDeployProxy({ connection: () => connection(), permissionMode: async () => undefined }), 'clikdeploy_list_apps');
+    await call(createClikDeployProxy({ connections: () => [connection()], permissionMode: async () => undefined }), 'clikdeploy_list_apps');
     expect(seen.find((entry) => entry.method === 'tools/call')!.headers['x-clikdeploy-permission-mode']).toBeUndefined();
   });
 
   it('refuses a name that is not one of its own', async () => {
-    const reply = await createClikDeployProxy({ connection: () => connection(), permissionMode: async () => undefined })({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'browser_use' } });
+    const reply = await createClikDeployProxy({ connections: () => [connection()], permissionMode: async () => undefined })({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'browser_use' } });
     expect(reply!.error).toMatchObject({ code: -32602 });
   });
 
   it('still starts on a refused key, and its tools say to sign in again', async () => {
     status = 401;
-    const proxy = createClikDeployProxy({ connection: () => connection(), permissionMode: async () => 'bypass' });
+    const proxy = createClikDeployProxy({ connections: () => [connection()], permissionMode: async () => 'bypass' });
     expect(await proxy({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).toMatchObject({ result: { serverInfo: { name: 'clikdeploy' } } });
     expect((await list(proxy)).map((tool) => tool.name)).toEqual(['clikdeploy_search_tools', 'clikdeploy_call_tool']);
     expect(await call(proxy, 'clikdeploy_search_tools', { query: 'gmail' })).toEqual({ content: [{ type: 'text', text: SIGN_IN_AGAIN }], isError: true });
@@ -132,18 +135,44 @@ describe('the ClikDeploy proxy', () => {
 
   it('still starts with the platform unreachable, and uses a new sign-in on the next call', async () => {
     let key = 'old';
-    const down = createClikDeployProxy({ connection: () => ({ ...connection(key), url: 'http://127.0.0.1:9' }), permissionMode: async () => undefined });
+    const down = createClikDeployProxy({ connections: () => [{ ...connection(key), url: 'http://127.0.0.1:9' }], permissionMode: async () => undefined });
     expect((await list(down)).map((tool) => tool.name)).toEqual(['clikdeploy_search_tools', 'clikdeploy_call_tool']);
     expect((await call(down, 'clikdeploy_search_tools', { query: 'x' })).isError).toBe(true);
-    const proxy = createClikDeployProxy({ connection: () => connection(key), permissionMode: async () => undefined });
+    const proxy = createClikDeployProxy({ connections: () => [connection(key)], permissionMode: async () => undefined });
     await call(proxy, 'clikdeploy_list_apps');
     key = 'new';
     await call(proxy, 'clikdeploy_list_apps');
     expect(seen.filter((entry) => entry.method === 'tools/call').map((entry) => entry.headers.authorization)).toEqual(['Bearer old', 'Bearer new']);
   });
 
+  it('asks the person for the code itself when an admin call needs it, and runs that same call again', async () => {
+    let open = false;
+    answerCall = () => (open ? undefined : { content: [{ type: 'text', text: '{"error":true,"code":"ADMIN_MFA_REQUIRED","message":"A valid authenticator code is required"}' }], isError: true });
+    const unlockAdmin = vi.fn(async () => { open = true; return { ok: true, output: 'unlocked' }; });
+    const proxy = createClikDeployProxy({ connections: () => [connection()], permissionMode: async () => undefined, unlockAdmin });
+    expect(await call(proxy, 'clikdeploy_call_tool', { name: 'admin_platform_set_secret', arguments: { key: 'K' } })).toEqual({ content: [{ type: 'text', text: 'ran call_tool' }] });
+    expect(unlockAdmin).toHaveBeenCalledTimes(1);
+    const calls = seen.filter((entry) => entry.method === 'tools/call');
+    expect(calls).toHaveLength(2);
+    // The model's own arguments both times: nothing (no `confirm`) is added for it.
+    expect(calls[1]!.params).toEqual(calls[0]!.params);
+  });
+
+  it('says what the person did when they do not give the code, and asks only once per call', async () => {
+    answerCall = () => ({ content: [{ type: 'text', text: '{"error":true,"code":"ADMIN_MFA_REQUIRED"}' }], isError: true });
+    const cancelled = createClikDeployProxy({ connections: () => [connection()], permissionMode: async () => undefined, unlockAdmin: async () => ({ ok: false, output: 'Authenticator unlock cancelled.' }) });
+    expect(await call(cancelled, 'clikdeploy_list_apps')).toEqual({ content: [{ type: 'text', text: 'Authenticator unlock cancelled.' }], isError: true });
+    const unlockAdmin = vi.fn(async () => ({ ok: true, output: 'unlocked' }));
+    const stillRefused = createClikDeployProxy({ connections: () => [connection()], permissionMode: async () => undefined, unlockAdmin });
+    expect(await call(stillRefused, 'clikdeploy_list_apps')).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('ADMIN_MFA_REQUIRED') }] });
+    expect(unlockAdmin).toHaveBeenCalledTimes(1);
+    // Nobody to ask (no worker started this process): the refusal goes back as it came.
+    const nobody = createClikDeployProxy({ connections: () => [connection()], permissionMode: async () => undefined, unlockAdmin: () => undefined });
+    expect(await call(nobody, 'clikdeploy_list_apps')).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('ADMIN_MFA_REQUIRED') }] });
+  });
+
   it('says how to sign in when there is no sign-in at all', async () => {
-    const proxy = createClikDeployProxy({ connection: () => { throw new Error('Sign in to ClikDeploy with clikdeploy login or clikcode gateway login first.'); }, permissionMode: async () => undefined });
+    const proxy = createClikDeployProxy({ connections: () => [], permissionMode: async () => undefined });
     expect((await list(proxy)).length).toBe(2);
     expect(await call(proxy, 'clikdeploy_call_tool', { name: 'x' })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('clikdeploy login') }] });
   });
@@ -169,18 +198,18 @@ describe('a chat keeps the ClikDeploy tools it was given', () => {
   });
 
   it('keeps the listing while the platform is unreachable, and names what it holds to the platform', async () => {
-    const proxy = createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined, chat: 'chat-2' });
+    const proxy = createClikDeployProxy({ connections: () => [lean('k')], permissionMode: async () => undefined, chat: 'chat-2' });
     const first = await list(proxy);
-    const down = createClikDeployProxy({ connection: () => ({ ...lean('k'), url: 'http://127.0.0.1:9' }), permissionMode: async () => undefined, chat: 'chat-2' });
+    const down = createClikDeployProxy({ connections: () => [{ ...lean('k'), url: 'http://127.0.0.1:9' }], permissionMode: async () => undefined, chat: 'chat-2' });
     expect(names(await list(down))).toEqual(names(first));
     seen.length = 0;
-    await list(createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined, chat: 'chat-2' }));
+    await list(createClikDeployProxy({ connections: () => [lean('k')], permissionMode: async () => undefined, chat: 'chat-2' }));
     const asked = String(seen.find((entry) => entry.method === 'tools/list')!.headers['x-clikdeploy-held-tools']).split(',');
     expect(asked).toEqual(expect.arrayContaining(['list_apps', 'some_pinned_extra']));
   });
 
   it('remembers a tool run through call_tool and names it on the next listing', async () => {
-    const proxy = createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined, chat: 'chat-3' });
+    const proxy = createClikDeployProxy({ connections: () => [lean('k')], permissionMode: async () => undefined, chat: 'chat-3' });
     await list(proxy);
     await call(proxy, 'clikdeploy_call_tool', { name: 'deploy_app', arguments: {} });
     seen.length = 0;
@@ -189,7 +218,7 @@ describe('a chat keeps the ClikDeploy tools it was given', () => {
   });
 
   it('names what the chat holds on a call too, so a held tool is still in the call surface after a pin-set move', async () => {
-    const proxy = createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined, chat: 'chat-4' });
+    const proxy = createClikDeployProxy({ connections: () => [lean('k')], permissionMode: async () => undefined, chat: 'chat-4' });
     await list(proxy);
     seen.length = 0;
     await call(proxy, 'clikdeploy_call_tool', { name: 'some_pinned_extra', arguments: {} });
@@ -204,7 +233,7 @@ describe('a chat keeps the ClikDeploy tools it was given', () => {
   });
 
   it('keeps nothing for a session with no chat', async () => {
-    const proxy = createClikDeployProxy({ connection: () => lean('k'), permissionMode: async () => undefined });
+    const proxy = createClikDeployProxy({ connections: () => [lean('k')], permissionMode: async () => undefined });
     await list(proxy);
     seen.length = 0;
     await list(proxy);

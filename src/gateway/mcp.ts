@@ -40,14 +40,13 @@ export const PERMISSION_MODE_HEADER = 'x-clikdeploy-permission-mode';
  * approval card, or not at all in bypass), so the server is told which, and does not ask a second time by the account's assistant mode:
  * a bypass conversation is not stopped on every write. Left out while the conversation has no mode set, so the account's mode decides.
  */
-export function clikDeployMcpServer(connection: { baseUrl: string; apiKey: string }, adminMfaToken?: string, permissionMode?: AiHarnessPermissionMode): McpServerSpec {
+export function clikDeployMcpServer(connection: { baseUrl: string; apiKey: string }, permissionMode?: AiHarnessPermissionMode): McpServerSpec {
   return {
     name: CLIKDEPLOY_MCP_SERVER,
     transport: 'http',
     url: `${connection.baseUrl.replace(/\/+$/, '')}/mcp?toolmode=search`,
     headers: {
       authorization: `Bearer ${connection.apiKey}`,
-      ...(adminMfaToken ? { 'x-admin-mfa': adminMfaToken } : {}),
       ...(permissionMode ? { [PERMISSION_MODE_HEADER]: permissionMode } : {}),
     },
     core: CLIKDEPLOY_CORE_TOOLS,
@@ -64,8 +63,8 @@ export function clikDeployMcpServer(connection: { baseUrl: string; apiKey: strin
 export function routeMcpServers(session: HarnessSession, config: Conf, permissionMode: AiHarnessPermissionMode | undefined = session.permissionMode): McpServerSpec[] {
   if (!isGatewayService(session)) return [];
   try {
-    const token = typeof config.get === 'function' ? config.get('adminMfaToken') : undefined;
-    return [clikDeployMcpServer(gatewayConnection(config), typeof token === 'string' ? token : undefined, permissionMode)];
+    // No admin unlock header: ClikDeploy holds the unlock for the key that sent the code (clikdeploy lib/auth/admin-mfa.ts).
+    return [clikDeployMcpServer(gatewayConnection(config), permissionMode)];
   } catch { /* fallback-ok: the turn's own gateway connection fails the same way and says so */
     // Not signed in: the turn itself says so; there is no account to control.
     return [];

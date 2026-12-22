@@ -30,21 +30,17 @@ export interface ClikDeployConnection { url: string; key: string; config: Conf; 
 const configAt = (projectName: string, cwd: string | undefined): Conf =>
   new Conf({ projectName, configFileMode: 0o600, ...(cwd ? { cwd } : {}) });
 
-/** The ClikDeploy account a chat's tools run as: the key the chat was handed, when it was
- * (chat-clikdeploy-key.ts, read on every call so the next turn's key is used at once); else
- * this machine's sign-in, the `clikdeploy` CLI's first, then ClikCode's Gateway sign-in.
- * Throws when there is none. */
 /**
  * EVERY key this process could sign in with, best first: the key the chat was handed ALONE when it was handed one, else the clikdeploy
  * CLI's, then ClikCode's Gateway sign-in. They are separate sign-ins, and a login rotates or revokes the one it replaces, so the best one is not always the
- * one that still works: a caller that is refused moves to the next (clikdeploy-mcp-serve.ts) instead of stopping at the first.
+ * one that still works: a caller that is refused moves to the next (clikDeployConnection) instead of stopping at the first.
  * Each key appears once, however many places hold it. Empty when nothing is signed in.
  */
 export function clikDeployConnectionCandidates(env: NodeJS.ProcessEnv = process.env): ClikDeployConnection[] {
   const cli = configAt('clikdeploy', env[CLIKDEPLOY_CONFIG_DIR_ENV]);
   const code = configAt('clikcode', env[CLIKCODE_CONFIG_DIR_ENV]);
   const out: ClikDeployConnection[] = [];
-  const add = (connection: ClikDeployConnection) => { if (!out.some((known) => known.key === connection.key && known.url === connection.url)) out.push(connection); };
+  const add = (connection: ClikDeployConnection) => { if (!out.some((known) => clikDeployConnectionId(known) === clikDeployConnectionId(connection))) out.push(connection); };
   const handed = readChatClikDeployKey(env[CLIKDEPLOY_CHAT_ENV]);
   // A chat a canvas turn handed a key runs as that turn and nothing else: were it refused, moving on to this machine's own sign-in would
   // carry the canvas turn on the machine's full key (and the person's key on to a turn they did not type here). The refusal is said instead.
@@ -58,24 +54,28 @@ export function clikDeployConnectionCandidates(env: NodeJS.ProcessEnv = process.
   return out;
 }
 
-export function clikDeployConnection(env: NodeJS.ProcessEnv = process.env): ClikDeployConnection {
-  const cli = configAt('clikdeploy', env[CLIKDEPLOY_CONFIG_DIR_ENV]);
-  const code = configAt('clikcode', env[CLIKCODE_CONFIG_DIR_ENV]);
-  const handed = readChatClikDeployKey(env[CLIKDEPLOY_CHAT_ENV]);
-  if (handed) return { url: handed.url, key: handed.key, config: cli, codeConfig: code, chat: true, ...(handed.lean ? { lean: true } : {}) };
-  const cliUrl = (env.CLIKDEPLOY_API_URL_OVERRIDE || env.CLIKDEPLOY_API_URL || getApiUrl(cli)).replace(/\/+$/, '');
-  const config = getApiKeyForUrl(cli, cliUrl) ? cli : code;
-  const url = config === cli ? cliUrl : getApiUrl(code);
-  const key = getApiKeyForUrl(config, url);
-  if (!key) throw new Error('Sign in to ClikDeploy with clikdeploy login or clikcode gateway login first.');
-  return { url, key, config, codeConfig: code };
+/** One sign-in, as `refused` sets hold it. */
+export const clikDeployConnectionId = (connection: Pick<ClikDeployConnection, 'url' | 'key'>): string => `${connection.url}\0${connection.key}`;
+
+/**
+ * The ClikDeploy account a chat's calls run as: the best candidate ClikDeploy has not refused (`refused`, by clikDeployConnectionId).
+ * The ONE key choice: the tools' proxy (clikdeploy-mcp-serve.ts) and the step-up (clikdeploy-step-up.ts) both make it, so a code
+ * unlocks the very key the tools call with. Every key refused, the best one still (its call fails with how to sign in again).
+ * Throws when nothing is signed in.
+ */
+export function clikDeployConnection(
+  env: NodeJS.ProcessEnv = process.env, refused: ReadonlySet<string> = new Set(), all: readonly ClikDeployConnection[] = clikDeployConnectionCandidates(env),
+): ClikDeployConnection {
+  const live = all.find((connection) => !refused.has(clikDeployConnectionId(connection))) ?? all[0];
+  if (!live) throw new Error('Sign in to ClikDeploy with clikdeploy login or clikcode gateway login first.');
+  return live;
 }
 
 /** The connection THIS chat's ClikDeploy tools use (CLIKCODE_SESSION_ID, set by its worker): the key it was handed, else the
  * machine's sign-in. What the step-up unlocks, so the code opens exactly the key the chat's tools call with. */
-export function chatClikDeployConnection(env: NodeJS.ProcessEnv = process.env): ClikDeployConnection {
+export function chatClikDeployConnection(env: NodeJS.ProcessEnv = process.env, refused?: ReadonlySet<string>): ClikDeployConnection {
   const chat = env.CLIKCODE_SESSION_ID;
-  return clikDeployConnection(chat ? { ...env, [CLIKDEPLOY_CHAT_ENV]: chat } : env);
+  return clikDeployConnection(chat ? { ...env, [CLIKDEPLOY_CHAT_ENV]: chat } : env, refused);
 }
 
 /** The stdio server that gives a harness session ClikDeploy's tools; undefined while neither

@@ -6,7 +6,10 @@ import Conf from 'conf';
 import type { ToolContext } from '../tool-contract.js';
 
 const calls = vi.hoisted(() => ({ specs: [] as Array<{ headers: Record<string, string> }>, requests: [] as Array<{ method: string; params: Record<string, unknown>; headers: Record<string, string> }>, respond: undefined as undefined | ((method: string) => unknown) }));
-vi.mock('../../gateway/credentials.js', () => ({ getApiUrl: () => 'https://clikdeploy.test', getApiKeyForUrl: () => 'account-key' }));
+/** The Gateway sign-in's key, when it differs from the clikdeploy CLI's (a second candidate). */
+const keys = vi.hoisted(() => ({ gateway: 'account-key' }));
+vi.mock('../../gateway/credentials.js', () => ({ getApiUrl: () => 'https://clikdeploy.test', getApiKeyForUrl: (config: { path: string }) => (/clikcode/.test(config.path) ? keys.gateway : 'account-key') }));
+vi.mock('../../commands/clikdeploy-mcp-serve.js', () => ({ chatPermissionMode: async () => 'ask' }));
 vi.mock('../mcp/transport.js', () => ({ openTransport: (spec: { headers: Record<string, string> }) => {
   calls.specs.push(spec);
   return {
@@ -31,6 +34,7 @@ beforeEach(async () => {
   process.env.XDG_CONFIG_HOME = configHome;
   calls.specs.length = 0;
   calls.requests.length = 0;
+  keys.gateway = 'account-key';
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -48,11 +52,23 @@ describe('ClikDeploy private step-up', () => {
     // The key is asked about first (GET /api/admin/2fa), then the code goes out.
     expect(String(fetchMock.mock.calls[0]![0])).toBe('https://clikdeploy.test/api/admin/2fa');
     expect(JSON.parse(String(fetchMock.mock.calls[1]![1]!.body))).toEqual({ code: '123456' });
-    expect(new Conf({ projectName: 'clikdeploy' }).get('adminMfaToken')).toBe('private-unlock-token');
+    // ClikDeploy holds the unlock: the receipt it still returns authorizes nothing and is not kept.
+    expect(new Conf({ projectName: 'clikdeploy' }).get('adminMfaToken')).toBeUndefined();
   });
 
-  it('uses a password only as a header for the named admin call', async () => {
-    new Conf({ projectName: 'clikdeploy' }).set('adminMfaToken', 'saved-unlock-token');
+  it('unlocks the key the tools call with: one ClikDeploy no longer knows is passed over, as the tools pass over it', async () => {
+    keys.gateway = 'gateway-key';
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const auth = (init!.headers as Record<string, string>).authorization;
+      return auth === 'Bearer account-key' ? new Response('{"code":"BEARER_INVALID"}', { status: 401 }) : new Response('{"data":{"enabled":true}}', { status: 200 });
+    });
+    const result = await clikDeployStepUpTool.run({ action: 'unlock' }, { requestPrivateSecret: async () => '123456' } as unknown as ToolContext);
+    expect(result.isError).toBeUndefined();
+    const unlock = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/unlock'))!;
+    expect((unlock[1]!.headers as Record<string, string>).authorization).toBe('Bearer gateway-key');
+  });
+
+  it('uses a password only as a header for the named admin call, and leaves confirmation to the chat\'s mode', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ data: { enabled: true, unlocked: true } }), { status: 200 }));
     const asked: string[] = [];
     const result = await clikDeployStepUpTool.run({ action: 'call', tool: 'admin_users_manage', arguments: { action: 'access_grant', email: 'a@example.com' }, password: true }, {
@@ -61,8 +77,10 @@ describe('ClikDeploy private step-up', () => {
     expect(result.isError).toBeUndefined();
     expect(asked).toEqual(['ClikDeploy super admin']);
     expect(calls.requests[0]!.headers['x-superadmin-password']).toBeUndefined();
-    expect(calls.requests[1]!.headers).toMatchObject({ 'x-admin-mfa': 'saved-unlock-token', 'x-superadmin-password': 'private-password' });
-    expect(calls.requests[1]!.params).toEqual({ name: 'call_tool', arguments: { name: 'admin_users_manage', arguments: { action: 'access_grant', email: 'a@example.com', confirm: true } } });
+    expect(calls.requests[1]!.headers).toMatchObject({ 'x-superadmin-password': 'private-password', 'x-clikdeploy-permission-mode': 'ask' });
+    expect(calls.requests[1]!.headers['x-admin-mfa']).toBeUndefined();
+    // No `confirm` the model did not give: a destructive call in an auto chat is still held for an explicit confirm.
+    expect(calls.requests[1]!.params).toEqual({ name: 'call_tool', arguments: { name: 'admin_users_manage', arguments: { action: 'access_grant', email: 'a@example.com' } } });
     expect(JSON.stringify(calls.requests.map(call => call.params))).not.toContain('private-password');
     expect(result.output).not.toContain('private-password');
   });

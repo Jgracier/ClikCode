@@ -27,9 +27,9 @@ describe('ClikDeploy’s own MCP server', () => {
     expect(clikDeployMcpServer({ baseUrl: 'https://g.example/', apiKey: 'k' })).toMatchObject({ url: 'https://g.example/mcp?toolmode=search' });
   });
 
-  it('sends a previously verified admin unlock with later MCP calls', () => {
-    const [server] = routeMcpServers({ route: 'gateway' } as never, { get: () => 'verified-token' } as never);
-    expect(server?.transport === 'http' && server.headers['x-admin-mfa']).toBe('verified-token');
+  it('carries no admin unlock receipt: ClikDeploy holds the unlock for the key itself', () => {
+    const [server] = routeMcpServers({ route: 'gateway' } as never, { get: () => 'old-receipt' } as never);
+    expect(server?.transport === 'http' && server.headers['x-admin-mfa']).toBeUndefined();
   });
 
   it("tells the platform the conversation's permission mode, so it does not ask a second time; nothing while no mode is set", () => {

@@ -15,8 +15,8 @@
  * is not asked a second time by the account's assistant mode. */
 import { createInterface } from 'node:readline';
 import { openTransport, type McpTransport } from '../agent/mcp/transport.js';
-import { keyRefusal } from '../agent/mcp/clikdeploy-refusal.js';
-import { clikDeployConnection, clikDeployConnectionCandidates, CLIKDEPLOY_CHAT_ENV, type ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
+import { keyRefusal, toolRefusal } from '../agent/mcp/clikdeploy-refusal.js';
+import { clikDeployConnection, clikDeployConnectionId, CLIKDEPLOY_CHAT_ENV, type ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
 import { holdTools, readHeldTools, withUsed } from '../agent/mcp/held-tools.js';
 import { CLIKDEPLOY_CORE_TOOLS, PERMISSION_MODE_HEADER } from '../gateway/mcp.js';
 import { untilInputEnds } from '../cli/stop-signal.js';
@@ -49,13 +49,26 @@ const FALLBACK_TOOLS: readonly Json[] = [
 ];
 
 export interface ClikDeployProxyOptions {
-  connection?: () => ClikDeployConnection;
-  /** Every key to try, best first (default: the chat's, the CLI's, then the Gateway sign-in's). A refused one is set aside for the next. */
+  /** For tests: every key to try, best first (default: clikDeployConnectionCandidates). A refused one is set aside for the next. */
   connections?: () => ClikDeployConnection[];
   /** The chat's permission mode now; undefined leaves it to the account's assistant mode. */
   permissionMode?: () => Promise<string | undefined>;
   /** The chat this process answers for (default: CLIKCODE_CLIKDEPLOY_CHAT): what it was listed and used is kept for it (agent/mcp/held-tools.ts). */
   chat?: string;
+  /** Asks the person privately for their authenticator code and unlocks the key the calls use (default: the step-up, run in the chat's
+   * worker, which owns the private prompt). Undefined where no worker started this process: nobody can be asked. */
+  unlockAdmin?: () => Promise<{ ok: boolean; output: string }> | undefined;
+}
+
+/** The step-up's unlock, in the worker that started this process: its window shows the private prompt, and it unlocks the key this
+ * proxy calls with (both choose it by clikDeployConnection). */
+function unlockInWorker(): Promise<{ ok: boolean; output: string }> | undefined {
+  const workerPid = Number(process.env.CLIKCODE_WORKER_PID);
+  if (!Number.isSafeInteger(workerPid) || workerPid <= 0) return undefined;
+  return (async () => {
+    const [{ callWorkerTool }, { CLIKDEPLOY_STEP_UP_TOOL }] = await Promise.all([import('./computer-tool-client.js'), import('../agent/tools/clikdeploy-step-up.js')]);
+    return callWorkerTool({ tool: CLIKDEPLOY_STEP_UP_TOOL, args: { action: 'unlock' } });
+  })();
 }
 
 /** The permission mode of the chat whose worker started this process, as stored now (a /permissions change applies
@@ -82,26 +95,20 @@ const refusedSignIn = (error: unknown): boolean => /HTTP 40[13]\b/.test(error in
 export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (message: Rpc) => Promise<Json | undefined> {
   // Every key this process could use, best first. One the platform refuses is set aside for the life of this process (a revoked key never
   // comes back; a new login writes a new key, which is a new candidate), and the next is tried: a dead key that ranks first used to hide
-  // a working one behind it, and the tools said "sign in again" while a valid sign-in sat in the next config file.
-  const candidates = options.connections ?? (options.connection ? () => [options.connection!()] : () => clikDeployConnectionCandidates());
+  // a working one behind it, and the tools said "sign in again" while a valid sign-in sat in the next config file. Which key is the
+  // session's one rule (clikDeployConnection), the step-up's too.
   const refused = new Set<string>();
-  const idOf = (connection: ClikDeployConnection) => `${connection.url}\0${connection.key}`;
   let tried: ClikDeployConnection | undefined;
-  /** The best key not yet refused; every key refused, the best one still (so the call fails with the instruction to sign in). */
-  const connect = (): ClikDeployConnection => {
-    const all = candidates();
-    const live = all.find((connection) => !refused.has(idOf(connection))) ?? all[0];
-    if (live) return live;
-    return options.connection ? options.connection() : clikDeployConnection(); // nothing signed in: this throws the instruction
-  };
+  const connect = (): ClikDeployConnection => clikDeployConnection(process.env, refused, options.connections?.());
   /** Set the key that was just refused aside; true when another key is left to try. */
   const setAsideRefused = (): boolean => {
     if (!tried) return false;
-    refused.add(idOf(tried));
+    refused.add(clikDeployConnectionId(tried));
     upstream = undefined;
-    return candidates().some((connection) => !refused.has(idOf(connection)));
+    return !refused.has(clikDeployConnectionId(connect()));
   };
   const permissionMode = options.permissionMode ?? (() => chatPermissionMode());
+  const unlockAdmin = options.unlockAdmin ?? unlockInWorker;
   let upstream: { transport: McpTransport; headers: Record<string, string>; key: string; url: string; ready: Promise<void> } | undefined;
 
   /** The open connection, for the current sign-in: a new key or URL opens a new one. */
@@ -124,12 +131,10 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
     return { transport: current.transport, connection, headers: current.headers };
   }
 
-  /** The headers of this call: the admin unlock and the chat's mode as they are now. A key the chat
-   * was handed (the canvas turn's) carries neither: the machine's admin unlock is the machine's, and
-   * the turn that handed the key already runs under the mode its person chose there. */
+  /** The headers of this call: the chat's mode as it is now. A key the chat was handed (the canvas turn's) carries none: the turn that
+   * handed the key already runs under the mode its person chose there. The admin unlock is ClikDeploy's to hold, for the key that sent the
+   * code (clikdeploy lib/auth/admin-mfa.ts): no header carries it. */
   async function prepare(headers: Record<string, string>, connection: ClikDeployConnection): Promise<void> {
-    const token = connection.chat ? undefined : connection.config.get('adminMfaToken');
-    if (typeof token === 'string' && token) headers['x-admin-mfa'] = token; else delete headers['x-admin-mfa'];
     const mode = connection.chat ? undefined : await permissionMode().catch(quiet(AREA));
     if (mode) headers[PERMISSION_MODE_HEADER] = mode; else delete headers[PERMISSION_MODE_HEADER];
   }
@@ -189,6 +194,7 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
     const text = (message: string): Json => ({ content: [{ type: 'text', text: message }], isError: true });
     // Not signed in: said plainly, with how to sign in.
     try { connect(); } catch (error) { return text(error instanceof Error ? error.message : String(error)); }
+    let codeAsked = false;
     for (let attempt = 0; ; attempt++) {
       try {
         const opened = await open();
@@ -197,6 +203,18 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
         // told it holds is still there when it calls one after a release moved the pin sets.
         nameHeld(opened.headers);
         const result = await opened.transport.request('tools/call', { name, arguments: args }, { timeoutMs: CALL_WAIT_MS }).finally(() => { delete opened.headers[HELD_TOOLS_HEADER]; });
+        // An admin change the key is not unlocked for: the person is asked for their code here, privately, and this same call runs
+        // again, so they type one code and the model makes no round trip for it. Asked once per call.
+        if (!codeAsked && toolRefusal(result)?.code === 'ADMIN_MFA_REQUIRED') {
+          const asking = unlockAdmin();
+          if (asking) {
+            codeAsked = true;
+            const unlocked = await asking.catch((error: unknown) => ({ ok: false, output: error instanceof Error ? error.message : String(error) }));
+            if (!unlocked.ok) return text(unlocked.output);
+            attempt = -1;
+            continue;
+          }
+        }
         if (result?.isError !== true) await noteUsed(name, args);
         return result;
       } catch (error) {

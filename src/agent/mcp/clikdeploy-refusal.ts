@@ -17,3 +17,18 @@ export function keyRefusal(status: number, text: string, handed: boolean): strin
   const why = code === 'BEARER_EXPIRED' ? ' (it expired)' : code === 'BEARER_INVALID' ? ' (ClikDeploy no longer knows it)' : '';
   return handed ? CHAT_KEY_ENDED.replace('has ended:', `has ended${why}:`) : SIGN_IN_AGAIN;
 }
+
+/** The refusal a ClikDeploy tool answered with (`{ error: true, code, message }` as its text, or isError), when it was one. */
+export function toolRefusal(value: unknown): { code: string; text: string } | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const result = value as Record<string, unknown>;
+  const content = Array.isArray(result.content) ? result.content : [];
+  const text = content.filter((item): item is { text: string } => Boolean(item && typeof item === 'object' && typeof (item as Record<string, unknown>).text === 'string')).map(item => item.text).join('\n');
+  let data: Record<string, unknown> | undefined;
+  try { data = JSON.parse(text) as Record<string, unknown>; } catch { /* fail-open-ok: plain text */ }
+  if (result.isError === true || data?.error === true) {
+    const code = String(data?.code ?? (/ADMIN_MFA_REQUIRED/.test(text) ? 'ADMIN_MFA_REQUIRED' : ''));
+    return { code, text: `${code} ${String(data?.message ?? data?.detail ?? text)}`.trim() };
+  }
+  return undefined;
+}

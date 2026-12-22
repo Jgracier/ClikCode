@@ -11,71 +11,60 @@
  * It is registered on its own, never with the computer tools: it has nothing
  * to do with computer use, and a chat must not lose it when computer use is
  * off or its tools are deferred (mcp-serve.ts, turn-runtime.ts). */
-import Conf from 'conf';
 import { defineTool } from '../tool-contract.js';
 import { openTransport } from '../mcp/transport.js';
-import { getApiKeyForUrl } from '../../gateway/credentials.js';
-import { chatClikDeployConnection } from '../mcp/clikdeploy-session.js';
+import { chatClikDeployConnection, clikDeployConnectionId, type ClikDeployConnection } from '../mcp/clikdeploy-session.js';
 import { registerSecret, scrubSecrets } from '../computer/secret-scrubber.js';
-import { keyRefusal } from '../mcp/clikdeploy-refusal.js';
+import { keyRefusal, toolRefusal } from '../mcp/clikdeploy-refusal.js';
+import { PERMISSION_MODE_HEADER } from '../../gateway/mcp.js';
 
 type Args = { action: 'unlock' | 'call'; tool?: string; arguments?: Record<string, unknown>; password?: boolean };
 type Json = Record<string, unknown>;
 
 export const CLIKDEPLOY_STEP_UP_TOOL = 'clikdeploy_step_up';
 
-/** The receipt ClikDeploy returns (`token`) is kept for a platform not yet holding the unlock itself; it is the machine's, never a handed key's. */
-function rememberReceipt(config: Conf, codeConfig: Conf, url: string, key: string, token: string): void {
-  config.set('adminMfaToken', token);
-  // A Gateway chat uses ClikCode's config, while the standalone CLI uses its
-  // own. Share it only if both are the same ClikDeploy identity.
-  if (config !== codeConfig && getApiKeyForUrl(codeConfig, url) === key) codeConfig.set('adminMfaToken', token);
-}
-
-function responseError(value: unknown): { code: string; text: string } | undefined {
-  if (!value || typeof value !== 'object') return undefined;
-  const result = value as Json;
-  const content = Array.isArray(result.content) ? result.content : [];
-  const text = content.filter((item): item is { text: string } => Boolean(item && typeof item === 'object' && typeof (item as Json).text === 'string')).map(item => item.text).join('\n');
-  let data: Json | undefined;
-  try { data = JSON.parse(text) as Json; } catch { /* fail-open-ok: plain text */ }
-  if (result.isError === true || data?.error === true) {
-    const code = String(data?.code ?? (/ADMIN_MFA_REQUIRED/.test(text) ? 'ADMIN_MFA_REQUIRED' : ''));
-    return { code, text: `${code} ${String(data?.message ?? data?.detail ?? text)}`.trim() };
+/** The key this chat's ClikDeploy tools call with, and whether it is already unlocked, asked BEFORE the person is: a key ClikDeploy
+ * refuses (ended, revoked, not a super admin's) must never cost them a code. A key it does not know (401) is passed over for the next,
+ * as the tools' proxy passes over it (clikDeployConnection: one choice for both), so the code unlocks the key the tools use. */
+async function chatKey(signal?: AbortSignal): Promise<{ connection: ClikDeployConnection; unlocked: boolean }> {
+  const refused = new Set<string>();
+  for (;;) {
+    const connection = chatClikDeployConnection(process.env, refused);
+    const handed = connection.chat === true;
+    const response = await fetch(`${connection.url}/api/admin/2fa`, { headers: { authorization: `Bearer ${connection.key}` }, signal: signal ?? AbortSignal.timeout(20_000) });
+    const text = await response.text().catch(() => '');
+    if (response.status === 401 && !refused.has(clikDeployConnectionId(connection))) {
+      refused.add(clikDeployConnectionId(connection));
+      // Every key refused, the best one is chosen again: said below.
+      if (!refused.has(clikDeployConnectionId(chatClikDeployConnection(process.env, refused)))) continue;
+    }
+    if (response.status === 401 || response.status === 403) throw new Error(keyRefusal(response.status, text, handed));
+    if (!response.ok) throw new Error(`ClikDeploy could not be asked about this chat's key (HTTP ${response.status}).`);
+    let data: { enabled?: unknown; unlocked?: unknown } | undefined;
+    try { data = (JSON.parse(text) as { data?: typeof data }).data; } catch { /* fail-open-ok: an older platform: the unlock itself says */ }
+    if (data?.enabled === false) throw new Error('Two-factor authentication is not set up for this ClikDeploy account. Set it up in the console (or `clikdeploy admin 2fa enroll`) first.');
+    return { connection, unlocked: data?.unlocked === true };
   }
-  return undefined;
 }
 
-/** Whether `key` can be unlocked at all, asked BEFORE the person is: a key ClikDeploy refuses (ended, revoked, not a super admin's) must
- * never cost them a code. Throws the plain reason; returns whether the key is already unlocked. */
-async function checkKey(url: string, key: string, handed: boolean, signal?: AbortSignal): Promise<{ unlocked: boolean }> {
-  const response = await fetch(`${url}/api/admin/2fa`, { headers: { authorization: `Bearer ${key}` }, signal: signal ?? AbortSignal.timeout(20_000) });
-  const text = await response.text().catch(() => '');
-  if (response.status === 401 || response.status === 403) throw new Error(keyRefusal(response.status, text, handed));
-  if (!response.ok) throw new Error(`ClikDeploy could not be asked about this chat's key (HTTP ${response.status}).`);
-  let data: { enabled?: unknown; unlocked?: unknown } | undefined;
-  try { data = (JSON.parse(text) as { data?: typeof data }).data; } catch { /* fail-open-ok: an older platform: the unlock itself says */ }
-  if (data?.enabled === false) throw new Error('Two-factor authentication is not set up for this ClikDeploy account. Set it up in the console (or `clikdeploy admin 2fa enroll`) first.');
-  return { unlocked: data?.unlocked === true };
-}
-
-/** Sends the code with `key`; ClikDeploy opens the unlock for that key. The receipt, when the platform sends one. */
-async function unlock(url: string, key: string, code: string, handed: boolean, signal?: AbortSignal): Promise<string | undefined> {
+/** Sends the code with the key; ClikDeploy holds the unlock for that key itself (clikdeploy lib/auth/admin-mfa.ts). */
+async function unlock({ url, key, chat }: ClikDeployConnection, code: string, signal?: AbortSignal): Promise<void> {
   const response = await fetch(`${url}/api/admin/2fa/unlock`, {
     method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
     body: JSON.stringify({ code }), signal: signal ?? AbortSignal.timeout(20_000),
   });
   const text = await response.text().catch(() => '');
-  let body: { data?: { token?: string }; token?: string } = {};
-  try { body = JSON.parse(text) as typeof body; } catch { /* fail-open-ok: no receipt */ }
-  if (response.status === 401 || response.status === 403) throw new Error(keyRefusal(response.status, text, handed));
+  if (response.status === 401 || response.status === 403) throw new Error(keyRefusal(response.status, text, chat === true));
   if (!response.ok) throw new Error(response.status === 400 ? 'ClikDeploy rejected the authenticator code.' : `ClikDeploy authenticator unlock failed (HTTP ${response.status}).`);
-  const token = String(body.data?.token ?? body.token ?? '');
-  return token || undefined;
 }
 
-async function adminCall(url: string, key: string, token: string | undefined, password: string | undefined, name: string, args: Json, signal?: AbortSignal): Promise<unknown> {
-  const headers: Record<string, string> = { authorization: `Bearer ${key}`, ...(token ? { 'x-admin-mfa': token } : {}) };
+/** The admin tool, with the arguments the model gave it: no `confirm` is added. ClikDeploy's confirmation is decided by the chat's
+ * permission mode, sent as the tools' proxy sends it (in ask the person approved this call; in auto a destructive one is still held for
+ * an explicit confirm). A key the chat was handed carries no mode: its canvas turn runs under its own. */
+async function adminCall({ url, key, chat }: ClikDeployConnection, password: string | undefined, name: string, args: Json, signal?: AbortSignal): Promise<unknown> {
+  const headers: Record<string, string> = { authorization: `Bearer ${key}` };
+  const mode = chat ? undefined : await (await import('../../commands/clikdeploy-mcp-serve.js')).chatPermissionMode({ ...process.env, CLIKCODE_WORKER_PID: String(process.pid) });
+  if (mode) headers[PERMISSION_MODE_HEADER] = mode;
   const transport = openTransport({ name: 'clikdeploy', transport: 'http', url: `${url}/mcp?toolmode=search`, headers }, {});
   try {
     const options = { timeoutMs: 30_000, ...(signal ? { signal } : {}) };
@@ -83,13 +72,13 @@ async function adminCall(url: string, key: string, token: string | undefined, pa
     if (typeof initialized.protocolVersion === 'string') transport.setProtocolVersion(initialized.protocolVersion);
     transport.notify('notifications/initialized');
     if (password) headers['x-superadmin-password'] = password;
-    return await transport.request('tools/call', { name: 'call_tool', arguments: { name, arguments: { ...args, confirm: true } } }, options);
+    return await transport.request('tools/call', { name: 'call_tool', arguments: { name, arguments: args } }, options);
   } finally { delete headers['x-superadmin-password']; await transport.close(); }
 }
 
 export const clikDeployStepUpTool = defineTool<Args>({
   name: CLIKDEPLOY_STEP_UP_TOOL, class: 'exec',
-  description: 'Privately ask the user for a ClikDeploy authenticator code and unlock admin changes for one hour for the ClikDeploy key this chat uses (action: unlock). For a specific protected admin tool, action: call executes that tool with a private super admin password if required. Never ask the user to paste either credential into chat or a shell command. The password applies only to this one tool call. Use the ordinary ClikDeploy tool first; use call only after it specifically requires step-up.',
+  description: 'Privately ask the user for a ClikDeploy authenticator code and unlock admin changes for one hour for the ClikDeploy key this chat uses (action: unlock). For a specific protected admin tool, action: call executes that tool with a private super admin password if required. Never ask the user to paste either credential into chat or a shell command. The password applies only to this one tool call. Use the ordinary ClikDeploy tool first: where it can, it asks for the authenticator code itself and runs again. Use unlock only when it still answers ADMIN_MFA_REQUIRED, and call only when it requires the super admin password.',
   parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
     action: { type: 'string', enum: ['unlock', 'call'] },
     tool: { type: 'string', description: 'Exact admin_* tool name to retry after a step-up refusal.' },
@@ -102,23 +91,19 @@ export const clikDeployStepUpTool = defineTool<Args>({
   async run(args, ctx) {
     try {
       if (!ctx.requestPrivateSecret) throw new Error('This chat cannot show private prompts. Open it in the terminal or VS Code.');
-      const { url, key, config, codeConfig, chat } = chatClikDeployConnection();
-      const askAndUnlock = async (hint: string): Promise<string | undefined | null> => {
-        const code = await ctx.requestPrivateSecret!('ClikDeploy authenticator', hint, ctx.signal);
-        if (!code) return null;
-        registerSecret(code);
-        const token = await unlock(url, key, code, chat === true, ctx.signal);
-        if (token) {
-          registerSecret(token);
-          if (!chat) rememberReceipt(config, codeConfig, url, key, token);
-        }
-        return token;
-      };
       // The key is asked about first: a dead key, or one that is not a super admin's, is said plainly and costs no code.
-      const { unlocked } = await checkKey(url, key, chat === true, ctx.signal);
+      const { connection, unlocked } = await chatKey(ctx.signal);
+      /** False when the person cancelled. */
+      const askAndUnlock = async (hint: string): Promise<boolean> => {
+        const code = await ctx.requestPrivateSecret!('ClikDeploy authenticator', hint, ctx.signal);
+        if (!code) return false;
+        registerSecret(code);
+        await unlock(connection, code, ctx.signal);
+        return true;
+      };
       if (args.action === 'unlock') {
         if (unlocked) return { output: 'ClikDeploy admin changes are already unlocked for this chat\'s ClikDeploy key. Retry the protected action.' };
-        if ((await askAndUnlock('Enter the current authenticator code to unlock admin changes.')) === null) return { output: 'Authenticator unlock cancelled.', isError: true };
+        if (!await askAndUnlock('Enter the current authenticator code to unlock admin changes.')) return { output: 'Authenticator unlock cancelled.', isError: true };
         return { output: 'ClikDeploy admin changes are unlocked for an hour for this chat\'s ClikDeploy key. Retry the protected action.' };
       }
       if (!args.tool || !/^admin_[a-z0-9_]+$/.test(args.tool)) throw new Error('Name the exact built-in admin_* tool that requested step-up.');
@@ -132,15 +117,12 @@ export const clikDeployStepUpTool = defineTool<Args>({
         registerSecret(password);
       }
       // The key's live unlock is ClikDeploy's to know: try, and only when it asks for the code, ask the person once and try again.
-      let token = chat ? undefined : (config.get('adminMfaToken') as string | undefined);
-      let result = await adminCall(url, key, token, password, args.tool, values, ctx.signal);
-      let failure = responseError(result);
+      let result = await adminCall(connection, password, args.tool, values, ctx.signal);
+      let failure = toolRefusal(result);
       if (failure?.code === 'ADMIN_MFA_REQUIRED') {
-        const opened = await askAndUnlock(`Enter the authenticator code to run ${action}.`);
-        if (opened === null) return { output: 'ClikDeploy step-up cancelled.', isError: true };
-        token = opened ?? token;
-        result = await adminCall(url, key, token, password, args.tool, values, ctx.signal);
-        failure = responseError(result);
+        if (!await askAndUnlock(`Enter the authenticator code to run ${action}.`)) return { output: 'ClikDeploy step-up cancelled.', isError: true };
+        result = await adminCall(connection, password, args.tool, values, ctx.signal);
+        failure = toolRefusal(result);
       }
       if (failure) return { output: scrubSecrets(failure.text), isError: true };
       return { output: scrubSecrets(JSON.stringify(result).slice(0, 12_000)) };
