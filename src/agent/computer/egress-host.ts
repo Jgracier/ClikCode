@@ -121,10 +121,7 @@ export type SeparateProfileOpener = (name: string, egress?: string) => Promise<{
 export type HostRequestHandler = (asked: Record<string, unknown>) => Promise<unknown>;
 
 export async function serveEgress(socketPath: string, contexts: Pick<EgressContexts, 'ensure'>, openProfile?: SeparateProfileOpener, netrec?: HostRequestHandler, videorec?: HostRequestHandler): Promise<{ stop(): Promise<void> }> {
-  // `tcp://127.0.0.1:<port>`: a machine's browser host serves here so a forwarding ssh carries it to the side that asked
-  // (machine-browser.ts). The socket is then a port, and nothing is unlinked.
-  const tcp = socketPath.startsWith('tcp://') ? Number(new URL(socketPath).port) : undefined;
-  if (tcp === undefined && process.platform !== 'win32') await fs.unlink(socketPath).catch(quiet('agent/computer/egress-host'));
+  if (process.platform !== 'win32') await fs.unlink(socketPath).catch(quiet('agent/computer/egress-host'));
   const server: Server = createServer(client => {
     let buffer = '';
     // One request per connection: the first line is answered and the connection ended; whatever follows it is not read (a second line
@@ -161,31 +158,14 @@ export async function serveEgress(socketPath: string, contexts: Pick<EgressConte
     client.on('data', onData);
     client.on('error', quiet('agent/computer/egress-host'));
   });
-  await new Promise<void>((resolve, reject) => { server.once('error', reject); if (tcp !== undefined) server.listen(tcp, '127.0.0.1', () => { server.off('error', reject); resolve(); }); else server.listen(socketPath, () => { server.off('error', reject); resolve(); }); });
-  if (tcp === undefined && process.platform !== 'win32') await fs.chmod(socketPath, 0o600).catch(quiet('agent/computer/egress-host'));
+  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(socketPath, () => { server.off('error', reject); resolve(); }); });
+  if (process.platform !== 'win32') await fs.chmod(socketPath, 0o600).catch(quiet('agent/computer/egress-host'));
   return {
     stop: async () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
-      if (tcp === undefined && process.platform !== 'win32') await fs.unlink(socketPath).catch(quiet('agent/computer/egress-host'));
+      if (process.platform !== 'win32') await fs.unlink(socketPath).catch(quiet('agent/computer/egress-host'));
     },
   };
-}
-
-/** Carries this lane's browser host egress socket to a TCP port, for a ClikCode on another machine that chose this one
- * (`computer mcp --forward <port>`, machine-browser.ts): the same one-request-per-connection lines, passed both ways.
- * The host must already be running (the machine's Chrome and desk are its). */
-export async function egressContextsForForward(stateDir: string, port: number): Promise<{ stop(): Promise<void> }> {
-  const socketPath = egressSocketPath(stateDir);
-  const { createServer } = await import('node:net');
-  const server = createServer(client => {
-    const upstream = netConnect(socketPath);
-    client.pipe(upstream).pipe(client);
-    const end = (): void => { client.destroy(); upstream.destroy(); };
-    client.on('error', end); upstream.on('error', end);
-    client.on('close', end); upstream.on('close', end);
-  });
-  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(); }); });
-  return { stop: async () => { await new Promise<void>(resolve => server.close(() => resolve())); } };
 }
 
 /** The host's egress service: tunnels, contexts and the socket. */
@@ -223,8 +203,7 @@ export async function askHost(readHostFile: HostFileReader, request: Record<stri
   try { socketPath = (JSON.parse(text) as { egressSocket?: unknown }).egressSocket as string | undefined; } catch { socketPath = undefined; }
   if (typeof socketPath !== 'string' || !socketPath) throw new EgressNotServed('The browser host does not serve egress contexts.');
   return new Promise<Record<string, unknown>>((resolve, reject) => {
-    // A unix socket here, or a forwarded port of a machine (`tcp://127.0.0.1:<port>`, machine-browser.ts).
-    const client = socketPath!.startsWith('tcp://') ? netConnect(Number(new URL(socketPath!).port), '127.0.0.1') : netConnect(socketPath!);
+    const client = netConnect(socketPath!);
     client.setEncoding('utf8');
     let reply = '';
     let connected = false;

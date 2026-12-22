@@ -84,7 +84,6 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
     .action(async (options: { reap?: boolean }) => (await import('../commands/doctor-scopes.js')).aiDoctorScopes(options));
   const computer = program.command('computer').description('Control the local browser and request a private login in any ClikCode chat');
   computer.command('status').description('Show whether computer use is on, and which computer the agent works on').action(async () => (await import('../commands/computer.js')).computerStatus());
-  computer.command('machine [choice]').description('Which computer this chat\'s agent works on: this one (local), a machine from ClikCode Remote (its id or name), or the rented one a run was handed. One choice for the browser, the desktop and every tool. No argument: show it').action(async (choice?: string) => (await import('../commands/computer.js')).computerMachine(choice));
   computer.command('on').description('Make computer use available for new turns').action(async () => (await import('../commands/computer.js')).computerSetEnabled(true));
   computer.command('off').description('Stop offering computer tools in new turns').action(async () => (await import('../commands/computer.js')).computerSetEnabled(false));
   computer.command('headless [setting]').description('on or off: run the browser with no window (a Linux computer with no display does this by itself; CLIKCODE_BROWSER_HEADLESS=1 forces it)').action(async (setting?: string) => (await import('../commands/computer.js')).computerHeadless(setting));

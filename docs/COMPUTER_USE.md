@@ -32,20 +32,9 @@ between accounts, a payment, a CAPTCHA).
 
 ### Which computer the agent works on
 
-One choice decides the computer for the browser, the desktop and every tool at once:
-`clikcode computer machine local` (this computer, the default), `clikcode computer machine <id or name>`
-(any machine connected to ClikCode Remote), or the rented computer a run was handed
-(`CLIKCODE_COMPUTER_TARGET`, set by the platform that started it). `clikcode computer machine` with no
-argument shows the choice, and `clikcode computer status` repeats it.
-
-- **This computer**: ClikCode's own Chrome and desktop, as always.
-- **A connected or rented machine**: ClikCode runs the browser over there, over one plain ssh
-  (the same ssh ClikCode Remote already uses), so the tabs, cookies and sign-ins are that machine's
-  own; the desktop tools act on that machine's screen; and the canvas shows it through the remote
-  desktop. Nothing is copied from here to there, and each machine keeps its own state under
-  `<stateDir>/computer/machines/<machine>/`.
-- **Renting** is the platform's job: ClikDeploy's compute starts the computer, and ClikCode is handed
-  its address. ClikCode never starts or pays for a machine.
+The agent's browser and desktop are this computer's. To work on another machine, move the chat there
+with `/machine` (ClikCode Remote): the chat then runs on that machine, and its tools act on that
+machine's own browser and desktop.
 
 ### Human checks, and the optional managed browser
 

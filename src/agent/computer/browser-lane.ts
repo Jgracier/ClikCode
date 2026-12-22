@@ -5,10 +5,7 @@
  * minutes (4 recycles in an hour), and each recycle closed interactive chats' tabs mid-task. A lane is chosen per process by
  * CLIKCODE_BROWSER_LANE, read at call time. Unset, empty or `main` is the original layout and unit; any other lane lives under
  * `<stateDir>/computer/lanes/<lane>/`. Only the browser host's own files move: the vault, notes, recipes, settings and card rule stay.
- *
- * A lane is also where a CHOSEN MACHINE's browser lives (computer-target.ts): the machine selector names the lane
- * `machine-<key>`, so every caller keeps reading one thing -- this process's lane -- and the host files of a connected machine
- * sit under its own lane, beside this computer's, never mixed with them. */
+ */
 import { fallback } from '../../runtime/lifecycle-log.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs/promises';
@@ -45,13 +42,6 @@ export function laneDir(stateDir: string, lane: string = browserLane()): string 
 export function laneUnit(lane: string = browserLane()): string {
   const name = checkedLane(lane);
   return name === MAIN_LANE ? MAIN_UNIT : `${MAIN_UNIT}-${name}`;
-}
-
-/** A lane's host files for a CHOSEN MACHINE (computer-target.ts): `machine-<key>`, so a connected machine's browser never shares this
- * computer's profile, tabs or host. The key is the machine's id or name, cut to what a lane name may hold. */
-export function machineLane(machine: { machineId?: string; name?: string; sshTarget?: string }): string {
-  const key = (machine.machineId ?? machine.name ?? machine.sshTarget ?? 'machine').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'machine';
-  return `machine-${key}`;
 }
 
 /** `main` first, then every lane that has a directory, by name. */

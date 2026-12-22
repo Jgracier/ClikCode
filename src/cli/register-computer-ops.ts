@@ -37,7 +37,6 @@ export function registerComputerAbilities(program: Command, computer: Command): 
 
   computer.command('mcp').description('Serve browser_use and account_use over MCP (stdio), pinned to one tab, under a call budget (computer_use too when --allow-tool names it)')
     .requiredOption('--tab <name>', 'The one tab every call runs in')
-    .option('--forward <port>', 'Also answer this machine\'s browser host requests (egress contexts, profiles) on 127.0.0.1:<port>, for the ClikCode that chose this machine over ssh')
     .option('--max-calls <n>', 'The call budget (default CLIKCODE_AGENT_MAX_CALLS, else 200)')
     .option('--activity <file>', 'The shared activity file (default CLIKCODE_AGENT_ACTIVITY)')
     .option('--egress <name>', 'The way out the tab leaves through')

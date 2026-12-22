@@ -130,31 +130,9 @@ export function driverPermissionNotice(): Promise<string | undefined> {
 /** The Cua driver is a separate install; say so plainly instead of leaking a spawn error. */
 export const DRIVER_MISSING = 'Desktop control needs cua-driver, which is not installed on this computer. Install it with this one command: clikcode computer driver install (browser pages work without it through browser_use).';
 
-/** The desktop driver of a chosen machine (computer-target.ts), one MCP over ssh per machine: `clikcode computer mcp
- * --desktop-only` there runs the machine's own cua-driver, so the tool acts on that machine's screen with its own permissions. */
-const machineDrivers = sharedState('computer-driver-machines', () => new Map<string, Promise<McpClient>>());
-
-async function machineDriver(target: string): Promise<McpClient> {
-  let client = machineDrivers.get(target);
-  if (!client) {
-    const { machineDesktopSpec } = await import('./machine-browser.js');
-    client = McpClient.connect(machineDesktopSpec(target), { timeoutMs: 30_000 });
-    machineDrivers.set(target, client);
-    client.catch(() => { if (machineDrivers.get(target) === client) machineDrivers.delete(target); });
-    process.once('exit', () => void client!.then(c => c.killNow(), () => undefined));
-  }
-  return client;
-}
-
 export async function callComputerDriver(
   tool: string, args: Record<string, unknown>, signal?: AbortSignal,
 ): Promise<McpCallResult> {
-  // A machine's desktop is that machine's own driver, never a silent fall back to this computer's screen.
-  const sshTarget = process.env.CLIKCODE_COMPUTER_SSH?.trim();
-  if (sshTarget) {
-    const client = await machineDriver(sshTarget);
-    return client.callTool(tool, args, { timeoutMs: 45_000, signal });
-  }
   let client: McpClient;
   try { client = await start(); }
   catch (error) {
