@@ -61,11 +61,11 @@ it('defers specialist schemas, then restores them from the transcript without ch
   const definitions = defaultTools();
   const exposure = exposeSpecialists(definitions);
   const first = exposure.advertised([]);
-  expect(first.some((tool) => tool.name === 'agent')).toBe(false);
+  expect(first.some((tool) => tool.name === 'web_fetch')).toBe(false);
   expect(first.some((tool) => tool.name === 'load_tools')).toBe(true);
   expect(JSON.stringify(toolSpecs(first)).length).toBeLessThan(JSON.stringify(toolSpecs(definitions)).length);
-  const restored = exposure.advertised([{ type: 'tool_call', id: 'load', name: 'load_tools', args: { tools: ['agent'] } }]);
-  expect(restored.find((tool) => tool.name === 'agent')).toBe(definitions.find((tool) => tool.name === 'agent'));
+  const restored = exposure.advertised([{ type: 'tool_call', id: 'load', name: 'load_tools', args: { tools: ['web_fetch'] } }]);
+  expect(restored.find((tool) => tool.name === 'web_fetch')).toBe(definitions.find((tool) => tool.name === 'web_fetch'));
 });
 
 it('retrieves omitted middle evidence from the full session history and isolates handoff records', async () => {

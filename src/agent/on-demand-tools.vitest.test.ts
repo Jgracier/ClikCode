@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { defineTool, type ToolDefinition } from './tool-contract.js';
-import { exposeSpecialists } from './on-demand-tools.js';
+import { CORE_TOOLS, exposeSpecialists } from './on-demand-tools.js';
+import { defaultTools } from './tools/registry.js';
 const tool = (name: string): ToolDefinition => defineTool<Record<string, never>>({ name, class: 'read', description: `${name} does a thing.`, parameters: { type: 'object', properties: {} }, label: () => name, run: async () => ({ output: '' }) });
 describe('exposeSpecialists', () => {
+  it('offers the sub-agent tools without a load_tools round trip', () => {
+    expect(CORE_TOOLS.has('task')).toBe(true);
+    expect(CORE_TOOLS.has('agent')).toBe(true);
+    const first = exposeSpecialists(defaultTools()).advertised([]).map((t) => t.name);
+    expect(first).toContain('task');
+    expect(first).toContain('agent');
+  });
   it("does not enumerate the deferred tools in load_tools' description", async () => {
     const { all } = exposeSpecialists([tool('bash'), tool('browser_navigate'), tool('brain_search')]);
     const loader = all.find((t) => t.name === 'load_tools')!;
