@@ -167,13 +167,9 @@ async function fakeOAuthMcp(options: FakeOptions = {}) {
         return;
       }
       if (form.get('grant_type') === 'authorization_code') {
-        // A pasted code from the device test's browser: the authorization page made it.
-        if (!codes.has(form.get('code') ?? '') && form.get('code')?.startsWith('code-')) { issue(response); return; }
         const pending = codes.get(form.get('code') ?? '');
-        // A pasted code carries no redirect URI (the resource is always sent): only the PKCE check applies to it.
-        const pasted = !form.get('redirect_uri');
         if (!pending || s256(form.get('code_verifier') ?? '') !== pending.challenge || pending.clientId !== form.get('client_id')
-          || (!pasted && (pending.redirectUri !== form.get('redirect_uri') || form.get('resource') !== `${base}/mcp`))) {
+          || pending.redirectUri !== form.get('redirect_uri') || form.get('resource') !== `${base}/mcp`) {
           json(response, 400, { error: 'invalid_grant' });
           return;
         }
@@ -337,25 +333,12 @@ describe('sign-in', () => {
     expect(fake.log).not.toContain('POST /as/device');
   });
 
-  it('says an expired device code, and finishes from a pasted address instead', async () => {
+  it('says an expired device code, and asks for nothing to be pasted (no authorization request was made)', async () => {
     const expired = await fakeOAuthMcp({ device: { expire: true } });
-    const ui: McpSignInUi = { show: () => undefined, ask: (_prompt, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('answered')))) };
+    const ask = vi.fn(() => new Promise<string>(() => undefined));
+    const ui: McpSignInUi = { show: () => undefined, ask };
     await expect(signInMcpServer({ stateDir: dir, spec: expired.spec, ui, environment: { SSH_TTY: '/dev/pts/1' }, timeoutMs: 5_000 })).rejects.toThrow(/expired/);
-    // A pasted address is still accepted beside the device poll.
-    const fake = await fakeOAuthMcp({ device: { approveAfterPolls: 1000 } });
-    // The paste prompt is asked beside the poll: its first answer is the redirect.
-    const answering = (code: string): McpSignInUi['ask'] => ((_prompt, signal) => new Promise((resolve, reject) => {
-      signal.addEventListener('abort', () => reject(new Error('answered')), { once: true });
-      void code; resolve(code);
-    }));
-    let link = '';
-    const pasted: McpSignInUi = {
-      show: (shown) => { link = shown.url; },
-      ask: answering(new URL((await fetch(`${fake.base}/as/authorize?response_type=code&client_id=client-1&redirect_uri=http://127.0.0.1:1/callback&state=s&code_challenge=${s256('')}&code_challenge_method=S256&resource=${encodeURIComponent(`${fake.base}/mcp`)}`, { redirect: 'manual' })).headers.get('location')!).searchParams.get('code')!),
-    };
-    await signInMcpServer({ stateDir: dir, spec: fake.spec, ui: pasted, environment: { SSH_CONNECTION: '1 2 3 4' } });
-    expect(link).toContain('/device');
-    expect((await readMcpOAuth(dir, 'fake', fake.spec.url))?.tokens?.accessToken).toBe('at-1');
+    expect(ask).not.toHaveBeenCalled();
   });
 
   it('uses a configured client id where the server registers none', async () => {

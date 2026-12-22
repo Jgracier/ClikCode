@@ -24,8 +24,7 @@
  *    link is opened locally or shown, and the callback finishes it, or the
  *    address the browser ended on (or just the code) pasted back. Where none
  *    does, the server's device flow (RFC 8628): the link and its code are
- *    shown, confirmed in any browser (a phone's), and polled for -- with the
- *    pasted address still accepted beside it. A server offering no device
+ *    shown, confirmed in any browser (a phone's), and polled for. A server offering no device
  *    flow is finished by the pasted address alone.
  *
  * Tokens live in `<state dir>/mcp-oauth/<name>.json`, 0600, one file per
@@ -530,8 +529,9 @@ export async function signInMcpServer(options: McpSignInOptions): Promise<void> 
 /** The device flow (RFC 8628): ask for a code, show its link and code, then
  * poll the token endpoint until the person confirms it in whatever browser
  * they have. Used where no loopback callback reaches this machine (a plain
- * SSH session), which is the only place it is needed. The pasted address is
- * still accepted beside it, as on the callback path. */
+ * SSH session), which is the only place it is needed. Nothing is pasted
+ * here: no authorization request was made, so there is no address or code to
+ * paste, and a code would have no PKCE verifier to be exchanged with. */
 async function deviceTokens(input: {
   discovery: McpOAuthDiscovery; record: McpOAuthRecord; name: string; ui: McpSignInUi; fetchImpl: Fetch;
   now: () => number; timeoutMs: number;
@@ -554,28 +554,16 @@ async function deviceTokens(input: {
     : typeof parsed.verification_uri === 'string' ? parsed.verification_uri : `${new URL(discovery.issuer).origin}/device`;
   ui.show({ url: page, code: parsed.user_code });
 
-  // The poll and the paste prompt race: whichever answers first sets `pasted`
-  // or a poll result, and the other stops.
+  // A cancel ends the wait between polls at once.
   const done = new AbortController();
-  let pastedCode: string | undefined;
-  void (async () => {
-    while (!done.signal.aborted) {
-      let pasted: string;
-      try { pasted = await ui.ask('Or paste the address your browser ended on (or its code)', done.signal); } catch { return; }
-      if (done.signal.aborted) return;
-      const redirect = parsePastedRedirect(pasted);
-      if (redirect.code) { pastedCode = redirect.code; done.abort(); return; }
-    }
-  })();
   const onCancel = (): void => done.abort();
   ui.signal?.addEventListener('abort', onCancel, { once: true });
   const deadline = input.now() + input.timeoutMs;
   let interval = Math.max(Number(parsed.interval) || 5, 1) * 1000;
   try {
     while (input.now() < deadline) {
-      if (pastedCode) return await tokenRequest(record, { grant_type: 'authorization_code', code: pastedCode }, fetchImpl, input.now());
       await sleep(interval, done.signal).catch(() => undefined);
-      if (pastedCode) continue;
+      if (done.signal.aborted) break;
       try {
         return await tokenRequest(record, {
           grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: parsed.device_code as string,
