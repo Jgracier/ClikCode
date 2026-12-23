@@ -65,23 +65,17 @@ export interface WorkerRuntimeRecord {
  * the same program, or a build from another checkout of identical code, rewrote it and replaced every worker for
  * nothing (three rounds in two minutes on 2026-11-20). The built entry is a few hundred bytes that name the program
  * (scripts/build.mjs writes its digest into it), and that name is the build. An entry that names none (a test's, a
- * run from source) is named by its content; a file too large to be a stub by modification time and size, rather than
- * read on every check. */
+ * run from source) is named by its content; a file too large to be a stub by modification time and size. */
 const ENTRY_CONTENT_LIMIT_BYTES = 1024 * 1024;
 const PROGRAM_MARK = /^\/\/ ClikCode \(program ([0-9a-f]+)\)/m;
-const entryIds = new Map<string, { stamp: string; id: string }>();
 function entryIdentity(entry: string): string {
   const stats = statSync(entry);
-  const stamp = `${Math.round(stats.mtimeMs)}:${stats.size}`;
-  if (stats.size > ENTRY_CONTENT_LIMIT_BYTES) return stamp;
-  // Read again only when the file changed: the watch looks every few seconds in every worker.
-  const known = entryIds.get(entry);
-  if (known?.stamp === stamp) return known.id;
+  if (stats.size > ENTRY_CONTENT_LIMIT_BYTES) return `${Math.round(stats.mtimeMs)}:${stats.size}`;
+  // Read every check, never cached on a stat stamp: file times tick on a coarse clock, so two writes of the same size
+  // a few milliseconds apart share a stamp and the second program went unseen. The stub is a few hundred bytes.
   const content = readFileSync(entry);
   const program = PROGRAM_MARK.exec(content.toString('utf8'))?.[1];
-  const id = program ? programBuild(program) : `${createHash('sha256').update(content).digest('hex').slice(0, 24)}:${stats.size}`;
-  entryIds.set(entry, { stamp, id });
-  return id;
+  return program ? programBuild(program) : `${createHash('sha256').update(content).digest('hex').slice(0, 24)}:${stats.size}`;
 }
 
 function programBuild(program: string): string {
