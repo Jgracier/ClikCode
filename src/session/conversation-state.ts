@@ -4,6 +4,7 @@
  *
  *   working 3m · 2 agents   a turn is generating (and sub-agents are out)
  *   needs you               an approval is waiting on the user
+ *   working 3m · its progress cannot be read   running, its saved turn unreadable
  *   back 2:30PM             a turn parked until the quota resets
  *   5m ago                  otherwise, when it last changed
  *
@@ -27,6 +28,8 @@ export interface TurnFacts {
   agents?: number;
   /** What it waits on by design, with no output meanwhile: a private model finding a server or loading. */
   waitingOn?: string;
+  /** Its saved progress could not be read: the worker says it runs, nothing else is known. */
+  unreadable?: true;
 }
 
 interface ConversationStateFacts {
@@ -48,6 +51,7 @@ type PendingTurnShape = {
   startedAt: string; updatedAt: string;
   subagents?: ReadonlyArray<{ startedAt: string; stepAt?: string }>;
   waitingOn?: string;
+  unreadable?: true;
 };
 
 const parsed = (iso: string | undefined): number => {
@@ -70,7 +74,10 @@ export function turnActiveAt(pending: PendingTurnShape): string {
 /** A transcript's turn in flight as the facts a row needs. */
 export function turnFacts(pending: PendingTurnShape): TurnFacts {
   const agents = pending.subagents?.length ?? 0;
-  return { startedAt: pending.startedAt, activeAt: turnActiveAt(pending), ...(agents ? { agents } : {}), ...(pending.waitingOn ? { waitingOn: pending.waitingOn } : {}) };
+  return {
+    startedAt: pending.startedAt, activeAt: turnActiveAt(pending), ...(agents ? { agents } : {}),
+    ...(pending.waitingOn ? { waitingOn: pending.waitingOn } : {}), ...(pending.unreadable ? { unreadable: true as const } : {}),
+  };
 }
 
 /** The one state a row shows: needing the user outranks everything, then a
@@ -82,6 +89,11 @@ export function turnFacts(pending: PendingTurnShape): TurnFacts {
 export function conversationState(facts: ConversationStateFacts, now: number): ConversationState {
   if (facts.needsYou) return { kind: 'needs-you', text: 'needs you' };
   if (facts.turn) {
+    // Running, by its worker's word, with progress nobody can read: said, never drawn as a fresh turn.
+    if (facts.turn.unreadable) {
+      const began = parsed(facts.turn.startedAt);
+      return { kind: 'working', text: `working${Number.isFinite(began) ? ` ${formatElapsed(now - began)}` : ''} · its progress cannot be read` };
+    }
     // A model finding a server or loading is the turn's work, minutes long by design: reported as progress.
     if (facts.turn.waitingOn) {
       const began = parsed(facts.turn.startedAt);

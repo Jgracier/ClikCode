@@ -13,11 +13,10 @@
  */
 
 import type { HarnessSession } from './model.js';
-import { sessionActivity, type BackgroundOf, type RunningTurnLookup, type WorkerLiveness } from './liveness.js';
+import { sessionActivity, type BackgroundOf, type LiveTurn, type RunningTurnLookup, type WorkerLiveness } from './liveness.js';
 import type { ConversationSection } from './conversation-state.js';
 
 
-type PendingTurn = NonNullable<HarnessSession['pendingTurn']>;
 
 /** A chat counts as Active when something happened on it in this window. */
 export const ACTIVE_WITHIN_MS = 24 * 60 * 60 * 1000;
@@ -50,7 +49,7 @@ export interface ConversationRow {
    * (the chat open here always counts). */
   activity?: 'working' | 'idle';
   /** The generating turn, when `working`. */
-  pending?: PendingTurn;
+  pending?: LiveTurn;
   /** An approval in one of its chats is waiting on the user. */
   needsYou: boolean;
   /** It holds the chat open here. */
@@ -74,7 +73,7 @@ interface ConversationRowFacts {
   /** Which live workers have an approval waiting (liveWorkers). */
   awaitingYou?: WorkerLiveness;
   /** Transcript turns of live-worker sessions (livePendingTurns). */
-  pending?: ReadonlyMap<string, PendingTurn>;
+  pending?: ReadonlyMap<string, LiveTurn>;
   currentId?: string;
   now?: number;
 }
@@ -121,7 +120,7 @@ export function conversationRows(sessions: readonly HarnessSession[], facts: Con
     // Per conversation, not per chat: a fork's worker is this conversation's
     // too.
     let activity: ConversationRow['activity'];
-    let pending: PendingTurn | undefined;
+    let pending: LiveTurn | undefined;
     for (const session of chats) {
       const turn = facts.pending?.get(session.id);
       const doing = sessionActivity(session, workerIsLive, turn, facts.isOpen, facts.runningTurn, facts.background);

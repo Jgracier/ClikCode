@@ -7,7 +7,7 @@
  * is spawned, attached to or written. */
 
 import type { HarnessSession } from '../session/model.js';
-import { livePendingTurns, liveWorkers, sessionActivity } from '../session/liveness.js';
+import { livePendingTurns, liveWorkers, sessionActivity, type LiveTurn } from '../session/liveness.js';
 import { readTurnActivities } from '../turn/turn-activities.js';
 import { conversationGroups, conversationTitle } from './conversations.js';
 
@@ -49,7 +49,8 @@ const oneLine = (text: string, limit: number): string => {
   return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
 };
 
-function stepOf(turn: NonNullable<HarnessSession['pendingTurn']>): string | undefined {
+function stepOf(turn: LiveTurn): string | undefined {
+  if (turn.unreadable) return 'its saved progress cannot be read';
   const calls = readTurnActivities(turn.activities, turn.response?.length ?? 0);
   const running = [...calls].reverse().find((call) => call.event.kind === 'tool-start' && !call.event.parentId);
   if (running) return `running ${oneLine(running.event.label, 120)}`;

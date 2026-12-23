@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { liveWorkers, livePendingTurns, sessionActivity } from './liveness.js';
 import { conversationRows } from './conversation-rows.js';
+import { conversationState, turnFacts } from './conversation-state.js';
 import type { HarnessSession } from './model.js';
 import { ensureWorkersDirectory, listWorkerRecords, takeConversation, writeWorkerRecord } from '../worker/registry.js';
 
@@ -143,5 +144,27 @@ describe('a chat whose turn is over but whose background work runs', () => {
     const pending = await livePendingTurns([session], workers.isLive, workers.background, workers.runningTurn);
     expect(pending.has('idle')).toBe(false);
     expect(sessionActivity(session, workers.isLive, pending.get('idle'), workers.isOpen, workers.runningTurn)).toBe('idle');
+  });
+
+  it('says a running turn whose saved progress cannot be read is running and unreadable, not a turn that has done nothing', async () => {
+    root = await mkdtemp(join(tmpdir(), 'clikcode-live-unreadable-'));
+    process.env.CLIKCODE_HOME = root;
+    await ensureWorkersDirectory();
+    await takeConversation('locked', 'worker');
+    const since = new Date(Date.now() - 5 * 60_000).toISOString();
+    await writeWorkerRecord({ sessionId: 'locked', pid: process.pid, socketPath: join(root, 'l.sock'), token: 't', installationId: 'install', build: 'test', startedAt: since, runningTurn: { since } });
+    await mkdir(join(root, 'sessions'), { recursive: true });
+    const log = join(root, 'sessions', 'locked.jsonl');
+    await writeFile(log, '');
+    await chmod(log, 0o000);
+    try {
+      const session = { id: 'locked', status: 'active' } as HarnessSession;
+      const workers = await liveWorkers();
+      const pending = await livePendingTurns([session], workers.isLive, workers.background, workers.runningTurn);
+      expect(pending.get('locked')).toMatchObject({ startedAt: since, unreadable: true });
+      expect(conversationState({ updatedAt: since, turn: turnFacts(pending.get('locked')!) }, Date.now()).text).toBe('working 5m · its progress cannot be read');
+    } finally {
+      await chmod(log, 0o600);
+    }
   });
 });

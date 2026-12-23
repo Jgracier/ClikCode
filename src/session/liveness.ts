@@ -23,12 +23,17 @@
  */
 
 import { describeCommands } from '../harness/protocol/background-agents.js';
-import { check, quiet } from '../runtime/lifecycle-log.js';
+import { check, lifecycle } from '../runtime/lifecycle-log.js';
 import type { HarnessSession } from './model.js';
 import { liveOpenConversations, liveWorkerRecords, type WorkerRuntimeRecord } from '../worker/registry.js';
 import { readStoredPendingTurn } from './store/transcripts.js';
 
 type PendingTurn = NonNullable<HarnessSession['pendingTurn']>;
+
+/** A running turn as a list sees it. `unreadable`: its worker says it runs, but its
+ * saved progress could not be read -- said on the row (conversationState), never
+ * drawn as a turn that has done nothing yet. */
+export type LiveTurn = PendingTurn & { unreadable?: true };
 
 /** The background work a live worker reports for a session (its record). */
 export type BackgroundOf = (sessionId: string) => WorkerRuntimeRecord['background'];
@@ -111,15 +116,20 @@ export async function livePendingTurns(
   /** Work the vendor still runs for a chat whose own turn is over (liveWorkers). */
   background: BackgroundOf = () => undefined,
   runningTurn: RunningTurnLookup = () => undefined,
-): Promise<Map<string, PendingTurn>> {
-  const pending = new Map<string, PendingTurn>();
+): Promise<Map<string, LiveTurn>> {
+  const pending = new Map<string, LiveTurn>();
   await Promise.all(sessions.filter((session) => session.status === 'active' && workerIsLive(session.id)).map(async (session) => {
     const startedAt = runningTurn(session.id);
     if (startedAt) {
-      const turn = await readStoredPendingTurn(session.id).catch(quiet('session/liveness'));
-      pending.set(session.id, turn && !turn.failedAt ? turn : {
-        prompt: '', startedAt, updatedAt: startedAt, outputStarted: false,
-      });
+      const read = await readStoredPendingTurn(session.id).then((turn) => ({ turn }), (error: Error) => ({ error }));
+      if ('error' in read) {
+        lifecycle('liveness.turn-unreadable', { session: session.id, error: read.error.message });
+        pending.set(session.id, { prompt: '', startedAt, updatedAt: startedAt, outputStarted: false, unreadable: true });
+        return;
+      }
+      const { turn } = read;
+      // Not saved yet (the worker writes it as the turn starts), or the last one failed: running since the worker says.
+      pending.set(session.id, turn && !turn.failedAt ? turn : { prompt: '', startedAt, updatedAt: startedAt, outputStarted: false });
       return;
     }
     const work = background(session.id);
