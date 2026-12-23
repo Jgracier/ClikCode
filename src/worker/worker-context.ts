@@ -69,8 +69,9 @@ export interface WorkerContext {
    * it then. Holds the worker like a parked "Wait for reset" does -- nobody may be left to run the queue. */
   usageWait: NodeJS.Timeout | undefined;
   /** The last turn's model refused it for capacity (turn/model-refusal.ts): what is queued waits until `until`, or,
-   * with no time named, until the person's next turn. Cleared by any turn that ends otherwise. */
-  modelHold: { until?: number } | undefined;
+   * with no time named, until the person's next turn. `of` is the refused choice (modelChoiceKey): once the chat runs
+   * on another, nothing is held. Cleared by any turn that ends otherwise. */
+  modelHold: { until?: number; of: string } | undefined;
   idleTimer: NodeJS.Timeout | undefined;
   /** The turn currently in flight, if any -- all cleared together when the
    * turn ends. A `cancel` with nothing running is simply a no-op. */

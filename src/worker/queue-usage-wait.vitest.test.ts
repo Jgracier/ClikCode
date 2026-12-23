@@ -13,7 +13,7 @@ import { publishAccountReading } from '../session/state/account-readings.js';
 import { queueWaitsForUsage } from '../session/exhaustion.js';
 import { QUOTA_MARK_DEFAULT_MS } from '../harness/accounts/usage-reading.js';
 import { waitsForQuota, type WorkerContext } from './worker-context.js';
-import { ModelRefusedError, modelHoldAfter, turnModelError } from '../turn/model-refusal.js';
+import { ModelRefusedError, modelChoiceKey, modelHoldAfter, turnModelError } from '../turn/model-refusal.js';
 
 const { createWorkerQueue } = await import('./worker-queue.js');
 
@@ -114,9 +114,11 @@ describe('the worker queue after its model refused a turn for capacity', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  const queueOn = async (modelHold: WorkerContext['modelHold']) => {
+  const GATEWAY_PICK = { route: 'gateway', provider: 'gateway', model: 'subq-savant-1.4' };
+  const held = (error: ModelRefusedError): WorkerContext['modelHold'] => ({ ...modelHoldAfter(error)!, of: modelChoiceKey(GATEWAY_PICK) });
+  const queueOn = async (modelHold: WorkerContext['modelHold'], model = GATEWAY_PICK.model) => {
     const queuedTurns = [1, 2].map((n) => ({ id: `n${n}`, text: `chat ${n} finished`, submittedAt: new Date(Date.now() + 1_000).toISOString(), kind: 'notification' as const, durable: true }));
-    const session = { id: 's1', route: 'gateway', provider: 'gateway', status: 'active', queuedTurns } as unknown as HarnessSession;
+    const session = { id: 's1', route: 'gateway', provider: 'gateway', model, status: 'active', queuedTurns } as unknown as HarnessSession;
     const state = await readState();
     state.sessions.push(session);
     await writeState(state);
@@ -134,21 +136,28 @@ describe('the worker queue after its model refused a turn for capacity', () => {
   };
 
   it('waits for the time the model named, keeping the worker up for it, then runs the head', async () => {
-    const runTurn = await queueOn(modelHoldAfter(new ModelRefusedError('subq is paused for a moment', 429, 40)));
+    const runTurn = await queueOn(held(new ModelRefusedError('subq is paused for a moment', 429, 40)));
     await ctx.queue.drainQueue();
     expect(runTurn).not.toHaveBeenCalled();
     expect(waitsForQuota(ctx)).toBe(true);
-    ctx.modelHold = { until: Date.now() - 1 };
+    ctx.modelHold = { until: Date.now() - 1, of: modelChoiceKey(GATEWAY_PICK) };
     await ctx.queue.drainQueue();
     expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ queuedTurnId: 'n1' }));
     expect(ctx.modelHold).toBeUndefined();
   });
 
   it('with no time named (out of credit), waits without holding the worker up', async () => {
-    const runTurn = await queueOn(modelHoldAfter(new ModelRefusedError('out of credit right now', 503)));
+    const runTurn = await queueOn(held(new ModelRefusedError('out of credit right now', 503)));
     await ctx.queue.drainQueue();
     expect(runTurn).not.toHaveBeenCalled();
     expect(waitsForQuota(ctx)).toBe(false);
+  });
+
+  it('holds nothing once the chat runs on another model', async () => {
+    const runTurn = await queueOn(held(new ModelRefusedError('out of credit right now', 503)), 'auto');
+    await ctx.queue.drainQueue();
+    expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ queuedTurnId: 'n1' }));
+    expect(ctx.modelHold).toBeUndefined();
   });
 });
 

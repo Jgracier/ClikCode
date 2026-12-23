@@ -29,7 +29,7 @@ import { persistentWorkRunning } from '../turn/vendor-process.js';
 import { isClikCodeAgent } from '../session/route.js';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import { turnBackendForAccount } from '../turn/account-routing.js';
-import { modelHoldAfter } from '../turn/model-refusal.js';
+import { modelChoiceKey, modelHoldAfter } from '../turn/model-refusal.js';
 
 type SubmitCommand = Extract<ClientCommand, { type: 'submit' }>;
 
@@ -359,7 +359,11 @@ export function createTurnRunner(ctx: WorkerContext) {
       }
     } finally {
       // What the queue does next follows how this turn ended: a capacity refusal holds it, anything else lets it go.
-      if (turnOutcome !== 'cancelled') ctx.modelHold = turnError === undefined ? undefined : modelHoldAfter(turnError);
+      if (turnOutcome !== 'cancelled') {
+        const hold = turnError === undefined ? undefined : modelHoldAfter(turnError);
+        const refused = hold ? (await currentSessionAndAccount().catch(quiet('worker/worker-turn')))?.session : undefined;
+        ctx.modelHold = hold ? { ...hold, of: modelChoiceKey(refused) } : undefined;
+      }
       await turnKey.release().catch(quiet('worker/worker-turn'));
       await finalizeTurn(command, turnId, turnStarted, turnOutcome, lastHarness, liveInput, submissions);
     }

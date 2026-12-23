@@ -17,6 +17,11 @@ export function turnModelError(message: string, result: { statusCode?: number; r
   return new Error(message);
 }
 
+/** What a hold is about: the chat's route, provider and model as they were refused. Another choice is not held. */
+export function modelChoiceKey(session: { route?: string | null; provider?: string | null; model?: string | null } | undefined): string {
+  return `${session?.route ?? ''}|${session?.provider ?? ''}|${session?.model ?? 'auto'}`;
+}
+
 /** How long what is queued waits after a turn ended on `error`: until the time the model named, or (none named)
  * until the person's next turn. Undefined: not a capacity refusal, nothing waits. */
 export function modelHoldAfter(error: unknown, now = Date.now()): { until?: number } | undefined {

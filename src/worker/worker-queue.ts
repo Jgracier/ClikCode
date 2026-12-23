@@ -7,6 +7,7 @@ import { enqueueSessionTurn } from '../turn/checkpoint.js';
 import { takeShellNotifications } from '../agent/session-state.js';
 import { diagnostic, fallback, lifecycle } from '../runtime/lifecycle-log.js';
 import { queueWaitsForUsage } from '../session/exhaustion.js';
+import { modelChoiceKey } from '../turn/model-refusal.js';
 import { RESUME_MAX_SLEEP_MS } from '../turn/usage-exhausted.js';
 import { turnNeedsWindow } from '../session/queue-next.js';
 import { consumeQueuedTurn } from './consume-queued.js';
@@ -83,15 +84,16 @@ export function createWorkerQueue(ctx: WorkerContext) {
    * next drain (a turn's end, a window) when none does. Never longer than one look (RESUME_MAX_SLEEP_MS). */
   /** The same for a model that refused the last turn for capacity (turn/model-refusal.ts): until the time it named,
    * or, none named, until the person's next turn clears it. */
-  const modelWait = (): { until?: Date } | undefined => {
+  const modelWait = (session: HarnessSession): { until?: Date } | undefined => {
     const hold = ctx.modelHold;
     if (!hold) return undefined;
-    if (hold.until !== undefined && hold.until <= Date.now()) { ctx.modelHold = undefined; return undefined; }
+    // Lapsed, or the chat now runs on something else (a /model, an Orchestrator's configure_conversation): not held.
+    if ((hold.until !== undefined && hold.until <= Date.now()) || hold.of !== modelChoiceKey(session)) { ctx.modelHold = undefined; return undefined; }
     return hold.until !== undefined ? { until: new Date(hold.until) } : {};
   };
   const waitsForUsage = async (session: HarnessSession): Promise<boolean> => {
     stopUsageWait();
-    const refused = modelWait();
+    const refused = modelWait(session);
     const wait = refused ?? queueWaitsForUsage((await readState({ transcripts: [] })).accounts, session.provider);
     if (!wait) return false;
     lifecycle(refused ? 'worker.queue.model-wait' : 'worker.queue.usage-wait', { queued: session.queuedTurns?.length ?? 0, ...(wait.until ? { until: wait.until.toISOString() } : {}) });
