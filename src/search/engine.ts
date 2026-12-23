@@ -85,6 +85,9 @@ export interface SearchResult {
   hits: ConversationHit[];
   /** Conversations looked through. */
   searched: number;
+  /** Conversations that could not be read: left out of the hits and named, so one bad
+   * history neither hides from the caller nor fails the search of every other. */
+  unreadable: Array<{ conversationId: string; title: string; error: string }>;
 }
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -212,8 +215,12 @@ export async function searchConversations(text: string, options: SearchOptions =
   const hits: ConversationHit[] = [];
   // In parallel: each transcript is its own file, and on a warm cache this
   // is a stat per file.
-  const found = await Promise.all(groups.map((group) => conversationHit(group, query, now, options.semantic)));
+  const unreadable: SearchResult['unreadable'] = [];
+  const found = await Promise.all(groups.map((group) => conversationHit(group, query, now, options.semantic).catch((error: Error) => {
+    unreadable.push({ conversationId: group.id, title: conversationTitle(group.newest), error: error.message });
+    return undefined;
+  })));
   for (const hit of found) if (hit) hits.push(hit);
   hits.sort((left, right) => right.score - left.score || right.updatedAtMs - left.updatedAtMs);
-  return { query, hits, searched: groups.length };
+  return { query, hits, searched: groups.length, unreadable };
 }

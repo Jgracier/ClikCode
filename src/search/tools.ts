@@ -103,7 +103,9 @@ const searchTool: ConversationTool = {
     void backfill();
     if (!result) return { text: 'search_conversations needs a query.', isError: true };
     const phrase = maskSecrets(result.query.text);
-    if (!result.hits.length) return { text: within ? `"${phrase}" does not come up in ${within}.` : `No conversation mentions "${phrase}" (searched ${result.searched}).` };
+    const unreadable = result.unreadable.map((item) => `Could not read ${maskSecrets(item.title)} — id ${shortId(item.conversationId)}: ${item.error}`);
+    if (within && unreadable.length) return { text: unreadable.join('\n'), isError: true };
+    if (!result.hits.length) return { text: [within ? `"${phrase}" does not come up in ${within}.` : `No conversation mentions "${phrase}" (searched ${result.searched}).`, ...unreadable].join('\n') };
     const words = result.query.words.length;
     const describe = (hit: ConversationHit): string => [
       `${maskSecrets(hit.title)} — id ${shortId(hit.conversationId)}`, runsOn(hit), ago(hit.updatedAtMs, now),
@@ -125,7 +127,7 @@ const searchTool: ConversationTool = {
       const group = groups.get(hit.conversationId);
       if (group) for (const line of hitSnippets(hit, await conversationView(group))) lines.push(`   ${line}`);
     }
-    return { text: lines.join('\n') };
+    return { text: [...lines, ...unreadable].join('\n') };
   },
 };
 

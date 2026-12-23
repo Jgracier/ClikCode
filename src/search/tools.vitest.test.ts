@@ -3,7 +3,7 @@ import type { HarnessSession, TranscriptMessage } from '../session/model.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { resetHarnessStateCaches } from '../session/state/index-file.js';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendTurnChanges } from '../session/turn-changes.js';
@@ -65,6 +65,23 @@ describe('search_conversations', () => {
     expect(result.text.length).toBeLessThan(1200);
     const withCurrent = await run('search_conversations', { query: 'token refresh retry', includeCurrent: true }, CURRENT);
     expect(withCurrent.text).toContain('This chat');
+  });
+
+  it('searches every conversation it can read and names the one it cannot, rather than failing for all', async () => {
+    const log = join(stateDirectory(), 'sessions', `${CURRENT}.jsonl`);
+    await chmod(log, 0o000);
+    await utimes(log, new Date(), new Date(NOW + 60_000));
+    try {
+      const result = await run('search_conversations', { query: 'token refresh retry', includeCurrent: true });
+      expect(result.isError).toBeUndefined();
+      expect(result.text).toContain('Auth refresh bug — id aaaaaaaa');
+      expect(result.text).toMatch(/Could not read This chat — id bbbbbbbb: /);
+      const within = await run('search_conversations', { query: 'token', in: 'bbbbbbbb' });
+      expect(within.isError).toBe(true);
+      expect(within.text).toMatch(/^Could not read This chat/);
+    } finally {
+      await chmod(log, 0o600);
+    }
   });
 
   it('says so when nothing matches, and refuses a bad since', async () => {
