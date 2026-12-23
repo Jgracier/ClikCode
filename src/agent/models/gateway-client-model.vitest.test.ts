@@ -180,3 +180,12 @@ describe('a Gateway step', () => {
     expect(await attempt(refusal('no_model_available'))).toMatch(/No model can take this request right now/);
   });
 });
+
+describe('a Gateway model start', () => {
+  it('is asked about only for the user\'s own model: a shared model or Auto has none to wake', () => {
+    const base = { baseUrl: 'https://g', apiKey: 'k' };
+    expect(gatewayModelClient({ ...base, model: 'subq-savant-1.4' }).startStatus).toBeUndefined();
+    expect(gatewayModelClient({ ...base, own: true }).startStatus).toBeUndefined();
+    expect(gatewayModelClient({ ...base, model: 'private-deployment:abc', own: true }).startStatus).toBeTypeOf('function');
+  });
+});

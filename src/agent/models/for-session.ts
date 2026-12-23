@@ -83,7 +83,9 @@ function gatewayErrorMessage(error: { status?: number; code?: string; message: s
  * model that takes them. */
 export function gatewayModelClient(input: {
   baseUrl: string; apiKey: string; sessionId?: string; model?: string; contextWindow?: number; maxOutput?: number;
-  vision?: boolean; options?: Readonly<Record<string, unknown>>; fetchImpl?: typeof fetch;
+  vision?: boolean;
+  /** `model` is one of the user's own hosted models (the list marks it `own`): only those can be woken or start. */
+  own?: boolean; options?: Readonly<Record<string, unknown>>; fetchImpl?: typeof fetch;
   /** The super admin's subscription switch (gateway/subscriptions.ts); the Gateway ignores it for anyone else. */
   subscriptions?: boolean;
   /**
@@ -121,9 +123,10 @@ export function gatewayModelClient(input: {
     ...(input.options && Object.keys(input.options).length ? { body: input.options } : {}),
     ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
   });
-  // A step waiting on the user's own model asks the Gateway how its start is going (not for Auto: it picks the model).
+  // A step waiting on the user's own model asks the Gateway how its start is going. Only for a model the list marks as
+  // the user's own: any other (Auto, a shared model) has no start, and the wake answered every turn with a 404.
   const model = input.model;
-  if (model) client.startStatus = async () => (await import('../../gateway/own-models.js')).ownModelStatus(model, { timeoutMs: 4000 });
+  if (model && input.own) client.startStatus = async () => (await import('../../gateway/own-models.js')).ownModelStatus(model, { timeoutMs: 4000 });
   // The same client for other work (a sub-agent): only what its calls are tagged for differs.
   client.forFeature = (feature) => gatewayModelClient({ ...input, internal: { ...input.internal, feature } });
   return client;
@@ -132,7 +135,7 @@ export function gatewayModelClient(input: {
 /** What the Gateway lists for the model this session will run (its pick, or
  * the Gateway's automatic one): its window, the most it writes in one answer,
  * and whether it takes images. */
-async function gatewayModelFacts(session: HarnessSession, config: Conf): Promise<{ id?: string; contextWindow?: number; maxOutput?: number; vision?: boolean; decision?: boolean; privateDeploymentId?: string }> {
+async function gatewayModelFacts(session: HarnessSession, config: Conf): Promise<{ id?: string; contextWindow?: number; maxOutput?: number; vision?: boolean; decision?: boolean; own?: boolean }> {
   try {
     // Imported here: gateway/models.ts imports this module for gatewayConnection.
     const { savedGatewayModels, gatewayModels, sameGatewayModel } = await import('../../gateway/models.js');
@@ -164,6 +167,7 @@ async function gatewayModelFacts(session: HarnessSession, config: Conf): Promise
       ...(facts?.maxOutput ? { maxOutput: facts.maxOutput } : {}),
       ...(facts?.vision ? { vision: true } : {}),
       ...(facts && 'decision' in facts && facts.decision ? { decision: true } : {}),
+      ...(id && model?.own ? { own: true } : {}),
     };
   } catch {
     // fail-open-ok: the window only tunes the context profile, and without a
