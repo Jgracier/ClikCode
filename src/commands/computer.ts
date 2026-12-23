@@ -142,14 +142,6 @@ export function displayStatusText(state: { display: 'visible' | 'hidden'; runnin
   return lines.join('\n');
 }
 
-/** `clikcode computer view [tab]`: the live view of a tab (or, with no tab or --all, of every tab), as `computer browsers open` makes it
- * (browserTabAction): one way to make a link. */
-export async function computerView(which: string | undefined, flags: { all?: boolean } = {}): Promise<void> {
-  const done = await browserTabAction(stateDirectory(), 'open', flags.all ? undefined : which);
-  if (isJsonDefaultMode()) return emitResult({ computer: { view: done } });
-  process.stdout.write(`${done.text}\n`);
-}
-
 /** `clikcode computer tab-stream <tab id>`: one agent tab's live view over stdin/stdout (tab-stream.ts), for the ClikDeploy agent's
  * remote desktop. Runs until stdin closes or the tab does; the tab itself stays open. */
 export async function computerTabStream(id: string): Promise<void> {

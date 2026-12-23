@@ -7,7 +7,7 @@ separate `show` server. There is one server (the browser host's desk), one kind 
 ## What the user sees
 - A link (a ticket) opens a live view of one tab: view only. A **Take over** button gives the user the mouse and keyboard.
   **Give back** hands the tab to the agent again. Nothing the user types is sent while the agent has the tab.
-- The same view opens from the ClikDeploy canvas and phone (the agent's link in chat), any browser, or `clikcode computer view`
+- The same view opens from the ClikDeploy canvas and phone (the agent's link in chat), any browser, or `clikcode computer browsers open <n>`
   in a plain terminal. The tailnet and this computer by default; from any device (https, through your Tailscale Funnel) only
   after `clikcode computer public on`, and only while the browser runs (a foreground Funnel, gone with its host). No ClikDeploy needed.
 
@@ -19,7 +19,7 @@ separate `show` server. There is one server (the browser host's desk), one kind 
 - `handoff` is now "ask for help": it mints the link (one the user may take over with), notes why (a captcha, a code), and
   returns at once. It never waits. The agent carries on with other work or ends its turn; when the user gives the tab back the
   chat is woken (a caller that named its own `resume` reads it from `computer desk finished` instead). `show` mints a watch link.
-- Every link is made one way (browser.ts liveViewLinks): `handoff`, `show`, `/browsers open` and `clikcode computer view` alike.
+- Every link is made one way (browser.ts liveViewLinks): `handoff`, `show`, `/browsers open` and `clikcode computer browsers open` alike.
 - A user who leaves without giving back (no viewer for 5 minutes) returns the tab to the agent, with a message saying so.
 
 ## Security
@@ -40,5 +40,5 @@ separate `show` server. There is one server (the browser host's desk), one kind 
 
 ## What needs the user
 1. A native Watch/Take over button in the ClikDeploy canvas and phone app needs those apps' chats to call
-   `clikcode computer view --tab <id> --json` on the machine; until then the link is in chat.
+   `clikcode computer browsers open <id> --json` on the machine (a tab is named by its number, name or the start of its id); until then the link is in chat.
 2. The SER8 install restarts the browser hosts and closes open tabs: after the AWS chat finishes.

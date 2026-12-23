@@ -52,7 +52,7 @@ export interface BrowsersOverview {
   ageMs?: number;
   renderers?: number;
   bytes?: number;
-  /** The live-view server is up (a link needs a ticket: `clikcode computer view`). */
+  /** The live-view server is up (a link needs a ticket: `clikcode computer browsers open`). */
   desk?: boolean;
   /** The other lanes' hosts (empty when only `main` exists). The fields above describe the `main` host. */
   lanes: LaneHost[];
@@ -216,7 +216,7 @@ export function browsersText(overview: BrowsersOverview, how: string, options: {
     lines.push(`${String(tab.n).padStart(2)}. ${tab.title ? `${tab.title.slice(0, 60)} · ` : ''}${shortUrl(tab.url)}`);
     lines.push(`    ${ownerText(tab)} · opened ${duration(tab.ageMs)} ago, used ${duration(tab.idleMs)} ago${flags.length ? ` · ${flags.join(' · ')}` : ''}`);
   }
-  if (overview.desk) lines.push('', 'Watch one live, and take it over when you want: clikcode computer view <n> (a link that expires; the same from a phone, any browser, or a plain terminal).');
+  if (overview.desk) lines.push('', 'Watch one live, and take it over when you want: clikcode computer browsers open <n> (a link that expires; the same from a phone, any browser, or a plain terminal).');
   if (notices.length) lines.push('', ...notices);
   lines.push('', how);
   return lines.join('\n');

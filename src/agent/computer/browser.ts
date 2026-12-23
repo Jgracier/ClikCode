@@ -929,7 +929,7 @@ async function notDeskHeld(stateDir: string, pages: readonly Page[]): Promise<Pa
   return free;
 }
 
-/** The one way a live-view link is made (the chat's handoff and show, `computer view`, `/browsers open`): a ticket on the desk for `scope`.
+/** The one way a live-view link is made (the chat's handoff and show, `computer browsers open`, `/browsers open`): a ticket on the desk for `scope`.
  * When the person may be at this computer (a desktop session, not ssh; CLIKCODE_HANDOFF_DESKTOP=0 turns it off) the view is opened in their
  * own browser there, on a ticket of its own (`desktopGrant`, default `grant`): a link binds to the first browser that opens it. `shared` is
  * the link for any other device, at the address the person reaches the desk by (deskSharedBase); it is left out only when the desk is on
