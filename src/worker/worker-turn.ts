@@ -29,6 +29,7 @@ import { persistentWorkRunning } from '../turn/vendor-process.js';
 import { isClikCodeAgent } from '../session/route.js';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import { turnBackendForAccount } from '../turn/account-routing.js';
+import { modelHoldAfter } from '../turn/model-refusal.js';
 
 type SubmitCommand = Extract<ClientCommand, { type: 'submit' }>;
 
@@ -245,6 +246,7 @@ export function createTurnRunner(ctx: WorkerContext) {
   return async (command: SubmitCommand): Promise<void> => {
     const turnStarted = Date.now();
     let turnOutcome = 'completed';
+    let turnError: unknown;
     // The window's clock when it sent one; else this turn is timed from here
     // (a queued notification, a scripted send).
     const turnId = command.turnId ?? randomUUID();
@@ -340,6 +342,7 @@ export function createTurnRunner(ctx: WorkerContext) {
       running.catch(quiet('worker/worker-turn'));
       await Promise.race([running, forced]);
     } catch (error) {
+      turnError = error;
       const cancelled = isTurnCancelled(error);
       turnOutcome = cancelled ? 'cancelled' : `error: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`;
       try {
@@ -355,6 +358,8 @@ export function createTurnRunner(ctx: WorkerContext) {
         observer.broadcast({ type: 'turn-error', message: settleError instanceof Error ? settleError.message : String(settleError) });
       }
     } finally {
+      // What the queue does next follows how this turn ended: a capacity refusal holds it, anything else lets it go.
+      if (turnOutcome !== 'cancelled') ctx.modelHold = turnError === undefined ? undefined : modelHoldAfter(turnError);
       await turnKey.release().catch(quiet('worker/worker-turn'));
       await finalizeTurn(command, turnId, turnStarted, turnOutcome, lastHarness, liveInput, submissions);
     }

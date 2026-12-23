@@ -81,11 +81,20 @@ export function createWorkerQueue(ctx: WorkerContext) {
    * and its words settled as a failure (2026-12-23 03:16: seven background-agent notices, one after another, on
    * spent accounts). The queue stays as it is and is drained again at the soonest reset an account names, or on the
    * next drain (a turn's end, a window) when none does. Never longer than one look (RESUME_MAX_SLEEP_MS). */
+  /** The same for a model that refused the last turn for capacity (turn/model-refusal.ts): until the time it named,
+   * or, none named, until the person's next turn clears it. */
+  const modelWait = (): { until?: Date } | undefined => {
+    const hold = ctx.modelHold;
+    if (!hold) return undefined;
+    if (hold.until !== undefined && hold.until <= Date.now()) { ctx.modelHold = undefined; return undefined; }
+    return hold.until !== undefined ? { until: new Date(hold.until) } : {};
+  };
   const waitsForUsage = async (session: HarnessSession): Promise<boolean> => {
     stopUsageWait();
-    const wait = queueWaitsForUsage((await readState({ transcripts: [] })).accounts, session.provider);
+    const refused = modelWait();
+    const wait = refused ?? queueWaitsForUsage((await readState({ transcripts: [] })).accounts, session.provider);
     if (!wait) return false;
-    lifecycle('worker.queue.usage-wait', { queued: session.queuedTurns?.length ?? 0, ...(wait.until ? { until: wait.until.toISOString() } : {}) });
+    lifecycle(refused ? 'worker.queue.model-wait' : 'worker.queue.usage-wait', { queued: session.queuedTurns?.length ?? 0, ...(wait.until ? { until: wait.until.toISOString() } : {}) });
     if (wait.until) {
       // Not unref'd: this timer is what the worker is staying up for.
       ctx.usageWait = setTimeout(() => {

@@ -20,6 +20,7 @@ import { prepareAttachments } from '../session/attachments.js';
 import { setPlanMode, unfinishedUsageRecorder } from './turn-steps.js';
 import { isTurnCancelled } from '../agent/cancellation.js';
 import { agentTurnFailureKind } from './failover.js';
+import { turnModelError } from './model-refusal.js';
 import { usageExhaustedMessage } from './usage-exhausted.js';
 import { signInGatewayForTurn } from '../gateway/sign-in-for-turn.js';
 import { seedAgentConversation } from './agent-history.js';
@@ -316,7 +317,7 @@ async function runAgentTurnOn(input: {
         diagnostic('turn.gateway-quota', harnessTurn.text);
         throw new Error(usageExhaustedMessage());
       }
-      throw new Error(harnessTurn.text || `${attributedTo} harness turn failed`);
+      throw turnModelError(harnessTurn.text || `${attributedTo} harness turn failed`, harnessTurn);
     }
     const usage = { ...agentTurnUsage(harnessTurn.usage), ...turnUsage };
     // The loop's own reason wins where it ended the turn early (no progress, a model error).

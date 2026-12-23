@@ -13,6 +13,7 @@ import { publishAccountReading } from '../session/state/account-readings.js';
 import { queueWaitsForUsage } from '../session/exhaustion.js';
 import { QUOTA_MARK_DEFAULT_MS } from '../harness/accounts/usage-reading.js';
 import { waitsForQuota, type WorkerContext } from './worker-context.js';
+import { ModelRefusedError, modelHoldAfter, turnModelError } from '../turn/model-refusal.js';
 
 const { createWorkerQueue } = await import('./worker-queue.js');
 
@@ -95,5 +96,70 @@ describe('the worker queue on spent accounts', () => {
     expect(runTurn).toHaveBeenCalledTimes(1);
     expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ queuedTurnId: 'n1' }));
     expect(ctx.usageWait).toBeUndefined();
+  });
+});
+
+describe('the worker queue after its model refused a turn for capacity', () => {
+  const saved = process.env.CLIKCODE_HOME;
+  let root: string;
+  let ctx: WorkerContext;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'cc-queue-model-'));
+    process.env.CLIKCODE_HOME = root;
+  });
+  afterEach(async () => {
+    if (ctx?.usageWait) clearTimeout(ctx.usageWait);
+    if (saved === undefined) delete process.env.CLIKCODE_HOME;
+    else process.env.CLIKCODE_HOME = saved;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const queueOn = async (modelHold: WorkerContext['modelHold']) => {
+    const queuedTurns = [1, 2].map((n) => ({ id: `n${n}`, text: `chat ${n} finished`, submittedAt: new Date(Date.now() + 1_000).toISOString(), kind: 'notification' as const, durable: true }));
+    const session = { id: 's1', route: 'gateway', provider: 'gateway', status: 'active', queuedTurns } as unknown as HarnessSession;
+    const state = await readState();
+    state.sessions.push(session);
+    await writeState(state);
+    const runTurn = vi.fn(async () => undefined);
+    ctx = {
+      sessionId: 's1', observer: { noteTurnSender: () => undefined }, agentSession: { notifications: [] },
+      turnRunning: false, draining: false, shuttingDown: false, queuedUserTurn: false, stalledQueuedTurnId: undefined, usageWait: undefined, modelHold,
+      resumeWaiter: { pending: false },
+      idle: { scheduleIdleExit: () => undefined },
+      io: { currentSessionAndAccount: async () => ({ session }), broadcastQueueChanged: vi.fn(), recordNotifications: async () => undefined },
+      runTurn,
+    } as unknown as WorkerContext;
+    ctx.queue = createWorkerQueue(ctx);
+    return runTurn;
+  };
+
+  it('waits for the time the model named, keeping the worker up for it, then runs the head', async () => {
+    const runTurn = await queueOn(modelHoldAfter(new ModelRefusedError('subq is paused for a moment', 429, 40)));
+    await ctx.queue.drainQueue();
+    expect(runTurn).not.toHaveBeenCalled();
+    expect(waitsForQuota(ctx)).toBe(true);
+    ctx.modelHold = { until: Date.now() - 1 };
+    await ctx.queue.drainQueue();
+    expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ queuedTurnId: 'n1' }));
+    expect(ctx.modelHold).toBeUndefined();
+  });
+
+  it('with no time named (out of credit), waits without holding the worker up', async () => {
+    const runTurn = await queueOn(modelHoldAfter(new ModelRefusedError('out of credit right now', 503)));
+    await ctx.queue.drainQueue();
+    expect(runTurn).not.toHaveBeenCalled();
+    expect(waitsForQuota(ctx)).toBe(false);
+  });
+});
+
+describe('a failed agent turn\'s error', () => {
+  it('keeps a capacity refusal\'s status and retry time, and nothing else is one', () => {
+    const paused = turnModelError('paused', { statusCode: 429, retryAfter: 30 });
+    expect(paused).toBeInstanceOf(ModelRefusedError);
+    expect(modelHoldAfter(paused, 1_000)).toEqual({ until: 31_000 });
+    expect(modelHoldAfter(turnModelError('no credit', { statusCode: 503 }))).toEqual({});
+    expect(modelHoldAfter(turnModelError('spent', { statusCode: 429, errorKind: 'quota' }))).toBeUndefined();
+    expect(modelHoldAfter(turnModelError('bad request', { statusCode: 400 }))).toBeUndefined();
+    expect(modelHoldAfter(new Error('paused'))).toBeUndefined();
   });
 });
