@@ -121,7 +121,7 @@ export async function livePendingTurns(
   await Promise.all(sessions.filter((session) => session.status === 'active' && workerIsLive(session.id)).map(async (session) => {
     const startedAt = runningTurn(session.id);
     if (startedAt) {
-      const read = await readStoredPendingTurn(session.id).then((turn) => ({ turn }), (error: Error) => ({ error }));
+      const read = await readStoredPendingTurn(session.id).then((turn) => ({ turn }), (error: Error) => ({ error })); // fallback-ok: not dropped -- logged (liveness.turn-unreadable) and said on the row
       if ('error' in read) {
         lifecycle('liveness.turn-unreadable', { session: session.id, error: read.error.message });
         pending.set(session.id, { prompt: '', startedAt, updatedAt: startedAt, outputStarted: false, unreadable: true });
