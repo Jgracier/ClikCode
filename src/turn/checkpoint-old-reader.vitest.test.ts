@@ -7,6 +7,7 @@ import { writeState } from '../session/state/write.js';
 import { resetHarnessStateCaches } from '../session/state/index-file.js';
 import type { HarnessSession } from '../session/model.js';
 import { parseChatLog } from '../session/store/chat-log.js';
+import { readStoredPendingTurn } from '../session/store/transcripts.js';
 import { DurableTurnCheckpoint } from './turn-journal.js';
 
 /** A chat this build starts lives in its message log, `sessions/<id>.jsonl`,
@@ -33,6 +34,8 @@ const pendingPath = (): string => join(root, 'sessions', 's.pending');
 const oldRead = async (): Promise<{ messages?: Array<{ role: string; content: string }>; pendingTurn?: NonNullable<HarnessSession['pendingTurn']> }> =>
   JSON.parse(await readFile(transcriptPath(), 'utf8'));
 const stored = async () => parseChatLog(await readFile(join(root, 'sessions', 's.jsonl'), 'utf8'));
+// The running turn as a reader sees it: the log's, or its later step in `<id>.pending` (a step is never appended to the log).
+const storedTurn = () => readStoredPendingTurn('s');
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 300));
 const current = async () => { resetHarnessStateCaches(); return (await readState()).sessions.find((item) => item.id === 's')!; };
 
@@ -62,7 +65,7 @@ describe('a streaming turn, read by a build that knows only <id>.json', () => {
     await tick();
     expect((await stored()).pending).toMatchObject({ prompt: 'go' });
     await checkpoint.steer({ id: 'st', text: 'also this', submittedAt: new Date().toISOString() } as never);
-    expect((await stored()).pending?.steers?.map((steer) => steer.text)).toEqual(['also this']);
+    expect((await storedTurn())?.steers?.map((steer) => steer.text)).toEqual(['also this']);
     checkpoint.response('part two');
     await tick();
     await checkpoint.complete('part one part two');
@@ -125,7 +128,7 @@ describe('steering a turn', () => {
     const submission = { id: 'held', text: 'steer me', submittedAt: new Date().toISOString() };
     await checkpoint.queue(submission, true);
     await checkpoint.steer(submission);
-    expect((await stored()).pending?.steers).toHaveLength(1);
+    expect((await storedTurn())?.steers).toHaveLength(1);
     expect(session.queuedTurns ?? []).toHaveLength(0);
   });
 

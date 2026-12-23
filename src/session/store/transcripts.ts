@@ -588,9 +588,21 @@ function changedTurn(before: PendingTurn | undefined, after: PendingTurn | undef
 }
 
 /** Appends one record, synced when it adds messages or ends the turn, and
- * retires a streamed journal the record supersedes. */
+ * retires a streamed journal the record supersedes.
+ *
+ * A later step of the turn the log already holds, with nothing else in the
+ * record, is never appended: it goes to `<id>.pending` (readers lay it over
+ * the log's, streamedTurn). Appending it put the whole journal -- every
+ * activity so far -- in the log again at every save of a running turn; one
+ * long agent turn saved 704 times grew its log to 922 MB, past the longest
+ * string a reader can hold, so the chat could not be read at all. The log
+ * gets a turn's journal when it starts and when it ends, nothing between. */
 async function commit(id: string, log: ChatLog, record: LogRecord): Promise<void> {
   if (record.add === undefined && record.p === undefined && record.legacy === undefined) return;
+  if (record.add === undefined && record.legacy === undefined && record.p && log.pending && continuesTurn(log.pending, record.p)) {
+    await storePendingFile(id, record.p);
+    return;
+  }
   const durable = (record.add?.length ?? 0) > 0 || record.p === null || record.legacy !== undefined;
   await appendChatLog(id, log, [record], { durable });
   if (record.p !== undefined) await removePendingFile(id);
@@ -636,9 +648,11 @@ async function storeTranscript(id: string, next: SessionTranscript, base: Sessio
     positions.set(nextMessages, { gen: log.gen, end: log.messages.length + add.length });
     return;
   }
+  // The running turn as it stands: the log's, or its later step in `<id>.pending` (commit).
+  const diskTurn = await streamedTurn(id, log.pending);
   const disk: SessionTranscript = {
     ...(log.hasMessages ? { messages: log.messages as TranscriptMessage[] } : {}),
-    ...(log.pending ? { pendingTurn: log.pending } : {}),
+    ...(diskTurn ? { pendingTurn: diskTurn } : {}),
   };
   let merged = base ? mergeTranscripts(base, next, disk) : next;
   // A transcript whose messages were never read says nothing about them: they stay.
@@ -649,7 +663,7 @@ async function storeTranscript(id: string, next: SessionTranscript, base: Sessio
     const add = mergedMessages ? mergedMessages.slice(diskMessages.length) : undefined;
     await commit(id, log, {
       ...(add && (add.length || !log.hasMessages) ? { add } : {}),
-      ...(changedTurn(log.pending, merged.pendingTurn) ? { p: merged.pendingTurn ?? null } : {}),
+      ...(changedTurn(diskTurn, merged.pendingTurn) ? { p: merged.pendingTurn ?? null } : {}),
     });
     if (mergedMessages && mergedMessages === nextMessages) positions.set(nextMessages, { gen: log.gen, end: diskMessages.length + (add?.length ?? 0) });
     return;

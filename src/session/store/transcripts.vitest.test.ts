@@ -97,3 +97,35 @@ describe('a fork of another chat', () => {
     ]);
   });
 });
+
+// One long agent turn saved by writeState ~700 times appended its whole journal each time and grew its
+// log to 922 MB, past the longest string a reader can hold (2026-12-23). A full save mid-turn stores the
+// step beside the log, as a streamed checkpoint does; the log gets the turn's start and its end only.
+describe('full saves of a running turn', () => {
+  it('keep the log to the turn\'s start and end however often the turn is saved', async () => {
+    root = await mkdtemp(join(tmpdir(), 'clikcode-turnsave-'));
+    process.env.CLIKCODE_HOME = root;
+    const state = await readState();
+    const session = chat('t', said(2));
+    state.sessions.push(session);
+    await writeState(state);
+    session.pendingTurn = { prompt: 'go', startedAt: now, updatedAt: now, outputStarted: true, response: '' };
+    await writeState(state);
+    const started = (await stat(join(root, 'sessions', 't.jsonl'))).size;
+    for (let step = 0; step < 20; step++) {
+      session.pendingTurn = { ...session.pendingTurn, response: `${session.pendingTurn.response}step${step} `, updatedAt: new Date(Date.now() + step).toISOString() };
+      await writeState(state);
+    }
+    expect((await stat(join(root, 'sessions', 't.jsonl'))).size).toBe(started);
+    resetHarnessStateCaches();
+    const mid = (await readState()).sessions.find((item) => item.id === 't')!;
+    expect(mid.pendingTurn?.response).toBe(session.pendingTurn.response);
+    session.messages = [...session.messages!, { role: 'user', content: 'go' }, { role: 'assistant', content: session.pendingTurn.response! }];
+    delete session.pendingTurn;
+    await writeState(state);
+    const ended = await log('t');
+    expect(ended.pending).toBeUndefined();
+    expect(ended.messages).toEqual(session.messages);
+    await expect(stat(join(root, 'sessions', 't.pending'))).rejects.toThrow();
+  });
+});
