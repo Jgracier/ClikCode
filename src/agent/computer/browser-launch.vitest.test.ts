@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserContext, BrowserType } from 'playwright-core';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { hiddenDisplayCommand } from './browser.js';
-import { desktopSession, installMarkerFile, launchComputerBrowser, NoBrowserError, noBrowserMessage, progressLine, readHostStatus, remoteSession, shouldRunHeadless } from './browser-launch.js';
+import { desktopSession, dirChanges, installMarkerFile, launchComputerBrowser, NoBrowserError, noBrowserMessage, progressLine, readHostStatus, remoteSession, shouldRunHeadless } from './browser-launch.js';
 import { computerSettingsPath, headlessSetting, setHeadless } from './settings.js';
 
 let dir = '';
@@ -134,4 +134,22 @@ it('does not hide a real launch failure behind a download', async () => {
 it('names what to install on each system', () => {
   expect(noBrowserMessage('x')).toContain('npx playwright-core install chromium');
   expect(new NoBrowserError('x')).toBeInstanceOf(Error);
+});
+
+it('wakes a browser start on a write in the directory, a poke or an abort; a write before the wait is not missed', async () => {
+  const controller = new AbortController();
+  const changes = dirChanges(dir, controller.signal);
+  try {
+    const waiting = changes.next();
+    await writeFile(join(dir, 'host-status.json'), '{}');
+    await waiting;
+    await writeFile(join(dir, 'host-status.json'), '{"state":"running"}');
+    await new Promise(resolve => setImmediate(resolve));
+    await changes.next();
+    changes.poke();
+    await changes.next();
+    const aborted = changes.next();
+    controller.abort(new Error('start limit'));
+    await expect(aborted).rejects.toThrow('start limit');
+  } finally { changes.close(); }
 });

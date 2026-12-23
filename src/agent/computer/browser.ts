@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { computerHostFile, computerProfile, processRunning, profileChromePid, VIRTUAL_DISPLAY_ENV } from './browser-host.js';
-import { browserHostFailure, desktopSession, hostStatusFile, installingMessage, liveHostStatus, readHostStatus, remoteSession } from './browser-launch.js';
+import { browserHostFailure, desktopSession, dirChanges, hostStatusFile, installingMessage, liveHostStatus, readHostStatus, remoteSession } from './browser-launch.js';
 import { browserHostLaunch } from './browser-host-scope.js';
 import { allLanes, browserLane, LANE_ENV, laneDir, laneUnit, withLane } from './browser-lane.js';
 import { sharedState } from './shared-state.js';
@@ -165,35 +165,41 @@ async function startLeased(stateDir: string, signal: AbortSignal): Promise<Conne
     const own = browserHostLaunch(plain, { platform: process.platform, env: hostEnv, cgroup: await fs.readFile('/proc/self/cgroup', 'utf8').catch(fallback('agent/computer/browser', '')), uid: process.getuid?.() ?? 0, cwd: process.cwd(), busExists: existsSync });
     signal.throwIfAborted();
     await fs.unlink(hostStatusFile(stateDir)).catch(quiet('agent/computer/browser'));
+    // The host says it is running, installing or why it failed by writing its status, and the child says it could not start by ending:
+    // each look below follows one of those, never a timer. A host that dies without a word is given up by the start limit.
+    const changes = dirChanges(laneDir(stateDir), signal);
     const launch = (argv: readonly string[], env?: NodeJS.ProcessEnv): ChildProcess => {
       signal.throwIfAborted();
       const [command, ...rest] = argv;
       const started = spawn(command!, rest, { detached: true, stdio: 'ignore', windowsHide: true, ...(env ? { env } : {}) });
-      started.once('error', error => { startupError = error; });
+      started.once('error', error => { startupError = error; changes.poke(); });
+      started.once('exit', changes.poke);
       started.unref();
       return started;
     };
     let startupError: Error | undefined;
-    let child = launch(own?.argv ?? plain, own?.env ?? hostEnv);
-    let scoped = own !== undefined;
-    lifecycle('browser.host.start', { scoped, unit: scoped ? laneUnit() : undefined });
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const result = await connect(stateDir, signal);
-      if (result) return result;
-      // The host says why it could not start (no browser installed and none could be fetched), or that it is fetching one.
-      const status = await readHostStatus(stateDir);
-      if (status?.state === 'installing') throw new Error(installingMessage(status));
-      if (status?.state === 'failed' && status.text) throw browserHostFailure(status);
-      // systemd-run could not make the unit (a name still in use, no user manager): start the host plainly, once.
-      const exited = child.exitCode !== null && (child.exitCode !== 0 || !own?.detachesAtOnce);
-      if (scoped && (startupError || exited) && !status) {
-        lifecycle('browser.host.unscoped', { code: child.exitCode ?? undefined });
-        scoped = false;
-        startupError = undefined;
-        child = launch(plain, hostEnv);
-      } else if (startupError || (child.exitCode !== null && !(scoped && own?.detachesAtOnce && child.exitCode === 0))) break;
-      await sleep(200);
-    }
+    try {
+      let child = launch(own?.argv ?? plain, own?.env ?? hostEnv);
+      let scoped = own !== undefined;
+      lifecycle('browser.host.start', { scoped, unit: scoped ? laneUnit() : undefined });
+      for (;;) {
+        const result = await connect(stateDir, signal);
+        if (result) return result;
+        // The host says why it could not start (no browser installed and none could be fetched), or that it is fetching one.
+        const status = await readHostStatus(stateDir);
+        if (status?.state === 'installing') throw new Error(installingMessage(status));
+        if (status?.state === 'failed' && status.text) throw browserHostFailure(status);
+        // systemd-run could not make the unit (a name still in use, no user manager): start the host plainly, once.
+        const exited = child.exitCode !== null && (child.exitCode !== 0 || !own?.detachesAtOnce);
+        if (scoped && (startupError || exited) && !status) {
+          lifecycle('browser.host.unscoped', { code: child.exitCode ?? undefined });
+          scoped = false;
+          startupError = undefined;
+          child = launch(plain, hostEnv);
+        } else if (startupError || (child.exitCode !== null && !(scoped && own?.detachesAtOnce && child.exitCode === 0))) break;
+        await changes.next();
+      }
+    } finally { changes.close(); }
     const last = await readHostStatus(stateDir);
     if (last?.state === 'failed' && last.text) throw browserHostFailure(last);
     throw new Error('ClikCode could not start its browser. Check that Chrome or Edge is installed and the desktop is available.');
@@ -212,15 +218,18 @@ async function startHost(stateDir: string): Promise<Connected> {
     finally { await lease.release(); }
   }
   return withinStartLimit(async signal => {
-    for (;;) {
-      const result = await connect(stateDir, signal);
-      if (result) return result;
-      const status = await readHostStatus(stateDir);
-      if (status?.state === 'installing') throw new Error(installingMessage(status));
-      if (status?.state === 'failed' && status.text) throw browserHostFailure(status);
-      signal.throwIfAborted();
-      await sleep(200);
-    }
+    // Each look follows a write of the host's status (dirChanges), never a timer.
+    const changes = dirChanges(dir, signal);
+    try {
+      for (;;) {
+        const result = await connect(stateDir, signal);
+        if (result) return result;
+        const status = await readHostStatus(stateDir);
+        if (status?.state === 'installing') throw new Error(installingMessage(status));
+        if (status?.state === 'failed' && status.text) throw browserHostFailure(status);
+        await changes.next();
+      }
+    } finally { changes.close(); }
   });
 }
 

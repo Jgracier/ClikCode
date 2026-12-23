@@ -3,7 +3,7 @@
  * because it runs detached and the worker that asked for it cannot see its output. */
 import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, watch } from 'node:fs';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -93,6 +93,35 @@ export async function readHostStatus(stateDir: string): Promise<HostStatus | und
     const status = JSON.parse(await fs.readFile(hostStatusFile(stateDir), 'utf8')) as HostStatus;
     return Number.isSafeInteger(status.pid) && typeof status.state === 'string' ? status : undefined;
   } catch (error) { return swallowed('agent/computer/browser-launch', error); }
+}
+
+/** Changes in `dir`, as events: what a browser start waits on between looks at what the host and Chrome published (the host's
+ * status, renamed into place; Chrome's DevToolsActivePort, written once it listens), instead of looking again on a timer. Made
+ * before the first look, so a write between that look and the wait is not missed. `poke` counts as a change (a child that exited).
+ * `next` rejects when `signal` aborts or the watch fails. */
+export function dirChanges(dir: string, signal: AbortSignal): { next(): Promise<void>; poke(): void; close(): void } {
+  let pending = false;
+  let failure: unknown;
+  let wake: (() => void) | undefined;
+  const poke = (): void => { pending = true; wake?.(); };
+  const watcher = watch(dir, poke);
+  watcher.on('error', (error) => { failure = error; poke(); });
+  return {
+    poke,
+    close: () => watcher.close(),
+    next: () => new Promise<void>((resolve, reject) => {
+      const settle = (): void => {
+        wake = undefined;
+        signal.removeEventListener('abort', settle);
+        if (signal.aborted) reject(signal.reason);
+        else if (failure) reject(failure);
+        else { pending = false; resolve(); }
+      };
+      if (pending || signal.aborted || failure) return settle();
+      wake = settle;
+      signal.addEventListener('abort', settle, { once: true });
+    }),
+  };
 }
 
 /** The status of a host that is still working, or undefined. */

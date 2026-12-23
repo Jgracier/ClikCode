@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import type { BrowserContext } from 'playwright-core';
 import { leaveDialogsToWorkers } from './page-dialogs.js';
-import { hostStatusFile, launchComputerBrowser, shouldRunHeadless, VIRTUAL_DISPLAY_ENV, writeHostStatus } from './browser-launch.js';
+import { dirChanges, hostStatusFile, launchComputerBrowser, shouldRunHeadless, VIRTUAL_DISPLAY_ENV, writeHostStatus } from './browser-launch.js';
 import { headlessSetting, HOME_EGRESS, PUBLIC_LINKS_OFF, publicLinksAllowed } from './settings.js';
 import { restoreTabs, startBrowserJanitor, takeRecycle } from './browser-janitor.js';
 import { startHandoffDesk } from './handoff-desk.js';
@@ -216,15 +216,18 @@ export function separateProfiles(stateDir: string, launch: (dir: string, net?: P
   };
 }
 
-/** The local debugging port Chrome wrote into the profile once it listened (it takes a moment after launch). */
+/** The local debugging port Chrome wrote into the profile once it listened (it takes a moment after launch): read again on each
+ * change in the profile, until Chrome has written it. */
 async function devToolsPort(dir: string): Promise<number> {
-  const until = Date.now() + 15_000;
-  for (;;) {
-    const port = Number((await fs.readFile(path.join(dir, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]); // fallback-ok: probe: polled until the deadline below, which fails loudly
-    if (Number.isInteger(port) && port > 0) return port;
-    if (Date.now() > until) throw new Error('The separate profile\'s Chrome did not open its debugging port.');
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
+  const signal = AbortSignal.timeout(15_000);
+  const changes = dirChanges(dir, signal);
+  try {
+    for (;;) {
+      const port = Number((await fs.readFile(path.join(dir, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]); // fallback-ok: not written yet: read again on the next change, until the deadline below fails loudly
+      if (Number.isInteger(port) && port > 0) return port;
+      await changes.next().catch((error: unknown) => { throw signal.aborted ? new Error('The separate profile\'s Chrome did not open its debugging port.') : error; });
+    }
+  } finally { changes.close(); }
 }
 
 export async function runComputerHost(stateDir: string): Promise<void> {

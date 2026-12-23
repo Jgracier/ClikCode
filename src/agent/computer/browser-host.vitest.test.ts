@@ -145,6 +145,21 @@ describe('separate profiles', () => {
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   });
 
+  it('reads the port Chrome writes after launch on the write itself, not on a timer', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-sep-'));
+    try {
+      // Chrome writes DevToolsActivePort a moment after the launch returns: empty first, then the port.
+      const profiles = separateProfiles(dir, async at => {
+        setTimeout(() => void fs.writeFile(path.join(at, 'DevToolsActivePort'), '').then(() => fs.writeFile(path.join(at, 'DevToolsActivePort'), '9123\n/devtools/browser/x')), 30);
+        return fakeContext() as unknown as BrowserContext;
+      });
+      const started = Date.now();
+      expect(await profiles.open('late')).toEqual({ port: 9123 });
+      expect(Date.now() - started).toBeLessThan(5_000);
+      await profiles.closeAll();
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
+
   it('a Chrome that never opens its port is closed and the next ask tries again', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-sep-'));
     try {
