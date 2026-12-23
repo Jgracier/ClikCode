@@ -11,6 +11,7 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { publishAccountReading } from '../session/state/account-readings.js';
 import { queueWaitsForUsage } from '../session/exhaustion.js';
+import { QUOTA_MARK_DEFAULT_MS } from '../harness/accounts/usage-reading.js';
 import { waitsForQuota, type WorkerContext } from './worker-context.js';
 
 const { createWorkerQueue } = await import('./worker-queue.js');
@@ -33,8 +34,15 @@ describe('the rule: a queue waits only while its provider has no account that ca
     expect(queueWaitsForUsage([account('a', { usage: reading(100, now + HOUR) }), account('b', { usage: reading(20, now + HOUR) })], 'anthropic', now)).toBeUndefined();
     expect(queueWaitsForUsage([account('a', { status: 'needs_login', usage: reading(100, now + HOUR) } as Partial<AiHarnessAccount>)], 'anthropic', now)).toBeUndefined();
   });
-  it('waits with no time when a spent account names no reset', () => {
-    expect(queueWaitsForUsage([account('a', { quotaState: 'exhausted', quotaExhaustedAt: new Date(now).toISOString() })], 'anthropic', now)).toEqual({});
+  it('waits for the refusal mark to lapse when the vendor named no reset, and an account back only when all it spent is back', () => {
+    const marked = account('a', { quotaState: 'exhausted', quotaExhaustedAt: new Date(now).toISOString() });
+    expect(queueWaitsForUsage([marked], 'anthropic', now)?.until?.getTime()).toBe(now + QUOTA_MARK_DEFAULT_MS);
+    const both = account('b', { usage: { at: new Date(now).toISOString(), windows: [{ name: '5h', usedPct: 100, resetsAt: new Date(now + HOUR).toISOString() }, { name: 'weekly', usedPct: 100, resetsAt: new Date(now + 48 * HOUR).toISOString() }] } as AiHarnessAccount['usage'] });
+    expect(queueWaitsForUsage([both], 'anthropic', now)?.until?.getTime()).toBe(now + 48 * HOUR);
+  });
+  it('waits with no time only when a spent window named no reset: a new reading lifts it', () => {
+    const balance = account('a', { usage: { at: new Date(now).toISOString(), windows: [{ name: 'credits', usedPct: 100 }] } as AiHarnessAccount['usage'] });
+    expect(queueWaitsForUsage([balance], 'anthropic', now)).toEqual({});
   });
 });
 

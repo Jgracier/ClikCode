@@ -3,9 +3,9 @@
  * the one interactive step -- the "Resume in" list -- is handed in (tui/pickers/resume-in.ts offerResumeIn), so this layer does
  * not reach into the terminal UI. */
 import type { AiHarnessAccount } from '../harness/definition.js';
-import { accountCanTakeTurn } from '../harness/accounts/usage-reading.js';
+import { accountCanTakeTurn, accountRuleLiftsAt } from '../harness/accounts/usage-reading.js';
 import { matchesVendorTurn } from '../turn/account-routing.js';
-import { nextQuotaReset, type ResumeAt } from '../turn/usage-exhausted.js';
+import type { ResumeAt } from '../turn/usage-exhausted.js';
 import { takeQueuedMessages } from '../commands/ai/conversations.js';
 import type { HarnessSession } from './model.js';
 import { readState } from './state/read.js';
@@ -33,13 +33,14 @@ export function sessionProviderHasUsage(accounts: readonly AiHarnessAccount[], p
 
 /** Whether what is queued in a chat must wait for usage, and until when: every signed-in account of
  * its own provider is out of usage now, so a queued turn would only be refused. `until` is the soonest
- * reset one of them names; absent when none does (a spent balance). Undefined when an account can take
- * the turn, or none is signed in (that turn fails on the sign-in, which a window shows). */
+ * any of them can take a turn again (accountRuleLiftsAt); absent when none has an end -- a spent window that
+ * named no reset, which only a new reading lifts (the next window opened on the chat asks). Undefined
+ * when an account can take the turn, or none is signed in (that turn fails on the sign-in, which a window shows). */
 export function queueWaitsForUsage(accounts: readonly AiHarnessAccount[], provider: string | null | undefined, now: number = Date.now()): { until?: Date } | undefined {
   const own = accounts.filter((account) => account.provider === provider && matchesVendorTurn(account) && account.status === 'ready' && !account.verification);
   if (!own.length || own.some((account) => accountCanTakeTurn(account, now))) return undefined;
-  const until = nextQuotaReset(own, now);
-  return until ? { until } : {};
+  const backs = own.map((account) => accountRuleLiftsAt(account, now)).filter((at): at is number => at !== undefined);
+  return backs.length ? { until: new Date(Math.min(...backs)) } : {};
 }
 
 async function sameProviderCanTakeTurn(id: string): Promise<boolean> {

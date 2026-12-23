@@ -265,6 +265,28 @@ export function accountCanTakeTurn(account: AiHarnessAccount, now: number = Date
     && !accountQuotaSpent(account, now);
 }
 
+/** When accountCanTakeTurn's quota rule stops holding this account, in ms: the latest of what holds it --
+ * each spent window's reset and the refusal mark's expiry, the default hold included -- since all must have
+ * passed. For scheduling a look, not for saying (accountBackAt never states ClikCode's own guess). Now when
+ * nothing holds it; undefined when something holds it with no end (a spent window that named no reset
+ * waits for a new reading), or it cannot take turns for another reason (signed out, verification). */
+export function accountRuleLiftsAt(account: AiHarnessAccount, now: number = Date.now()): number | undefined {
+  if (account.status !== 'ready' || account.verification) return undefined;
+  let back = now;
+  for (const window of vendorWindows(account)) {
+    if (!windowSpent(window)) continue;
+    const reset = Date.parse(window.resetsAt ?? '');
+    if (!Number.isFinite(reset)) return undefined;
+    if (reset > back) back = reset;
+  }
+  if (quotaRefusalHolds(account, now)) {
+    const expires = quotaMarkExpiresAt(account);
+    if (expires === undefined) return undefined;
+    if (expires > back) back = expires;
+  }
+  return back;
+}
+
 /** Record a quota refusal. `retryAt` is the vendor's own reset hint, when the
  * refusal carried one. */
 export function markQuotaExhausted(account: AiHarnessAccount, now: number = Date.now(), retryAt?: string): void {
