@@ -65,6 +65,9 @@ export interface WorkerContext {
   /** A queued turn that failed and could not be taken out of the queue:
    * never started again, so a failing write cannot become a loop. */
   stalledQueuedTurnId: string | undefined;
+  /** What is queued waits for its provider's usage to reset (worker-queue.ts drainQueue): the timer that drains
+   * it then. Holds the worker like a parked "Wait for reset" does -- nobody may be left to run the queue. */
+  usageWait: NodeJS.Timeout | undefined;
   idleTimer: NodeJS.Timeout | undefined;
   /** The turn currently in flight, if any -- all cleared together when the
    * turn ends. A `cancel` with nothing running is simply a no-op. */
@@ -119,4 +122,10 @@ export interface WorkerContext {
   runTurn: (command: Extract<ClientCommand, { type: 'submit' }>) => Promise<void>;
   shutdown: (reason: string) => Promise<void>;
   server: Server;
+}
+
+/** Waiting on a quota reset: a parked turn ("Wait for reset") or a queue held for usage. The worker stays up for it,
+ * and one replaced for a newer build starts its successor to go on waiting. */
+export function waitsForQuota(ctx: Pick<WorkerContext, 'resumeWaiter' | 'usageWait'>): boolean {
+  return ctx.resumeWaiter.pending || ctx.usageWait !== undefined;
 }

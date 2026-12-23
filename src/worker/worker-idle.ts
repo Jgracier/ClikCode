@@ -10,7 +10,7 @@ import { runningShellCount } from '../agent/session-state.js';
 import { stopBackgroundShell } from '../agent/tools/bash.js';
 import { currentWorkerBuild, liveWorkerRecords, workerRecordCount, workerRecordWrittenAt } from './registry.js';
 import { BUILD_WATCH_MS, RETIRE_QUIET_MS } from './build-retire.js';
-import type { WorkerContext } from './worker-context.js';
+import { waitsForQuota, type WorkerContext } from './worker-context.js';
 
 /** The chat's vendor just went quiet: the moment its harness is brought up to date (once a day a machine, install.ts
  * updateHarnessWhenQuiet). The vendor is closed and no turn is running, so nothing of this chat's runs on the old binary. */
@@ -81,8 +81,8 @@ export function createIdleControl(ctx: WorkerContext) {
    * The two callers differ in exactly three entries, each deliberately:
    *  - 'retire' (replacing for a newer build): the queue being drained counts
    *    (a notification turn is about to start); windows do not (an idle window
-   *    attaches to the replacement); a parked quota-reset wait does not (the
-   *    successor sends it, startsSuccessor); vendor work the idle check found
+   *    attaches to the replacement); a quota-reset wait does not (the
+   *    successor takes it up, startsSuccessor); vendor work the idle check found
    *    still running (vendorWorkSince) counts, as the vendor would be closed.
    *  - 'idle' (the idle exit): windows and the quota-reset wait count; the
    *    queue being drained does not (idleReached re-checks it after its wait
@@ -103,7 +103,7 @@ export function createIdleControl(ctx: WorkerContext) {
     // A message queued for this worker to send (worker-queue.ts drainQueue): exiting would strand it until someone reopens the chat. A successor sends it when this worker is replaced.
     if (!retire && ctx.queuedUserTurn) return HELD.queuedTurn;
     if (agentSession.wakeups.size) return HELD.wakeup;
-    if (!retire && ctx.resumeWaiter.pending) return HELD.quotaWait;
+    if (!retire && waitsForQuota(ctx)) return HELD.quotaWait;
     if (hasHeldVendorProcess(sessionId)) return HELD.heldVendor;
     if (runningShellCount(agentSession) > 0) return HELD.shell;
     // Pings are pending (cache-keepwarm.ts): this worker sends them. Only the idle exit waits for them; a rebuild may replace the worker (its successor takes them up).
@@ -255,7 +255,7 @@ export function createIdleControl(ctx: WorkerContext) {
     if (ctx.homeGone()) { void ctx.shutdown('its ClikCode home was removed'); return; }
     const running = await persistentWorkRunning(sessionId);
     // Something happened meanwhile (a turn, a window): its own edge re-arms.
-    if (ctx.idleTimer || ctx.turnRunning || ctx.draining || observer.attachedCount > 0 || ctx.resumeWaiter.pending) return;
+    if (ctx.idleTimer || ctx.turnRunning || ctx.draining || observer.attachedCount > 0 || waitsForQuota(ctx)) return;
     const decision = idleDecision({ workRunning: running, workSince: vendorWorkSince, now: Date.now(), ceilingMs: ABANDONED_SHELL_MS });
     noteIdle(decision === 'recheck' ? 'held: the vendor is still running work it started' : `idle reached: ${decision}`);
     if (decision === 'recheck') {
@@ -296,7 +296,7 @@ export function createIdleControl(ctx: WorkerContext) {
     capCheck ??= (async () => {
       const cap = maxWorkers();
       if (ctx.shuttingDown || await workerRecordCount() <= cap) return;
-      if (retireBlocker() || heldReason('idle') === HELD.queuedTurn || ctx.resumeWaiter.pending || quietLeft() > 0) return;
+      if (retireBlocker() || heldReason('idle') === HELD.queuedTurn || waitsForQuota(ctx) || quietLeft() > 0) return;
       if ([...ctx.connections.values()].some((connection) => connection.attached && !connection.reattaches)) return;
       const records = await liveWorkerRecords();
       if (records.length <= cap) return;

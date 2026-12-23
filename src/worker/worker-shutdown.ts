@@ -12,7 +12,7 @@ import { shutdownLanguageServers } from '../agent/lsp/servers.js';
 import { closeAllOwnedPages } from '../agent/computer/browser.js';
 import { sendEvent } from './broadcast-observer.js';
 import { removeWorkerRecord } from './registry.js';
-import type { WorkerContext } from './worker-context.js';
+import { waitsForQuota, type WorkerContext } from './worker-context.js';
 
 /** How long the last events get to reach a window that is slow to read. */
 const FLUSH_WINDOWS_MS = 10_000;
@@ -132,11 +132,14 @@ export function createShutdown(ctx: WorkerContext) {
     // A Windows named pipe is no file: it goes when the server closes, and unlinking one fails EBUSY.
     if (process.platform !== 'win32' && await hold.held()) await unlink(socketPath).catch(quiet('worker/worker-shutdown'));
     await hold.release().catch(quiet('worker/worker-shutdown'));
-    // A turn parked for the reset is owed: stopped by nobody's choice (a
+    // A turn parked for the reset, or a queue waiting on it, is owed: stopped by nobody's choice (a
     // newer build, the 24-hour ceiling), a successor -- on whatever build is
     // installed now -- sends it. Stopped by a signal, it stays stopped.
+    const owed = waitsForQuota(ctx);
     ctx.resumeWaiter.stop();
-    const successor = startsSuccessor(ctx.resumeWaiter.pending, reason);
+    if (ctx.usageWait) clearTimeout(ctx.usageWait);
+    ctx.usageWait = undefined;
+    const successor = startsSuccessor(owed, reason);
     lifecycle('worker.stopped', { reason, successor });
     if (successor) startSuccessor();
     process.exit(0);

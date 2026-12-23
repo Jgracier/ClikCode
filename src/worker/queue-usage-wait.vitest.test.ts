@@ -1,0 +1,91 @@
+/** What is queued in a chat waits while every account of its provider is out of usage, rather than running
+ * one turn after another into the same refusal (2026-12-23 03:16: seven background-agent notices, each failed
+ * on spent accounts). The queue, the rule and the state store are real; the turn itself is not run. */
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AiHarnessAccount } from '../harness/definition.js';
+import type { HarnessSession } from '../session/model.js';
+import { readState } from '../session/state/read.js';
+import { writeState } from '../session/state/write.js';
+import { publishAccountReading } from '../session/state/account-readings.js';
+import { queueWaitsForUsage } from '../session/exhaustion.js';
+import { waitsForQuota, type WorkerContext } from './worker-context.js';
+
+const { createWorkerQueue } = await import('./worker-queue.js');
+
+const HOUR = 3_600_000;
+const reading = (usedPct: number, resetsAt: number): AiHarnessAccount['usage'] =>
+  ({ at: new Date().toISOString(), windows: [{ name: '5h', usedPct, resetsAt: new Date(resetsAt).toISOString() }] }) as AiHarnessAccount['usage'];
+const account = (id: string, fields: Partial<AiHarnessAccount> = {}): AiHarnessAccount => ({
+  id, provider: 'anthropic', label: id, authKind: 'vendor-cli', models: [], status: 'ready', credentialRef: 'native:claude', ...fields,
+} as unknown as AiHarnessAccount);
+
+describe('the rule: a queue waits only while its provider has no account that can take a turn', () => {
+  const now = Date.now();
+  it('waits until the soonest reset of its own spent accounts', () => {
+    const wait = queueWaitsForUsage([account('a', { usage: reading(100, now + 2 * HOUR) }), account('b', { usage: reading(100, now + HOUR) }),
+      account('c', { provider: 'openai', usage: reading(100, now + 0.5 * HOUR) })], 'anthropic', now);
+    expect(wait?.until?.getTime()).toBe(now + HOUR);
+  });
+  it('does not wait while one account has usage, nor when none is signed in', () => {
+    expect(queueWaitsForUsage([account('a', { usage: reading(100, now + HOUR) }), account('b', { usage: reading(20, now + HOUR) })], 'anthropic', now)).toBeUndefined();
+    expect(queueWaitsForUsage([account('a', { status: 'needs_login', usage: reading(100, now + HOUR) } as Partial<AiHarnessAccount>)], 'anthropic', now)).toBeUndefined();
+  });
+  it('waits with no time when a spent account names no reset', () => {
+    expect(queueWaitsForUsage([account('a', { quotaState: 'exhausted', quotaExhaustedAt: new Date(now).toISOString() })], 'anthropic', now)).toEqual({});
+  });
+});
+
+describe('the worker queue on spent accounts', () => {
+  const saved = process.env.CLIKCODE_HOME;
+  let root: string;
+  let ctx: WorkerContext;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'cc-queue-usage-'));
+    process.env.CLIKCODE_HOME = root;
+  });
+  afterEach(async () => {
+    if (ctx?.usageWait) clearTimeout(ctx.usageWait);
+    if (saved === undefined) delete process.env.CLIKCODE_HOME;
+    else process.env.CLIKCODE_HOME = saved;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('holds the queued notices until an account can take them, keeping the worker up meanwhile', async () => {
+    const spent = account('a', { usage: reading(100, Date.now() + HOUR) });
+    const state = await readState();
+    state.accounts.push(spent);
+    const queuedTurns = [1, 2, 3].map((n) => ({ id: `n${n}`, text: `agent ${n} finished`, submittedAt: new Date(Date.now() + 1_000).toISOString(), kind: 'notification' as const, durable: true }));
+    const session = { id: 's1', provider: 'anthropic', accountId: 'a', status: 'active', queuedTurns } as unknown as HarnessSession;
+    state.sessions.push(session);
+    await writeState(state);
+    await publishAccountReading(spent);
+
+    const runTurn = vi.fn(async () => undefined);
+    const queueChanged = vi.fn();
+    ctx = {
+      sessionId: 's1', observer: { noteTurnSender: () => undefined }, agentSession: { notifications: [] },
+      turnRunning: false, draining: false, shuttingDown: false, queuedUserTurn: false, stalledQueuedTurnId: undefined, usageWait: undefined,
+      resumeWaiter: { pending: false },
+      idle: { scheduleIdleExit: () => undefined },
+      io: { currentSessionAndAccount: async () => ({ session }), broadcastQueueChanged: queueChanged, recordNotifications: async () => undefined },
+      runTurn,
+    } as unknown as WorkerContext;
+    ctx.queue = createWorkerQueue(ctx);
+
+    await ctx.queue.drainQueue();
+    expect(runTurn).not.toHaveBeenCalled();
+    expect(ctx.usageWait).toBeDefined();
+    expect(waitsForQuota(ctx)).toBe(true);
+    expect(queueChanged).toHaveBeenCalled();
+
+    // The window came back: the next drain (the wait's own timer, or a turn's end) runs the head.
+    await publishAccountReading({ id: 'a', usage: reading(10, Date.now() + 5 * HOUR) });
+    await ctx.queue.drainQueue();
+    expect(runTurn).toHaveBeenCalledTimes(1);
+    expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ queuedTurnId: 'n1' }));
+    expect(ctx.usageWait).toBeUndefined();
+  });
+});

@@ -5,7 +5,9 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { enqueueSessionTurn } from '../turn/checkpoint.js';
 import { takeShellNotifications } from '../agent/session-state.js';
-import { diagnostic, fallback } from '../runtime/lifecycle-log.js';
+import { diagnostic, fallback, lifecycle } from '../runtime/lifecycle-log.js';
+import { queueWaitsForUsage } from '../session/exhaustion.js';
+import { RESUME_MAX_SLEEP_MS } from '../turn/usage-exhausted.js';
 import { turnNeedsWindow } from '../session/queue-next.js';
 import { consumeQueuedTurn } from './consume-queued.js';
 import { sendEvent } from './broadcast-observer.js';
@@ -43,6 +45,7 @@ export function createWorkerQueue(ctx: WorkerContext) {
   const startTurn = (command: Extract<ClientCommand, { type: 'submit' }>): boolean => {
     // A shutting-down worker starts nothing: what is queued waits for the worker that replaces it.
     if (ctx.turnRunning || ctx.shuttingDown) return false;
+    stopUsageWait();
     markTurnRunning(ctx);
     ctx.activeQueuedTurnId = command.queuedTurnId;
     // runTurn settles its own end; this is for a throw it did not foresee,
@@ -70,6 +73,29 @@ export function createWorkerQueue(ctx: WorkerContext) {
     diagnostic('worker.queue-unreadable', error instanceof Error ? error.message : String(error));
   };
   const needsWindow = async (session: HarnessSession): Promise<boolean> => turnNeedsWindow(session, (await readState({ transcripts: [] })).accounts);
+  const stopUsageWait = (): void => {
+    if (ctx.usageWait) clearTimeout(ctx.usageWait);
+    ctx.usageWait = undefined;
+  };
+  /** Nothing queued starts while every account of the chat's provider is out of usage: each would be refused in turn
+   * and its words settled as a failure (2026-12-23 03:16: seven background-agent notices, one after another, on
+   * spent accounts). The queue stays as it is and is drained again at the soonest reset an account names, or on the
+   * next drain (a turn's end, a window) when none does. Never longer than one look (RESUME_MAX_SLEEP_MS). */
+  const waitsForUsage = async (session: HarnessSession): Promise<boolean> => {
+    stopUsageWait();
+    const wait = queueWaitsForUsage((await readState({ transcripts: [] })).accounts, session.provider);
+    if (!wait) return false;
+    lifecycle('worker.queue.usage-wait', { queued: session.queuedTurns?.length ?? 0, ...(wait.until ? { until: wait.until.toISOString() } : {}) });
+    if (wait.until) {
+      // Not unref'd: this timer is what the worker is staying up for.
+      ctx.usageWait = setTimeout(() => {
+        ctx.usageWait = undefined;
+        void drainQueue().catch(reportDrainFailure).finally(() => ctx.idle.scheduleIdleExit());
+      }, Math.min(Math.max(wait.until.getTime() - Date.now(), 0), RESUME_MAX_SLEEP_MS));
+    }
+    broadcastQueueChanged();
+    return true;
+  };
   const drainQueue = async (): Promise<void> => {
     if (ctx.turnRunning || ctx.draining) return;
     ctx.draining = true;
@@ -93,6 +119,7 @@ export function createWorkerQueue(ctx: WorkerContext) {
         ctx.queuedUserTurn = runnable;
         if (!runnable) { broadcastQueueChanged(); return; }
       }
+      if (await waitsForUsage(current)) { ctx.queuedUserTurn = false; return; }
       if (startTurn({ type: 'submit', text: head.text, echo: true, queuedTurnId: head.id })) observer.noteTurnSender(undefined);
       ctx.queuedUserTurn = false;
     } finally {

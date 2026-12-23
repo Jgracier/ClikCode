@@ -5,7 +5,7 @@
 import type { AiHarnessAccount } from '../harness/definition.js';
 import { accountCanTakeTurn } from '../harness/accounts/usage-reading.js';
 import { matchesVendorTurn } from '../turn/account-routing.js';
-import type { ResumeAt } from '../turn/usage-exhausted.js';
+import { nextQuotaReset, type ResumeAt } from '../turn/usage-exhausted.js';
 import { takeQueuedMessages } from '../commands/ai/conversations.js';
 import type { HarnessSession } from './model.js';
 import { readState } from './state/read.js';
@@ -29,6 +29,17 @@ export function accountHasUsage(account: AiHarnessAccount): boolean {
  * one can, the same-provider switch is the one to make, not another provider. */
 export function sessionProviderHasUsage(accounts: readonly AiHarnessAccount[], provider: string | null | undefined): boolean {
   return accounts.some((account) => account.provider === provider && matchesVendorTurn(account) && accountHasUsage(account));
+}
+
+/** Whether what is queued in a chat must wait for usage, and until when: every signed-in account of
+ * its own provider is out of usage now, so a queued turn would only be refused. `until` is the soonest
+ * reset one of them names; absent when none does (a spent balance). Undefined when an account can take
+ * the turn, or none is signed in (that turn fails on the sign-in, which a window shows). */
+export function queueWaitsForUsage(accounts: readonly AiHarnessAccount[], provider: string | null | undefined, now: number = Date.now()): { until?: Date } | undefined {
+  const own = accounts.filter((account) => account.provider === provider && matchesVendorTurn(account) && account.status === 'ready' && !account.verification);
+  if (!own.length || own.some((account) => accountCanTakeTurn(account, now))) return undefined;
+  const until = nextQuotaReset(own, now);
+  return until ? { until } : {};
 }
 
 async function sameProviderCanTakeTurn(id: string): Promise<boolean> {
