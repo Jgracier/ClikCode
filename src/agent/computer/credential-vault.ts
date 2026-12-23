@@ -640,10 +640,18 @@ async function mergeVaultHeld(stateDir: string, snapshot: VaultSnapshot): Promis
     const identityName = parseIdentitySecretName(secret.name) ? secret.name.trim().toLowerCase() : undefined;
     const have = (identityName ? mineByName.get(identityName) : undefined) ?? mine.get(canonicalSecretName(secret.name)) ?? (secret.meta?.aliases?.length ? mineByName.get((await aliasTarget(stateDir, secret.meta.aliases[0]!))?.toLowerCase() ?? '') : undefined);
     if (!have) { await saveNamedSecretHeld(stateDir, secret.name, secret.value, secret.meta ?? {}, { legacy: true }); await stampMeta(stateDir, secret.name, secret.meta); added++; continue; }
-    if (stamp(secret.meta) > stamp(have.meta) && await readNamedSecret(stateDir, have.name) !== secret.value) { await saveNamedSecretHeld(stateDir, have.name, secret.value, secret.meta ?? {}, { legacy: true }); await stampMeta(stateDir, have.name, secret.meta); updated++; continue; }
+    // The names the other computer knows this key by, that this one does not yet record: only those are a change. Counting the ones
+    // already recorded rewrote a key both sides name differently on every sync, so a sync never came to rest.
+    const known = new Set([have.name, ...(have.meta?.aliases ?? [])].map((alias) => alias.toLowerCase()));
+    const newAliases = [...new Set([...(secret.meta?.aliases ?? []), secret.name].filter((alias) => !known.has(alias.toLowerCase())))];
+    const aliasFill = newAliases.length ? [...(have.meta?.aliases ?? []), ...newAliases] : [];
+    if (stamp(secret.meta) > stamp(have.meta) && await readNamedSecret(stateDir, have.name) !== secret.value) {
+      // The newer value, and in the same write the names it came under: left for a later sync, they made that one a change too.
+      const meta = { ...(secret.meta ?? {}), ...(aliasFill.length ? { aliases: aliasFill } : {}) };
+      await saveNamedSecretHeld(stateDir, have.name, secret.value, meta, { legacy: true }); await stampMeta(stateDir, have.name, meta); updated++; continue;
+    }
     // The same key with a site, owner or vendor the other computer was missing: the record is filled in, the key is untouched.
     const fill = (['url', 'owner', 'vendor'] as const).filter(field => secret.meta?.[field] && !have.meta?.[field]);
-    const aliasFill = [...(secret.meta?.aliases ?? []), ...(have.meta?.aliases ?? []), secret.name].filter((alias) => alias.toLowerCase() !== have.name.toLowerCase());
     if (fill.length || aliasFill.length) { await saveNamedSecretHeld(stateDir, have.name, await readNamedSecret(stateDir, have.name), { ...Object.fromEntries(fill.map(field => [field, secret.meta![field]])), ...(aliasFill.length ? { aliases: aliasFill } : {}) }, { legacy: true }); updated++; continue; }
     same++;
   }

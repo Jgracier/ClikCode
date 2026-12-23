@@ -86,10 +86,13 @@ it('lets an agent list what is saved, names and dates only', async () => {
   await saveNamedSecret(dir, 'acme/key', 'value-1111', { url: 'https://example.com' });
   await saveNamedSecret(dir, 'other/client-id', 'value-2222', { url: 'https://example.com' });
   const { accountUseTool } = await import('../tools/computer-web.js');
+  // Unfiltered: the count, and a request for words to filter by (2e860cd1); never the names.
   const all = await accountUseTool.run({ action: 'secrets' } as never, { stateDir: dir } as never);
-  expect(all.output).toContain('2 saved keys');
-  expect(all.output).toContain('acme/key');
-  expect(all.output).not.toContain('value-1111');
+  expect(all.output).toContain('2 saved keys; none listed without a filter');
+  expect(all.output).not.toContain('acme/key');
+  const acme = await accountUseTool.run({ action: 'secrets', target: 'acme' } as never, { stateDir: dir } as never);
+  expect(acme.output).toContain('acme/key');
+  expect(acme.output).not.toContain('value-1111');
   const some = await accountUseTool.run({ action: 'secrets', target: 'other' } as never, { stateDir: dir } as never);
   expect(some.output).toContain('1 saved key');
   expect(some.output).not.toContain('acme/key');
@@ -146,11 +149,12 @@ it('lets an agent list the saved sign-ins and record one made through a provider
   await saveLoginFields(dir, 'https://supabase.com/dashboard', { email: 'me@example.com', password: 'pw-secret-1234' });
   const ctx = { stateDir: dir } as never;
   await accountUseTool.run({ action: 'accounts', target: 'app.netlify.com', method: 'google', fields: { email: 'me@example.com' } } as never, ctx);
-  const all = await accountUseTool.run({ action: 'accounts' } as never, ctx);
-  expect(all.output).toContain('2 saved sign-ins');
-  expect(all.output).toContain('Supabase  https://supabase.com  password  me@example.com');
-  expect(all.output).toContain('Netlify  https://app.netlify.com  via google  me@example.com');
-  expect(all.output).not.toContain('pw-secret-1234');
+  // Unfiltered: the count and a request for words; filtered, the matching sign-ins.
+  expect((await accountUseTool.run({ action: 'accounts' } as never, ctx)).output).toContain('2 saved sign-ins; none listed without a filter');
+  const supabase = await accountUseTool.run({ action: 'accounts', target: 'supabase' } as never, ctx);
+  expect(supabase.output).toContain('Supabase  https://supabase.com  password  me@example.com');
+  expect(supabase.output).not.toContain('pw-secret-1234');
+  expect((await accountUseTool.run({ action: 'accounts', target: 'netlify' } as never, ctx)).output).toContain('Netlify  https://app.netlify.com  via google  me@example.com');
   expect((await accountUseTool.run({ action: 'accounts', target: 'nothing' } as never, ctx)).output).toContain('No saved sign-in matches');
 });
 
