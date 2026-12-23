@@ -14,7 +14,7 @@ import { cp, mkdir, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stateDirectory } from '../session/store/paths.js';
-import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
+import { lifecycle, quiet, swallowed } from '../runtime/lifecycle-log.js';
 
 export const DEFAULT_SERVICE_PORT = 4050;
 /** Shorter than this is not a secret worth the name. */
@@ -45,7 +45,7 @@ export function serviceSettings(env: NodeJS.ProcessEnv = process.env): ServiceSe
 export async function seedBrowserCache(home: string = homedir(), sources: readonly string[] = ['/opt/ms-playwright', join(stateDirectory(), 'cache', 'ms-playwright')]): Promise<void> {
   if (process.env.PLAYWRIGHT_BROWSERS_PATH?.trim()) return;
   const target = join(home, '.cache', 'ms-playwright');
-  const has = async (dir: string): Promise<boolean> => { try { return (await readdir(dir)).length > 0; } catch { return false; } };
+  const has = async (dir: string): Promise<boolean> => { try { return (await readdir(dir)).length > 0; } catch (error) { swallowed('commands/service', error); return false; } };
   if (await has(target)) return;
   for (const source of sources) {
     if (!(await has(source))) continue;

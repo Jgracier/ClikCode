@@ -40,7 +40,7 @@ async function emailClient(stateDir: string): Promise<Client> {
     const clientId = await readNamedSecret(stateDir, `${EMAIL_CLIENT_SECRET}-id`), clientSecret = await readNamedSecret(stateDir, `${EMAIL_CLIENT_SECRET}-secret`);
     if (clientId && clientSecret) return { clientId, clientSecret };
   } catch { /* fail-open-ok: none saved */ }
-  const who = await profileEmail(stateDir).catch(() => undefined);
+  const who = await profileEmail(stateDir).catch(quiet('agent/computer/email-api'));
   if (who) {
     try {
       const clientId = await readIdentitySecret(stateDir, who, 'client-id'), clientSecret = await readIdentitySecret(stateDir, who, 'client-secret');

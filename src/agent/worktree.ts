@@ -6,6 +6,7 @@
  * .git are refused to the agent) and only while the agent runs: on finish
  * its work is committed to its branch, the checkout is removed, and the
  * branch stays only if it holds a change. */
+import { fallback, swallowed } from '../runtime/lifecycle-log.js';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -46,15 +47,16 @@ async function equalFile(a: string, b: string): Promise<boolean> {
 async function shareDependencies(repo: string, root: string): Promise<boolean> {
   const source = path.join(repo, 'node_modules');
   const target = path.join(root, 'node_modules');
-  const installed = await fs.stat(source).then((info) => info.isDirectory(), () => false);
-  if (!installed || !await fs.stat(path.join(repo, 'package.json')).then(() => true, () => false)) return false;
+  const installed = await fs.stat(source).then((info) => info.isDirectory(), fallback('agent/worktree', false));
+  if (!installed || !await fs.stat(path.join(repo, 'package.json')).then(() => true, fallback('agent/worktree', false))) return false;
   for (const file of DEPENDENCY_INPUTS) {
     if (!await equalFile(path.join(repo, file), path.join(root, file))) return false;
   }
   try {
     await fs.symlink(await fs.realpath(source), target, process.platform === 'win32' ? 'junction' : 'dir');
     return true;
-  } catch {
+  } catch (error) {
+    swallowed('agent/worktree', error);
     // Sharing is an optimization. A permission or filesystem limitation leaves
     // a clean worktree where the agent can install its own dependencies.
     return false;

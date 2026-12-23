@@ -12,6 +12,7 @@
  * invented to fill a step the model refused: the refusal ends the turn with
  * the model's name on it, so a chat that picked a decision model hears why
  * it stopped instead of a fabricated answer. */
+import { quiet } from '../../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
 import type { ConversationItem, ModelClient, ModelStepRequest, ModelStepResult, TokenUsage } from '../model-client.js';
 import { decisionFrameOfSpecs, readFrameAnswerOfSpecs, FRAME_FINISH, type FrameOptions, type FrameState } from '../tools/decision-frame.js';
@@ -188,7 +189,7 @@ export class DecisionModelClient implements ModelClient {
     let call = readFrameAnswerOfSpecs(request.tools, questions, state, answers, frameOptions);
     if (call?.written?.length) {
       const spec = request.tools.find((candidate) => candidate.name === call!.name);
-      const written = spec && this.options.writer ? await this.options.writer(spec, state.request, state.soFar ?? [], call.args, request.signal).catch(() => undefined) : undefined;
+      const written = spec && this.options.writer ? await this.options.writer(spec, state.request, state.soFar ?? [], call.args, request.signal).catch(quiet('agent/models/decisions-model-client')) : undefined;
       if (!written) {
         return { text: `The decision model ${servedModel} chose ${call.name}, which needs ${call.written.join(', ')} written, and no writer model answered, so the turn ends here.`, toolCalls: [], stopReason: 'completed', usage, servedModel };
       }
@@ -220,7 +221,7 @@ export class DecisionModelClient implements ModelClient {
   private async closing(request: ModelStepRequest, usage: TokenUsage, servedModel: string): Promise<ModelStepResult | undefined> {
     if (!this.options.finisher) return undefined;
     const { onTextDelta, onReasoningDelta: _thoughts, ...held } = request;
-    const closing = await this.options.finisher({ ...held, onTextDelta: () => {}, ...(request.toolChoice === 'none' ? { toolChoice: 'none' as const } : {}) }).catch(() => undefined);
+    const closing = await this.options.finisher({ ...held, onTextDelta: () => {}, ...(request.toolChoice === 'none' ? { toolChoice: 'none' as const } : {}) }).catch(quiet('agent/models/decisions-model-client'));
     // The chat model found the work unfinished and made the missing call: it runs like any other, under the same limits on platform tools.
     const call = request.toolChoice === 'none' ? undefined : closing?.toolCalls.find((candidate) => request.tools.some((tool) => tool.name === candidate.name) && callToolAllowed(candidate.name, candidate.args));
     if (closing && call) return { text: '', toolCalls: [call], stopReason: 'tool_calls', usage: { ...closing.usage, ...(usage.input !== undefined ? { input: (closing.usage?.input ?? 0) + usage.input } : {}) }, servedModel };

@@ -531,7 +531,7 @@ function noStdinMessage(program: string, support: Exclude<CliStdinSupport, 'yes'
 /** The environment for a `clikdeploy` call made for this chat: the chat's permission mode, when it can be read (clikdeploy-mcp-serve.ts), else none. */
 async function sessionModeEnv(): Promise<NodeJS.ProcessEnv | undefined> {
   const { chatPermissionMode } = await import('../../commands/clikdeploy-mcp-serve.js');
-  const mode = await chatPermissionMode().catch(() => undefined);
+  const mode = await chatPermissionMode().catch(quiet('agent/computer/secret-destinations'));
   return mode ? { ...process.env, CLIKDEPLOY_PERMISSION_MODE: mode } : undefined;
 }
 

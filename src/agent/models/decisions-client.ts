@@ -10,6 +10,7 @@
  *
  * A model that does not serve decisions is a clear refusal naming the model,
  * never a chat call in its place: the Gateway answers 404 model_not_found. */
+import { quiet } from '../../runtime/lifecycle-log.js';
 import { CLIKCODE_USER_AGENT } from '../../version.js';
 import { wellFormedJsonStringify } from '../../runtime/well-formed-text.js';
 import { ModelClientError, parseRetryAfter } from './gateway-client.js';
@@ -97,7 +98,7 @@ export async function askDecision(options: DecisionsOptions, input: unknown, que
       body: wellFormedJsonStringify({ model: options.model, input, questions }),
       signal,
     });
-    body = await response.json().catch(() => undefined) as typeof body;
+    body = await response.json().catch(quiet('agent/models/decisions-client')) as typeof body;
     signal.throwIfAborted();
   } catch (error) {
     if (options.signal?.aborted) throw error;

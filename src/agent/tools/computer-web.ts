@@ -1874,7 +1874,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       // A short plain value is returned. An opaque id (it looks like a token to every filter) or any value with secret_name goes to the vault and comes back as a reference for send_to values.
       if (chosen.kind === 'value' && !args.secret_name && !/key|secret|token|password|api/i.test(label) && scrubSecrets(chosen.value) === chosen.value) return { output: `${label}: ${chosen.value}${chosen.alternatives ? ` (${chosen.alternatives} other candidate${chosen.alternatives === 1 ? '' : 's'} on the page; use a more exact label if this is not it)` : ''}\nTo send it on: send_to values {"name":"${chosen.value}"}.` };
       const origin = new URL(page.url()).origin;
-      const ownerForValue = args.owner?.trim() || args.identity?.trim() || await profileEmail(ctx.stateDir).catch(() => undefined);
+      const ownerForValue = args.owner?.trim() || args.identity?.trim() || await profileEmail(ctx.stateDir).catch(quiet('agent/tools/computer-web'));
       const kindForValue = (['api-key', 'client-id', 'client-secret', 'access-token', 'refresh-token', 'password', 'signing-secret'] as SecretKind[]).includes(args.secret_kind as SecretKind) ? (args.secret_kind as SecretKind) : secretKindOfName(args.secret_name ?? '') ?? secretKindOfName(label) ?? secretKindOfName(`x/${label}`) ?? 'client-id';
       const legacyName = args.secret_name?.trim() || `${new URL(page.url()).hostname.replace(/^www\./, '')}/${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
       const vendorForValue = args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, '');
@@ -2060,7 +2060,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       const qrKey = !!args.target && QR_TARGET.test(args.target.trim());
       const placeholder = !!args.target && (isSecretRef(args.target) || codeSet || qrKey);
       const triggerLabel = args.target && !placeholder ? (await controlName(page, args.target)) ?? (REF.test(args.target.trim()) ? undefined : args.target.trim()) : undefined;
-      const ownerForSecret = args.owner?.trim() || args.identity?.trim() || await profileEmail(ctx.stateDir).catch(() => undefined);
+      const ownerForSecret = args.owner?.trim() || args.identity?.trim() || await profileEmail(ctx.stateDir).catch(quiet('agent/tools/computer-web'));
       const kindForSecret = (['api-key', 'client-id', 'client-secret', 'access-token', 'refresh-token', 'password', 'signing-secret'] as SecretKind[]).includes(args.secret_kind as SecretKind) ? (args.secret_kind as SecretKind) : secretKindOfName(args.secret_name ?? '') ?? 'api-key';
       const vendorForSecret = args.vendor ?? new URL(page.url()).hostname.replace(/^www\./, '');
       const scopedForSecret = ownerForSecret ? scopedIdentity(ownerForSecret, { vendor: vendorForSecret, url: new URL(page.url()).origin }, args.secret_name?.trim()) : undefined;

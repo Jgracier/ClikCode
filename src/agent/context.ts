@@ -17,7 +17,7 @@ import { spawnPortable, terminatePortable } from '../harness/transport/spawn.js'
 import type { ConversationItem, TokenUsage } from './model-client.js';
 import { OUTPUT_CAPS, readDenyReason, resolvePath } from './security.js';
 import { CONVERSATION_TOOLS_NOTE } from '../search/tools.js';
-import { fallback } from '../runtime/lifecycle-log.js';
+import { fallback, swallowed } from '../runtime/lifecycle-log.js';
 import { estimateRequestTokens } from './context-view.js';
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
@@ -277,7 +277,7 @@ export async function environmentNote(input: { cwd: string; now?: Date; git?: Gi
 /** The repository root above `cwd`, when there is one: a walk of the parent folders, no git process. */
 export async function repoRootOf(cwd: string): Promise<string | undefined> {
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    try { await fs.stat(path.join(dir, '.git')); return dir; } catch { /* keep walking up */ }
+    try { await fs.stat(path.join(dir, '.git')); return dir; } catch (error) { /* keep walking up; anything but not-there is written down */ swallowed('agent/context', error); }
     if (path.dirname(dir) === dir) return undefined;
   }
 }

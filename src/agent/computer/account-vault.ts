@@ -44,7 +44,7 @@ async function call(connection: ClikDeployConnection, method: string, path: stri
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  return { status: response.status, json: await response.json().catch(() => null) };
+  return { status: response.status, json: await response.json().catch(() => null) }; // fallback-ok: a body that is not JSON is answered by its status
 }
 
 const refusedWords = (status: number): string =>

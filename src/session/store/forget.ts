@@ -55,7 +55,7 @@ export async function sessionIdsWithArtifacts(): Promise<Set<string>> {
 export async function hasTranscript(id: string): Promise<boolean> {
   const record = safeRecordFileName(id);
   for (const name of [`${record}.jsonl`, `${record}.json`]) {
-    if (await stat(join(sessionsDirectory(), name)).then(() => true, () => false)) return true;
+    if (await stat(join(sessionsDirectory(), name)).then(() => true, fallback('session/store/forget', false))) return true;
   }
   return false;
 }

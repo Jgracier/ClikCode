@@ -1,5 +1,6 @@
 /** The account's AI choices (what real-time voice speaks and hears with), read and saved at ClikDeploy: the same route, the same options and the same
  * account setting the web bar and the phone use (GET/PUT /api/user/ai-choices). The terminal keeps no copy. */
+import { fallback } from '../runtime/lifecycle-log.js';
 import type Conf from 'conf';
 import { gatewayConnection } from '../agent/models/for-session.js';
 import { CLIKCODE_USER_AGENT } from '../version.js';
@@ -14,7 +15,7 @@ async function call(options: { config: Conf; fetchImpl?: typeof fetch }, init: {
     headers: { authorization: `Bearer ${apiKey}`, accept: 'application/json', 'user-agent': CLIKCODE_USER_AGENT, ...(init.method ? { 'content-type': 'application/json' } : {}) },
     signal: AbortSignal.timeout(15_000),
   });
-  const body = await response.json().catch(() => ({})) as { slots?: ChoiceSlot[]; error?: string | { message?: string } };
+  const body = await response.json().catch(fallback('gateway/choices', {})) as { slots?: ChoiceSlot[]; error?: string | { message?: string } };
   if (!response.ok || !Array.isArray(body.slots)) {
     const said = typeof body.error === 'string' ? body.error : body.error?.message;
     throw new Error(said ?? `ClikDeploy did not return your choices (HTTP ${response.status})`);

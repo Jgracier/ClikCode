@@ -562,7 +562,7 @@ async function deviceTokens(input: {
   let interval = Math.max(Number(parsed.interval) || 5, 1) * 1000;
   try {
     while (input.now() < deadline) {
-      await sleep(interval, done.signal).catch(() => undefined);
+      await sleep(interval, done.signal).catch(quiet('agent/mcp/oauth'));
       if (done.signal.aborted) break;
       try {
         return await tokenRequest(record, {

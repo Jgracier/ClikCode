@@ -11,6 +11,7 @@
  * It is registered on its own, never with the computer tools: it has nothing
  * to do with computer use, and a chat must not lose it when computer use is
  * off or its tools are deferred (mcp-serve.ts, turn-runtime.ts). */
+import { fallback } from '../../runtime/lifecycle-log.js';
 import { defineTool } from '../tool-contract.js';
 import { openTransport } from '../mcp/transport.js';
 import { chatClikDeployConnection, clikDeployConnectionId, type ClikDeployConnection } from '../mcp/clikdeploy-session.js';
@@ -32,7 +33,7 @@ async function chatKey(signal?: AbortSignal): Promise<{ connection: ClikDeployCo
     const connection = chatClikDeployConnection(process.env, refused);
     const handed = connection.chat === true;
     const response = await fetch(`${connection.url}/api/admin/2fa`, { headers: { authorization: `Bearer ${connection.key}` }, signal: signal ?? AbortSignal.timeout(20_000) });
-    const text = await response.text().catch(() => '');
+    const text = await response.text().catch(fallback('agent/tools/clikdeploy-step-up', ''));
     if (response.status === 401 && !refused.has(clikDeployConnectionId(connection))) {
       refused.add(clikDeployConnectionId(connection));
       // Every key refused, the best one is chosen again: said below.
@@ -53,7 +54,7 @@ async function unlock({ url, key, chat }: ClikDeployConnection, code: string, si
     method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
     body: JSON.stringify({ code }), signal: signal ?? AbortSignal.timeout(20_000),
   });
-  const text = await response.text().catch(() => '');
+  const text = await response.text().catch(fallback('agent/tools/clikdeploy-step-up', ''));
   if (response.status === 401 || response.status === 403) throw new Error(keyRefusal(response.status, text, chat === true));
   if (!response.ok) throw new Error(response.status === 400 ? 'ClikDeploy rejected the authenticator code.' : `ClikDeploy authenticator unlock failed (HTTP ${response.status}).`);
 }

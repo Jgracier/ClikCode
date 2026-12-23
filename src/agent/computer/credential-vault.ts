@@ -210,7 +210,8 @@ async function cachedRecords<T>(dir: string, keyId: string, files: string[], par
   const next = new Map<string, { sig: string; keyId: string; value: unknown }>();
   const out = new Map<string, T | undefined>();
   for (const file of files) {
-    const stat = await fs.stat(path.join(dir, file)).catch(() => undefined);
+    // Gone since the listing (benign), or unreadable (written down): either way not listed.
+    const stat = await fs.stat(path.join(dir, file)).catch(quiet('agent/computer/credential-vault'));
     if (!stat) continue;
     const sig = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
     const was = held.get(file);
@@ -647,8 +648,9 @@ async function mergeVaultHeld(stateDir: string, snapshot: VaultSnapshot): Promis
     const aliasFill = newAliases.length ? [...(have.meta?.aliases ?? []), ...newAliases] : [];
     if (stamp(secret.meta) > stamp(have.meta) && await readNamedSecret(stateDir, have.name) !== secret.value) {
       // The newer value, and in the same write the names it came under: left for a later sync, they made that one a change too.
-      const meta = { ...(secret.meta ?? {}), ...(aliasFill.length ? { aliases: aliasFill } : {}) };
-      await saveNamedSecretHeld(stateDir, have.name, secret.value, meta, { legacy: true }); await stampMeta(stateDir, have.name, meta); updated++; continue;
+      const names = aliasFill.length ? { aliases: aliasFill } : {};
+      await saveNamedSecretHeld(stateDir, have.name, secret.value, { ...(secret.meta ?? {}), ...names }, { legacy: true });
+      await stampMeta(stateDir, have.name, secret.meta && { ...secret.meta, ...names }); updated++; continue;
     }
     // The same key with a site, owner or vendor the other computer was missing: the record is filled in, the key is untouched.
     const fill = (['url', 'owner', 'vendor'] as const).filter(field => secret.meta?.[field] && !have.meta?.[field]);
@@ -774,7 +776,7 @@ export function scopedIdentity(owner: string, meta?: { vendor?: string; url?: st
   if (!who) return undefined;
   let scope = (meta?.vendor ?? '').trim().toLowerCase();
   if (!scope && meta?.url) {
-    try { scope = new URL(meta.url).hostname.replace(/^www\./, '').toLowerCase(); } catch { /* fall through to the name */ }
+    try { scope = new URL(meta.url).hostname.replace(/^www\./, '').toLowerCase(); } catch { /* fail-open-ok: a url that does not parse names no scope; the name does */ }
   }
   if (!scope && name) {
     const first = name.split('/')[0]?.trim().toLowerCase() ?? '';
@@ -825,10 +827,10 @@ export async function defaultSecretIdentity(stateDir: string, entry: { name: str
   const lower = entry.name.toLowerCase();
   if (lower.startsWith('sms-twilio/')) {
     try {
-      const settings = JSON.parse(await fs.readFile(path.join(stateDir, 'computer', 'settings.json'), 'utf8').catch(() => '{}')) as { smsTwilio?: { number?: string; account?: string } };
+      const settings = JSON.parse(await fs.readFile(path.join(stateDir, 'computer', 'settings.json'), 'utf8').catch(fallback('agent/computer/credential-vault', '{}'))) as { smsTwilio?: { number?: string; account?: string } };
       const twilio = settings.smsTwilio;
       if (twilio?.number) return lower.endsWith('/sid') ? twilio.account : twilio.number;
-    } catch { /* fall through */ }
+    } catch (error) { swallowed('agent/computer/credential-vault', error); }
   }
   if (lower.startsWith('email/')) {
     // Legacy mailbox/client entries: identity is resolved by their consumers; the migration leaves them for alias resolution.
@@ -843,14 +845,14 @@ export async function migrateVaultToIdentityNames(stateDir: string, options: { d
   try {
     const settings = JSON.parse(await fs.readFile(path.join(stateDir, 'computer', 'settings.json'), 'utf8')) as { smsTwilio?: { number?: string; account?: string } };
     twilio = settings.smsTwilio;
-  } catch { /* no Twilio setting: those entries keep their names */ }
+  } catch (error) { /* no Twilio setting: those entries keep their names */ swallowed('agent/computer/credential-vault', error); }
   let profileOwner: string | undefined;
   try {
     const profiles = await readVaultRecords<{ label?: string; fields?: Record<string, string> }>(stateDir, 'profile');
     const standard = (fields: Record<string, string> | undefined): number => fields ? Object.keys(fields).length : 0;
     const ordered = [...profiles].sort((a, b) => Number((b.value.label ?? '').toLowerCase() === 'personal') - Number((a.value.label ?? '').toLowerCase() === 'personal') || standard(b.value.fields) - standard(a.value.fields));
     profileOwner = ordered.map(({ value }) => value.fields?.sso_email || value.fields?.email).find(Boolean);
-  } catch { /* profiles unreadable: recorded owners and the fallback still apply */ }
+  } catch (error) { /* profiles unreadable: recorded owners and the fallback still apply */ swallowed('agent/computer/credential-vault', error); }
   return migrateIdentitySecrets(stateDir, {
     identityOf: (entry) => {
       if (entry.meta?.owner?.trim()) return scopedIdentity(entry.meta.owner, entry.meta, entry.name);
@@ -899,9 +901,9 @@ export async function migrateIdentitySecrets(
       const kind = say.kindOf(entry);
       if (!identity || !kind) continue;
       let key: string;
-      try { key = identitySecretName(identity, kind); } catch { continue; }
+      try { key = identitySecretName(identity, kind); } catch (error) { swallowed('agent/computer/credential-vault', error); continue; }
       let value: string;
-      try { value = await readNamedSecret(stateDir, entry.name); } catch { continue; }
+      try { value = await readNamedSecret(stateDir, entry.name); } catch (error) { swallowed('agent/computer/credential-vault', error); continue; }
       const list = groups.get(key) ?? [];
       list.push({ ...entry, value });
       groups.set(key, list);
@@ -911,7 +913,7 @@ export async function migrateIdentitySecrets(
       const newest = [...copies].sort((a, b) => stampOf(b.meta).localeCompare(stampOf(a.meta)) || b.name.localeCompare(a.name))[0]!;
       const existing = byCanonical.get(canonical);
       let have: string | undefined;
-      if (existing) { try { have = await readNamedSecret(stateDir, existing.name); } catch { have = undefined; } }
+      if (existing) { try { have = await readNamedSecret(stateDir, existing.name); } catch (error) { have = swallowed('agent/computer/credential-vault', error); } }
       // An existing canonical entry is the target: copies matching it retire, copies differing conflict and stay.
       // Without one, the newest copy becomes it. This keeps a re-run a no-op instead of re-renaming leftovers.
       const target = existing && have !== undefined ? have : newest.value;

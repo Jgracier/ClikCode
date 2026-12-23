@@ -16,7 +16,7 @@ import { ROLE_TOOLS, holdsOrchestrator } from '../search/role-tools.js';
 import type { callWorkerTool } from './computer-tool-client.js';
 import { currentToolName } from '../agent/computer/tool-names.js';
 import { untilInputEnds } from '../cli/stop-signal.js';
-import { quiet } from '../runtime/lifecycle-log.js';
+import { fallback, quiet } from '../runtime/lifecycle-log.js';
 import { DEFER_COMPUTER_TOOLS_ENV } from '../agent/mcp/config.js';
 import { holdTools, readHeldTools } from '../agent/mcp/held-tools.js';
 
@@ -69,7 +69,7 @@ async function alwaysTools(): Promise<readonly ToolDefinition[]> {
 /** Whether the Orchestrator's tools were in the list last given out: a chat that took or let go of the role since is told to ask again. */
 let roleListed = false;
 async function roleToolsFor(chat: () => Promise<string | undefined>): Promise<boolean> {
-  return holdsOrchestrator(await chat().catch(quiet('commands/mcp-serve'))).catch(() => false);
+  return holdsOrchestrator(await chat().catch(quiet('commands/mcp-serve'))).catch(fallback('commands/mcp-serve', false));
 }
 
 /** The chat's role changed since its list was given out (a /roles, or an Orchestrator's configure_conversation on it): true once, so the client is told to ask for the list again. The index is watched (mcpServe), so a change is told as it happens, not only after the chat's next call. */

@@ -129,7 +129,7 @@ function parseComputer(given: unknown): TurnRequest['computer'] | 'invalid' | un
   const allowTools = strings(raw.allowTools);
   const denyTools = strings(raw.denyTools);
   if (blockUrls === 'invalid' || allowTools === 'invalid' || denyTools === 'invalid') return 'invalid';
-  for (const pattern of blockUrls) { try { new RegExp(pattern, 'i'); } catch { return 'invalid'; } }
+  for (const pattern of blockUrls) { try { new RegExp(pattern, 'i'); } catch { /* fallback-ok: a pattern that does not compile is the answer: invalid */ return 'invalid'; } }
   if (raw.blockMessage !== undefined && (typeof raw.blockMessage !== 'string' || !raw.blockMessage.trim())) return 'invalid';
   if (raw.captchaVoters !== undefined && typeof raw.captchaVoters !== 'string') return 'invalid';
   if (raw.maxCalls !== undefined && (typeof raw.maxCalls !== 'number' || !Number.isFinite(raw.maxCalls) || raw.maxCalls <= 0)) return 'invalid';
@@ -139,7 +139,7 @@ function parseComputer(given: unknown): TurnRequest['computer'] | 'invalid' | un
     for (const rule of allowTools) checkToolRule(rule, 'computer.allowTools');
     for (const rule of denyTools) checkToolRule(rule, 'computer.denyTools');
     if (typeof raw.captchaVoters === 'string') parseVoterList(raw.captchaVoters, 'computer.captchaVoters');
-  } catch { return 'invalid'; }
+  } catch { /* fallback-ok: a rule that does not parse is the answer: invalid */ return 'invalid'; }
   const fitted: ToolRules = { allow: allowTools, deny: denyTools };
   if (computerToolNames(fitted).includes('computer_use' as never)) return 'invalid';
   return {
