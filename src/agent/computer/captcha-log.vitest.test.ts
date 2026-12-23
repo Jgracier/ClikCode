@@ -103,7 +103,7 @@ describe('the captcha log', () => {
     await run('still-there', 1, ['held-off']);
     // Sixteen minutes on, the first refusal is out of the half hour: two refusals and a held-off run are not three refusals.
     expect(await shouldHoldOff(dir, 'a.example', now + 16 * 60_000)).toBe(false);
-    expect((await captchaTally(dir)).find(t => t.family === 'recaptcha')?.runs).toBe(4);
+    expect((await captchaTally(dir, 30, now + 16 * 60_000)).find(t => t.family === 'recaptcha')?.runs).toBe(4);
   });
 
   it('does not hold off a site for a widget the site itself set up wrong', async () => {
