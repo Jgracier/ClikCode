@@ -11,6 +11,7 @@ import type { AiHarnessAccount } from '../harness/definition.js';
 import type { HarnessSession } from '../session/model.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
+import { publishAccountReading } from '../session/state/account-readings.js';
 
 const attempt = vi.hoisted(() => ({ run: vi.fn(), prepare: vi.fn(), transport: { kind: 'acp' as string }, carry: vi.fn(async () => 'carried' as const), move: vi.fn(async () => 'carried' as const) }));
 const harness = vi.hoisted(() => ({ command: 'fakecli', provider: 'fake', displayName: 'Fake' }));
@@ -68,6 +69,7 @@ describe('a failover standby', () => {
       title: 'named', name: 'named', nameSource: 'user',
     } as HarnessSession);
     await writeState(state);
+    await publishAccountReading(spent);
   });
   afterEach(async () => {
     attempt.run.mockReset();

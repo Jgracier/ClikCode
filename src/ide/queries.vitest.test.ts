@@ -35,6 +35,7 @@ const { accountList, chatSettings, conversationList, creditOf } = await import('
 const { aiSettingsSetGlobal } = await import('../commands/ai/settings.js');
 const { readState } = await import('../session/state/read.js');
 const { writeState } = await import('../session/state/write.js');
+const { publishAccountReading } = await import('../session/state/account-readings.js');
 const { IdeBridge } = await import('./bridge.js');
 const { IDE_PROTOCOL } = await import('./protocol-version.js');
 const { ensureWorkersDirectory, takeConversation, writeWorkerRecord } = await import('../worker/registry.js');
@@ -58,6 +59,8 @@ async function home(seed: { sessions?: unknown[]; accounts?: unknown[] }): Promi
   state.accounts.push(...(seed.accounts ?? []) as typeof state.accounts);
   state.sessions.push(...(seed.sessions ?? []) as typeof state.sessions);
   await writeState(state);
+  // Readings are published beside the index, as the usage probes do; writeState never stores them.
+  for (const account of state.accounts) if (account.usage) await publishAccountReading(account);
 }
 
 describe('the conversation list', () => {

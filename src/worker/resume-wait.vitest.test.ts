@@ -10,6 +10,7 @@ import type { HarnessPrompter, PickerOption } from '../harness/prompter.js';
 import type { HarnessSession } from '../session/model.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
+import { publishAccountReading } from '../session/state/account-readings.js';
 import { forceStoreSession, unforceStoreSession } from '../session/ephemeral.js';
 import { RESUME_GRACE_MS, RESUME_MAX_SLEEP_MS, RESUME_RECHECK_MS, resumeStep, resumeWaitLabel, type ResumeAt } from '../turn/usage-exhausted.js';
 import { carryOnAfterExhaustion, stopWaitingForReset } from '../session/exhaustion.js';
@@ -50,6 +51,7 @@ async function chat(fields: Partial<HarnessSession> = {}, accounts = [spentUntil
   } as HarnessSession);
   forceStoreSession('s1');
   await writeState(state);
+  for (const account of accounts) if (account.usage) await publishAccountReading(account);
 }
 const parked = async (): Promise<ResumeAt | undefined> => (await readState()).sessions.find((item) => item.id === 's1')?.resumeAt;
 const park = (prompt = 'fix the parser'): ResumeAt => ({ at: new Date(RESET).toISOString(), prompt, setAt: new Date(T0).toISOString() });

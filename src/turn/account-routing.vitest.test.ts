@@ -3,6 +3,7 @@ import type { AiHarnessAccount } from '../harness/definition.js';
 import type { HarnessSession, HarnessState } from '../session/model.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
+import { publishAccountReading } from '../session/state/account-readings.js';
 import type { AccountFailureKind } from './failover.js';
 import { nextUsableFailoverAccount, providerHasAccountForTurn } from './account-routing.js';
 import { accountAfterFailure, initialAccountChoice, matchesDirectTurnModel, terminalFailoverError, turnAccounts, turnBackendForAccount, type FailoverTally } from './account-routing.js';
@@ -368,8 +369,10 @@ describe('the failover step both account backends take', () => {
     marked.quotaState = 'exhausted';
     marked.quotaExhaustedAt = new Date().toISOString();
     marked.quotaRetryAt = later;
-    other.accounts.find((item) => item.id === 'open')!.usage = { at: new Date().toISOString(), label: 'weekly 99% left', windows: [{ name: 'weekly', usedPct: 1, resetsAt: later }] } as AiHarnessAccount['usage'];
+    const open = other.accounts.find((item) => item.id === 'open')!;
+    open.usage = { at: new Date().toISOString(), label: 'weekly 99% left', windows: [{ name: 'weekly', usedPct: 1, resetsAt: later }] } as AiHarnessAccount['usage'];
     await writeState(other);
+    await publishAccountReading(open);
     const mine = held.accounts.find((item) => item.id === 'mine')!;
     const accounts = turnAccounts({
       state: held, session: { id: 's', accountId: 'mine' } as HarnessSession,
