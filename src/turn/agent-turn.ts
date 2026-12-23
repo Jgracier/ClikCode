@@ -227,8 +227,8 @@ async function runAgentTurnOn(input: {
         currentSandbox: () => sessionSandboxMode(liveSettings.sandbox),
         currentPlanMode: () => liveSettings.planMode === true,
         // ClikDeploy's own account tools come with the Gateway.
-        // The mode is read now, not when the conversation opened: a change in /permissions reconnects the server with the new one.
-        mcpServers: [...routeMcpServers(session, config, liveSettings.permissionMode), ...(agentServer ? [agentServer] : [])],
+        // Through the same proxy as a vendor session's: one key choice with the step-up, and an admin change asks for the code itself.
+        mcpServers: [...routeMcpServers(session, liveSettings.permissionMode), ...(agentServer ? [agentServer] : [])],
         ...(agent?.system ? { agentInstructions: agent.system } : {}),
         ...(prompter ? { prompter } : {}),
         ...(signal ? { signal } : {}),

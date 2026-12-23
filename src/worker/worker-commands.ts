@@ -42,7 +42,7 @@ export function createCommandHandler(ctx: WorkerContext) {
   const prepareForRoute = async (): Promise<void> => {
     const { session: current } = await currentSessionAndAccount();
     if (!isClikCodeAgent(current)) { if (!ctx.turnRunning) await releaseMcp(); return; }
-    prepareMcp(stateDirectory(), routeMcpServers(current, config));
+    prepareMcp(stateDirectory(), routeMcpServers(current));
     // Opens the connection the first step will reuse, and has the model list
     // ready for the picker.
     if (isGatewayService(current)) void gatewayModels({ config }).catch(quiet('worker/worker-commands'));

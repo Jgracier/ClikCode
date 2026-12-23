@@ -2,7 +2,7 @@
  * handed out by agent/mcp/clikdeploy-session.ts while this machine is signed in).
  *
  * A proxy of the platform's search-mode MCP server (`/mcp?toolmode=search`): the
- * same everyday core the Gateway agent is offered (gateway/mcp.ts) plus
+ * everyday core (gateway/mcp.ts; the Gateway agent is handed this proxy too) plus
  * `search_tools` (semantic search over every tool, each connected connector's
  * actions too) and `call_tool` (runs any of them). Each is renamed
  * `clikdeploy_<name>`, so none can collide with ClikCode's own tools in a
@@ -18,7 +18,7 @@ import { openTransport, type McpTransport } from '../agent/mcp/transport.js';
 import { keyRefusal, toolRefusal } from '../agent/mcp/clikdeploy-refusal.js';
 import { clikDeployConnection, clikDeployConnectionId, CLIKDEPLOY_CHAT_ENV, type ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
 import { holdTools, readHeldTools, withUsed } from '../agent/mcp/held-tools.js';
-import { CLIKDEPLOY_CORE_TOOLS, PERMISSION_MODE_HEADER } from '../gateway/mcp.js';
+import { CLIKDEPLOY_CORE_TOOLS, CLIKDEPLOY_TOOL_PREFIX, PERMISSION_MODE_HEADER } from '../gateway/mcp.js';
 import { untilInputEnds } from '../cli/stop-signal.js';
 import { quiet } from '../runtime/lifecycle-log.js';
 
@@ -28,7 +28,7 @@ type Rpc = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Jso
 const AREA = 'commands/clikdeploy-mcp-serve';
 /** Claude Code's per-tool `_meta` key: a tool carrying it is in the first request, not behind ToolSearch. */
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
-export const CLIKDEPLOY_TOOL_PREFIX = 'clikdeploy_';
+export { CLIKDEPLOY_TOOL_PREFIX };
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 /** The header the platform reads to keep the tools this chat holds in its listing (clikdeploy packages/clikagents tool-search/held.ts). */
 const HELD_TOOLS_HEADER = 'x-clikdeploy-held-tools';

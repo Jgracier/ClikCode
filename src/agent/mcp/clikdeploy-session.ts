@@ -84,7 +84,7 @@ export function chatClikDeployConnection(env: NodeJS.ProcessEnv = process.env, r
  * canvas is warmed before its first message brings one), and the proxy reads it on every call. A spec
  * that named the chat only when the key was already there left such a chat on the machine's sign-in
  * for good, without the tools only its own key serves (2026-12-11: the canvas bar could not see the screen). */
-export function clikDeploySessionServer(entry: string | undefined = process.env.CLIKCODE_MCP_ENTRY || process.argv[1]): McpServerSpec | undefined {
+export function clikDeploySessionServer(entry: string | undefined = process.env.CLIKCODE_MCP_ENTRY || process.argv[1]): Extract<McpServerSpec, { transport: 'stdio' }> | undefined {
   if (!entry) return undefined;
   const chat = process.env.CLIKCODE_SESSION_ID;
   let connection: ClikDeployConnection;

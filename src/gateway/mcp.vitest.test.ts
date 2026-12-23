@@ -1,54 +1,59 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { clikDeploySessionServer } from '../agent/mcp/clikdeploy-session.js';
+import { CLIKDEPLOY_CORE_TOOLS, CLIKDEPLOY_MCP_TURN_WAIT_MS, routeMcpServers } from './mcp.js';
 
-vi.mock('../agent/models/for-session.js', () => ({
-  gatewayConnection: () => ({ baseUrl: 'https://clikdeploy.com/', apiKey: 'cd_live_key' }),
-}));
+const KEY = 'cdk_gateway_route_key';
+const names = ['XDG_CONFIG_HOME', 'CLIKDEPLOY_API_URL_OVERRIDE', 'CLIKCODE_HOME', 'CLIKCODE_MCP_ENTRY', 'CLIKCODE_SESSION_ID'];
+const saved: Record<string, string | undefined> = {};
+let root: string;
 
-const { clikDeployMcpServer, CLIKDEPLOY_CORE_TOOLS, CLIKDEPLOY_MCP_TURN_WAIT_MS, routeMcpServers } = await import('./mcp.js');
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'gateway-mcp-'));
+  for (const name of names) saved[name] = process.env[name];
+  process.env.XDG_CONFIG_HOME = join(root, 'config');
+  process.env.CLIKDEPLOY_API_URL_OVERRIDE = 'http://127.0.0.1:9';
+  process.env.CLIKCODE_HOME = join(root, 'state');
+  process.env.CLIKCODE_MCP_ENTRY = '/opt/clikcode/index.js';
+  delete process.env.CLIKCODE_SESSION_ID;
+  await mkdir(join(root, 'config', 'clikdeploy-nodejs'), { recursive: true });
+  await writeFile(join(root, 'config', 'clikdeploy-nodejs', 'config.json'), JSON.stringify({ authByUrl: { 'http://127.0.0.1:9': { apiKey: KEY } } }));
+});
+afterEach(async () => {
+  for (const name of names) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; }
+  await rm(root, { recursive: true, force: true });
+});
 
-describe('ClikDeploy’s own MCP server', () => {
-  it('comes with a Gateway conversation: search mode, the Gateway key, a CLI-like core, a short turn wait', () => {
-    const [server] = routeMcpServers({ route: 'gateway' } as never, {} as never);
-    expect(server).toEqual({
-      name: 'clikdeploy', transport: 'http', url: 'https://clikdeploy.com/mcp?toolmode=search',
-      headers: { authorization: 'Bearer cd_live_key' }, core: CLIKDEPLOY_CORE_TOOLS, turnWaitMs: CLIKDEPLOY_MCP_TURN_WAIT_MS,
-    });
-    // A coding turn never waits the 30 s connect timeout on it.
+describe('ClikDeploy’s own MCP server on the Gateway', () => {
+  it('is the same proxy a harness session gets, so admin calls go through its step-up and its one key choice', () => {
+    const [server] = routeMcpServers({ route: 'gateway' } as never, undefined);
+    const proxy = clikDeploySessionServer();
+    expect(server).toMatchObject({ name: 'clikdeploy', transport: 'stdio', command: proxy?.command, args: ['/opt/clikcode/index.js', 'clikdeploy-mcp-serve'], env: proxy?.env });
+    // Never the platform directly with a key: that skipped the private authenticator prompt on ADMIN_MFA_REQUIRED.
+    expect(JSON.stringify(server)).not.toContain(KEY);
+    expect(JSON.stringify(server)).not.toContain('/mcp?toolmode=search');
+  });
+
+  it('offers the CLI-like core under the proxy names, with a short turn wait', () => {
+    const [server] = routeMcpServers({ route: 'gateway' } as never);
+    expect(server?.core).toEqual(CLIKDEPLOY_CORE_TOOLS.map((tool) => `clikdeploy_${tool}`));
+    expect(server?.turnWaitMs).toBe(CLIKDEPLOY_MCP_TURN_WAIT_MS);
     expect(CLIKDEPLOY_MCP_TURN_WAIT_MS).toBeLessThanOrEqual(5000);
-    expect(CLIKDEPLOY_CORE_TOOLS).toEqual(expect.arrayContaining(['list_apps', 'get_app_logs', 'deploy_app', 'search_tools', 'call_tool']));
   });
 
-  it('comes with no other route', () => {
-    expect(routeMcpServers({ route: 'local' } as never, {} as never)).toEqual([]);
-    expect(routeMcpServers({ route: 'clikcode-local' } as never, {} as never)).toEqual([]);
+  it("tells the proxy the conversation's permission mode; the saved one by default, none while unset", () => {
+    const mode = (server: ReturnType<typeof routeMcpServers>[number] | undefined) => server?.transport === 'stdio' ? server.env.CLIKDEPLOY_PERMISSION_MODE : 'not stdio';
+    expect(mode(routeMcpServers({ route: 'gateway' } as never, 'bypass')[0])).toBe('bypass');
+    expect(mode(routeMcpServers({ route: 'gateway', permissionMode: 'ask' } as never)[0])).toBe('ask');
+    expect(mode(routeMcpServers({ route: 'gateway' } as never)[0])).toBeUndefined();
   });
 
-  it('trims a trailing slash from the Gateway address', () => {
-    expect(clikDeployMcpServer({ baseUrl: 'https://g.example/', apiKey: 'k' })).toMatchObject({ url: 'https://g.example/mcp?toolmode=search' });
-  });
-
-  it('carries no admin unlock receipt: ClikDeploy holds the unlock for the key itself', () => {
-    const [server] = routeMcpServers({ route: 'gateway' } as never, { get: () => 'old-receipt' } as never);
-    expect(server?.transport === 'http' && server.headers['x-admin-mfa']).toBeUndefined();
-  });
-
-  it("tells the platform the conversation's permission mode, so it does not ask a second time; nothing while no mode is set", () => {
-    const header = (mode: 'ask' | 'auto' | 'bypass' | undefined) => {
-      const [server] = routeMcpServers({ route: 'gateway' } as never, {} as never, mode);
-      return server?.transport === 'http' ? server.headers['x-clikdeploy-permission-mode'] : 'not http';
-    };
-    expect(header('bypass')).toBe('bypass');
-    expect(header('ask')).toBe('ask');
-    expect(header('auto')).toBe('auto');
-    expect(header(undefined)).toBeUndefined();
-    // By default the conversation's own saved mode.
-    const [saved] = routeMcpServers({ route: 'gateway', permissionMode: 'bypass' } as never, {} as never);
-    expect(saved?.transport === 'http' && saved.headers['x-clikdeploy-permission-mode']).toBe('bypass');
-  });
-
-  it('is a different spec when the mode changes, so the connection is made again with the new header', () => {
-    const [ask] = routeMcpServers({ route: 'gateway' } as never, {} as never, 'ask');
-    const [bypass] = routeMcpServers({ route: 'gateway' } as never, {} as never, 'bypass');
-    expect(JSON.stringify(ask)).not.toBe(JSON.stringify(bypass));
+  it('comes with no other route, and not while nothing is signed in', async () => {
+    expect(routeMcpServers({ route: 'local' } as never)).toEqual([]);
+    expect(routeMcpServers({ route: 'clikcode-local' } as never)).toEqual([]);
+    await rm(join(root, 'config'), { recursive: true, force: true });
+    expect(routeMcpServers({ route: 'gateway' } as never)).toEqual([]);
   });
 });
