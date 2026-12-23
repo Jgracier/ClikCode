@@ -55,10 +55,12 @@ let machineBackend: typeof import('./backend.js').machineBackend;
 let backendCheckErrors: typeof import('./backend.js').backendCheckErrors;
 let readState: typeof import('../session/state/read.js').readState;
 let writeState: typeof import('../session/state/write.js').writeState;
+let publishAccountReading: typeof import('../session/state/account-readings.js').publishAccountReading;
 beforeAll(async () => {
   ({ machineBackend, backendCheckErrors } = await import('./backend.js'));
   ({ readState } = await import('../session/state/read.js'));
   ({ writeState } = await import('../session/state/write.js'));
+  ({ publishAccountReading } = await import('../session/state/account-readings.js'));
 }, 120_000);
 
 const previousHome = process.env.CLIKCODE_HOME;
@@ -221,8 +223,11 @@ describe('the machine backend', () => {
     await writeFile(join(profile, 'auth.json'), codexAuth('person@example.com'));
     const state = await readState();
     // Usage just asked: the list starts no probe of its own to write behind the test.
-    state.accounts.push({ id: 'acct', provider: 'openai', label: 'person@example.com', authKind: 'vendor-cli', models: [], status: 'ready', usageCheckedAt: new Date().toISOString(), credentialRef: 'native:codex', nativeProfile: { env: 'CODEX_HOME', path: profile } });
+    state.accounts.push({ id: 'acct', provider: 'openai', label: 'person@example.com', authKind: 'vendor-cli', models: [], status: 'ready', credentialRef: 'native:codex', nativeProfile: { env: 'CODEX_HOME', path: profile } });
     await writeState(state);
+    // Published as the probes publish it (writeState never stores a reading): a stamp left on the record was dropped, so
+    // the list started a real `codex` usage probe in this profile that outlived the test and raced its cleanup (ENOTEMPTY).
+    await publishAccountReading({ id: 'acct', usageCheckedAt: new Date().toISOString() });
     const backend = machineBackend({} as Conf);
     expect((await backend.accounts())[0]).toMatchObject({ id: 'acct', status: 'connected' });
 
