@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { nativeAccountEnvironment, nativeProfileEnvironment } from '../transport/profile-environment.js';
 import { resolveBinaryPath } from '../transport/native/binary.js';
 import type { AiHarnessAccount, AiLocalHarnessDefinition, ModelCatalogConnect, ModelCatalogResult } from '../definition.js';
-import { claudeModelAliases, claudeModelLabel, claudeModelTable } from './claude-models.js';
+import { claudeCatalogFiles, claudeModelAliases, claudeModelLabel, claudeModelTable } from './claude-models.js';
 import { discoverHermesModels, hermesCachedModels } from './hermes-discovery.js';
 import { discoverOpenClawModels } from './openclaw-discovery.js';
 import { discoverOpencodeConnect, opencodeVerboseModels } from './opencode-discovery.js';
@@ -186,9 +186,10 @@ function catalogProfileRoot(harness: AiLocalHarnessDefinition, account?: AiHarne
 async function catalogFingerprint(harness: AiLocalHarnessDefinition, account?: AiHarnessAccount): Promise<string> {
   const root = catalogProfileRoot(harness, account);
   const files = [
-    // The binary: an update changes what `models` prints and, for Claude
-    // Code, the alias table read out of the bundle itself.
+    // The binary: an update changes what `models` prints.
     await resolveBinaryPath(harness.binary),
+    // Claude Code's model catalog: a newer one names new models for its aliases.
+    ...(root && harness.modelStrategy === 'claude-table' ? await claudeCatalogFiles(root) : []),
     ...(harness.acp?.binary ? [await resolveBinaryPath(harness.acp.binary)] : []),
     ...(root ? (harness.modelCatalogFiles ?? []).map((file) => join(root, ...file.split('/'))) : []),
     ...(harness.modelCatalogHomeFiles ?? []).map((file) => join(homedir(), ...file.split('/'))),
@@ -583,11 +584,11 @@ const VENDOR_MODEL_DISCOVERY: Readonly<Record<NonNullable<AiLocalHarnessDefiniti
       const settings = JSON.parse(await readFile(join(profileRoot, 'settings.json'), 'utf8')) as { model?: unknown };
       if (typeof settings.model === 'string' && settings.model.trim()) d.configured = settings.model.trim();
     } catch (error) { /* Claude will choose its own default when no setting exists. */ swallowed('harness/accounts/model-catalog', error); }
-    // The aliases and their names come from the installed Claude Code's own
-    // table. If it cannot be read, the aliases alone are still right --
+    // The aliases and their names come from the catalog this account's Claude
+    // Code fetched (claude-models.ts). Before it has one, the aliases alone are still right --
     // Claude Code resolves them to its latest per family itself -- and they
     // are shown bare rather than with a label that may be a release behind.
-    const table = await claudeModelTable(harness.binary);
+    const table = await claudeModelTable(profileRoot);
     const aliases = claudeModelAliases(table);
     (aliases.length ? aliases : CLAUDE_FALLBACK_ALIASES).forEach((model) => d.models.add(model));
     if (table) {

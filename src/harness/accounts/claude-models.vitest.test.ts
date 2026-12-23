@@ -1,63 +1,79 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { claudeModelAliases, claudeModelLabel, claudeModelTable, parseClaudeModelTable } from './claude-models.js';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { claudeCatalogFile, claudeModelAliases, claudeModelLabel, claudeModelTable, parseClaudeCatalogConfig } from './claude-models.js';
 
-/** The shapes, copied from a real Claude Code 2.1.280 bundle. */
-const BUNDLE = [
-  'junk,max:1.7},image_limits:{maxWidth:2000},advisor_rank:4},',
-  '{id:"claude-opus-5",family:"opus",display_name:"Opus 5",knowledge_cutoff:"May 2026",provider_ids:{}},',
-  '{id:"claude-opus-5-5",family:"opus",display_name:"Opus 5.5",knowledge_cutoff:"June 2026",provider_ids:{}},',
-  '{id:"claude-sonnet-5",family:"sonnet",display_name:"Sonnet 5",provider_ids:{}},',
-  '{id:"claude-haiku-4-5",family:"haiku",display_name:"Haiku 4.5",provider_ids:{}},',
-  '{id:"claude-fable-5-1",family:"fable",display_name:"Fable 5.1",provider_ids:{}},',
-  'ults:{},best:"fable",latest_per_family:{fable:"claude-fable-5-1",opus:"claude-opus-5-5",sonnet:"claude-sonnet-5",haiku:"claude-haiku-4-5"},alias_migration:{}}',
-].join('');
+/** The shape of the catalog's cc config, as Claude Code 2.1.357 keeps it (cache/model-catalog). */
+const CONFIG = {
+  id: 'cc',
+  models: [
+    { id: 'claude-opus-5-5', name: 'Opus 5.5', section: 'main' },
+    { id: 'claude-fable-5-2', name: 'Fable 5.2', section: 'main' },
+    { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', section: 'main' },
+    { id: 'claude-haiku-5-5', name: 'Haiku 5.5', section: 'main' },
+    { id: 'claude-opus-5', name: 'Opus 5', section: 'overflow' },
+  ],
+  provider_alias_targets: {
+    fable: { default: 'claude-fable-5-2', per_provider: {} }, haiku: { default: 'claude-haiku-5-5' },
+    opus: { default: 'claude-opus-5-5', per_provider: {} }, sonnet: { default: 'claude-sonnet-5-5' },
+  },
+};
 
-describe('Claude Code\'s own model table', () => {
-  it('reads what each alias resolves to in this build', () => {
-    expect(parseClaudeModelTable(BUNDLE).aliases).toEqual({
-      fable: 'claude-fable-5-1', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5', haiku: 'claude-haiku-4-5',
-    });
-  });
-
-  it('names a model the way Claude Code names it', () => {
-    const table = parseClaudeModelTable(BUNDLE);
-    expect(table.displayNames['claude-opus-5-5']).toBe('Opus 5.5');
-    // An older generation of the same family is still in the table, and must
-    // not be what `opus` is labelled -- that was the bug.
-    expect(table.displayNames[table.aliases.opus!]).toBe('Opus 5.5');
-  });
-
-  it('lists the aliases in the order the build declares them', () => {
-    expect(claudeModelAliases(parseClaudeModelTable(BUNDLE))).toEqual(['fable', 'opus', 'sonnet', 'haiku']);
+describe("Claude Code's own model catalog", () => {
+  it('reads what each alias resolves to, in the order the catalog lists the models', () => {
+    const table = parseClaudeCatalogConfig(CONFIG)!;
+    expect(table.aliases).toEqual({ opus: 'claude-opus-5-5', fable: 'claude-fable-5-2', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' });
+    expect(claudeModelAliases(table)).toEqual(['opus', 'fable', 'sonnet', 'haiku']);
     expect(claudeModelAliases(undefined)).toEqual([]);
   });
 
-  it('keeps the first name it saw for an id, across chunks', () => {
-    const into = parseClaudeModelTable(BUNDLE);
-    parseClaudeModelTable('{id:"claude-opus-5-5",family:"opus",display_name:"Something Else"', into);
-    expect(into.displayNames['claude-opus-5-5']).toBe('Opus 5.5');
+  it('names a model the way Claude Code names it, never an older one of the family', () => {
+    const table = parseClaudeCatalogConfig(CONFIG)!;
+    expect(table.displayNames[table.aliases.opus!]).toBe('Opus 5.5');
+    expect(table.displayNames['claude-opus-5']).toBe('Opus 5');
   });
 
-  it('finds nothing in text that is not a bundle', () => {
-    expect(parseClaudeModelTable('hello world')).toEqual({ aliases: {}, displayNames: {} });
+  it('finds nothing in a config with no alias targets', () => {
+    expect(parseClaudeCatalogConfig({ models: [] })).toBeUndefined();
+    expect(claudeCatalogFile({ version: 2 })).toBeUndefined();
+  });
+
+  it('reads the config from the served copy and from the published document', () => {
+    expect(claudeCatalogFile({ fetchedAt: 5, catalog: { surface: 'cc', config: CONFIG } })).toEqual({ config: CONFIG, fetchedAt: 5, served: true });
+    expect(claudeCatalogFile({ fetchedAt: 9, document: { surfaces: { cc: { model_selector_config: [CONFIG] } } } })).toEqual({ config: CONFIG, fetchedAt: 9, served: false });
+  });
+
+  it('takes the served copy over the published one, the newest of each, and labels from what it read', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cc-claude-catalog-'));
+    try {
+      const directory = join(root, 'cache', 'model-catalog');
+      await mkdir(directory, { recursive: true });
+      const renamed = (config: typeof CONFIG, opus: string) => ({ ...config, models: config.models.map((model) => (model.id === 'claude-opus-5-5' ? { ...model, name: opus } : model)) });
+      await writeFile(join(directory, 'published-abc.json'), JSON.stringify({ fetchedAt: 30, document: { surfaces: { cc: { model_selector_config: [renamed(CONFIG, 'Published')] } } } }));
+      await writeFile(join(directory, 'u-o-cc.json'), JSON.stringify({ fetchedAt: 10, catalog: { config: renamed(CONFIG, 'Served old') } }));
+      await writeFile(join(directory, 'u2-o-cc.json'), JSON.stringify({ fetchedAt: 20, catalog: { config: renamed(CONFIG, 'Served new') } }));
+      await writeFile(join(directory, 'u-o-cc.badges.json'), JSON.stringify({ fetchedAt: 99, catalog: { config: { models: [] } } }));
+      expect((await claudeModelTable(root))?.displayNames['claude-opus-5-5']).toBe('Served new');
+      expect(claudeModelLabel('opus')).toBe('Served new');
+      expect(await claudeModelTable(join(root, 'nowhere'))).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 
-/** Against the Claude Code actually installed, when there is one: the proof
- * that this reads a real bundle rather than a fixture shaped like one. */
-const installed = (() => {
-  try { return existsSync(execFileSync('which', ['claude'], { encoding: 'utf8' }).trim()); } catch { return false; }
-})();
-
-describe.runIf(installed)('the installed Claude Code', () => {
+/** Against this machine's own Claude Code catalog, when there is one: the proof
+ * that this reads a real catalog rather than a fixture shaped like one. */
+const configDir = process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), '.claude');
+describe.runIf(existsSync(join(configDir, 'cache', 'model-catalog')))("this machine's Claude Code catalog", () => {
   it('yields a table whose aliases all have names', async () => {
-    const table = await claudeModelTable('claude');
+    const table = await claudeModelTable(configDir);
     expect(table).toBeDefined();
     for (const alias of ['opus', 'sonnet', 'haiku']) {
       expect(table!.aliases[alias], alias).toMatch(/^claude-/);
       expect(claudeModelLabel(alias), alias).toMatch(new RegExp(`^${alias}`, 'i'));
     }
-  }, 60_000);
+  });
 });

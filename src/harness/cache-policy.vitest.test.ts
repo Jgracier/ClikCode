@@ -5,7 +5,7 @@
  * Proved against a real executable on a real PATH rather than a mock, since
  * the whole point is what a stat of the actual file says. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chmod, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspectNativeHarness, inspectNativeHarnessForPicker } from './transport/native/inspect.js';
@@ -57,25 +57,31 @@ describe('install and version', () => {
 });
 
 describe('Claude\'s models', () => {
-  const table = (opus: string, name: string): string =>
-    `{id:"${opus}",family:"opus",display_name:"${name}",provider_ids:{}} latest_per_family:{opus:"${opus}",sonnet:"claude-sonnet-5"} {id:"claude-sonnet-5",family:"sonnet",display_name:"Sonnet 5",provider_ids:{}}`;
+  /** The catalog Claude Code keeps in its config directory (claude-models.ts), as the model-selector service served it. */
+  const catalog = async (profile: string, opus: string, name: string, fetchedAt: number): Promise<void> => {
+    const directory = join(profile, 'cache', 'model-catalog');
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, 'u-o-cc.json'), JSON.stringify({ version: 2, fetchedAt, catalog: { surface: 'cc', config: {
+      id: 'cc', models: [{ id: opus, name }, { id: 'claude-sonnet-5', name: 'Sonnet 5' }],
+      provider_alias_targets: { opus: { default: opus }, sonnet: { default: 'claude-sonnet-5' } },
+    } } }));
+  };
 
-  it('follows the installed Claude Code across an update, with no clock involved', async () => {
+  it('follows the catalog Claude Code fetched across an update, with no clock involved', async () => {
     const profile = await mkdtemp(join(tmpdir(), 'clikcode-claude-profile-'));
-    // A harness named `claude` whose binary is this fake: the catalog reads
-    // its alias table out of whatever file `claude` resolves to on PATH.
     const harness = { command: 'claude', modelStrategy: 'claude-table', binary: 'claude', displayName: 'Claude Code', modelCatalogFiles: ['settings.json'] } as unknown as AiLocalHarnessDefinition;
     const account = { id: 'a', provider: 'anthropic', label: 'work', models: [], status: 'ready', nativeProfile: { env: 'CLAUDE_CONFIG_DIR', path: profile } } as unknown as AiHarnessAccount;
     try {
-      await install('claude', '2.1.279', table('claude-opus-5', 'Opus 5'));
+      await install('claude', '2.1.357', 'no table in this bundle');
+      await catalog(profile, 'claude-opus-5', 'Opus 5', 1);
       const before = await nativeModelCatalog(harness, account);
       expect(before.labels?.opus).toBe('Opus 5');
       expect(nativeModelLabel('claude', 'opus')).toBe('Opus 5');
 
-      await install('claude', '2.1.280', table('claude-opus-5-5', 'Opus 5.5'));
+      await catalog(profile, 'claude-opus-5-5', 'Opus 5.5 with a longer name', 2);
       const after = await nativeModelCatalog(harness, account);
-      expect(after.labels?.opus).toBe('Opus 5.5');
-      expect(nativeModelLabel('claude', 'opus')).toBe('Opus 5.5');
+      expect(after.labels?.opus).toBe('Opus 5.5 with a longer name');
+      expect(nativeModelLabel('claude', 'opus')).toBe('Opus 5.5 with a longer name');
       expect(after.models).toEqual(expect.arrayContaining(['opus', 'sonnet']));
 
       // Changing the vendor's own setting is a change too.
