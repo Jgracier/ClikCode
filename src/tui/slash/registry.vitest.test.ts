@@ -152,8 +152,8 @@ describe('slash registry', () => {
    * what sits in those rows is the whole of the feature for most uses. */
   it('opens with the pinned commands, in their fixed order', () => {
     const palette = slashPalette(session(), harness({ permissionModes: ['ask'], permissionArgv: { ask: { argv: ['--ask'] } } }), VENDOR_EXTRAS);
-    // /hosted is pinned too, but a session that cannot run it (no Gateway route) is not offered the row.
-    const offered = SLASH_PALETTE_PINNED.filter((name) => name !== 'hosted');
+    // /hosted and /effort are pinned too, but a session that cannot run one (no Gateway route; a tool with no reasoning levels) is not offered the row.
+    const offered = SLASH_PALETTE_PINNED.filter((name) => name !== 'hosted' && name !== 'effort');
     expect(palette.slice(0, offered.length).map((row) => row.value)).toEqual(offered.map((name) => `/${name}`));
     expect(SLASH_PALETTE_PINNED.slice(0, 4)).toEqual(['resume', 'provider', 'account', 'model']);
     expect(new Set(palette.slice(0, offered.length).map((row) => row.group))).toEqual(new Set(['Common']));

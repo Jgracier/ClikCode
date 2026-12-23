@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { resolveSlashCommand, SLASH_COMMANDS, SLASH_PALETTE_PINNED } from './registry.js';
 
 describe('the / menu', () => {
-  it('pins /machine right after /model and /hosted', () => {
+  it('pins /effort, then /machine, right after /model and /hosted', () => {
     expect(SLASH_PALETTE_PINNED.indexOf('hosted')).toBe(SLASH_PALETTE_PINNED.indexOf('model') + 1);
-    expect(SLASH_PALETTE_PINNED.indexOf('machine')).toBe(SLASH_PALETTE_PINNED.indexOf('hosted') + 1);
+    expect(SLASH_PALETTE_PINNED.indexOf('effort')).toBe(SLASH_PALETTE_PINNED.indexOf('hosted') + 1);
+    expect(SLASH_PALETTE_PINNED.indexOf('machine')).toBe(SLASH_PALETTE_PINNED.indexOf('effort') + 1);
   });
 
   it('has no /remote', () => {

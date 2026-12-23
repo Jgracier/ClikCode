@@ -429,12 +429,12 @@ and `--debug` adds the stack and HTTP detail when something fails.
 Most of the time you will not type any of those. You will be in a session,
 where everything is a slash away.
 
-Pressing `/` opens a searchable list of ClikCode's 54 commands. Thirteen are pinned
+Pressing `/` opens a searchable list of ClikCode's 54 commands. Fourteen are pinned
 at the top, in the order people reach for them: resume a conversation, pick a
-tool, an account on it, then its model, a private model, the machine it runs on,
+tool, an account on it, then its model, a private model, its reasoning level, the machine it runs on,
 start over, switch Orchestrator on or off, change what needs your approval, then
 settings, sessions, status and help. (The terminal leaves `/resume` out of the
-list — ← on an empty line is the conversation board — so it pins twelve; typed,
+list — ← on an empty line is the conversation board — so it pins thirteen; typed,
 `/resume` still works.)
 
 | Command | What it does |
