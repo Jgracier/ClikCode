@@ -35,7 +35,7 @@ export async function writeState(state: HarnessState): Promise<void> {
   if ((state as BaselinedState)[STATE_BASELINE]) {
     for (const session of state.sessions ?? []) {
       if (session.messages === undefined && session.pendingTurn === undefined) continue;
-      if (await writeTranscriptCheckpoint(state, session.id, { journalOnly: false })) ownable.add(session.id);
+      if (await writeTranscriptCheckpoint(state, session.id)) ownable.add(session.id);
     }
   }
   const baseline = (state as BaselinedState)[STATE_BASELINE];
@@ -215,7 +215,7 @@ export async function writeState(state: HarnessState): Promise<void> {
  * (shared history, a parent reference, an empty file). The snapshot is taken
  * before the write, and only that snapshot is remembered as stored. */
 async function writeDeferredTranscript(state: HarnessState, sessionId: string): Promise<void> {
-  if (await writeTranscriptCheckpoint(state, sessionId, { journalOnly: true })) return;
+  if (await writeTranscriptCheckpoint(state, sessionId)) return;
   const session = state.sessions?.find((item) => item.id === sessionId);
   const baseline = (state as BaselinedState)[STATE_BASELINE];
   const before = baseline?.sessions.get(sessionId);
@@ -239,17 +239,16 @@ async function writeDeferredTranscript(state: HarnessState, sessionId: string): 
  * The index is the list -- titles, dates, accounts -- shared by every
  * process, and nothing on it changes while an answer streams. Rewriting it
  * (with a backup) four times a second per worker was most of what ClikCode
- * wrote to disk. Here only the transcript is stored -- and when only the
- * running turn's journal changed, just that journal (store/transcripts.ts
- * says what builds that predate the message log see) -- and only the
- * transcript part of the baseline moves forward: any field of the record the
+ * wrote to disk. Here only the transcript is stored -- a running turn's later
+ * step goes to `<id>.pending`, never into the log (commit in
+ * store/transcripts.ts) -- and only the transcript part of the baseline moves forward: any field of the record the
  * turn changed meanwhile (its date, its last usage) is still a difference the
  * next full writeState stores, at the turn's end at the latest.
  *
  * Returns false, having written nothing, when this is not a plain transcript
  * update -- the session is not stored (yet, or any more), or this copy never
  * read it. The caller then does a full writeState, which handles those. */
-export async function writeTranscriptCheckpoint(state: HarnessState, sessionId: string, options: { journalOnly: boolean } = { journalOnly: true }): Promise<boolean> {
+export async function writeTranscriptCheckpoint(state: HarnessState, sessionId: string): Promise<boolean> {
   const baseline = (state as BaselinedState)[STATE_BASELINE];
   const before = baseline?.sessions.get(sessionId);
   const session = state.sessions?.find((item) => item.id === sessionId);
@@ -262,7 +261,7 @@ export async function writeTranscriptCheckpoint(state: HarnessState, sessionId: 
       if (disk && disk.version > HARNESS_STATE_VERSION) throw new HarnessStateVersionError(disk.version);
       return Boolean(disk?.sessions.some((item) => item.id === sessionId));
     };
-    if (!await writeOwnTranscript(sessionId, now.transcript, before.transcript, listed, options)) return false;
+    if (!await writeOwnTranscript(sessionId, now.transcript, before.transcript, listed)) return false;
   }
   {
     // The current baseline object: a full write may have replaced it while

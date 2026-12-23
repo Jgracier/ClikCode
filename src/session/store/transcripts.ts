@@ -686,29 +686,12 @@ export async function writeSessionTranscript(_held: StateLockHeld, id: string, n
 /** A conversation's transcript, written under its own lock only -- not the
  * state lock every window and worker shares. `listed` is asked under this
  * lock: a conversation deleted meanwhile is not written back (false). */
-export function writeOwnTranscript(
-  id: string, next: SessionTranscript, base: SessionTranscript, listed: () => Promise<boolean>,
-  /** A streaming checkpoint may store just the running turn's journal (`<id>.pending`). */
-  options: { journalOnly: boolean },
-): Promise<boolean> {
+export function writeOwnTranscript(id: string, next: SessionTranscript, base: SessionTranscript, listed: () => Promise<boolean>): Promise<boolean> {
   return withSessionLock(id, async () => {
     if (!await listed()) return false;
-    if (options.journalOnly && await storeStreamedTurn(id, next, base)) return true;
     await storeTranscript(id, next, base);
     return true;
   });
-}
-
-/** A streaming turn's step: only its journal changed since `base`, and the
- * log already holds that turn. Stored in `<id>.pending` alone; false, having
- * written nothing, for anything else. */
-async function storeStreamedTurn(id: string, next: SessionTranscript, base: SessionTranscript): Promise<boolean> {
-  const turn = next.pendingTurn;
-  if (!turn || next.messages !== base.messages || turn.startedAt !== base.pendingTurn?.startedAt) return false;
-  const log = await openLog(id);
-  if (!log || log.foreign || !log.pending || log.pending.startedAt !== turn.startedAt || log.pending.prompt !== turn.prompt) return false;
-  await storePendingFile(id, turn);
-  return true;
 }
 
 /** Removes a conversation's transcript in both formats, first giving any

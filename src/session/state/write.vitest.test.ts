@@ -401,7 +401,7 @@ describe('a conversation\'s transcript and the shared state lock', () => {
     const holding = withStateLock(() => new Promise<void>((resolve) => { released = resolve; }));
     await new Promise((resolve) => setTimeout(resolve, 50));
     const wrote = await Promise.race([
-      writeTranscriptCheckpoint(state, 'own', { journalOnly: false }),
+      writeTranscriptCheckpoint(state, 'own'),
       new Promise<'waited'>((resolve) => setTimeout(() => resolve('waited'), 3_000)),
     ]);
     released();
