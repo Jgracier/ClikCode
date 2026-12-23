@@ -24,7 +24,7 @@ import { usageExhaustedMessage } from './usage-exhausted.js';
 import { signInGatewayForTurn } from '../gateway/sign-in-for-turn.js';
 import { seedAgentConversation } from './agent-history.js';
 import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
-import { modelThreshold } from './context-tune.js';
+import { modelThreshold, workingSize } from './context-tune.js';
 import { readBudgetFor } from '../agent/turn-runtime.js';
 import { ConversationStore } from '../agent/conversation.js';
 import { stateDirectory } from '../session/store/paths.js';
@@ -189,11 +189,18 @@ async function runAgentTurnOn(input: {
   // is held within it, as a vendor is launched to compact at it; off, only the model's own limits bound it.
   const contextLimit = modelThreshold(state.globalSettings, attributedTo, session.model ?? null, modelClient.contextHints?.contextWindow);
   const readLimit = readBudgetFor(modelClient, contextLimit);
+  // A /compact let the agent's memory go (compaction-run.ts compactByRewrite): it is seeded afresh with half of what this model works
+  // with, as a vendor's rewritten thread is (vendor-thread-takeup.ts), so it is not due again at once.
+  const rewrite = Boolean(session.compaction?.rewrite);
+  const seedLimit = rewrite
+    ? Math.min(readLimit ?? Infinity, Math.floor(workingSize(state.globalSettings, attributedTo, session.model ?? null, modelClient.contextHints?.contextWindow) / 2))
+    : readLimit;
   try {
     held = await seedAgentConversation({
       session, stateDir: stateDirectory(), ...(modelClient.contextHints?.contextWindow ? { contextWindow: modelClient.contextHints.contextWindow } : {}),
-      ...(readLimit ? { readableTokens: readLimit } : {}),
+      ...(seedLimit ? { readableTokens: seedLimit } : {}),
     });
+    if (rewrite) delete session.compaction!.rewrite;
     if (held.seeded) lifecycle('thread.take-up', { harness: attributedTo, how: 'agent-memory', turns: held.total, seeded: held.seeded });
     session.agentThreadTurns = held.total;
     memoryBytes = await memory.size();

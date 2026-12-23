@@ -16,9 +16,10 @@
  *
  * Manual (`/compact`, and that after-turn fallback): the harness's own compaction
  * (compactionMechanism) -- its compact API (Codex `thread/compact/start`), else the command it
- * runs itself (Claude's `/compact`, Gemini's `/compress`, ...). Only a harness with neither is
- * compacted by ClikCode: its thread is let go and the next turn takes the conversation up afresh
- * (turn/thread-start.ts), fitted to half the threshold. ClikCode's own record keeps every turn
+ * runs itself (Claude's `/compact`, Gemini's `/compress`, ...). Only a harness with neither, and
+ * ClikCode's own agent, is compacted by ClikCode: its thread (the agent's memory) is let go and the
+ * next turn takes the conversation up afresh (turn/thread-start.ts, turn/agent-history.ts), fitted
+ * to half the threshold. ClikCode's own record keeps every turn
  * either way, and the model is told where it is: the hindsight tool, or the full-record file.
  *
  * Chalk free and dependency free: the slash registry and the webview import it. */

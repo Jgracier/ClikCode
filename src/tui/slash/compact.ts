@@ -4,9 +4,8 @@
 import type { HarnessSession } from '../../session/model.js';
 import { readState } from '../../session/state/read.js';
 import { writeState } from '../../session/state/write.js';
-import { isClikCodeAgent, AGENT_COMPACT_UNAVAILABLE } from '../../session/route.js';
 import {
-  COMPACT_REQUEST, MIN_COMPACT_AT_TOKENS, NOTHING_TO_COMPACT, compactFailedLine, noteCompactAt, parseCompactAt, tokenLabel,
+  COMPACT_REQUEST, MIN_COMPACT_AT_TOKENS, NOTHING_TO_COMPACT, noteCompactAt, parseCompactAt, tokenLabel,
 } from '../../turn/compaction.js';
 import { hasThreadToCompact } from '../../turn/compaction-run.js';
 
@@ -15,7 +14,6 @@ export async function compactConversation(
   id: string, session: HarnessSession, args: string, send: (id: string, prompt: string) => Promise<void>,
 ): Promise<string | undefined> {
   if (args.trim()) return setCompactThreshold(args);
-  if (isClikCodeAgent(session)) throw new Error(compactFailedLine(AGENT_COMPACT_UNAVAILABLE));
   if (!hasThreadToCompact(session)) return NOTHING_TO_COMPACT;
   await send(id, COMPACT_REQUEST);
   return undefined;

@@ -34,9 +34,6 @@ export function isGatewayService(session: Routed): boolean {
  * (hosted-models/), so a chat on one is on the Gateway here too: no screen names a provider of its own for it. */
 export const GATEWAY_LABEL = 'ClikDeploy Gateway';
 
-/** The built-in agent has no native compaction operation to relay. */
-export const AGENT_COMPACT_UNAVAILABLE = "ClikCode's agent fits the conversation to its model by itself.";
-
 const AI_HARNESS_ROUTES: readonly AiHarnessRoute[] = ['local', 'gateway', 'clikcode-local'];
 
 export function isAiHarnessRoute(value: unknown): value is AiHarnessRoute {

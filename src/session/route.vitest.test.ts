@@ -11,6 +11,7 @@ import { applyClikCodeLocalSessionPolicy, applyGatewaySessionPolicy } from '../c
 import { newConversationSession } from '../commands/ai/conversations.js';
 import { resolveSlashCommand } from '../tui/slash/registry.js';
 import { compactConversation } from '../tui/slash/compact.js';
+import { COMPACT_REQUEST, NOTHING_TO_COMPACT } from '../turn/compaction.js';
 import { capabilitiesText } from '../tui/slash/capabilities-text.js';
 import { contextUsageText } from '../tui/slash/cost.js';
 import { modelClientForSession } from '../agent/models/for-session.js';
@@ -84,9 +85,14 @@ describe('a ClikCode Local session is ClikCode\'s own agent', () => {
     }
   });
 
-  it('says plainly that /compact does not compact on either agent route', async () => {
+  it('/compact compacts on either agent route once its memory holds the conversation, as on any other', async () => {
     for (const routed of [local(), gateway()]) {
-      await expect(compactConversation(routed.id, routed, '', async () => undefined)).rejects.toThrow(/^Could not compact: ClikCode's agent fits/);
+      const sent: string[] = [];
+      const send = async (_id: string, prompt: string) => { sent.push(prompt); };
+      expect(await compactConversation(routed.id, routed, '', send)).toBe(NOTHING_TO_COMPACT);
+      const held = { ...routed, agentThreadTurns: 1, messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }] } as HarnessSession;
+      expect(await compactConversation(held.id, held, '', send)).toBeUndefined();
+      expect(sent).toEqual([COMPACT_REQUEST]);
     }
   });
 

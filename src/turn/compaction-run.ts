@@ -4,6 +4,8 @@ import { declaredHarnessCommands } from '../harness/declared-commands.js';
 import type { AiLocalHarnessDefinition } from '../harness/definition.js';
 import type { HarnessSession, HarnessState } from '../session/model.js';
 import { forgetNativeThread } from '../session/native-thread.js';
+import { isClikCodeAgent } from '../session/route.js';
+import { ConversationStore } from '../agent/conversation.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { createHash } from 'node:crypto';
@@ -30,9 +32,9 @@ export function sessionCompactionMechanism(session: Pick<HarnessSession, 'id'>, 
   return compactionMechanism(harness, commands);
 }
 
-/** Whether there is a vendor thread to compact. */
-export const hasThreadToCompact = (session: Pick<HarnessSession, 'nativeSessionId' | 'nativeSessionPreallocated' | 'messages'>): boolean =>
-  Boolean(session.nativeSessionId && !session.nativeSessionPreallocated && session.messages?.length);
+/** Whether there is a thread to compact: a vendor's, or ClikCode's own agent's memory (turn/agent-history.ts). */
+export const hasThreadToCompact = (session: Pick<HarnessSession, 'route' | 'agentThreadTurns' | 'nativeSessionId' | 'nativeSessionPreallocated' | 'messages'>): boolean =>
+  Boolean((isClikCodeAgent(session) ? session.agentThreadTurns : session.nativeSessionId && !session.nativeSessionPreallocated) && session.messages?.length);
 
 async function updateSession(id: string, change: (session: HarnessSession) => void): Promise<void> {
   const state = await readState({ transcripts: [id] });
@@ -49,13 +51,15 @@ export async function recordCompaction(id: string): Promise<void> {
   });
 }
 
-/** A harness with no native compaction: its thread is let go, and the next turn takes the
- * conversation up afresh, fitted to half the threshold (vendor-thread-takeup.ts). Nothing of
- * ClikCode's record is removed. */
+/** A harness with no native compaction, and ClikCode's own agent: its thread (the agent's memory) is
+ * let go, and the next turn takes the conversation up afresh, fitted to half the threshold
+ * (vendor-thread-takeup.ts, agent-turn.ts). Nothing of ClikCode's record is removed. */
 export async function compactByRewrite(id: string): Promise<void> {
   await leavePersistentTransport(id);
+  await new ConversationStore(stateDirectory(), id).archive();
   await updateSession(id, (session) => {
     forgetNativeThread(session);
+    delete session.agentThreadTurns;
     session.compaction = nextCompactionRecord(session.compaction, session.messages?.length ?? 0, { rewrite: true });
   });
 }

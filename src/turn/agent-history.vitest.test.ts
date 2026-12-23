@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 import { runSessionTurn } from './session-turn.js';
+import { COMPACT_REQUEST } from './compaction.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { redoFrom } from '../session/redo.js';
@@ -162,6 +163,34 @@ describe('a conversation taken up by ClikCode\'s own agent', () => {
     expect(text.some((entry) => entry.includes('First.'))).toBe(true);
     expect(text.some((entry) => entry.includes('Second.'))).toBe(false);
     expect(text.some((entry) => entry.includes('Three'))).toBe(false);
+  }, 30_000);
+
+  it('/compact lets the memory go, and the next turn takes up the newest turns that fit in half the threshold', async () => {
+    // 20k tokens set: the first seed may carry up to that (bounded by half the 32k window), a compacted one half of it.
+    const old = 'x'.repeat(12_000 * BYTES_PER_TOKEN);
+    await start([...turn(`Old ${old}`, 'Old answer.', claude), ...turn('Recent', 'Recent answer.', claude)]);
+    const settings = await readState();
+    settings.globalSettings.compactAt = 20_000;
+    await writeState(settings);
+    // What the memory holds (the model's view of it is fitted again on every request).
+    const memory = async (): Promise<string> => JSON.stringify(await new ConversationStore(home, 's1').load());
+    await runSessionTurn(config, 's1', 'Before', undefined, {});
+    expect(await memory()).toContain('Old xxx');
+
+    await runSessionTurn(config, 's1', COMPACT_REQUEST, undefined, {});
+    expect(requests).toHaveLength(1);
+    const compacted = (await readState()).sessions.find((item) => item.id === 's1')!;
+    expect(compacted.agentThreadTurns).toBeUndefined();
+    expect(compacted.compaction?.rewrite).toBe(true);
+    expect((await readdir(join(home, 'sessions', 's1'))).some((name) => name.endsWith('.discarded'))).toBe(true);
+
+    await runSessionTurn(config, 's1', 'After', undefined, {});
+    expect(await memory()).not.toContain('Old xxx');
+    for (const needle of ['Recent answer.', 'Before', 'After']) expect(await memory()).toContain(needle);
+    expect(said(requests.at(-1)!).at(-1)).toContain('After');
+    const after = (await readState()).sessions.find((item) => item.id === 's1')!;
+    expect(after.compaction?.rewrite).toBeUndefined();
+    expect(after.agentThreadTurns).toBe(4);
   }, 30_000);
 });
 

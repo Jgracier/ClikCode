@@ -8,8 +8,8 @@ import type Conf from 'conf';
 import { readState } from '../session/state/read.js';
 import type { HarnessSession, HarnessState } from '../session/model.js';
 import type { AiHarnessAccount } from '../harness/definition.js';
-import { AGENT_COMPACT_UNAVAILABLE, isClikCodeAgent } from '../session/route.js';
-import { COMPACTED, NOTHING_TO_COMPACT, compactFailedLine, isCompactRequest } from './compaction.js';
+import { isClikCodeAgent } from '../session/route.js';
+import { COMPACTED, NOTHING_TO_COMPACT, isCompactRequest, type CompactionMechanism } from './compaction.js';
 import { compactByRewrite, hasThreadToCompact, recordCompaction, sessionCompactionMechanism } from './compaction-run.js';
 import { prepareAttachments } from '../session/attachments.js';
 import { shellContextBlock } from '../commands/ai/shell-run.js';
@@ -183,14 +183,14 @@ export async function runSessionTurn(
 }
 
 /** Compact the conversation now, by whatever its harness has (compaction.ts compactionMechanism):
- * its compact operation or command, run as this turn; else its thread is let go for the next
- * turn to take up afresh. Refused plainly where there is nothing to compact. */
+ * its compact operation or command, run as this turn; else -- and for ClikCode's own agent, which
+ * has none -- its thread is let go for the next turn to take up afresh. Refused plainly where there
+ * is nothing to compact. */
 async function compactSession(state: HarnessState, session: HarnessSession, signal: AbortSignal | undefined, run: TurnRunOptions): Promise<void> {
-  const harness = !isClikCodeAgent(session) && session.nativeHarness ? localHarnessForCommand(session.nativeHarness) : undefined;
-  if (!harness) throw new Error(compactFailedLine(AGENT_COMPACT_UNAVAILABLE));
   if (!hasThreadToCompact(session)) throw new Error(NOTHING_TO_COMPACT);
-  const mechanism = sessionCompactionMechanism(session, harness);
-  lifecycle('turn.compact', { harness: harness.command, how: mechanism.kind, context: session.lastUsage?.contextUsed });
+  const harness = !isClikCodeAgent(session) && session.nativeHarness ? localHarnessForCommand(session.nativeHarness) : undefined;
+  const mechanism: CompactionMechanism = harness ? sessionCompactionMechanism(session, harness) : { kind: 'rewrite' };
+  lifecycle('turn.compact', { harness: harness?.command ?? session.route, how: mechanism.kind, context: session.lastUsage?.contextUsed });
   if (mechanism.kind === 'rewrite') {
     await compactByRewrite(session.id);
     run.prompter?.activity(COMPACTED);
