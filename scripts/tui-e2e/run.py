@@ -756,8 +756,11 @@ SCENARIOS = {
             ('keys', '\r'), ('wait_for', 'Another user…', 15), ('settle', 0.5), ('snap', 'suggested'),
             ('keys', '\x1b[A'), ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5), ('snap', 'user'),
             ('type', 'bad user'), ('wait_for', 'is not a user name', 10), ('settle', 0.5), ('snap', 'user-invalid'),
-            ('type', 'dev'), ('wait_for', 'devbox is added', 60), ('wait_for', 'devbox  •', 30), ('settle', 1), ('snap', 'installed'),
-            # Left from the chat on devbox: devbox's chats; Left again: the machines, on devbox.
+            # The chat moves the moment the install is ready: what the install says last is said in the chat it leaves, and the move
+            # replaces that screen, so the move itself is what is waited for.
+            ('type', 'dev'), ('wait_for', 'devbox  •', 90), ('settle', 1), ('snap', 'installed'),
+            # Left from the chat on devbox: the board, this machine's list, which carries devbox's chats too; Left again: the
+            # machines, on the list the board showed (this machine's; it opens there since d35a4420), devbox connected.
             ('keys', '\x1b[D'), ('wait_for', 'Fix the login page', 20), ('settle', 0.5), ('snap', 'board'),
             ('wait_for', 'now it submits twice', 20), ('settle', 0.5), ('snap', 'board-updated'),
             ('keys', '\x1b[D'), ('wait_for', 'Machines', 20), ('settle', 0.5), ('snap', 'machines'),
@@ -777,7 +780,7 @@ SCENARIOS = {
             'user-invalid': ['"bad user" is not a user name.', 'Log in to devbox as which user?'],
             # Added from /machine, the (empty) chat starts there once the install is done, with no second /machine.
             'installed': ['devbox  •'],
-            'machines': ['Machines', '❯ devbox'],
+            'machines': ['Machines', f"❯ {os.uname().nodename.split('.')[0]}  · this machine", 'devbox  · connected'],
             'board': ['Fix the login page', 'the button does nothing', 'Write the migration tests'],
             'board-updated': ['now it submits twice'],
             # Its scenario path is too long for the row; the words after it are cut.
@@ -1033,7 +1036,8 @@ SCENARIOS = {
             ('settle', 2),
             ('type', '/machine'), ('wait_for', 'Move this chat to', 15), ('wait_for', 'macbook', 10), ('settle', 1), ('keys', '\x1b[B'),
             ('keys', '\r'), ('wait_for', 'Another user…', 15), ('settle', 0.5), ('keys', '\x1b[A'), ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5),
-            ('type', 'dev'), ('wait_for', 'devbox is added', 90), ('wait_for', 'devbox  •', 30), ('settle', 1), ('snap', 'installed'),
+            # The move replaces the screen the install's last word was said on: the move is what is waited for.
+            ('type', 'dev'), ('wait_for', 'devbox  •', 120), ('settle', 1), ('snap', 'installed'),
         ],
         'watch': [],
         # Each step is said as it happens; then the chat opens there.
