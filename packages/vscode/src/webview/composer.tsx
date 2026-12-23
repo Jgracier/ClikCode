@@ -26,8 +26,8 @@ export interface ComposerHandle {
   insert(text: string): void;
   setDraft(text: string): void;
   mention(mention: Mention): void;
-  /** Opens the account menu under the message box. */
-  accounts(): void;
+  /** Opens one of the composer's own menus under the message box: the account menu, Chat settings (`mode`), ... */
+  open(menu: Menu): void;
 }
 
 
@@ -97,7 +97,7 @@ export function Composer(props: {
         update(`${text}${spacer}@${mention.label} `);
       }
     },
-    accounts: () => setMenu('account'),
+    open: (menu) => setMenu(menu),
   };
 
   const token = tokenAtCaret(text, caret);

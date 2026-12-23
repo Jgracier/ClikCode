@@ -8,6 +8,10 @@ import { chatModelLabel, currentProvider, preparing, reconnecting, turnHasAnswer
 import { applyModelPatch } from '../model-patch';
 import type { IdePickItem, IdeSearchFocus, IdeUiResult } from '../protocol';
 import type { ToWebview, WebviewMenu } from '../webview-protocol';
+import type { Menu } from './composer-parts';
+
+/** A menu the page opens: one the host asks for (`show`), or Chat settings, which is the composer's `mode` menu. */
+type PageMenu = WebviewMenu | Extract<Menu, 'mode'>;
 import { command, listen, post, request, save, uid } from './bus';
 import { ApprovalCard, QuestionCard } from './approvals';
 import { Transcript } from './chat';
@@ -55,7 +59,7 @@ const SUGGESTIONS: Array<{ icon: string; title: string; prompt: string }> = [
   { icon: 'git-compare', title: 'Review my changes', prompt: '/review' },
 ];
 
-function Welcome({ model, onPrompt, onMenu }: { model: ChatModel; onPrompt: (text: string) => void; onMenu: (menu: WebviewMenu) => void }): JSX.Element {
+function Welcome({ model, onPrompt, onMenu }: { model: ChatModel; onPrompt: (text: string) => void; onMenu: (menu: PageMenu) => void }): JSX.Element {
   // The history menu's list and rules: kept current as turns start and end,
   // so a dot stops pulsing when its chat finishes, and marked by each row's
   // one state (working, needs you).
@@ -119,7 +123,7 @@ export function shortcut(keys: string): string {
   return MAC ? `⌘${keys.replace(/Shift\+/g, '⇧').replace(/Esc/g, 'Esc')}` : `Ctrl+${keys}`;
 }
 
-function MoreMenu({ model, onClose, onMenu }: { model: ChatModel; onClose: () => void; onMenu: (menu: WebviewMenu) => void }): JSX.Element {
+function MoreMenu({ model, onClose, onMenu }: { model: ChatModel; onClose: () => void; onMenu: (menu: PageMenu) => void }): JSX.Element {
   const item = (key: string, icon: string, label: string, run: () => void, hint?: string): ListRow => ({
     key, onSelect: () => { onClose(); run(); },
     render: () => <div class="row"><span class="row-check"><Icon name={icon} /></span><span class="row-main"><span class="row-label">{label}</span></span>{hint ? <span class="row-end muted">{hint}</span> : null}</div>,
@@ -147,7 +151,7 @@ function MoreMenu({ model, onClose, onMenu }: { model: ChatModel; onClose: () =>
   );
 }
 
-function Header({ model, onMenu, history, setHistory, onError }: { model: ChatModel; onMenu: (menu: WebviewMenu) => void; history: boolean; setHistory: (open: boolean) => void; onError: (message: string) => void }): JSX.Element {
+function Header({ model, onMenu, history, setHistory, onError }: { model: ChatModel; onMenu: (menu: PageMenu) => void; history: boolean; setHistory: (open: boolean) => void; onError: (message: string) => void }): JSX.Element {
   const [more, setMore] = useState(false);
   const title = model.title ?? (model.sessionId ? 'New chat' : 'ClikCode');
   return (
@@ -253,9 +257,10 @@ function App(): JSX.Element {
     post({ type: 'ui-response', id, result });
   };
 
-  const showMenu = (menu: WebviewMenu): void => {
+  /** The host's `show` menus and the More menu's: history is the page's, the rest the composer's own. */
+  const showMenu = (menu: PageMenu): void => {
     if (menu === 'history') setHistory(true);
-    else composer.current?.accounts();
+    else composer.current?.open(menu === 'accounts' ? 'account' : menu);
   };
 
   useEffect(() => listen((message) => {
