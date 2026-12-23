@@ -429,12 +429,13 @@ and `--debug` adds the stack and HTTP detail when something fails.
 Most of the time you will not type any of those. You will be in a session,
 where everything is a slash away.
 
-Pressing `/` opens a searchable list of ClikCode's 51 commands. Twelve are pinned
+Pressing `/` opens a searchable list of ClikCode's 54 commands. Thirteen are pinned
 at the top, in the order people reach for them: resume a conversation, pick a
 tool, an account on it, then its model, a private model, the machine it runs on,
-start over, change what needs your approval, then settings, sessions, status and
-help. (The terminal leaves `/resume` out of the list — ← on an empty line is the
-conversation board — so it pins eleven; typed, `/resume` still works.)
+start over, switch Orchestrator on or off, change what needs your approval, then
+settings, sessions, status and help. (The terminal leaves `/resume` out of the
+list — ← on an empty line is the conversation board — so it pins twelve; typed,
+`/resume` still works.)
 
 | Command | What it does |
 | --- | --- |
@@ -444,8 +445,8 @@ conversation board — so it pins eleven; typed, `/resume` still works.)
 | `/model [name]` | choose or set a model |
 | `/hosted ai` | search Hugging Face and run a hosted AI model on ClikDeploy compute |
 | `/machine` | the machine this chat runs on: move it, add one, or update or remove one |
-| `/restart` | reload this window after a ClikCode build or shared tool configuration changes; the chat stays and what is running keeps running |
 | `/new [first message]` | start a fresh conversation (the current one stays resumable) |
+| `/role [on\|off]` | switch Orchestrator on or off for this chat |
 | `/permissions [ask\|bypass\|auto]` (also `/permission`) | approval behavior |
 | `/settings` | configure this workspace (below) |
 | `/sessions` | manage conversations |
@@ -460,6 +461,8 @@ reference reads better that way. All of them, grouped as `/help` groups them:
 | Command | What it does |
 | --- | --- |
 | `/new [first message]` (also `/clear`, `/reset`) | start a fresh conversation (the current one stays resumable) |
+| `/stop` | end this chat's turn and the servers and background commands it started (Esc and Ctrl+C leave them running) |
+| `/restart` | reload this window after a ClikCode build or shared tool configuration changes; the chat stays and what is running keeps running |
 | `/compact [tokens]` | compact this conversation now, with the tool's own compaction; `/compact 150k` sets the size at which ClikCode compacts every conversation by itself (default 100k tokens) |
 | `/history` | show this conversation; a summary carried for its opening turns comes first |
 | `/hindsight` | this conversation cut into topics, newest first, with the files each one changed, numbered by your prompts — the numbers `/fork @N` and `/redo @N` take |
@@ -507,6 +510,8 @@ not reversed.
 | `/model [name]` | choose or set a model |
 | `/hosted ai` | search Hugging Face and run a hosted AI model on ClikDeploy compute: a model of your own, started when you choose it and waited for (the Gateway reports how the start is going) rather than failing |
 | `/effort [level]` | reasoning level |
+| `/role [on\|off]` | switch Orchestrator on or off for this chat; bare, Enter toggles it |
+| `/roles [none\|<role>[,<role>]\|+<role>\|-<role>]` | view or set this chat's roles |
 | `/fast [on\|off]` | on ClikDeploy Gateway, serve from the fastest provider of the model instead of the cheapest |
 | `/permissions [ask\|bypass\|auto]` (also `/permission`) | approval behavior |
 | `/sandbox [on\|off]` | ClikCode's own agent: its shell commands write only the workspace, temp and caches (on by default) |

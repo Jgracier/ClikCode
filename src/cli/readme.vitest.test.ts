@@ -10,7 +10,7 @@ import { buildBaseProgram } from './program.js';
 import { registerClikCodeCommands } from './register.js';
 
 const README = readFileSync(join(__dirname, '..', '..', 'README.md'), 'utf8');
-const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen'];
 
 describe('README', () => {
   it('lists every slash command and alias, and no removed one', () => {
