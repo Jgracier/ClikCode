@@ -17,7 +17,8 @@
  * message number, when, workspace, harness, provider and model. No text is
  * stored: the transcript is the text. Vectors are int8 with a scale. */
 
-import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, stat, writeFile } from 'node:fs/promises';
+import { readFileLines } from '../session/store/lines.js';
 import { join } from 'node:path';
 import { sessionsDirectory, safeRecordFileName } from '../session/store/paths.js';
 import { tryLease } from '../session/store/locks.js';
@@ -167,20 +168,21 @@ async function load(file: string): Promise<Loaded> {
   if (cached?.key === key) return cached;
   const result: Loaded = { key, records: new Map() };
   if (info) {
-    const text = await readFile(file, 'utf8');
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue;
+    // A line at a time (lines.ts): never the whole file as one string.
+    let headerless = false;
+    await readFileLines(file, (line) => {
+      if (headerless || line === undefined || !line.trim()) return;
       let parsed: unknown;
-      try { parsed = JSON.parse(line); } catch { continue; } // A torn last line from a write cut short.
+      try { parsed = JSON.parse(line); } catch { return; } // fallback-ok: a line cut short by a write is not a record
       if (result.embedder === undefined) {
         const header = parsed as Partial<Header>;
-        if (typeof header.embedder !== 'string') break;
-        result.embedder = header.embedder;
-        continue;
+        if (typeof header.embedder === 'string') result.embedder = header.embedder;
+        else headerless = true;
+        return;
       }
       const record = parsed as VectorRecord;
       if (typeof record.fingerprint === 'string' && typeof record.vector === 'string') result.records.set(recordKey(record.fingerprint, record.offset), record);
-    }
+    });
   }
   loaded.delete(file);
   loaded.set(file, result);

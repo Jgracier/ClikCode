@@ -33,6 +33,7 @@ import { constants } from 'node:fs';
 import { open, readFile, stat, unlink } from 'node:fs/promises';
 import type { HarnessSession } from '../model.js';
 import { check, knownAs, lifecycle, quiet, type Check } from '../../runtime/lifecycle-log.js';
+import { readLines } from './lines.js';
 import { atomicWriteFile } from './files.js';
 import { sessionLoggedPath, sessionLogPath, sessionPendingPath } from './paths.js';
 
@@ -116,28 +117,42 @@ interface Building {
   pending: PendingTurn | undefined; legacy: LegacyBase | undefined; skipped: number;
 }
 
+/** One line of the log. `header`: the file's first line, which may be the `v`/`gen` header. */
+function applyLine(into: Building, line: string, header: boolean): void {
+  if (!line.trim()) return;
+  const parsed = parseLine(line);
+  if (header && parsed && 'v' in parsed) {
+    into.gen = typeof parsed.gen === 'string' ? parsed.gen : '';
+    into.foreign = parsed.v !== LOG_VERSION;
+    return;
+  }
+  const record = parsed as LogRecord | undefined;
+  if (!record || (record.add !== undefined && !Array.isArray(record.add))) { into.skipped += 1; return; }
+  if (record.add) {
+    into.hasMessages = true;
+    for (const message of record.add) if (message && typeof message === 'object') into.added.push(message);
+  }
+  if (record.p !== undefined) into.pending = record.p && typeof record.p === 'object' ? record.p : undefined;
+  if (record.legacy && typeof record.legacy === 'object') into.legacy = record.legacy;
+}
+
 function applyLines(into: Building, text: string, first: boolean): void {
-  let lines = text.split('\n');
+  const lines = text.split('\n');
   lines.pop(); // text ends with `\n`: the last piece is empty
-  if (first && lines.length) {
-    const header = parseLine(lines[0]!);
-    if (header && 'v' in header) {
-      into.gen = typeof header.gen === 'string' ? header.gen : '';
-      into.foreign = header.v !== LOG_VERSION;
-      lines = lines.slice(1);
-    }
-  }
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    const record = parseLine(line) as LogRecord | undefined;
-    if (!record || (record.add !== undefined && !Array.isArray(record.add))) { into.skipped += 1; continue; }
-    if (record.add) {
-      into.hasMessages = true;
-      for (const message of record.add) if (message && typeof message === 'object') into.added.push(message);
-    }
-    if (record.p !== undefined) into.pending = record.p && typeof record.p === 'object' ? record.p : undefined;
-    if (record.legacy && typeof record.legacy === 'object') into.legacy = record.legacy;
-  }
+  lines.forEach((line, index) => applyLine(into, line, first && index === 0));
+}
+
+/** The records in [from, to) of the file, a line at a time (lines.ts): a log of any size is read. A line
+ * too long to hold is counted as damaged (skipped) and the rest is read. Returns where the last whole line ends. */
+async function applyRange(into: Building, handle: import('node:fs/promises').FileHandle, from: number, to: number, first: boolean): Promise<number> {
+  let header = first;
+  const end = await readLines(handle, from, to, (line) => {
+    if (line === undefined) into.skipped += 1;
+    else applyLine(into, line, header);
+    header = false;
+  });
+  STATS.bytesRead += to - from;
+  return end;
 }
 
 function parseLine(line: string): Record<string, unknown> | undefined {
@@ -192,34 +207,30 @@ export async function loadChatLog(id: string): Promise<ChatLog | undefined> {
 
 async function readWhole(handle: import('node:fs/promises').FileHandle, info: { ino: number; size: number; mtimeMs: number }): Promise<ChatLog> {
   STATS.fullReads += 1;
-  const bytes = await readRange(handle, 0, info.size);
-  const end = bytes.lastIndexOf(10) + 1;
   const building: Building = { gen: '', foreign: false, added: [], hasMessages: false, pending: undefined, legacy: undefined, skipped: 0 };
-  applyLines(building, bytes.toString('utf8', 0, end), true);
+  const end = await applyRange(building, handle, 0, info.size, true);
   deepFreeze(building.added);
   return {
     gen: building.gen, messages: Object.freeze(building.added), hasMessages: building.hasMessages, pending: building.pending,
     legacy: building.legacy, foreign: building.foreign, ino: info.ino, mtimeMs: info.mtimeMs,
-    size: bytes.length, consumed: end, skipped: building.skipped,
+    size: info.size, consumed: end, skipped: building.skipped,
   };
 }
 
 async function readTail(handle: import('node:fs/promises').FileHandle, cached: ChatLog, info: { ino: number; size: number; mtimeMs: number }): Promise<ChatLog> {
   STATS.tailReads += 1;
-  const bytes = await readRange(handle, cached.consumed, info.size - cached.consumed);
-  const end = bytes.lastIndexOf(10) + 1;
   const building: Building = {
     gen: cached.gen, foreign: cached.foreign, added: [], hasMessages: cached.hasMessages, pending: cached.pending,
     legacy: cached.legacy, skipped: cached.skipped,
   };
-  applyLines(building, bytes.toString('utf8', 0, end), false);
+  const end = await applyRange(building, handle, cached.consumed, info.size, false);
   deepFreeze(building.added);
   return {
     gen: cached.gen,
     // A new array (the one readers hold is frozen); its messages are shared.
     messages: building.added.length ? Object.freeze([...cached.messages, ...building.added]) : cached.messages,
     hasMessages: building.hasMessages, pending: building.pending, legacy: building.legacy, foreign: cached.foreign,
-    ino: info.ino, mtimeMs: info.mtimeMs, size: cached.consumed + bytes.length, consumed: cached.consumed + end, skipped: building.skipped,
+    ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, consumed: end, skipped: building.skipped,
   };
 }
 
