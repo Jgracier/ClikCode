@@ -44,12 +44,18 @@ function transcriptPath(stateDir: string, sessionId: string): string {
   return path.join(stateDir, 'sessions', safeSessionId(sessionId), 'harness.jsonl');
 }
 
+function isCallSignature(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const signature = value as Record<string, unknown>;
+  return typeof signature.value === 'string' && !!signature.value && typeof signature.model === 'string';
+}
+
 function isItem(value: unknown): value is ConversationItem {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
   switch (item.type) {
     case 'text': return (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string';
-    case 'tool_call': return typeof item.id === 'string' && typeof item.name === 'string' && !!item.args && typeof item.args === 'object';
+    case 'tool_call': return typeof item.id === 'string' && typeof item.name === 'string' && !!item.args && typeof item.args === 'object' && (item.signature === undefined || isCallSignature(item.signature));
     case 'tool_result': return typeof item.id === 'string' && typeof item.name === 'string' && typeof item.output === 'string';
     case 'summary': return typeof item.text === 'string';
     case 'reasoning': return typeof item.text === 'string' && typeof item.model === 'string' && (typeof item.signature === 'string' || typeof item.redactedData === 'string');

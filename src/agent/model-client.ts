@@ -36,7 +36,8 @@ export type ConversationItem =
    * said it accepts them; `text` still names the files, so a client that
    * cannot send pixels loses nothing by ignoring the field. */
   | { type: 'text'; role: 'user' | 'assistant'; text: string; source?: 'harness'; images?: readonly ImageInput[] }
-  | { type: 'tool_call'; id: string; name: string; args: Record<string, unknown> }
+  /** `signature` is what the vendor issued with the call and requires back with it (see ToolCallSignature). */
+  | { type: 'tool_call'; id: string; name: string; args: Record<string, unknown>; signature?: ToolCallSignature }
   /** `images` are what the tool showed the model (read_file on a picture);
    * `output` still describes them in words for a client that cannot see. */
   | { type: 'tool_result'; id: string; name: string; output: string; isError?: boolean; images?: readonly ImageInput[] }
@@ -44,6 +45,16 @@ export type ConversationItem =
   /** A reasoning block the model produced, with the vendor's signature (or redacted form). Sent back
    * on the next step, and only to the model that produced it (`model`): a signature is valid for its vendor alone. */
   | ({ type: 'reasoning' } & ReasoningBlock);
+
+/** What a vendor issued with a tool call and requires back with that call on the next step (Google's thought
+ * signature: without one it refuses the step). Like a reasoning block's signature it goes back only to the model
+ * that produced it. Google checks that it issued the value, not what the call says (measured 2026-12-24: a call
+ * whose arguments were shortened afterwards is accepted with its signature), so a shortened call keeps it. */
+export interface ToolCallSignature {
+  value: string;
+  /** The model the request named when it produced this call. */
+  model: string;
+}
 
 /** A finished reasoning block that can be sent back: only blocks carrying a signature or redacted data are kept. */
 export interface ReasoningBlock {
@@ -95,6 +106,8 @@ export interface ModelToolCall {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  /** What the vendor issued with this call, kept on the conversation's item so it can be sent back. */
+  signature?: ToolCallSignature;
   /** Set when the model's arguments were not a JSON object. The loop answers
    * the call with this instead of running it, so the model hears that its
    * JSON was broken rather than that some required field is missing. */

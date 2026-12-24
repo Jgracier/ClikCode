@@ -71,7 +71,9 @@ const FIRST_CHUNK_TIMEOUT_MS = 30 * 60_000;
 
 type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
-interface WireToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
+/** `extra_content.google.thought_signature` is where Google's OpenAI-compatible API, and the Gateway after it, put
+ * the signature a call was issued with and read it back from. */
+interface WireToolCall { id: string; type: 'function'; function: { name: string; arguments: string }; extra_content?: { google: { thought_signature: string } } }
 
 /** OpenRouter's `reasoning_details` entry: how the Gateway sends a block's signature out and takes it back. */
 type ReasoningDetail = { type: 'reasoning.text'; text: string; signature: string } | { type: 'reasoning.encrypted'; data: string };
@@ -129,7 +131,9 @@ export function toChatMessages(system: string, items: readonly ConversationItem[
       else message.content = message.content ? `${message.content}\n\n${item.text}` : item.text;
     } else if (item.type === 'tool_call') {
       const message = assistant();
-      (message.tool_calls ??= []).push({ id: item.id, type: 'function', function: { name: item.name, arguments: JSON.stringify(item.args) } });
+      // A call's signature goes back only to the model that issued it, as reasoning does.
+      const signature = item.signature && item.signature.model === model ? item.signature.value : undefined;
+      (message.tool_calls ??= []).push({ id: item.id, type: 'function', function: { name: item.name, arguments: JSON.stringify(item.args) }, ...(signature ? { extra_content: { google: { thought_signature: signature } } } : {}) });
     } else {
       out.push({ role: 'tool', tool_call_id: item.id, content: item.isError ? `Error: ${item.output}` : item.output });
       if (vision && item.images?.length) toolImages.push(...item.images);
@@ -276,7 +280,14 @@ class InlineThinkFilter {
   }
 }
 
-interface PendingCall { id?: string; name: string; arguments: string; argsObject?: Record<string, unknown>; shownId?: string }
+interface PendingCall { id?: string; name: string; arguments: string; argsObject?: Record<string, unknown>; shownId?: string; signature?: string }
+
+/** The signature a tool call fragment carries (`extra_content.google.thought_signature`), if it carries one. */
+function issuedCallSignature(fragment: Record<string, unknown>): string | undefined {
+  const extra = fragment.extra_content && typeof fragment.extra_content === 'object' ? fragment.extra_content as Record<string, unknown> : undefined;
+  const google = extra?.google && typeof extra.google === 'object' ? extra.google as Record<string, unknown> : undefined;
+  return typeof google?.thought_signature === 'string' && google.thought_signature ? google.thought_signature : undefined;
+}
 
 export class OpenAIModelClient implements ModelClient {
   /** Set by the Gateway client (for-session.ts): how the start of the user's own model is going. */
@@ -476,6 +487,8 @@ export class OpenAIModelClient implements ModelClient {
           if (typeof fn.name === 'string' && fn.name && call.name !== fn.name) call.name = call.name && !fn.name.startsWith(call.name) ? `${call.name}${fn.name}` : fn.name;
           if (typeof fn.arguments === 'string') call.arguments += fn.arguments;
           else if (fn.arguments && typeof fn.arguments === 'object' && !Array.isArray(fn.arguments)) call.argsObject = fn.arguments as Record<string, unknown>;
+          // Sent with the call, or in a fragment of its own once the call has been streamed.
+          call.signature = issuedCallSignature(raw) ?? call.signature;
           // Shown from the moment it has a name, under the id it will finish
           // with: a call that streams its arguments is on screen while it is
           // written, as a vendor CLI's is.
@@ -525,9 +538,10 @@ export class OpenAIModelClient implements ModelClient {
 
     const toolCalls: ModelToolCall[] = pending.filter((call) => call.name).map((call, offset) => {
       const id = call.shownId ?? call.id ?? `call_${offset + 1}_${Date.now().toString(36)}`;
-      if (call.argsObject && !call.arguments.trim()) return { id, name: call.name, args: call.argsObject };
+      const signature = call.signature ? { signature: { value: call.signature, model: options.model } } : {};
+      if (call.argsObject && !call.arguments.trim()) return { id, name: call.name, args: call.argsObject, ...signature };
       const parsed = parseToolArguments(call.arguments);
-      return { id, name: call.name, args: parsed.args, ...(parsed.error ? { argumentsError: parsed.error } : {}) };
+      return { id, name: call.name, args: parsed.args, ...(parsed.error ? { argumentsError: parsed.error } : {}), ...signature };
     });
     return {
       text, toolCalls,

@@ -43,6 +43,7 @@ export class ScriptedModelClient implements ModelClient {
     const toolCalls = (scripted.toolCalls ?? []).map((call, offset): ModelToolCall => ({
       id: call.id ?? `call_${position + 1}_${offset + 1}`, name: call.name, args: call.args,
       ...(call.argumentsError ? { argumentsError: call.argumentsError } : {}),
+      ...(call.signature ? { signature: call.signature } : {}),
     }));
     // Each call as a streaming server sends it: whole, in one delta.
     for (const call of toolCalls) request.onToolCallDelta?.({ id: call.id, name: call.name, arguments: JSON.stringify(call.args) });

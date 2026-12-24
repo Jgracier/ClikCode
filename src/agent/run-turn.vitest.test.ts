@@ -185,6 +185,23 @@ describe('runAgentLoop', () => {
     expect(persisted.map((item) => item.type)).toEqual(['text', 'text', 'tool_call', 'tool_result', 'tool_call', 'tool_result', 'text']);
   });
 
+  it('keeps the signature a vendor issued with a tool call: on the next step and in the stored conversation', async () => {
+    await fs.writeFile(path.join(cwd, 'a.txt'), 'hello\n');
+    const signature = { value: 'sig-a', model: 'gemini-x' };
+    const h = harness([
+      { toolCalls: [{ id: 'c1', name: 'read_file', args: { path: 'a.txt' }, signature }, { id: 'c2', name: 'read_file', args: { path: 'a.txt' } }] },
+      { text: 'Done.' },
+    ]);
+    expect((await runAgentLoop(h.input)).text).toBe('Done.');
+    const calls = (items: readonly { type: string }[]) => items.filter((item) => item.type === 'tool_call');
+    const expected = [
+      { type: 'tool_call', id: 'c1', name: 'read_file', args: { path: 'a.txt' }, signature },
+      { type: 'tool_call', id: 'c2', name: 'read_file', args: { path: 'a.txt' } },
+    ];
+    expect(calls(h.client.requests[1].items)).toEqual(expected);
+    expect(calls(await new ConversationStore(stateDir, h.input.sessionId).load())).toEqual(expected);
+  });
+
   it('settles a step\'s reasoning once, at its place: nothing re-opens it below the answer', async () => {
     const order: string[] = [];
     const h = harness([{

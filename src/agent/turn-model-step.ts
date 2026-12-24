@@ -284,7 +284,7 @@ export async function recordStep(
     rt.needsSeparator = true;
   }
   rt.continuesCutAnswer = false;
-  produced.push(...calls.map((call): ConversationItem => ({ type: 'tool_call', id: call.id, name: call.name, args: call.args })));
+  produced.push(...calls.map((call): ConversationItem => ({ type: 'tool_call', id: call.id, name: call.name, args: call.args, ...(call.signature ? { signature: call.signature } : {}) })));
   if (produced.length) await rt.append(...produced);
 
   rt.ledger = recordUsage(rt.ledger, step.usage);

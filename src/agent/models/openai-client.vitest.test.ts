@@ -437,6 +437,62 @@ describe('reasoning with its signature', () => {
   });
 });
 
+describe("a tool call's signature from its vendor", () => {
+  const signed = (model: string): ConversationItem[] => [
+    { type: 'text', role: 'user', text: 'go' },
+    { type: 'tool_call', id: 'c1', name: 'ls', args: {}, signature: { value: 'sig-a', model } },
+    { type: 'tool_call', id: 'c2', name: 'pwd', args: {} },
+    { type: 'tool_result', id: 'c1', name: 'ls', output: 'a' },
+    { type: 'tool_result', id: 'c2', name: 'pwd', output: '/' },
+  ];
+
+  it('is read from the call itself, as Google sends a call whole and signs the first of several', async () => {
+    reply = { chunks: [
+      delta({ tool_calls: [
+        { id: 'c1', type: 'function', function: { name: 'ls', arguments: '{}' }, extra_content: { google: { thought_signature: 'sig-a' } } },
+        { id: 'c2', type: 'function', function: { name: 'pwd', arguments: '{}' } },
+      ] }, 'tool_calls'),
+      'data: [DONE]\n\n',
+    ] };
+    const result = await new OpenAIModelClient({ baseUrl, model: 'gemini-x' }).step(request());
+    expect(result.toolCalls).toEqual([
+      { id: 'c1', name: 'ls', args: {}, signature: { value: 'sig-a', model: 'gemini-x' } },
+      { id: 'c2', name: 'pwd', args: {} },
+    ]);
+  });
+
+  it('is read from a fragment of its own after the call was streamed, as the Gateway sends it', async () => {
+    reply = { chunks: [
+      delta({ tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'ls', arguments: '{"path"' } }] }),
+      delta({ tool_calls: [{ index: 0, function: { arguments: ':"."}' } }] }),
+      delta({ tool_calls: [{ index: 0, function: { arguments: '' }, extra_content: { google: { thought_signature: 'sig-a' } } }] }),
+      delta({}, 'tool_calls'), 'data: [DONE]\n\n',
+    ] };
+    const result = await new OpenAIModelClient({ baseUrl, model: 'auto' }).step(request());
+    expect(result.toolCalls).toEqual([{ id: 'c1', name: 'ls', args: { path: '.' }, signature: { value: 'sig-a', model: 'auto' } }]);
+  });
+
+  it('goes back on its call, and on no other, when the model is the same', async () => {
+    expect(toChatMessages('sys', signed('gemini-x'), false, 'gemini-x')[2]).toEqual({
+      role: 'assistant', content: null,
+      tool_calls: [
+        { id: 'c1', type: 'function', function: { name: 'ls', arguments: '{}' }, extra_content: { google: { thought_signature: 'sig-a' } } },
+        { id: 'c2', type: 'function', function: { name: 'pwd', arguments: '{}' } },
+      ],
+    });
+    reply = { chunks: [delta({ content: 'ok' }, 'stop'), 'data: [DONE]\n\n'] };
+    await new OpenAIModelClient({ baseUrl, model: 'gemini-x' }).step(request(signed('gemini-x')));
+    const sent = received[0]!.body.messages as { tool_calls?: Record<string, unknown>[] }[];
+    expect(sent[2]!.tool_calls!.map((call) => call.extra_content)).toEqual([{ google: { thought_signature: 'sig-a' } }, undefined]);
+  });
+
+  it('stays behind when the model changed', () => {
+    const other = toChatMessages('sys', signed('gemini-x'), false, 'glm-5');
+    expect(JSON.stringify(other)).not.toContain('extra_content');
+    expect(other[2]).toMatchObject({ role: 'assistant', tool_calls: [{ id: 'c1' }, { id: 'c2' }] });
+  });
+});
+
 describe('parseToolArguments', () => {
   it('parses, repairs what is safely repairable, and reports the rest', () => {
     expect(parseToolArguments('{"a":1}')).toEqual({ args: { a: 1 } });
