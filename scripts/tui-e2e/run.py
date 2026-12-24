@@ -1094,8 +1094,9 @@ SCENARIOS = {
             ('settle', 2),
             ('type', '/machine'), ('wait_for', 'Move this chat to', 15), ('wait_for', 'macbook', 10), ('settle', 1), ('keys', '\x1b[B'),
             ('keys', '\r'), ('wait_for', 'Another user…', 15), ('settle', 0.5), ('keys', '\x1b[A'), ('keys', '\r'), ('wait_for', 'Log in to devbox as which user?', 15), ('settle', 0.5),
-            # Added from /machine, its chat opens there once installed, and says so.
-            ('type', 'dev'), ('wait_for', 'devbox is added', 60), ('wait_for', 'devbox  •', 30), ('wait_for', 'runs another ClikCode build', 60), ('settle', 1), ('snap', 'opened'),
+            # Added from /machine, its chat opens there once installed, and says so. The move replaces the screen
+            # "devbox is added" was said on (since 30308d2f), so the move itself is what is waited for.
+            ('type', 'dev'), ('wait_for', 'devbox  •', 90), ('wait_for', 'runs another ClikCode build', 60), ('settle', 1), ('snap', 'opened'),
         ],
         'watch': [],
         'snap_contains': {'opened': ['devbox runs another ClikCode build than this one']},
