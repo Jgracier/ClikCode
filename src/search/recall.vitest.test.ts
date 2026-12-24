@@ -5,7 +5,6 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { resetHarnessStateCaches } from '../session/state/index-file.js';
 import { conversationGroups, findConversation } from './conversations.js';
-import { resetCorpusCache } from './corpus.js';
 import { setEmbedderForTests, type Embedder } from './embedder.js';
 import { indexConversation, resetVectorCache, vectorFilePath } from './vectors.js';
 import { RECALL_MAX_CHARS, agentRecallBoundary, distinctiveWords, recall, withRecall } from './recall.js';
@@ -56,7 +55,6 @@ async function store(messages: TranscriptMessage[]): Promise<void> {
   const state = await readState();
   state.sessions = [...state.sessions.filter((session) => session.id !== A), chat(messages)];
   await writeState(state);
-  resetCorpusCache();
   resetHarnessStateCaches();
 }
 

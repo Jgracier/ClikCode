@@ -13,7 +13,7 @@
  * has any; only when it has none, each message holding every word. So the
  * count, the snippets and the /search walk are all of one kind. A
  * conversation's branches share history; it is searched as one merged
- * numbering (corpus.ts conversationView), so a shared message counts once.
+ * numbering (corpus.ts ConversationView), so a shared message counts once.
  *
  * Given the query as a vector (hybrid.ts), a conversation with no exact
  * phrase also gets its messages nearest in meaning (vectors.ts) as related

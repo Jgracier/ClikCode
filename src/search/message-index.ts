@@ -50,6 +50,9 @@ const MAX_BLOCKS = 64;
 /** At most this much is read at once for messages' text, unless one message is larger; ranges closer than GAP_BYTES are read as one. */
 const READ_BYTES = 8 * 1024 * 1024;
 const GAP_BYTES = 256 * 1024;
+/** An update writes what it has made into a block once it holds this much: a log read whole is not held whole. Less
+ * goes in the update's final block, so an update that adds a little is one block. */
+const FLUSH_BYTES = 8 * 1024 * 1024;
 
 export interface MessageDoc {
   role: 'user' | 'assistant';
@@ -303,7 +306,8 @@ class Blocks {
     this.bytes += text.length + extraBuffer.length;
   }
 
-  get count(): number { return this.rows.length; }
+  /** The text and extra bytes made since the last block. */
+  get size(): number { return this.bytes; }
 
   /** What was added since the last block, as one, with `line`'s other fields. */
   take(line: Omit<BlockLine, 'm' | 'bytes'>, pendingTurn?: PendingTurn): Buffer {
@@ -419,7 +423,7 @@ async function updateFromLog(id: string, path: string, old: { handle: FileHandle
         }
       },
       flush: async (place) => {
-        if (!blocks.count) return;
+        if (blocks.size < FLUSH_BYTES) return;
         await out!.write(blocks.take({ from, place }));
         from = place.consumed;
       },

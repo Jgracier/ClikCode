@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { utimes, writeFile, readFile } from 'node:fs/promises';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { HarnessSession, TranscriptMessage } from '../session/model.js';
@@ -6,7 +7,8 @@ import { writeState } from '../session/state/write.js';
 import { resetHarnessStateCaches } from '../session/state/index-file.js';
 import { sessionFilePath, sessionLogPath } from '../session/store/paths.js';
 import { conversationGroups } from './conversations.js';
-import { conversationView, corpusBuilds, corpusCacheSize, resetCorpusCache, sessionDoc, setCorpusCacheCharsForTests } from './corpus.js';
+import { chatMessageDoc, openConversationView, withConversationView } from './corpus.js';
+import { messageIndexPath, newIndexStats, openChatIndex } from './message-index.js';
 import { MAX_MENTIONS, MAX_SNIPPETS, parseQuery, parseSince, recencyBoost, searchConversations, titleMatch } from './engine.js';
 import { hitSnippets, mentionCount, snippet } from './format.js';
 import { maskSecrets } from './secrets.js';
@@ -34,7 +36,6 @@ async function store(...sessions: HarnessSession[]): Promise<void> {
 }
 
 beforeEach(async () => {
-  resetCorpusCache();
   resetHarnessStateCaches();
   const state = await readState();
   deleteConversations(state, state.sessions.map((session) => session.id));
@@ -97,9 +98,9 @@ describe('searchConversations', () => {
     ])]));
     const hit = (await searchConversations('flux-capacitor', { now: NOW }))!.hits[0]!;
     expect(hit.mentions[0]!.messageIndex).toBe(1);
-    const doc = (await sessionDoc('tools'))!;
-    expect(hit.mentions[0]!.offset).toBeGreaterThanOrEqual(doc.messages[1]!.contentLength);
-    expect(snippet(doc.messages[1]!, hit.mentions[0]!)).toContain('assistant (tool call)');
+    const doc = (await chatMessageDoc('tools', 1))!;
+    expect(hit.mentions[0]!.offset).toBeGreaterThanOrEqual(doc.contentLength);
+    expect(snippet(doc, hit.mentions[0]!)).toContain('assistant (tool call)');
   });
 
   it('groups branches by conversation, counts a shared message once, titles it from the newest', async () => {
@@ -195,30 +196,56 @@ describe('titles, phrase mentions and the merged numbering', () => {
     await store(chat('trunk', [...shared, user('trunk quokka ending')], { conversationId: 'trunk', updatedAt: daysAgo(5) }));
     await store(chat('side', [...shared.slice(0, 4), user('side quokka idea'), assistant('side done')], { conversationId: 'trunk', parentSessionId: 'trunk', updatedAt: daysAgo(1) }));
     const group = (await conversationGroups()).find((item) => item.id === 'trunk')!;
-    const view = await conversationView(group);
-    // The newest chat (side) is the main line; trunk adds its own last three.
-    expect(view.mainLength).toBe(6);
-    expect(view.entries.map((entry) => `${entry.sessionId}:${entry.index}`)).toEqual(['side:0', 'side:1', 'side:2', 'side:3', 'side:4', 'side:5', 'trunk:4', 'trunk:5', 'trunk:6']);
-    expect(view.entries[6]!.forkAfter).toBe(3);
-    expect(view.positions.get('trunk')).toEqual([0, 1, 2, 3, 6, 7, 8]);
+    await withConversationView(group, async (view) => {
+      // The newest chat (side) is the main line; trunk adds its own last three.
+      expect(view.mainLength).toBe(6);
+      expect(view.entries.map((entry) => `${entry.sessionId}:${entry.index}`)).toEqual(['side:0', 'side:1', 'side:2', 'side:3', 'side:4', 'side:5', 'trunk:4', 'trunk:5', 'trunk:6']);
+      expect(view.entries[6]!.forkAfter).toBe(3);
+      expect(view.positions.get('trunk')).toEqual([0, 1, 2, 3, 6, 7, 8]);
+      expect((await view.doc(8)).text).toBe('trunk quokka ending');
+    });
     const hit = (await searchConversations('quokka', { now: NOW }))!.hits[0]!;
     expect(hit.mentions.map((mention) => [mention.position, mention.sessionId, mention.messageIndex])).toEqual([
       [0, 'side', 0], [1, 'side', 1], [4, 'side', 4], [8, 'trunk', 6],
     ]);
-    // Unchanged files: the same view, not rebuilt.
-    expect(await conversationView(group)).toBe(view);
+    // Adapted 2026-12-23: a view held its chats' text and was cached; it holds their open indexes, which unchanged
+    // logs leave as they are: opened again, nothing is read from the logs or written.
+    const stats = newIndexStats();
+    const again = await openConversationView(group, stats);
+    try { expect(again.entries.length).toBe(9); } finally { await again.close(); }
+    expect(stats).toEqual({ textBytes: 0, logBytes: 0, appended: 0, written: 0 });
   });
 });
 
-describe('the transcript cache', () => {
-  it('reads a transcript once while its file is unchanged, and again when it changes', async () => {
-    // Adapted 2026-12-23: a search kept what it read here, which held every conversation in memory at once. It reads
-    // each one as it is on disk now (`what a search holds`); a read of one conversation (sessionDoc) is cached.
+/** Every message's text in a chat's index, opened (and brought up to its files) with `stats`. */
+async function indexed(id: string, stats = newIndexStats()): Promise<string[]> {
+  const chat = (await openChatIndex(id, stats))!;
+  try {
+    const texts: string[] = [];
+    await chat.docs(chat.messages.map((_, index) => index), (_, doc) => texts.push(doc.text));
+    return texts;
+  } finally { await chat.close(); }
+}
+
+/** Sets a stored chat's messages, as the app does. */
+async function setMessages(id: string, messages: TranscriptMessage[]): Promise<void> {
+  const state = await readState();
+  state.sessions.find((session) => session.id === id)!.messages = messages;
+  await writeState(state);
+}
+
+const untouched = (stats: ReturnType<typeof newIndexStats>): number[] => [stats.logBytes, stats.appended, stats.written];
+
+describe('the message index', () => {
+  // Adapted 2026-12-23: these were the in-process transcript cache's (sessionDoc, corpusBuilds, its LRU budget). A
+  // chat's text is kept on disk in its message index now; what was cached is what the index holds, and what was
+  // built again is what an update reads of the log.
+  it('reads a chat once while its files are unchanged, and again when they change', async () => {
     await store(chat('cached', [user('mango')]));
-    await sessionDoc('cached');
-    const built = corpusBuilds();
-    await sessionDoc('cached');
-    expect(corpusBuilds()).toBe(built);
+    expect(await indexed('cached')).toEqual(['mango']);
+    const again = newIndexStats();
+    expect(await indexed('cached', again)).toEqual(['mango']);
+    expect(untouched(again)).toEqual([0, 0, 0]);
     // Changed on disk by another process: new size and mtime.
     const path = sessionFilePath('cached');
     const file = JSON.parse(await readFile(path, 'utf8'));
@@ -226,26 +253,86 @@ describe('the transcript cache', () => {
     await writeFile(path, JSON.stringify(file));
     const hit = (await searchConversations('papaya', { now: NOW }))!.hits[0];
     expect(hit?.conversationId).toBe('cached');
-    expect((await sessionDoc('cached'))!.messages.map((message) => message.text)).toEqual(['mango', 'papaya']);
-    expect(corpusBuilds()).toBe(built + 1);
+    expect(await indexed('cached')).toEqual(['mango', 'papaya']);
   });
 
-  it('holds transcripts up to a character budget, dropping the least recently used', async () => {
-    await store(chat('lru-a', [user('a'.repeat(40))]), chat('lru-b', [user('b'.repeat(40))]), chat('lru-c', [user('c'.repeat(40))]));
-    setCorpusCacheCharsForTests(100);
-    try {
-      await sessionDoc('lru-a');
-      await sessionDoc('lru-b');
-      await sessionDoc('lru-a');
-      await sessionDoc('lru-c');
-      expect(corpusCacheSize()).toEqual({ docs: 2, chars: 80, views: 0 });
-      // `a` was used after `b`, so `b` went: reading `a` again builds nothing.
-      const built = corpusBuilds();
-      await sessionDoc('lru-a');
-      expect(corpusBuilds()).toBe(built);
-      await sessionDoc('lru-b');
-      expect(corpusBuilds()).toBe(built + 1);
-    } finally { setCorpusCacheCharsForTests(32 * 1024 * 1024); }
+  it('appends what the log added, and is written again when the log is rewritten', async () => {
+    await store(chat('grows', [user('one')]));
+    expect(await indexed('grows')).toEqual(['one']);
+    await setMessages('grows', [user('one'), assistant('two')]);
+    const appended = newIndexStats();
+    expect(await indexed('grows', appended)).toEqual(['one', 'two']);
+    expect([appended.appended, appended.written]).toEqual([1, 0]);
+    expect(appended.logBytes).toBeGreaterThan(0);
+    // History rewritten (an undo, an edit): the log is a new generation.
+    await setMessages('grows', [user('uno'), assistant('two')]);
+    const rewritten = newIndexStats();
+    expect(await indexed('grows', rewritten)).toEqual(['uno', 'two']);
+    expect([rewritten.appended, rewritten.written]).toEqual([0, 1]);
+    const steady = newIndexStats();
+    await indexed('grows', steady);
+    expect(untouched(steady)).toEqual([0, 0, 0]);
+  });
+
+  it('copies its blocks into one past MAX_BLOCKS, keeping every message', async () => {
+    const said: TranscriptMessage[] = [user('m0')];
+    await store(chat('blocks', said));
+    await indexed('blocks');
+    let written = 0;
+    for (let turn = 1; turn <= 70; turn += 1) {
+      said.push(user(`m${turn}`));
+      await setMessages('blocks', [...said]);
+      const stats = newIndexStats();
+      expect(await indexed('blocks', stats)).toEqual(said.map((message) => message.content));
+      written += stats.written;
+    }
+    // Blocks 1 (the first read) to 64, then one copied and the next: one write.
+    expect(written).toBe(1);
+  });
+
+  it('ignores what follows its last whole block, and the next update cuts it off', async () => {
+    await store(chat('torn', [user('kept')]));
+    await indexed('torn');
+    const path = messageIndexPath('torn');
+    // An update a crash cut short: a block line, and part of its bytes.
+    await writeFile(path, '{"from":0,"m":[["user",4,4,"x",4,4,0]],"bytes":4}\nha', { flag: 'a' });
+    const stats = newIndexStats();
+    expect(await indexed('torn', stats)).toEqual(['kept']);
+    expect(untouched(stats)).toEqual([0, 0, 0]);
+    await setMessages('torn', [user('kept'), assistant('next')]);
+    const appended = newIndexStats();
+    expect(await indexed('torn', appended)).toEqual(['kept', 'next']);
+    expect(appended.appended).toBe(1);
+    expect(await readFile(path, 'utf8')).not.toContain('"x"');
+  });
+
+  it('writes the index again when the log is changed in place, even at the same size', async () => {
+    await store(chat('same-size', [user('alpha one')]));
+    expect(await indexed('same-size')).toEqual(['alpha one']);
+    // The chat's message log, edited in place (layout adapted 2026-10-20: it was `<id>.json`).
+    const path = sessionLogPath('same-size');
+    await writeFile(path, (await readFile(path, 'utf8')).replace('alpha one', 'omega one'));
+    const later = new Date(Date.now() + 5000);
+    await utimes(path, later, later);
+    expect(await indexed('same-size')).toEqual(['omega one']);
+  });
+
+  it('keys a fork on its own files only: it holds its own copy', async () => {
+    // Adapted 2026-10-20: a fork was a reference into its parent's file, so the parent's file was
+    // part of its key. In the message log a fork holds its own copy and the parent's changes are not its.
+    const shared = [user('alpha one'), assistant('beta two')];
+    await store(chat('parent', shared, { conversationId: 'parent' }));
+    await store(chat('child', [...shared, user('gamma')], { conversationId: 'parent', parentSessionId: 'parent' }));
+    await indexed('child');
+    const later = new Date(Date.now() + 5000);
+    await utimes(sessionLogPath('parent'), later, later);
+    const parentChanged = newIndexStats();
+    expect(await indexed('child', parentChanged)).toEqual(['alpha one', 'beta two', 'gamma']);
+    expect(untouched(parentChanged)).toEqual([0, 0, 0]);
+    await utimes(sessionLogPath('child'), later, later);
+    const own = newIndexStats();
+    await indexed('child', own);
+    expect(own.written).toBe(1);
   });
 
   it('matches without regard to case and points at the original text', async () => {
@@ -256,34 +343,18 @@ describe('the transcript cache', () => {
     expect('We Deployed the KIWI build'.slice(mention.offset, mention.offset + mention.length)).toBe('KIWI build');
   });
 
-  it('notices a change by mtime even at the same size', async () => {
-    await store(chat('same-size', [user('alpha one')]));
-    await sessionDoc('same-size');
-    // The chat's message log, edited in place (layout adapted 2026-10-20: it was `<id>.json`).
-    const path = sessionLogPath('same-size');
-    await writeFile(path, (await readFile(path, 'utf8')).replace('alpha one', 'omega one'));
-    const later = new Date(Date.now() + 5000);
-    await utimes(path, later, later);
-    expect((await sessionDoc('same-size'))!.messages[0]!.text).toBe('omega one');
-  });
-
-  it('keys a fork on its own files only: it holds its own copy', async () => {
-    // Adapted 2026-10-20: a fork was a reference into its parent's file, so the parent's file was
-    // part of its key. In the message log a fork holds its own copy and the parent's changes are not its.
-    const shared = [user('alpha one'), assistant('beta two')];
-    await store(chat('parent', shared, { conversationId: 'parent' }));
-    await store(chat('child', [...shared, user('gamma')], { conversationId: 'parent', parentSessionId: 'parent' }));
-    await sessionDoc('child');
-    const built = corpusBuilds();
-    await sessionDoc('child');
-    expect(corpusBuilds()).toBe(built);
-    const later = new Date(Date.now() + 5000);
-    await utimes(sessionLogPath('parent'), later, later);
-    expect((await sessionDoc('child'))!.messages.map((message) => message.text)).toEqual(['alpha one', 'beta two', 'gamma']);
-    expect(corpusBuilds()).toBe(built);
-    await utimes(sessionLogPath('child'), later, later);
-    await sessionDoc('child');
-    expect(corpusBuilds()).toBe(built + 1);
+  it('goes with the conversation when it is deleted, under its record name too', async () => {
+    const odd = 'odd id/with a slash';
+    await store(chat('plain', [user('gone soon')]), chat(odd, [user('gone too')]));
+    await indexed('plain');
+    await indexed(odd);
+    expect(existsSync(messageIndexPath('plain'))).toBe(true);
+    expect(existsSync(messageIndexPath(odd))).toBe(true);
+    const state = await readState();
+    deleteConversations(state, ['plain', odd]);
+    await writeState(state);
+    expect(existsSync(messageIndexPath('plain'))).toBe(false);
+    expect(existsSync(messageIndexPath(odd))).toBe(false);
   });
 });
 
@@ -296,7 +367,6 @@ describe('what a search holds', () => {
     );
     // Storing them read their logs in this process: a search starts from none.
     resetChatLogCache();
-    resetCorpusCache();
     const fullReads = chatLogStats().fullReads;
     const result = (await searchConversations('walrus', { now: NOW }))!;
     expect(result.hits.map((hit) => [hit.conversationId, hit.mentions.length])).toEqual([['hold-a', 2], ['hold-b', 1]]);
@@ -304,7 +374,6 @@ describe('what a search holds', () => {
     // (chat-log.ts) and its text (corpus.ts), until the MCP server ran out of heap mid-call ("Connection closed").
     expect(chatLogStats().fullReads).toBe(fullReads);
     for (const id of ['hold-a', 'hold-b', 'hold-c']) expect(cachedChatLog(id)).toBeUndefined();
-    expect(corpusCacheSize()).toEqual({ docs: 0, chars: 0, views: 0 });
     // What a result shows of a mention is taken while its message is read.
     expect(result.hits[0]!.mentions[0]!.snippet).toBe('user: the walrus plan');
   });
@@ -324,15 +393,20 @@ describe('what a search holds', () => {
     expect([words.exactCount, words.mentionTotal, words.messageTotal, words.mentions.length]).toEqual([0, 2, 2, 2]);
   });
 
-  it('keeps the views it reads within the same budget as the text they hold', async () => {
-    await store(chat('view-a', [user('a'.repeat(60))]), chat('view-b', [user('b'.repeat(60))]), chat('view-c', [user('c'.repeat(60))]));
-    setCorpusCacheCharsForTests(100);
+  it('opens a conversation without its text: a message is read when asked for', async () => {
+    // Adapted 2026-12-23: views were cached within the text budget; a view holds no text at all now. The largest
+    // conversation's merged view held 373 MB of it, 619-940 MB RSS for one read_conversation.
+    await store(chat('view-a', [user('a'.repeat(60)), assistant('b'.repeat(60))]));
+    await indexed('view-a');
+    const group = (await conversationGroups()).find((item) => item.id === 'view-a')!;
+    const stats = newIndexStats();
+    const view = await openConversationView(group, stats);
     try {
-      const groups = await conversationGroups();
-      for (const id of ['view-a', 'view-b', 'view-c']) await conversationView(groups.find((group) => group.id === id)!);
-      // A view holds its chats' text. Kept by count (32 of them), views held text past the budget the cache keeps.
-      expect(corpusCacheSize()).toEqual({ docs: 1, chars: 60, views: 1 });
-    } finally { setCorpusCacheCharsForTests(32 * 1024 * 1024); }
+      expect(stats.textBytes).toBe(0);
+      expect(view.entries.map((entry) => entry.message.length)).toEqual([60, 60]);
+      expect((await view.doc(1)).text).toBe('b'.repeat(60));
+      expect(stats.textBytes).toBe(60);
+    } finally { await view.close(); }
   });
 });
 
@@ -363,8 +437,8 @@ describe('maskSecrets', () => {
   it('masks every snippet', async () => {
     await store(chat('leaky', [user('use sk-proj-ABCDEFGHIJKLMNOP1234567890 for the canary deploy')]));
     const hit = (await searchConversations('canary', { now: NOW }))!.hits[0]!;
-    const doc = (await sessionDoc('leaky'))!;
-    const shown = snippet(doc.messages[0]!, hit.mentions[0]!);
+    const doc = (await chatMessageDoc('leaky', 0))!;
+    const shown = snippet(doc, hit.mentions[0]!);
     expect(shown).toContain('canary');
     expect(shown).not.toContain('ABCDEFGHIJKLMNOP');
   });

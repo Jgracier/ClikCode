@@ -10,7 +10,6 @@ import { join } from 'node:path';
 import { appendTurnChanges } from '../session/turn-changes.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { takeConversation, workersDirectory, writeWorkerRecord } from '../worker/registry.js';
-import { resetCorpusCache } from './corpus.js';
 import { CONVERSATION_TOOLS } from './tools.js';
 import { deleteConversations } from '../session/state/deletions.js';
 
@@ -39,7 +38,6 @@ const CURRENT = 'bbbbbbbb-2222-4222-8222-222222222222';
 
 beforeEach(async () => {
   await rm(workersDirectory(), { recursive: true, force: true });
-  resetCorpusCache();
   resetHarnessStateCaches();
   const state = await readState();
   deleteConversations(state, state.sessions.map((session) => session.id));
@@ -194,7 +192,6 @@ describe('hindsight', () => {
     const current = state.sessions.find((session) => session.id === CURRENT)!;
     Object.assign(current, extra, { messages });
     await writeState(state);
-    resetCorpusCache();
   }
 
   it('opens a subagent\'s own record by the handle its call shows', async () => {
@@ -315,7 +312,6 @@ describe('tools called by a model that must fill every field', () => {
       activities: [{ responseOffset: 0, event: { kind: 'tool-start', label: 'Read src/search/tools.ts', id: 't2' } }],
     };
     await writeState(state);
-    resetCorpusCache();
   }
 
   it('hindsight with every field at its default is the no-argument call', async () => {
@@ -348,7 +344,6 @@ describe('tools called by a model that must fill every field', () => {
   it('search and read take their defaults, not their minimums', async () => {
     const more = ['cccccccc-3333-4333-8333-333333333333', 'dddddddd-4444-4444-8444-444444444444', 'eeeeeeee-5555-4555-8555-555555555555'];
     await store(...more.map((id, index) => chat(id, [{ role: 'user', content: `question ${index} about the token refresh` }, { role: 'assistant', content: 'answer' }], { name: `Other chat ${index}` })));
-    resetCorpusCache();
     const found = await run('search_conversations', { query: 'question', since: '', in: '', limit: 0, includeCurrent: false });
     expect(found.text).toContain('Other chat 0');
     expect(found.text).toContain('Other chat 1');

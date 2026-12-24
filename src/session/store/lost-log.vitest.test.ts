@@ -147,9 +147,9 @@ describe('a search over every conversation', () => {
     await writeState(state);
     await unlink(join(root, 'sessions', 'gone.jsonl'));
     resetHarnessStateCaches();
-    const { sessionDoc, resetCorpusCache } = await import('../../search/corpus.js');
-    resetCorpusCache();
-    expect(await sessionDoc('gone')).toBeUndefined();
-    expect((await sessionDoc('fine'))?.messages).toHaveLength(4);
+    const { chatMessageDoc } = await import('../../search/corpus.js');
+    expect(await chatMessageDoc('gone', 0)).toBeUndefined();
+    expect(await chatMessageDoc('fine', 3)).toBeDefined();
+    expect(await chatMessageDoc('fine', 4)).toBeUndefined();
   });
 });

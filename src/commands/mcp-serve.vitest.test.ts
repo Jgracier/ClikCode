@@ -59,9 +59,8 @@ it('serves the conversation tools exactly as the Gateway agent has them, and com
 it('binds a conversation tool to the chat whose worker started the server', async () => {
   const { readState } = await import('../session/state/read.js');
   const { writeState } = await import('../session/state/write.js');
-  const { resetCorpusCache } = await import('../search/corpus.js');
   const { resetHarnessStateCaches } = await import('../session/state/index-file.js');
-  resetCorpusCache(); resetHarnessStateCaches();
+  resetHarnessStateCaches();
   const id = 'cccccccc-3333-4333-8333-333333333333';
   const state = await readState();
   state.sessions.push({ id, route: 'local', accountId: null, provider: 'anthropic', model: 'claude', effort: 'medium', permissionMode: 'ask', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), status: 'active', nativeHarness: 'claude', name: 'Bound chat',

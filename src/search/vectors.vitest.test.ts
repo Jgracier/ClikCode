@@ -6,7 +6,7 @@ import { writeState } from '../session/state/write.js';
 import { resetHarnessStateCaches } from '../session/state/index-file.js';
 import { deleteConversations } from '../session/state/deletions.js';
 import { conversationGroups, findConversation } from './conversations.js';
-import { conversationView, resetCorpusCache } from './corpus.js';
+import { withConversationView } from './corpus.js';
 import { setEmbedderForTests, type Embedder } from './embedder.js';
 import { CONVERSATION_TOOLS } from './tools.js';
 import { CHUNK_CHARS, chunkMessage, indexConversation, resetVectorCache, semanticMatches, vectorFilePath } from './vectors.js';
@@ -60,7 +60,6 @@ async function store(...sessions: HarnessSession[]): Promise<void> {
   const ids = new Set(sessions.map((session) => session.id));
   state.sessions = [...state.sessions.filter((session) => !ids.has(session.id)), ...sessions];
   await writeState(state);
-  resetCorpusCache();
   resetHarnessStateCaches();
 }
 
@@ -131,9 +130,8 @@ describe('indexConversation', () => {
     // An edited message is a new fingerprint: embedded again; the old record no longer matches anything.
     await store(chat(A, 'Auth', [{ role: 'user', content: 'The database migration is failing on the users table' }, messages[1]!]));
     expect(await indexConversation(await group(A), embedder)).toEqual({ embedded: 1, pending: 0 });
-    const view = await conversationView(await group(A));
     const [query] = await embedder.embed(['release rollout']);
-    expect(await semanticMatches(await group(A), view, query!, 'fake-1')).toEqual([]);
+    expect(await withConversationView(await group(A), async (view) => semanticMatches(await group(A), view, query!, 'fake-1'))).toEqual([]);
   });
 
   it('in a long chat, a match must stand out from the rest, not just clear the floor', async () => {
@@ -141,12 +139,13 @@ describe('indexConversation', () => {
     messages[17] = { role: 'assistant', content: 'Reset the oauth password for the login page' };
     await store(chat(A, 'Long', messages));
     await indexConversation(await group(A), embedder);
-    const view = await conversationView(await group(A));
-    const [login] = await embedder.embed(['authenticate credentials']);
-    expect((await semanticMatches(await group(A), view, login!, 'fake-1')).map((match) => match.position)).toEqual([17]);
-    // Close to nearly every message is close to none in particular.
-    const [database] = await embedder.embed(['sql schema']);
-    expect(await semanticMatches(await group(A), view, database!, 'fake-1')).toEqual([]);
+    await withConversationView(await group(A), async (view) => {
+      const [login] = await embedder.embed(['authenticate credentials']);
+      expect((await semanticMatches(await group(A), view, login!, 'fake-1')).map((match) => match.position)).toEqual([17]);
+      // Close to nearly every message is close to none in particular.
+      const [database] = await embedder.embed(['sql schema']);
+      expect(await semanticMatches(await group(A), view, database!, 'fake-1')).toEqual([]);
+    });
   });
 
   it('stops at its deadline and picks up where it left off', async () => {
@@ -166,9 +165,8 @@ describe('indexConversation', () => {
     await chmod(vectorFilePath(A), 0o200);
     try {
       await expect(indexConversation(await group(A), embedder)).rejects.toThrow(/EACCES/);
-      const view = await conversationView(await group(A));
       const [query] = await embedder.embed(['oauth']);
-      expect(await semanticMatches(await group(A), view, query!, 'fake-1')).toEqual([]);
+      expect(await withConversationView(await group(A), async (view) => semanticMatches(await group(A), view, query!, 'fake-1'))).toEqual([]);
     } finally { await chmod(vectorFilePath(A), 0o600); }
     expect(await readFile(vectorFilePath(A), 'utf8')).toBe(before);
   });
