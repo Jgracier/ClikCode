@@ -70,7 +70,7 @@ const exported = (fields: Partial<ChatExport['settings']> = {}): ChatExport => (
 
 let home: string;
 const facts = (overrides: Partial<MoveFacts> = {}): MoveFacts => ({
-  installed: async () => true, gatewaySignedIn: () => false, vendorSignIn: async () => undefined, efforts: async () => undefined, home: () => home, ...overrides,
+  installed: async () => true, downloads: async () => false, gatewaySignedIn: () => false, vendorSignIn: async () => undefined, efforts: async () => undefined, home: () => home, ...overrides,
 });
 
 /** Each machine its own state. */
@@ -267,6 +267,9 @@ describe('a move between two machines', () => {
     await writeState(state([]));
     selected.length = 0;
     await importChat(exported(), names, facts({ installed: async () => false }));
+    expect(selected).toEqual([]);
+    // Its CLI there but not the ACP adapter it runs through (claude-agent-acp): choosing it would download that.
+    await importChat({ ...exported(), sessionId: 's8', conversationId: 'c8' }, names, facts({ downloads: async () => true }));
     expect(selected).toEqual([]);
     await importChat({ ...exported(), sessionId: 's9', conversationId: 'c9' }, names, facts());
     expect(selected).toEqual(['claude']);

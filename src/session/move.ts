@@ -199,6 +199,9 @@ function providerName(settings: Pick<ChatExport['settings'], 'route' | 'nativeHa
 export interface MoveFacts {
   /** The harness is installed here. */
   installed(harness: AiLocalHarnessDefinition): Promise<boolean>;
+  /** Choosing the harness here would download something: its CLI, or the
+   * ACP adapter it runs through (Claude Code's claude-agent-acp). */
+  downloads(harness: AiLocalHarnessDefinition): Promise<boolean>;
   /** ClikDeploy Gateway is signed in here. */
   gatewaySignedIn(): boolean;
   /** The account the vendor's own sign-in on disk is (its label), when it
@@ -213,6 +216,7 @@ export interface MoveFacts {
 function machineFacts(config: Conf | undefined): MoveFacts {
   return {
     installed: async (harness) => (await import('../harness/transport/native/inspect.js')).inspectNativeHarnessForPicker(harness).then((found) => found.installed, fallback('session/move', false)),
+    downloads: async (harness) => (await import('../harness/transport/native/install.js')).harnessNeedsInstall(harness).catch(fallback('session/move', true)),
     gatewaySignedIn: () => Boolean(config && getApiKeyForUrl(config, getApiUrl(config))),
     vendorSignIn: async (harness) => {
       const { authEvidencePresent, hasAuthEvidence } = await import('../harness/accounts/auth-files.js');
@@ -365,11 +369,16 @@ export async function importChat(chat: ChatExport, names: MoveNames, facts: Move
   await writeState(state);
   // A provider with no account here at all gets the one a new chat would (its
   // vendor's own sign-in, if any): the first turn signs in where it must. Only
-  // when it is installed: selecting installs a missing vendor CLI, and the move
-  // waited on that download; the first turn installs it instead.
-  if (session.route === 'local' && session.nativeHarness && !session.accountId && planned.installedThere) {
+  // when choosing it downloads nothing: selecting installs a missing vendor CLI
+  // and the ACP adapter it runs through, and the move waited on that download
+  // (an npm install of claude-agent-acp on a machine with claude but not the
+  // adapter: 11-13 s idle, past the 60 s a request is given under load). The
+  // first turn installs it instead.
+  const selected = session.route === 'local' && session.nativeHarness && !session.accountId && planned.installedThere
+    ? localHarnessForCommand(session.nativeHarness) : undefined;
+  if (selected && !await facts.downloads(selected)) {
     const { aiHarnessSelect } = await import('../commands/ai/harness.js');
-    await aiHarnessSelect(session.nativeHarness, id, { emit: false, signIn: false }).catch(quiet('session/move'));
+    await aiHarnessSelect(selected.command, id, { emit: false, signIn: false }).catch(quiet('session/move'));
   }
   // Warm here now, so the first reply comes at warm speed (turn/vendor-warm.ts).
   await warmInBackground(id);
