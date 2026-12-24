@@ -485,8 +485,9 @@ export interface AiLocalHarnessDefinition {
    * vendor-sign-in.ts); confirmed per vendor against its real login. */
   loginSteps?: readonly { when: string; send?: string; ask?: { prompt: string; secret?: boolean } }[];
   /** loginArgv where no browser is local (SSH from a phone): the vendor's
-   * device-code login, because its default returns to a localhost callback a
-   * phone cannot reach. */
+   * device-code login, or its link with a token pasted back (Devin's
+   * --force-manual-token-flow), because its default returns to a localhost
+   * callback a phone cannot reach. */
   loginRemoteArgv?: readonly string[];
   /** A sign-in that is only a key, stored by the vendor's own commands with
    * no screen at all (Deep Agents: `dcode auth list`, `dcode auth set
@@ -1292,7 +1293,7 @@ const CATALOG_HARNESSES: readonly AiLocalHarnessDefinition[] = [
   // devin 3000.11.3 session/new: starts in `accept-edits` (workspace edits auto-approved) and offers
   // modes accept-edits|smart|ask|plan|bypass (configOptions id `mode`, category `mode`). `ask` is its
   // read-only Q&A mode, the strict end of ClikCode's ask.
-  { command: 'devin', quotaProbe: true, subagents: { read: 'none', steer: 'none' }, capabilities: { childActivity: false, thinking: false, plan: false, usage: false, toolOutput: true, backgroundAgents: false, backgroundTerminals: false, workflows: false }, freePlan: { listed: true }, loginAccountChoose: ['Log in with browser'], provider: 'devin', displayName: 'Devin CLI', tier: 'more', transport: 'acp', integration: 'structured', parser: 'text', memoryFile: 'AGENTS.md', nativeSlashPassthrough: false, acp: { compactCommand: { prompt: '/compact', settledBy: '_cognition.ai/compaction' }, argv: ['acp'], optionPlacement: 'after', permissionModeIds: { ask: 'ask', auto: 'smart', bypass: 'bypass' }, planModeId: 'plan' }, permissionModes: ['ask', 'auto', 'bypass'], localAuth: ['oauth', 'api-key', 'vendor-cli'], binary: 'devin', authFiles: [{ path: '${XDG_DATA_HOME:-~/.local/share}/devin/credentials.toml', contains: 'api_key' }], installer: HARNESS_INSTALLERS.devin, loginArgv: ['auth', 'login'], statusArgv: ['auth', 'status'], logoutArgv: ['auth', 'logout'], authEnv: ['WINDSURF_API_KEY'], modelArgvPrefix: ['--model'] },
+  { command: 'devin', quotaProbe: true, subagents: { read: 'none', steer: 'none' }, capabilities: { childActivity: false, thinking: false, plan: false, usage: false, toolOutput: true, backgroundAgents: false, backgroundTerminals: false, workflows: false }, freePlan: { listed: true }, loginAccountChoose: ['Log in with browser'], provider: 'devin', displayName: 'Devin CLI', tier: 'more', transport: 'acp', integration: 'structured', parser: 'text', memoryFile: 'AGENTS.md', nativeSlashPassthrough: false, acp: { compactCommand: { prompt: '/compact', settledBy: '_cognition.ai/compaction' }, argv: ['acp'], optionPlacement: 'after', permissionModeIds: { ask: 'ask', auto: 'smart', bypass: 'bypass' }, planModeId: 'plan' }, permissionModes: ['ask', 'auto', 'bypass'], localAuth: ['oauth', 'api-key', 'vendor-cli'], binary: 'devin', authFiles: [{ path: '${XDG_DATA_HOME:-~/.local/share}/devin/credentials.toml', contains: 'api_key' }], installer: HARNESS_INSTALLERS.devin, loginArgv: ['auth', 'login'], loginRemoteArgv: ['auth', 'login', '--force-manual-token-flow'], statusArgv: ['auth', 'status'], logoutArgv: ['auth', 'logout'], authEnv: ['WINDSURF_API_KEY'], modelArgvPrefix: ['--model'] },
   // junie 26.9.22 initialize (vendor-sandbox, 2026-10-11): `_meta.steering.supported: true`. Checked 2026-10-12: it does NOT answer `_session/steering`
   // as claude-agent-acp does (idle, with `promptRequired`, it answers `startedNewTurn`), so `acp.steering: false` keeps ClikCode from steering it. session/new (signed in): modes default|plan, config
   // options mode, model, effort (low|medium|high), brave_mode (brave-auto|on|off) -- brave_mode is a config option, not a mode id, so no permission mapping.

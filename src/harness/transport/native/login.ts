@@ -121,7 +121,7 @@ async function loginNativeHarnessInner(spec: NativeHarnessSpec, envOverrides: Re
       ...(before !== undefined ? { signedIn: async () => (await authFilesStamp(spec, envOverrides)) !== before && authFilePresent(spec, envOverrides) } : {}),
       binary: spec.binary,
       // The order, everywhere: a sign-in whose localhost callback reaches this machine (a browser here, or ClikDeploy Mobile forwarding
-      // the port), else the vendor's device sign-in, else a key. loginRemoteArgv is the device sign-in, for plain SSH only.
+      // the port), else the vendor's device sign-in, else a key. loginRemoteArgv is the device (or pasted-token) sign-in, for plain SSH only.
       args: !reach.callbacks && spec.loginRemoteArgv ? spec.loginRemoteArgv : spec.loginArgv ?? [],
       env: envOverrides, displayName: spec.displayName, local,
       ...(spec.loginSteps ? { steps: spec.loginSteps } : {}),
