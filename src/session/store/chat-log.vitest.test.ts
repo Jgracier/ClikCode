@@ -8,7 +8,7 @@ import { readState } from '../state/read.js';
 import { writeState } from '../state/write.js';
 import { resetHarnessStateCaches } from '../state/index-file.js';
 import { runChild } from '../state/testing/concurrency.js';
-import { chatLogStats, parseChatLog } from './chat-log.js';
+import { cachedChatLog, chatLogCacheSize, chatLogStats, loadChatLog, parseChatLog, setChatLogCacheBudget } from './chat-log.js';
 import { MIGRATION_FAULTS, readSessionTranscript } from './transcripts.js';
 import { listStoredSessionIds } from './records.js';
 import { deleteConversations } from '../state/deletions.js';
@@ -166,6 +166,40 @@ describe('a chat in the older format', () => {
     expect(await readFile(path('old.json'), 'utf8')).toBe(text);
     await appendHere('old', { role: 'user', content: 'appended' });
     expect(contents((await stored('old')).messages)).toEqual([...contents(said(6)), 'appended']);
+  });
+});
+
+describe('the parsed-log cache', () => {
+  it('keeps the logs read most recently within its budget, and the one just read however large', async () => {
+    await home();
+    for (const id of ['a', 'b', 'c']) {
+      await legacyChat(id, { messages: said(20, id, 1_000) });
+      await appendHere(id, { role: 'user', content: 'here' });
+    }
+    resetHarnessStateCaches();
+    const sizeOf = async (id: string): Promise<number> => (await stat(path(`${id}.jsonl`))).size;
+    const previous = setChatLogCacheBudget((await sizeOf('a')) + (await sizeOf('b')) + 10);
+    try {
+      for (const id of ['a', 'b', 'c']) await loadChatLog(id);
+      // Three do not fit: the least recently read goes.
+      expect(chatLogCacheSize().logs).toBe(2);
+      expect(cachedChatLog('a')).toBeUndefined();
+      // A read the cache answers counts as use: b is now the most recent, so reading a again lets c go.
+      const reads = chatLogStats().fullReads;
+      await loadChatLog('b');
+      expect(chatLogStats().fullReads).toBe(reads);
+      await loadChatLog('a');
+      expect([cachedChatLog('a'), cachedChatLog('b'), cachedChatLog('c')].map(Boolean)).toEqual([true, true, false]);
+      // Over budget on its own, the log just read is still kept: its next read is answered without reading it whole.
+      setChatLogCacheBudget(1);
+      await loadChatLog('c');
+      expect(chatLogCacheSize()).toEqual({ logs: 1, bytes: await sizeOf('c') });
+      const again = chatLogStats().fullReads;
+      await loadChatLog('c');
+      expect(chatLogStats().fullReads).toBe(again);
+    } finally {
+      setChatLogCacheBudget(previous);
+    }
   });
 });
 

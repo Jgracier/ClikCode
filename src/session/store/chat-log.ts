@@ -84,15 +84,50 @@ export interface ChatLog {
 const STATS = { fullReads: 0, tailReads: 0, streamedReads: 0, appends: 0, rewrites: 0, bytesRead: 0 };
 export function chatLogStats(): Readonly<typeof STATS> { return STATS; }
 
+/**
+ * The logs this process keeps parsed between reads, so the next read takes only what was appended. Least recently read
+ * first, bounded by 128 MB of log file: kept without a bound, every chat a long-lived reader opened stayed
+ * in its heap for good (a conversation-tools server at 3.9 GB, each IDE bridge ~700 MB within minutes, 2026-12-24).
+ * The log just read is always kept, so a chat's own worker never re-reads its log whole, however large it grows.
+ */
 const cache = new Map<string, ChatLog>();
+let cacheBudgetBytes = 128 * 1024 * 1024;
+let cachedBytes = 0;
+/** Test seam: the parsed-log cache's budget in log file bytes. Returns the one it replaces. */
+export function setChatLogCacheBudget(bytes: number): number {
+  const previous = cacheBudgetBytes;
+  cacheBudgetBytes = bytes;
+  return previous;
+}
+
+function remember(path: string, log: ChatLog): void {
+  forget(path);
+  cache.set(path, log);
+  cachedBytes += log.size;
+  for (const held of cache.keys()) {
+    if (cachedBytes <= cacheBudgetBytes || held === path) break;
+    forget(held);
+  }
+}
+function forget(path: string): void {
+  const held = cache.get(path);
+  if (!held) return;
+  cache.delete(path);
+  cachedBytes -= held.size;
+}
 
 /** The log of `id` as this process last read it, without reading: possibly
  * behind the file (an append since), never ahead of it within its generation. */
 export function cachedChatLog(id: string): ChatLog | undefined {
   return cache.get(sessionLogPath(id));
 }
+/** What the parsed-log cache holds: logs and their file bytes. */
+export function chatLogCacheSize(): { logs: number; bytes: number } {
+  return { logs: cache.size, bytes: cachedBytes };
+}
 export function resetChatLogCache(): void {
   cache.clear();
+  cachedBytes = 0;
   pendingCache.clear();
   logged.clear();
 }
@@ -201,20 +236,23 @@ export async function loadChatLog(id: string, options: { keep?: boolean } = {}):
     throw error;
   });
   if (!handle) {
-    cache.delete(path);
+    forget(path);
     return undefined;
   }
   try {
     const info = await handle.stat();
     const cached = cache.get(path);
-    if (cached && cached.ino === info.ino && cached.size === info.size && cached.mtimeMs === info.mtimeMs) return cached;
+    if (cached && cached.ino === info.ino && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
+      remember(path, cached);
+      return cached;
+    }
     let log: ChatLog;
     if (cached && cached.ino === info.ino && info.size > cached.size && cached.gen
       && (await readRange(handle, 0, GEN_PREFIX_BYTES)).toString('utf8').startsWith(generationPrefix(cached.gen))) {
       log = await readTail(handle, cached, info);
     } else log = await readWhole(handle, info);
     if (log.skipped > (cached?.gen === log.gen ? cached.skipped : 0)) lifecycle('store.log-damaged', { session: id, skipped: log.skipped });
-    if (options.keep !== false || cached) cache.set(path, log);
+    if (options.keep !== false || cached) remember(path, log);
     return log;
   } finally {
     await handle.close();
@@ -464,7 +502,7 @@ export async function unmarkLogged(id: string): Promise<void> {
 }
 
 export async function removeChatLog(id: string): Promise<void> {
-  cache.delete(sessionLogPath(id));
+  forget(sessionLogPath(id));
   await unlink(sessionLogPath(id)).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
   });
