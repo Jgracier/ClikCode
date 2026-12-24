@@ -12,7 +12,7 @@ import { host, installAt, tailscaleFixture, world } from '../../scripts/tui-e2e/
 import { shellQuote, validateSshTarget, withUser } from './shell.js';
 import { defaultLoginUser, runSsh, sshArgv, sshFailure, sshFailureMessage } from './ssh.js';
 import { discoverMachines, readTailscaleStatus, type TailscaleStatus } from './tailscale.js';
-import { buildScript, installOnMachine, MACPORTS_NODE, nodeIsNewEnough, nodeSource, parseProbe, probeScript, sourceScript, uninstallFromMachine, type InstallStep, type Probe } from './install.js';
+import { buildScript, installOnMachine, LEGACY_REPO_URL, MACPORTS_NODE, nodeIsNewEnough, nodeSource, parseProbe, probeScript, sourceScript, uninstallFromMachine, type InstallStep, type Probe } from './install.js';
 import { closeWindowMachines, holdWindowMachines, needsUpdate, RemoteLink, RemoteMachines } from './connection.js';
 import { machinesPath, newMachineRecord, readMachines, updateMachines, type RemoteMachine } from './machines.js';
 import { installJobOf, installJobsSettled, installJobText } from './install-jobs.js';
@@ -155,7 +155,7 @@ describe('installing on a machine', () => {
     const outcome = await installOnMachine('devbox', reporter);
     expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
     if (!outcome.ok) return;
-    expect(seen.map((item) => item.step)).toEqual(['Checking the machine', 'Node.js', 'git', 'Getting ClikCode from GitHub', 'Building and installing', 'Checking the install']);
+    expect(seen.map((item) => item.step)).toEqual(['Checking the machine', 'Node.js', 'git', 'Getting ClikCode', 'Building and installing', 'Checking the install']);
     expect(seen[1]!.detail).toMatch(/already installed/);
     expect(seen[3]!.detail).toMatch(/^cloned at /);
     expect(outcome.info).toMatchObject({ version: '1.0.0', commit: fakeWorld.commit });
@@ -184,7 +184,7 @@ describe('installing on a machine', () => {
     const { seen, reporter } = steps();
     const outcome = await installOnMachine('devbox', reporter, { update: true });
     expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
-    expect(seen.map((item) => item.step)).toEqual(['Checking the machine', 'Getting ClikCode from GitHub', 'Building and installing', 'Checking the install']);
+    expect(seen.map((item) => item.step)).toEqual(['Checking the machine', 'Getting ClikCode', 'Building and installing', 'Checking the install']);
     expect(seen[1]!.detail).toBe(`updated at ${commit.slice(0, 8)}`);
     if (outcome.ok) expect(outcome.info.commit).toBe(commit);
     fakeWorld.commit = commit;
@@ -201,6 +201,21 @@ describe('installing on a machine', () => {
     if (outcome.ok) expect(outcome.from).toBe(fakeWorld.commit);
   });
 
+  it('a clone made from GitHub, before ClikCode moved to ClikDeploy, is re-pointed and updated, not refused', async () => {
+    const source = join(homeOf('devbox'), '.local', 'share', 'clikcode', 'src');
+    const origin = () => execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: source, encoding: 'utf8' }).trim();
+    execFileSync('git', ['remote', 'set-url', 'origin', LEGACY_REPO_URL], { cwd: source });
+    const outcome = await installOnMachine('devbox', steps().reporter, { update: true });
+    expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
+    expect(origin()).toBe(fakeWorld.repoUrl);
+    // Any other repository is still not ClikCode's to touch.
+    execFileSync('git', ['remote', 'set-url', 'origin', 'https://example.invalid/other.git'], { cwd: source });
+    const refused = await installOnMachine('devbox', steps().reporter, { update: true });
+    expect(refused).toMatchObject({ ok: false, step: 'Getting ClikCode' });
+    if (!refused.ok) expect(refused.message).toContain('https://example.invalid/other.git');
+    execFileSync('git', ['remote', 'set-url', 'origin', fakeWorld.repoUrl], { cwd: source });
+  });
+
   it('updates to a chosen commit, fetched by sha, and builds it as it is', async () => {
     const git = (...args: string[]) => execFileSync('git', args, { cwd: fakeWorld.work, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'f', GIT_AUTHOR_EMAIL: 'f@x.invalid', GIT_COMMITTER_NAME: 'f', GIT_COMMITTER_EMAIL: 'f@x.invalid' } }).trim();
     const older = git('rev-parse', 'HEAD~1');
@@ -214,7 +229,7 @@ describe('installing on a machine', () => {
     expect(npx).toContain('run install-local --force');
     // A commit the repository does not have: the step says so.
     const missing = await installOnMachine('devbox', steps().reporter, { update: true, commit: 'e'.repeat(40) });
-    expect(missing).toMatchObject({ ok: false, step: 'Getting ClikCode from GitHub' });
+    expect(missing).toMatchObject({ ok: false, step: 'Getting ClikCode' });
     if (!missing.ok) expect(missing.message).toMatch(/has no commit e{40}/);
     // Back to main for the tests after this one.
     expect((await installOnMachine('devbox', steps().reporter, { update: true })).ok).toBe(true);
@@ -948,7 +963,7 @@ describe('keeping machines at this build', () => {
       expect(stripAnsi(updateText(link.view))).toBe(' · update failed (/machine)');
     } finally { await link.stop(); }
     const [record] = await readMachines();
-    expect(record!.updateError).toMatch(/^Getting ClikCode from GitHub: .*has no commit d{40}/);
+    expect(record!.updateError).toMatch(/^Getting ClikCode: .*has no commit d{40}/);
     expect(await updates.consider(record!, 'd'.repeat(40))).toBeUndefined();
     expect(outdatedNotice(record!, false)).toMatch(/^stuck runs another ClikCode build than this one, and updating it failed \(Getting ClikCode/);
   }, 60_000);

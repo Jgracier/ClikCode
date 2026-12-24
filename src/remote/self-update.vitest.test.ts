@@ -149,7 +149,7 @@ describe('/update, by kind', () => {
       const result = await updateThisMachine({ entry, home: machine.home, run: runHere, line: (text) => lines.push(text), hostName: 'self', running: { version: '1.0.0', commit: fake.first } });
       expect(result).toEqual({ kind: 'managed', updated: true, text: `ClikCode ${fake.first.slice(0, 8)} → ${fake.commit.slice(0, 8)} on self; chats switch over once they are quiet.` });
       expect(lines).toEqual([
-        `✓ 1/3 Getting ClikCode from GitHub · updated at ${fake.commit.slice(0, 8)}`,
+        `✓ 1/3 Getting ClikCode · updated at ${fake.commit.slice(0, 8)}`,
         '✓ 2/3 Building and installing · ~/.local/bin/clikcode',
         `✓ 3/3 Checking the install · ClikCode 1.0.0 (${fake.commit.slice(0, 8)})`,
       ]);
@@ -167,7 +167,7 @@ describe('/update, by kind', () => {
       expect(result.text).toBe(`ClikCode ${fake.commit.slice(0, 8)} → ${fake.first.slice(0, 8)} on self; chats switch over once they are quiet.`);
       expect(head()).toBe(fake.first);
       await expect(updateThisMachine({ entry, home: machine.home, run: runHere, line: () => undefined, hostName: 'self', commit: 'f'.repeat(40) }))
-        .rejects.toThrow(/^Getting ClikCode from GitHub: .*has no commit f{40}/);
+        .rejects.toThrow(/^Getting ClikCode: .*has no commit f{40}/);
     }, 60_000);
   });
 });

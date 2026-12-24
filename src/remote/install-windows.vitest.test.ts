@@ -31,6 +31,12 @@ describe('the Windows scripts', () => {
     const source = windowsSourceScript("https://x.test/it's.git", 'abc1234');
     expect(isPowerShell(source) && source.powershell).toContain("$url = 'https://x.test/it''s.git'");
   });
+  it('re-point a clone of the old repository at the new one, and only that repository', () => {
+    const moved = windowsSourceScript('https://new.test/c.git', undefined, 'https://old.test/C.git');
+    expect(isPowerShell(moved) && moved.powershell).toContain("$legacy = 'https://old.test/C.git'");
+    expect(isPowerShell(moved) && moved.powershell).toMatch(/if \(\$legacy -and \$origin -eq \$legacy -and \$url -ne \$legacy\) \{ G remote set-url origin \$url/);
+    expect(isPowerShell(moved) && moved.powershell).toContain("if ($origin -ne $url) { Stop-Step 5 ('not-ours ' + $origin) }");
+  });
   it('end a step with throw clik-exit, never exit (the runner must say how it ended)', () => {
     for (const script of [windowsProbeScript(), windowsSourceScript('u'), windowsBuildScript(false, '10'), windowsVerifyScript()]) {
       expect(isPowerShell(script) && /^\s*exit\b/m.test(script.powershell)).toBe(false);

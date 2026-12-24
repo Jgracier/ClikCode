@@ -39,7 +39,11 @@ import {
   windowsProbeScript, windowsRemoveOwnNodeScript, windowsSourceScript, windowsUninstallScript, windowsVerifyScript,
 } from './install-windows.js';
 
-const REMOTE_REPO_URL = 'https://github.com/Jgracier/ClikCode.git';
+/** ClikCode's public repository, hosted on ClikDeploy (read without a credential); GitHub holds a copy ClikDeploy pushes. */
+const REMOTE_REPO_URL = 'https://git.clikdeploy.com/cmpbg86ux0000yxhxk7dpod95/clikcode.git';
+/** Where a clone made before ClikCode moved to ClikDeploy points: still ClikCode's own, so the
+ * source step re-points it at REMOTE_REPO_URL instead of refusing it as another repository. */
+export const LEGACY_REPO_URL = 'https://github.com/Jgracier/ClikCode.git';
 const NODE_MIRROR = 'https://nodejs.org/dist';
 const MACPORTS_MIRROR = 'https://packages.macports.org';
 /** package.json `engines.node`. */
@@ -86,6 +90,8 @@ const OWN_NODE_BIN = '"$HOME/.local/share/clikcode/node/bin"';
 
 /** Tests point these at fixtures (a file:// repository, a local mirror). */
 function repoUrl(): string { return process.env.CLIKCODE_REMOTE_REPO_URL?.trim() || REMOTE_REPO_URL; }
+/** The host a failed fetch names: the repository's own, or the URL itself when it has none (a file:// fixture). */
+function repoHost(): string { try { return new URL(repoUrl()).host || repoUrl(); } catch { return repoUrl(); } }
 function nodeMirror(): string { return (process.env.CLIKCODE_REMOTE_NODE_MIRROR?.trim() || NODE_MIRROR).replace(/\/+$/, ''); }
 function macportsMirror(): string { return (process.env.CLIKCODE_REMOTE_MACPORTS_MIRROR?.trim() || MACPORTS_MIRROR).replace(/\/+$/, ''); }
 /** The pinned table; tests replace it (with the mirror) by JSON, as their archives are fakes. */
@@ -94,7 +100,7 @@ function macportsPins(): Readonly<Record<number, MacPortsNode>> {
   return json ? JSON.parse(json) as Record<number, MacPortsNode> : MACPORTS_NODE;
 }
 
-const INSTALL_STEPS = ['Checking the machine', 'Node.js', 'git', 'Getting ClikCode from GitHub', 'Building and installing', 'Checking the install'] as const;
+const INSTALL_STEPS = ['Checking the machine', 'Node.js', 'git', 'Getting ClikCode', 'Building and installing', 'Checking the install'] as const;
 export type InstallStep = typeof INSTALL_STEPS[number];
 
 export interface InstallReporter {
@@ -346,10 +352,11 @@ function macportsInstallScript(source: Extract<NodeSource, { kind: 'macports' }>
 }
 
 /** Clone, or bring the clone ClikCode made to `commit` (by default the
- * tip of GitHub main). That directory is ClikCode's own: whatever it holds
- * is reset to the target, local changes included. Refuses a directory that
- * is not that clone. Prints `before=` (its commit until now), `action=` and
- * `commit=` (the target it is at now). */
+ * tip of main). That directory is ClikCode's own: whatever it holds
+ * is reset to the target, local changes included. A clone of LEGACY_REPO_URL
+ * is re-pointed at `url` first. Refuses a directory that is not that clone.
+ * Prints `before=` (its commit until now), `action=` and `commit=` (the
+ * target it is at now). */
 export function sourceScript(url = repoUrl(), commit?: string): string {
   return [
     'set -eu',
@@ -358,9 +365,11 @@ export function sourceScript(url = repoUrl(), commit?: string): string {
     `src=${SHARE}/src`,
     `url=${shellQuote(url)}`,
     `want=${shellQuote(commit ?? '')}`,
+    `legacy=${shellQuote(LEGACY_REPO_URL)}`,
     'if [ -d "$src/.git" ]; then',
     '  cd "$src"',
     '  origin="$(git remote get-url origin 2>/dev/null || true)"',
+    '  if [ "$origin" = "$legacy" ] && [ "$url" != "$legacy" ]; then git remote set-url origin "$url"; origin="$url"; fi',
     '  [ "$origin" = "$url" ] || { echo "step-error=not-ours $origin"; exit 5; }',
     '  echo "before=$(git rev-parse HEAD 2>/dev/null || true)"',
     '  action=updated',
@@ -671,7 +680,7 @@ export const localRunner: ScriptRunner = (script, options) => new Promise((resol
 });
 
 /** The steps of updating the managed clone, wherever it is. */
-export const UPDATE_STEPS = ['Getting ClikCode from GitHub', 'Building and installing', 'Checking the install'] as const satisfies readonly InstallStep[];
+export const UPDATE_STEPS = ['Getting ClikCode', 'Building and installing', 'Checking the install'] as const satisfies readonly InstallStep[];
 
 interface Progress {
   begin(step: InstallStep): void;
@@ -706,9 +715,9 @@ export async function runManagedUpdate(
   const home = windows ? '~\\.local\\share\\clikcode\\src' : '~/.local/share/clikcode/src';
   const launcher = windows ? '~\\.local\\bin\\clikcode.cmd' : '~/.local/bin/clikcode';
   const fail = (step: InstallStep, message: string): Extract<InstallOutcome, { ok: false }> => ({ ok: false, step, message });
-  const source = 'Getting ClikCode from GitHub';
+  const source = 'Getting ClikCode';
   progress.begin(source);
-  const fetched = await run(windows ? windowsSourceScript(repoUrl(), options.commit) : sourceScript(repoUrl(), options.commit), { timeoutMs: STEP_TIMEOUT_MS });
+  const fetched = await run(windows ? windowsSourceScript(repoUrl(), options.commit, LEGACY_REPO_URL) : sourceScript(repoUrl(), options.commit), { timeoutMs: STEP_TIMEOUT_MS });
   const values = keyValues(fetched.stdout);
   if (fetched.code !== 0) {
     if (sshFailure(fetched)) return fail(source, sshFailureMessage(where, fetched));
@@ -716,7 +725,7 @@ export async function runManagedUpdate(
     if (said.startsWith('not-ours')) return fail(source, `${home} on ${where} is a checkout of ${said.slice(9) || 'another repository'}, not ${repoUrl()}; ClikCode will not touch it. Move it away, then try again.`);
     if (said === 'not-a-checkout') return fail(source, `${home} on ${where} exists and is not a git checkout; ClikCode will not touch it. Move it away, then try again.`);
     if (said.startsWith('unknown-commit') || (options.commit && said.startsWith('fetch'))) return fail(source, `${repoUrl()} has no commit ${options.commit} that ${where} could fetch. Push it to main, or name another commit.`);
-    return fail(source, `Getting ClikCode on ${where} failed: ${stepError(fetched)}. Check that it can reach github.com.`);
+    return fail(source, `Getting ClikCode on ${where} failed: ${stepError(fetched)}. Check that it can reach ${repoHost()}.`);
   }
   const to = values.get('commit') ?? '';
   const from = values.get('before') || undefined;

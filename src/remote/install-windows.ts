@@ -154,12 +154,13 @@ try {
 
 /** The Windows form of sourceScript: the same clone, or the clone brought to
  * `commit` (by default the tip of main), printing `before=`, `action=` and
- * `commit=`. Line endings are left as they are in the repository
+ * `commit=`. A clone of `legacy` (where ClikCode lived before) is re-pointed at `url`. Line endings are left as they are in the repository
  * (core.autocrlf=false: a CRLF lockfile fails `--frozen-lockfile`), and long
  * paths are on for the deep node_modules git never sees but a clean can. */
-export function windowsSourceScript(url: string, commit?: string): PowerShellScript {
+export function windowsSourceScript(url: string, commit?: string, legacy = ''): PowerShellScript {
   return lines(`
 $url = ${psQuote(url)}
+$legacy = ${psQuote(legacy)}
 $want = ${psQuote(commit ?? '')}`, String.raw`
 Use-OwnTools
 if (-not (Find-Tool 'git' @())) { Stop-Step 3 'git is missing' }
@@ -172,6 +173,7 @@ function G {
 if (Test-Path (Join-Path $src '.git')) {
   Set-Location $src
   $origin = (G remote get-url origin) -join ''
+  if ($legacy -and $origin -eq $legacy -and $url -ne $legacy) { G remote set-url origin $url | Out-Null; $origin = $url }
   if ($origin -ne $url) { Stop-Step 5 ('not-ours ' + $origin) }
   Write-Output ('before=' + ((G rev-parse HEAD) -join ''))
   $action = 'updated'

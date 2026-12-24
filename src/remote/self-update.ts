@@ -95,7 +95,7 @@ export function parseCommitArgument(args: string): string | undefined {
   return typed.toLowerCase();
 }
 
-/** Step lines: `✓ 1/3 Getting ClikCode from GitHub · updated at abc12345`. */
+/** Step lines: `✓ 1/3 Getting ClikCode · updated at abc12345`. */
 function stepReporter(line: (text: string) => void): InstallReporter {
   let current = 0;
   let total = 0;

@@ -70,9 +70,9 @@ describe('Update on this computer', () => {
 
   it('runs `clikcode update` of the ClikCode it runs, its lines as progress, its last line what it says', async () => {
     const lines: string[] = [];
-    const said = await runClikcodeUpdate({ node: process.execPath, entry: entry("if (process.argv[2] !== 'update') process.exit(9); console.log('✓ 1/3 Getting ClikCode from GitHub'); console.log('This ClikCode on box is built from a developer checkout (/src); run `git pull && pnpm run install-local` in /src.');"), env: {} }, (line) => lines.push(line));
+    const said = await runClikcodeUpdate({ node: process.execPath, entry: entry("if (process.argv[2] !== 'update') process.exit(9); console.log('✓ 1/3 Getting ClikCode'); console.log('This ClikCode on box is built from a developer checkout (/src); run `git pull && pnpm run install-local` in /src.');"), env: {} }, (line) => lines.push(line));
     expect(said).toMatch(/developer checkout.*git pull && pnpm run install-local/);
-    expect(lines[0]).toBe('✓ 1/3 Getting ClikCode from GitHub');
+    expect(lines[0]).toBe('✓ 1/3 Getting ClikCode');
   });
 
   it('rejects with the step that failed, and says when the ClikCode is too old to have the command', async () => {
