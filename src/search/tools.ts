@@ -10,11 +10,12 @@ import { readTurnActivities } from '../turn/turn-activities.js';
 import type { HarnessSession } from '../session/model.js';
 import { loadIndex } from '../session/state/index-file.js';
 import { stateDirectory } from '../session/store/paths.js';
-import { readSessionTranscript } from '../session/store/transcripts.js';
+import { cloneData } from '../session/store/data.js';
+import { readSessionTranscript, streamedTurn } from '../session/store/transcripts.js';
 import { readTurnChanges } from '../session/turn-changes.js';
 import { activeConversations } from './active.js';
 import { conversationGroups, conversationTitle, findConversation, type ConversationGroup } from './conversations.js';
-import { conversationView, type ConversationView } from './corpus.js';
+import { openConversationView, withConversationView, type ConversationView, type MessageDoc } from './corpus.js';
 import { parseQuery, parseSince, allWords, partialWordFloor, searchConversations, wordsIn, MAX_SNIPPETS, type ConversationHit } from './engine.js';
 import { ago, hitSnippets, mentionCount, parseAnchor, renderFullMessage, renderMessage, runsOn, shortId } from './format.js';
 import { formatElapsed } from '../harness/protocol/format.js';
@@ -167,56 +168,62 @@ const readTool: ConversationTool = {
     const found = findConversation(groups, id) ?? (anchor?.session ? findConversation(groups, anchor.session) : undefined);
     if (!found) return { text: `No conversation "${id}". Use an id from search_conversations or active_conversations.`, isError: true };
     const group = found.group;
-    const view = await conversationView(group);
-    const entries = view.entries;
-    const now = context.now ?? Date.now();
-    const newest = group.newest;
-    const header = `${maskSecrets(conversationTitle(newest))} — id ${shortId(group.id)} · ${runsOn({ provider: newest.provider ?? null, model: newest.model ?? null, ...(newest.nativeHarness ? { harness: newest.nativeHarness } : {}) })} · ${ago(group.updatedAtMs, now)} · ${view.mainLength} messages${entries.length > view.mainLength ? ` (+${entries.length - view.mainLength} in other branches, #${view.mainLength}–${entries.length - 1})` : ''}`;
-    if (!entries.length) return { text: `${header}\n(no saved messages)` };
-    const at = anchor ? resolveAnchor(anchor, group, view, groups) : undefined;
-    if (anchor && at === undefined) return { text: `${header}\nThere is no message ${String(args.at)} in it.`, isError: true };
-    if (at !== undefined && at >= entries.length) return { text: `${header}\nThere is no message ${at}; the last is ${entries.length - 1}.`, isError: true };
-    const maxChars = integer(args.maxChars, DEFAULT_READ_CHARS, 500, MAX_READ_CHARS);
-    if (args.full === true) {
-      const index = at ?? view.mainLength - 1;
-      return { text: [header, renderFullMessage(index, entries[index]!.message, Math.max(200, maxChars - header.length - 1))].join('\n') };
-    }
-    let from: number;
-    let to: number;
-    if (at !== undefined) {
-      from = Math.max(0, at - integer(args.before, 2, 1, 50));
-      to = Math.min(entries.length - 1, at + integer(args.after, 2, 1, 50));
-    } else {
-      to = Math.max(0, view.mainLength - 1);
-      from = Math.max(0, to - integer(args.before, 6, 1, 50) + 1);
-    }
-    const count = to - from + 1;
-    // The anchor's message gets a larger share: it is what was asked for.
-    const focusShare = at !== undefined ? Math.floor(maxChars * (count > 1 ? 0.45 : 0.9)) : 0;
-    const otherShare = Math.floor((maxChars - focusShare - header.length - 200) / Math.max(1, at !== undefined ? count - 1 : count));
-    const blocks: string[] = [];
-    const shortened: number[] = [];
-    for (let index = from; index <= to; index += 1) {
-      const entry = entries[index]!;
-      if (entry.forkAfter !== undefined) {
-        const branch = group.branches.find((item) => item.id === entry.sessionId);
-        const who = branch ? ` (${runsOn({ provider: branch.provider ?? null, model: branch.model ?? null, ...(branch.nativeHarness ? { harness: branch.nativeHarness } : {}) })})` : '';
-        blocks.push(entry.forkAfter < 0 ? `— another branch of it${who}, from the start —` : `— another branch of it${who}, continuing from #${entry.forkAfter} —`);
-      }
-      const rendered = renderMessage(index, entry.message, index === at ? focusShare : otherShare);
-      if (rendered.shortened) shortened.push(index);
-      blocks.push(rendered.text);
-    }
-    const more: string[] = [];
-    if (from > 0) more.push(`earlier: at=${from - 1}`);
-    if (to < entries.length - 1) more.push(`later: at=${to + 1}`);
-    const notes = [
-      ...(more.length ? [`(more — ${more.join(' · ')})`] : []),
-      ...(shortened.length ? [`(shortened: #${shortened.join(', #')}; at=N full=true reads one whole)`] : []),
-    ];
-    return { text: [header, `messages ${from}–${to}:`, ...blocks, ...notes].join('\n') };
+    return withConversationView(group, (view) => readAround(view, group, groups, anchor, args, context));
   },
 };
+
+/** read_conversation, with the conversation open: only the messages it shows are read. */
+async function readAround(view: ConversationView, group: ConversationGroup, groups: readonly ConversationGroup[], anchor: ReturnType<typeof parseAnchor>, args: Record<string, unknown>, context: ConversationToolContext): Promise<ConversationToolResult> {
+  const entries = view.entries;
+  const now = context.now ?? Date.now();
+  const newest = group.newest;
+  const header = `${maskSecrets(conversationTitle(newest))} — id ${shortId(group.id)} · ${runsOn({ provider: newest.provider ?? null, model: newest.model ?? null, ...(newest.nativeHarness ? { harness: newest.nativeHarness } : {}) })} · ${ago(group.updatedAtMs, now)} · ${view.mainLength} messages${entries.length > view.mainLength ? ` (+${entries.length - view.mainLength} in other branches, #${view.mainLength}–${entries.length - 1})` : ''}`;
+  if (!entries.length) return { text: `${header}\n(no saved messages)` };
+  const at = anchor ? resolveAnchor(anchor, group, view, groups) : undefined;
+  if (anchor && at === undefined) return { text: `${header}\nThere is no message ${String(args.at)} in it.`, isError: true };
+  if (at !== undefined && at >= entries.length) return { text: `${header}\nThere is no message ${at}; the last is ${entries.length - 1}.`, isError: true };
+  const maxChars = integer(args.maxChars, DEFAULT_READ_CHARS, 500, MAX_READ_CHARS);
+  if (args.full === true) {
+    const index = at ?? view.mainLength - 1;
+    return { text: [header, renderFullMessage(index, await view.doc(index), Math.max(200, maxChars - header.length - 1))].join('\n') };
+  }
+  let from: number;
+  let to: number;
+  if (at !== undefined) {
+    from = Math.max(0, at - integer(args.before, 2, 1, 50));
+    to = Math.min(entries.length - 1, at + integer(args.after, 2, 1, 50));
+  } else {
+    to = Math.max(0, view.mainLength - 1);
+    from = Math.max(0, to - integer(args.before, 6, 1, 50) + 1);
+  }
+  const count = to - from + 1;
+  // The anchor's message gets a larger share: it is what was asked for.
+  const focusShare = at !== undefined ? Math.floor(maxChars * (count > 1 ? 0.45 : 0.9)) : 0;
+  const otherShare = Math.floor((maxChars - focusShare - header.length - 200) / Math.max(1, at !== undefined ? count - 1 : count));
+  const blocks: string[] = [];
+  const shortened: number[] = [];
+  const docs = new Map<number, MessageDoc>();
+  await view.docs(Array.from({ length: to - from + 1 }, (_, offset) => from + offset), (position, doc) => docs.set(position, doc));
+  for (let index = from; index <= to; index += 1) {
+    const entry = entries[index]!;
+    if (entry.forkAfter !== undefined) {
+      const branch = group.branches.find((item) => item.id === entry.sessionId);
+      const who = branch ? ` (${runsOn({ provider: branch.provider ?? null, model: branch.model ?? null, ...(branch.nativeHarness ? { harness: branch.nativeHarness } : {}) })})` : '';
+      blocks.push(entry.forkAfter < 0 ? `— another branch of it${who}, from the start —` : `— another branch of it${who}, continuing from #${entry.forkAfter} —`);
+    }
+    const rendered = renderMessage(index, docs.get(index)!, index === at ? focusShare : otherShare);
+    if (rendered.shortened) shortened.push(index);
+    blocks.push(rendered.text);
+  }
+  const more: string[] = [];
+  if (from > 0) more.push(`earlier: at=${from - 1}`);
+  if (to < entries.length - 1) more.push(`later: at=${to + 1}`);
+  const notes = [
+    ...(more.length ? [`(more — ${more.join(' · ')})`] : []),
+    ...(shortened.length ? [`(shortened: #${shortened.join(', #')}; at=N full=true reads one whole)`] : []),
+  ];
+  return { text: [header, `messages ${from}–${to}:`, ...blocks, ...notes].join('\n') };
+}
 
 const activeTool: ConversationTool = {
   name: 'active_conversations',
@@ -308,22 +315,25 @@ function detailText(topic: PresentedTopic, which: string, now: number): string {
   return lines.join('\n');
 }
 
-async function hindsightMessages(session: HarnessSession, group: ConversationGroup): Promise<{ messages: HindsightMessage[]; pending?: HarnessSession['pendingTurn'] }> {
-  const view = await conversationView(group);
-  const transcript = await readSessionTranscript(session.id);
-  const raw = transcript.messages ?? [];
+/** This chat's messages as hindsight shows them -- what each said, who answered, its tool labels -- read from its
+ * index (message-index.ts) without the tool calls' output, and its running turn. */
+async function hindsightMessages(session: HarnessSession, view: ConversationView): Promise<{ messages: HindsightMessage[]; pending?: HarnessSession['pendingTurn'] }> {
+  const chat = view.chat(session.id);
   const positions = view.positions.get(session.id);
-  return {
-    // The running turn lives on the transcript. The index row does not carry it.
-    pending: transcript.pendingTurn ?? session.pendingTurn,
-    messages: raw.map((message, local) => ({
-      index: positions?.[local] ?? local,
-      role: message.role,
-      content: message.content ?? '',
-      ...(message.origin ? { origin: { ...(message.origin.harness ? { harness: message.origin.harness } : {}), provider: message.origin.provider, model: message.origin.model } } : {}),
-      ...(message.role === 'assistant' ? { tools: readTurnActivities(message.activities, (message.content ?? '').length).map((activity) => activity.event.label).filter(Boolean) } : {}),
-    })),
-  };
+  const messages: HindsightMessage[] = [];
+  if (chat) {
+    await chat.details(chat.messages.map((_, local) => local), (local, content, extra) => {
+      const role = chat.messages[local]!.role;
+      messages.push({
+        index: positions?.[local] ?? local, role, content,
+        ...(extra.origin ? { origin: { ...(extra.origin.harness ? { harness: extra.origin.harness } : {}), provider: extra.origin.provider, model: extra.origin.model } } : {}),
+        ...(role === 'assistant' ? { tools: extra.tools ?? [] } : {}),
+      });
+    });
+  }
+  // The running turn lives on the transcript. The index row does not carry it.
+  const stored = chat ? await streamedTurn(session.id, await chat.pendingTurn()) : undefined;
+  return { pending: stored ? cloneData(stored) : session.pendingTurn, messages };
 }
 
 /** One subagent of this chat, read from where its harness keeps it (worker/read-subagent.ts:
@@ -398,129 +408,148 @@ const hindsightTool: ConversationTool = {
     const wanted = context.currentSessionId.toLowerCase();
     const session = found.group.branches.find((item) => item.id.toLowerCase() === wanted) ?? found.branch ?? found.group.newest;
     if (agentId) return subagentRecord(session, agentId, integer(args.maxChars, DEFAULT_READ_CHARS, 500, MAX_READ_CHARS));
-    const loaded = await hindsightMessages(session, found.group);
-    const messages = loaded.messages;
-    const index = await loadIndex();
-    const records = await readTurnChanges(stateDirectory(), session.id);
-    const pendingTurn = loaded.pending;
-    const pending = pendingTurn?.prompt?.trim()
-      ? {
-          prompt: pendingTurn.prompt,
-          startedAt: pendingTurn.startedAt,
-          tools: readTurnActivities(pendingTurn.activities, (pendingTurn.response ?? '').length).map((activity) => activity.event.label).filter(Boolean),
-          steers: (pendingTurn.steers ?? []).map((steer) => steer.text),
+    // Open for the call: what it shows is read from it, never the whole chat held.
+    const view = await openConversationView(found.group);
+    try {
+      const loaded = await hindsightMessages(session, view);
+      const messages = loaded.messages;
+      const index = await loadIndex();
+      const records = await readTurnChanges(stateDirectory(), session.id);
+      const pendingTurn = loaded.pending;
+      const pending = pendingTurn?.prompt?.trim()
+        ? {
+            prompt: pendingTurn.prompt,
+            startedAt: pendingTurn.startedAt,
+            tools: readTurnActivities(pendingTurn.activities, (pendingTurn.response ?? '').length).map((activity) => activity.event.label).filter(Boolean),
+            steers: (pendingTurn.steers ?? []).map((steer) => steer.text),
+          }
+        : undefined;
+      const originFallback = runsOn({ provider: session.provider ?? null, model: session.model ?? null, ...(session.nativeHarness ? { harness: session.nativeHarness } : {}) });
+      const presented = presentTopics(messages, { ...(pending ? { pending } : {}), records, originFallback });
+      const account = accountPhrase(session, index?.accounts ?? []);
+      const header = [
+        `${maskSecrets(conversationTitle(session))} — id ${shortId(found.group.id)}`,
+        originFallback,
+        ...(account ? [account] : []),
+      ].join(' · ');
+      const note = 'This is the stored chat, not the current tree.';
+      if (query) {
+        const parsed = parseQuery(query);
+        // Each message's text is read once, in order, and let go: what is kept is where it matched.
+        const byIndex = new Map(messages.map((message) => [message.index, message]));
+        const exact: Array<{ message: HindsightMessage; at: number }> = [];
+        // Not word for word: the messages holding the query's words in any order, most words first (every word of a short query, at
+        // least half of a long one). A long description of a subject almost never appears as one phrase. Only when none has the phrase.
+        const worded: Array<{ message: HindsightMessage; words: ReturnType<typeof wordsIn> }> = [];
+        if (parsed) {
+          await view.docs(byIndex.keys(), (position, doc) => {
+            const message = byIndex.get(position)!;
+            const at = doc.text.search(parsed.phrase);
+            if (at >= 0) exact.push({ message, at });
+            else if (!exact.length) {
+              const words = wordsIn(doc.text, parsed);
+              if (words.count >= partialWordFloor(parsed)) worded.push({ message, words });
+            }
+          });
         }
-      : undefined;
-    const originFallback = runsOn({ provider: session.provider ?? null, model: session.model ?? null, ...(session.nativeHarness ? { harness: session.nativeHarness } : {}) });
-    const presented = presentTopics(messages, { ...(pending ? { pending } : {}), records, originFallback });
-    const account = accountPhrase(session, index?.accounts ?? []);
-    const header = [
-      `${maskSecrets(conversationTitle(session))} — id ${shortId(found.group.id)}`,
-      originFallback,
-      ...(account ? [account] : []),
-    ].join(' · ');
-    const note = 'This is the stored chat, not the current tree.';
-    if (query) {
-      const parsed = parseQuery(query);
-      const view = await conversationView(found.group);
-      const textOf = (message: HindsightMessage): string => view.entries[message.index]?.message.text ?? message.content;
-      const lineAt = (message: HindsightMessage, at: number): { index: number; line: string } => {
-        const doc = view.entries[message.index]?.message;
-        return { index: message.index, line: doc ? snippetLine(message.index, doc, Math.max(0, at)) : `#${message.index} ${message.role}: ${oneLine(message.content, 160)}` };
-      };
-      const phraseAt = (message: HindsightMessage): number => { if (!parsed) return -1; parsed.phrase.lastIndex = 0; return textOf(message).search(parsed.phrase); };
-      const exact = messages.filter((message) => phraseAt(message) >= 0);
-      const exactLines = exact.slice(0, QUERY_CAP).map((message) => lineAt(message, phraseAt(message)));
-      // Not word for word: the messages holding the query's words in any order, most words first (every word of a short query, at
-      // least half of a long one). A long description of a subject almost never appears as one phrase.
-      const worded = exact.length || !parsed ? [] : messages
-        .map((message) => ({ message, words: wordsIn(textOf(message), parsed) }))
-        .filter((hit) => hit.words.count >= partialWordFloor(parsed))
-        .sort((left, right) => right.words.count - left.words.count || right.message.index - left.message.index);
-      const wordedLines = worded.slice(0, QUERY_CAP).map((hit) => lineAt(hit.message, hit.words.offset));
-      // In meaning: what the words missed. Exact matches always come first.
-      const vector = await queryVector(query);
-      let related: { index: number; line: string }[] = [];
-      if (vector) {
-        await catchUp(found.group);
-        const numbers = new Set(messages.map((message) => message.index));
-        const matched = new Set([...exact.map((message) => message.index), ...wordedLines.map((line) => line.index)]);
-        related = (await semanticMatches(found.group, view, vector.vector, vector.embedderId, { limit: RELATED_CAP * 2 }))
-          .filter((match) => numbers.has(match.position) && !matched.has(match.position))
-          .slice(0, RELATED_CAP)
-          .map((match) => ({ index: match.position, line: snippetLine(match.position, view.entries[match.position]!.message, match.offset, 0, 160) }));
+        if (exact.length) worded.length = 0;
+        worded.sort((left, right) => right.words.count - left.words.count || right.message.index - left.message.index);
+        const shownExact = exact.slice(0, QUERY_CAP);
+        const shownWorded = worded.slice(0, QUERY_CAP);
+        const docs = new Map<number, MessageDoc>();
+        await view.docs([...shownExact, ...shownWorded].map((hit) => hit.message.index), (position, doc) => docs.set(position, doc));
+        const lineAt = (message: HindsightMessage, at: number): { index: number; line: string } => {
+          const doc = docs.get(message.index);
+          return { index: message.index, line: doc ? snippetLine(message.index, doc, Math.max(0, at)) : `#${message.index} ${message.role}: ${oneLine(message.content, 160)}` };
+        };
+        const exactLines = shownExact.map((hit) => lineAt(hit.message, hit.at));
+        const wordedLines = shownWorded.map((hit) => lineAt(hit.message, hit.words.offset));
+        // In meaning: what the words missed. Exact matches always come first.
+        const vector = await queryVector(query);
+        let related: { index: number; line: string }[] = [];
+        if (vector) {
+          await catchUp(found.group);
+          const numbers = new Set(messages.map((message) => message.index));
+          const matched = new Set([...exact.map((hit) => hit.message.index), ...wordedLines.map((line) => line.index)]);
+          const picked = (await semanticMatches(found.group, view, vector.vector, vector.embedderId, { limit: RELATED_CAP * 2 }))
+            .filter((match) => numbers.has(match.position) && !matched.has(match.position))
+            .slice(0, RELATED_CAP);
+          const near = new Map<number, MessageDoc>();
+          await view.docs(picked.map((match) => match.position), (position, doc) => near.set(position, doc));
+          related = picked.map((match) => ({ index: match.position, line: snippetLine(match.position, near.get(match.position)!, match.offset, 0, 160) }));
+        }
+        void backfill();
+        if (!exactLines.length && !wordedLines.length && !related.length) return { text: maskSecrets(`${header}\n"${oneLine(query, 80)}" does not come up in this chat.\n${note}`) };
+        // Index is the topic's back number: 0 the latest, 1 the one before.
+        const topics = [presented.current, ...[...presented.earlier].reverse()];
+        const lines = [header];
+        if (exactLines.length) {
+          lines.push(`"${oneLine(query, 80)}" in this chat:`, ...byTopic(exactLines, topics));
+          if (exact.length > exactLines.length) lines.push(`(${exact.length - exactLines.length} more)`);
+        } else if (wordedLines.length) {
+          const every = worded[0]!.words.count === allWords(parsed!);
+          lines.push(`"${oneLine(query, 80)}" is not in this chat word for word; messages with ${every ? 'every one of its words' : 'most of its words'}, most first:`, ...byTopic(wordedLines, topics));
+          if (worded.length > wordedLines.length) lines.push(`(${worded.length - wordedLines.length} more)`);
+        } else lines.push(`"${oneLine(query, 80)}" does not come up word for word in this chat.`);
+        if (related.length) lines.push('Related in meaning:', ...byTopic(related, topics));
+        lines.push(note);
+        return { text: maskSecrets(lines.join('\n')) };
       }
-      void backfill();
-      if (!exactLines.length && !wordedLines.length && !related.length) return { text: maskSecrets(`${header}\n"${oneLine(query, 80)}" does not come up in this chat.\n${note}`) };
-      // Index is the topic's back number: 0 the latest, 1 the one before.
-      const topics = [presented.current, ...[...presented.earlier].reverse()];
+      if (reading) {
+        const anchor = args.at === undefined || args.at === null || args.at === '' ? undefined : parseAnchor(args.at);
+        if (args.at !== undefined && args.at !== null && args.at !== '' && !anchor) return { text: `Cannot read at="${String(args.at)}". Use a message number or an anchor like "6e647d75:14".`, isError: true };
+        const numbers = new Set(messages.map((message) => message.index));
+        let at = anchor ? resolveAnchor(anchor, found.group, view, await conversationGroups()) : undefined;
+        if (anchor && (at === undefined || !numbers.has(at))) return { text: `${header}\nThere is no message ${String(args.at)} in this chat.`, isError: true };
+        let from = fromArg ?? at ?? toArg!;
+        let to = toArg ?? at ?? fromArg!;
+        if (from > to) [from, to] = [to, from];
+        if (!numbers.has(from) || !numbers.has(to)) return { text: `${header}\nMessages ${from}–${to} are not both in this chat. A topic's from and to are the numbers hindsight listed.`, isError: true };
+        const maxChars = integer(args.maxChars, DEFAULT_READ_CHARS, 500, MAX_READ_CHARS);
+        const picked = messages.filter((message) => message.index >= from && message.index <= to);
+        if (!picked.length) return { text: `${header}\nMessages ${from}–${to} are not in this chat.`, isError: true };
+        if (args.full === true) {
+          const index = at ?? picked[0]!.index;
+          if (!view.entries[index]) return { text: `${header}\nThere is no message ${index} in this chat.`, isError: true };
+          return { text: [header, 'Stored transcript. A compacted span is the summary that replaced it.', renderFullMessage(index, await view.doc(index), Math.max(200, maxChars - header.length - 80)), note].join('\n') };
+        }
+        const shown = picked.slice(0, READ_CAP);
+        const share = Math.max(200, Math.floor((maxChars - header.length - 200) / shown.length));
+        const docs = new Map<number, MessageDoc>();
+        await view.docs(shown.map((message) => message.index), (position, doc) => docs.set(position, doc));
+        const blocks = shown.map((message) => {
+          const entry = docs.get(message.index);
+          return entry ? renderMessage(message.index, entry, share).text : `[#${message.index} ${message.role}] ${oneLine(message.content, share)}`;
+        });
+        const tail = shown.length < picked.length ? [`(stopped at #${shown.at(-1)!.index}; the range runs to #${picked.at(-1)!.index})`] : [];
+        const first = shown[0]!.index;
+        const last = shown.at(-1)!.index;
+        return { text: [header, `Stored messages ${first}–${last}. A compacted span is the summary that replaced it.`, ...blocks, ...tail, note].join('\n') };
+      }
+      const earlier = topicsBefore(presented.earlier, beforeMs).reverse();
+      const dropped = beforeMs !== undefined ? presented.earlier.length - earlier.length : 0;
+      if (back !== undefined && back > 0) {
+        const chosen = earlier[back - 1];
+        if (!chosen) {
+          const howMany = earlier.length;
+          return { text: `${header}\nThis chat has ${howMany} earlier topic${howMany === 1 ? '' : 's'}${dropped ? ` from before ${args.before}` : ''}. back=${back} is before the start.`, isError: true };
+        }
+        const which = `Topic back ${back} of ${earlier.length}`;
+        return { text: maskSecrets(`${header}\n${detailText(chosen, which, now)}\n${note}`) };
+      }
+      const shown = earlier.slice(0, LIST_CAP);
       const lines = [header];
-      if (exactLines.length) {
-        lines.push(`"${oneLine(query, 80)}" in this chat:`, ...byTopic(exactLines, topics));
-        if (exact.length > exactLines.length) lines.push(`(${exact.length - exactLines.length} more)`);
-      } else if (wordedLines.length) {
-        const every = worded[0]!.words.count === allWords(parsed!);
-        lines.push(`"${oneLine(query, 80)}" is not in this chat word for word; messages with ${every ? 'every one of its words' : 'most of its words'}, most first:`, ...byTopic(wordedLines, topics));
-        if (worded.length > wordedLines.length) lines.push(`(${worded.length - wordedLines.length} more)`);
-      } else lines.push(`"${oneLine(query, 80)}" does not come up word for word in this chat.`);
-      if (related.length) lines.push('Related in meaning:', ...byTopic(related, topics));
+      if (presented.current) lines.push(detailText(presented.current, presented.current.status === 'in progress' ? 'Topic in progress' : 'Latest topic', now));
+      else lines.push('Latest: none.');
+      if (!shown.length) lines.push(dropped ? `No earlier topic is from before ${args.before}.` : 'No earlier topic.');
+      else {
+        lines.push(`Earlier, newest first${dropped ? `, from before ${args.before}` : ''} (hindsight(back=1) opens the one just before this):`);
+        shown.forEach((topic, index) => lines.push(`${index + 1}. ${listRow(topic, now)}`));
+        if (earlier.length > shown.length) lines.push(`(${earlier.length - shown.length} more; hindsight(back=${shown.length + 1}) reaches the next)`);
+      }
       lines.push(note);
       return { text: maskSecrets(lines.join('\n')) };
-    }
-    if (reading) {
-      const anchor = args.at === undefined || args.at === null || args.at === '' ? undefined : parseAnchor(args.at);
-      if (args.at !== undefined && args.at !== null && args.at !== '' && !anchor) return { text: `Cannot read at="${String(args.at)}". Use a message number or an anchor like "6e647d75:14".`, isError: true };
-      const view = await conversationView(found.group);
-      const numbers = new Set(messages.map((message) => message.index));
-      let at = anchor ? resolveAnchor(anchor, found.group, view, await conversationGroups()) : undefined;
-      if (anchor && (at === undefined || !numbers.has(at))) return { text: `${header}\nThere is no message ${String(args.at)} in this chat.`, isError: true };
-      let from = fromArg ?? at ?? toArg!;
-      let to = toArg ?? at ?? fromArg!;
-      if (from > to) [from, to] = [to, from];
-      if (!numbers.has(from) || !numbers.has(to)) return { text: `${header}\nMessages ${from}–${to} are not both in this chat. A topic's from and to are the numbers hindsight listed.`, isError: true };
-      const maxChars = integer(args.maxChars, DEFAULT_READ_CHARS, 500, MAX_READ_CHARS);
-      const picked = messages.filter((message) => message.index >= from && message.index <= to);
-      if (!picked.length) return { text: `${header}\nMessages ${from}–${to} are not in this chat.`, isError: true };
-      if (args.full === true) {
-        const index = at ?? picked[0]!.index;
-        const entry = view.entries[index]?.message;
-        if (!entry) return { text: `${header}\nThere is no message ${index} in this chat.`, isError: true };
-        return { text: [header, 'Stored transcript. A compacted span is the summary that replaced it.', renderFullMessage(index, entry, Math.max(200, maxChars - header.length - 80)), note].join('\n') };
-      }
-      const shown = picked.slice(0, READ_CAP);
-      const share = Math.max(200, Math.floor((maxChars - header.length - 200) / shown.length));
-      const blocks = shown.map((message) => {
-        const entry = view.entries[message.index]?.message;
-        return entry ? renderMessage(message.index, entry, share).text : `[#${message.index} ${message.role}] ${oneLine(message.content, share)}`;
-      });
-      const tail = shown.length < picked.length ? [`(stopped at #${shown.at(-1)!.index}; the range runs to #${picked.at(-1)!.index})`] : [];
-      const first = shown[0]!.index;
-      const last = shown.at(-1)!.index;
-      return { text: [header, `Stored messages ${first}–${last}. A compacted span is the summary that replaced it.`, ...blocks, ...tail, note].join('\n') };
-    }
-    const earlier = topicsBefore(presented.earlier, beforeMs).reverse();
-    const dropped = beforeMs !== undefined ? presented.earlier.length - earlier.length : 0;
-    if (back !== undefined && back > 0) {
-      const chosen = earlier[back - 1];
-      if (!chosen) {
-        const howMany = earlier.length;
-        return { text: `${header}\nThis chat has ${howMany} earlier topic${howMany === 1 ? '' : 's'}${dropped ? ` from before ${args.before}` : ''}. back=${back} is before the start.`, isError: true };
-      }
-      const which = `Topic back ${back} of ${earlier.length}`;
-      return { text: maskSecrets(`${header}\n${detailText(chosen, which, now)}\n${note}`) };
-    }
-    const shown = earlier.slice(0, LIST_CAP);
-    const lines = [header];
-    if (presented.current) lines.push(detailText(presented.current, presented.current.status === 'in progress' ? 'Topic in progress' : 'Latest topic', now));
-    else lines.push('Latest: none.');
-    if (!shown.length) lines.push(dropped ? `No earlier topic is from before ${args.before}.` : 'No earlier topic.');
-    else {
-      lines.push(`Earlier, newest first${dropped ? `, from before ${args.before}` : ''} (hindsight(back=1) opens the one just before this):`);
-      shown.forEach((topic, index) => lines.push(`${index + 1}. ${listRow(topic, now)}`));
-      if (earlier.length > shown.length) lines.push(`(${earlier.length - shown.length} more; hindsight(back=${shown.length + 1}) reaches the next)`);
-    }
-    lines.push(note);
-    return { text: maskSecrets(lines.join('\n')) };
+    } finally { await view.close(); }
   },
 };
 

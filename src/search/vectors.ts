@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { sessionsDirectory, safeRecordFileName } from '../session/store/paths.js';
 import { tryLease } from '../session/store/locks.js';
 import type { ConversationGroup } from './conversations.js';
-import { conversationView, type ConversationView, type MessageDoc } from './corpus.js';
+import { withConversationView, type ConversationView, type MessageDoc } from './corpus.js';
 import type { Embedder } from './embedder.js';
 import { check, fallback, swallowed } from '../runtime/lifecycle-log.js';
 
@@ -211,65 +211,90 @@ export function resetVectorCache(): void { loaded.clear(); loadedBytes = 0; }
 /** What indexing did: chunks embedded now, and whether any are left. */
 export interface IndexResult { embedded: number; pending: number; skipped?: 'busy' | 'failed' }
 
+/** The conversation's messages whose chunks `have` lacks, newest first: each message's last place in the conversation
+ * (its text in several places is embedded once) and the missing chunks' offsets. Each message's text is read once and
+ * let go: an unembedded conversation's chunks are not all held at once. */
+async function missingChunks(view: ConversationView, have: Loaded): Promise<{ messages: Array<{ position: number; offsets: Set<number> }>; chunks: number }> {
+  const seen = new Set<string>();
+  const latest: number[] = [];
+  for (let position = view.entries.length - 1; position >= 0; position -= 1) {
+    const fingerprint = view.entries[position]!.message.fingerprint;
+    if (seen.has(fingerprint)) continue;
+    seen.add(fingerprint);
+    latest.push(position);
+  }
+  const lacking = new Map<number, Set<number>>();
+  let chunks = 0;
+  await view.docs(latest, (position, message) => {
+    const offsets = new Set(chunkMessage(message).filter((chunk) => !have.records.has(recordKey(message.fingerprint, chunk.offset))).map((chunk) => chunk.offset));
+    if (!offsets.size) return;
+    lacking.set(position, offsets);
+    chunks += offsets.size;
+  });
+  return { messages: latest.filter((position) => lacking.has(position)).map((position) => ({ position, offsets: lacking.get(position)! })), chunks };
+}
+
 /** Embed what this conversation's file lacks, newest messages first, until
  * `deadline` (ms since epoch). Never re-embeds a key the file has. */
-export async function indexConversation(group: ConversationGroup, embedder: Embedder, options: { deadline?: number; now?: number; view?: ConversationView } = {}): Promise<IndexResult> {
-  const view = options.view ?? await conversationView(group);
-  const file = vectorFilePath(group.id);
-  const missing = (have: Loaded): Array<{ position: number; chunk: Chunk; message: MessageDoc }> => {
-    const out: Array<{ position: number; chunk: Chunk; message: MessageDoc }> = [];
-    const seen = new Set<string>();
-    for (let position = view.entries.length - 1; position >= 0; position -= 1) {
-      const message = view.entries[position]!.message;
-      if (seen.has(message.fingerprint)) continue;
-      seen.add(message.fingerprint);
-      for (const chunk of chunkMessage(message)) {
-        if (!have.records.has(recordKey(message.fingerprint, chunk.offset))) out.push({ position, chunk, message });
+export async function indexConversation(group: ConversationGroup, embedder: Embedder, options: { deadline?: number; now?: number } = {}): Promise<IndexResult> {
+  return withConversationView(group, async (view) => {
+    const file = vectorFilePath(group.id);
+    const before = await load(file);
+    const lacking = await missingChunks(view, before);
+    if (before.embedder === embedder.id && !lacking.chunks) return { embedded: 0, pending: 0 };
+    await mkdir(join(file, '..'), { recursive: true });
+    const lease = await tryLease(`${file}.lock`);
+    if (!lease) return { embedded: 0, pending: lacking.chunks, skipped: 'busy' };
+    try {
+      let have = await load(file);
+      if (have.embedder !== embedder.id) {
+        await writeFile(file, `${JSON.stringify({ embedder: embedder.id, dims: embedder.dims } satisfies Header)}\n`);
+        have = await load(file);
       }
-    }
-    return out;
-  };
-  const before = await load(file);
-  if (before.embedder === embedder.id && !missing(before).length) return { embedded: 0, pending: 0 };
-  await mkdir(join(file, '..'), { recursive: true });
-  const lease = await tryLease(`${file}.lock`);
-  if (!lease) return { embedded: 0, pending: missing(before).length, skipped: 'busy' };
-  try {
-    let have = await load(file);
-    if (have.embedder !== embedder.id) {
-      await writeFile(file, `${JSON.stringify({ embedder: embedder.id, dims: embedder.dims } satisfies Header)}\n`);
-      have = await load(file);
-    }
-    const todo = missing(have);
-    const sessions = new Map(group.branches.map((branch) => [branch.id, branch]));
-    const at = new Date(Math.min(options.now ?? Date.now(), Number.isFinite(group.updatedAtMs) ? group.updatedAtMs : Number.POSITIVE_INFINITY)).toISOString();
-    let embedded = 0;
-    for (let start = 0; start < todo.length; start += WRITE_BATCH) {
-      if (options.deadline !== undefined && Date.now() > options.deadline) break;
-      const batch = todo.slice(start, start + WRITE_BATCH);
-      let vectors: Float32Array[];
-      try { vectors = await embedder.embed(batch.map((item) => item.chunk.text), 'passage'); }
-      catch (error) { swallowed('search/vectors', error); return { embedded, pending: todo.length - embedded, skipped: 'failed' }; }
-      const lines = batch.map((item, index) => {
-        const entry = view.entries[item.position]!;
-        const chat = sessions.get(entry.sessionId) ?? group.newest;
-        const record: VectorRecord = {
-          fingerprint: item.message.fingerprint, offset: item.chunk.offset, length: item.chunk.length,
-          conversation: group.id, session: entry.sessionId, index: entry.index, message: item.position, role: item.message.role, at,
-          ...(chat.workspace ? { workspace: chat.workspace } : {}),
-          ...(chat.nativeHarness ? { harness: chat.nativeHarness } : {}),
-          ...(chat.provider ? { provider: chat.provider } : {}),
-          ...(chat.model ? { model: chat.model } : {}),
-          ...quantize(vectors[index]!),
-        };
-        return JSON.stringify(record);
-      });
-      if (!(await lease.held())) break;
-      await appendFile(file, `${lines.join('\n')}\n`);
-      embedded += batch.length;
-    }
-    return { embedded, pending: todo.length - embedded };
-  } finally { await lease.release(); }
+      // Another process may have embedded some since: what is missing is worked out again from what the file holds now.
+      const todo = have === before ? lacking : await missingChunks(view, have);
+      const sessions = new Map(group.branches.map((branch) => [branch.id, branch]));
+      const at = new Date(Math.min(options.now ?? Date.now(), Number.isFinite(group.updatedAtMs) ? group.updatedAtMs : Number.POSITIVE_INFINITY)).toISOString();
+      let embedded = 0;
+      // A few messages at a time, newest first: their text read again, their missing chunks embedded and appended.
+      for (let next = 0; next < todo.messages.length;) {
+        if (options.deadline !== undefined && Date.now() > options.deadline) break;
+        const picked: typeof todo.messages = [];
+        for (let count = 0; next < todo.messages.length && (!picked.length || count + todo.messages[next]!.offsets.size <= WRITE_BATCH); next += 1) {
+          picked.push(todo.messages[next]!);
+          count += todo.messages[next]!.offsets.size;
+        }
+        const docs = new Map<number, MessageDoc>();
+        await view.docs(picked.map((item) => item.position), (position, doc) => docs.set(position, doc));
+        const items = picked.flatMap(({ position, offsets }) => chunkMessage(docs.get(position)!).filter((chunk) => offsets.has(chunk.offset)).map((chunk) => ({ position, chunk, message: docs.get(position)! })));
+        for (let start = 0; start < items.length; start += WRITE_BATCH) {
+          if (options.deadline !== undefined && Date.now() > options.deadline) return { embedded, pending: todo.chunks - embedded };
+          const batch = items.slice(start, start + WRITE_BATCH);
+          let vectors: Float32Array[];
+          try { vectors = await embedder.embed(batch.map((item) => item.chunk.text), 'passage'); }
+          catch (error) { swallowed('search/vectors', error); return { embedded, pending: todo.chunks - embedded, skipped: 'failed' }; }
+          const lines = batch.map((item, index) => {
+            const entry = view.entries[item.position]!;
+            const chat = sessions.get(entry.sessionId) ?? group.newest;
+            const record: VectorRecord = {
+              fingerprint: item.message.fingerprint, offset: item.chunk.offset, length: item.chunk.length,
+              conversation: group.id, session: entry.sessionId, index: entry.index, message: item.position, role: item.message.role, at,
+              ...(chat.workspace ? { workspace: chat.workspace } : {}),
+              ...(chat.nativeHarness ? { harness: chat.nativeHarness } : {}),
+              ...(chat.provider ? { provider: chat.provider } : {}),
+              ...(chat.model ? { model: chat.model } : {}),
+              ...quantize(vectors[index]!),
+            };
+            return JSON.stringify(record);
+          });
+          if (!(await lease.held())) return { embedded, pending: todo.chunks - embedded };
+          await appendFile(file, `${lines.join('\n')}\n`);
+          embedded += batch.length;
+        }
+      }
+      return { embedded, pending: todo.chunks - embedded };
+    } finally { await lease.release(); }
+  });
 }
 
 /** A message that is near the query in meaning: its number, and its best chunk. */

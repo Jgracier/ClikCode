@@ -4,7 +4,7 @@
 import type { TranscriptMessage } from '../session/model.js';
 import { quiet } from '../runtime/lifecycle-log.js';
 import { conversationGroups, findConversation } from './conversations.js';
-import { conversationView } from './corpus.js';
+import { withConversationView } from './corpus.js';
 import { oneLine, presentTopics, rangeLabel, type HindsightMessage, type PresentedTopic } from './hindsight.js';
 
 /** About 1k tokens. */
@@ -190,7 +190,7 @@ export async function topicContents(session: { id: string; messages?: readonly T
   const positions = await (async () => {
     const found = findConversation(await conversationGroups(), session.id);
     if (!found) return undefined;
-    return (await conversationView(found.group)).positions.get(session.id);
+    return withConversationView(found.group, async (view) => view.positions.get(session.id));
   })().catch(quiet('search/topic-contents'));
   const messages: HindsightMessage[] = [];
   raw.forEach((message, local) => {

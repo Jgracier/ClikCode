@@ -14,8 +14,10 @@ export const MAX_LINE_BYTES = 0x1fffffe8;
 
 /** Each whole line in [from, to) of the file, in order: its text, or undefined for one too long to hold.
  * Returns where the last whole line ends; a last line with no newline yet (an append in progress, a torn
- * write) is not passed, and is read from there next time. */
-export async function readLines(handle: FileHandle, from: number, to: number, onLine: (line: string | undefined) => void): Promise<number> {
+ * write) is not passed, and is read from there next time. `afterChunk` is awaited after the lines of each
+ * part read, with where the last whole line so far ends: a reader that writes out what the lines made holds
+ * one part's worth. */
+export async function readLines(handle: FileHandle, from: number, to: number, onLine: (line: string | undefined) => void, afterChunk?: (end: number) => Promise<void>): Promise<number> {
   let carry: Buffer[] = [];
   let carried = 0;
   let lineStart = from;
@@ -41,6 +43,7 @@ export async function readLines(handle: FileHandle, from: number, to: number, on
       carried += rest.length;
     }
     at += bytesRead;
+    await afterChunk?.(lineStart);
   }
   return lineStart;
 }

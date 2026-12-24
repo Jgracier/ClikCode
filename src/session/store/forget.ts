@@ -2,7 +2,8 @@
  * and removing all of it when the conversation is deleted.
  *
  * Deleting a chat used to remove its row and transcript only. The agent
- * loop's own history (sessions/<id>/harness.jsonl), its file checkpoints for
+ * loop's own history (sessions/<id>/harness.jsonl; the same directory holds
+ * search's copy of its messages, search-index, and its vectors), its file checkpoints for
  * /undo (checkpoints/<id>), the turn-change log (turn-changes/<id>.json) and
  * the turn-change log stayed behind: 176 of 178 harness histories and 135 of 136
  * checkpoint directories on one machine belonged to chats long gone. */
@@ -29,6 +30,8 @@ function artifactPaths(id: string): string[] {
   ];
   if (segment && segment !== '.' && segment !== '..') paths.push(join(root, 'checkpoints', segment));
   if (/^[A-Za-z0-9._-]{1,128}$/.test(id) && id !== '.' && id !== '..') paths.push(join(sessionsDirectory(), id));
+  // Its derived files by its record name (search/message-index.ts, search/vectors.ts): the same directory unless the id is not a plain file name.
+  if (record !== id) paths.push(join(sessionsDirectory(), record));
   return paths;
 }
 

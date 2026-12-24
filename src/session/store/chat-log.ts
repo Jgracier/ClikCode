@@ -95,7 +95,6 @@ export function resetChatLogCache(): void {
   cache.clear();
   pendingCache.clear();
   logged.clear();
-  reportedDamage.clear();
 }
 
 function deepFreeze(value: unknown): void {
@@ -115,7 +114,9 @@ const GEN_PREFIX_BYTES = 64;
 
 interface Building {
   gen: string; foreign: boolean; hasMessages: boolean;
-  pending: PendingTurn | undefined; legacy: LegacyBase | undefined; skipped: number;
+  /** The journal as the records read left it, and whether any of them set it. */
+  pending: PendingTurn | undefined; pendingRead?: boolean;
+  legacy: LegacyBase | undefined; skipped: number;
   /** Takes each message the log adds, in order: kept (loadChatLog), or handed on and let go (streamChatLog). */
   add: (message: TranscriptMessage) => void;
 }
@@ -141,7 +142,10 @@ function applyLine(into: Building, line: string, header: boolean): void {
     into.hasMessages = true;
     for (const message of record.add) if (message && typeof message === 'object') into.add(message);
   }
-  if (record.p !== undefined) into.pending = record.p && typeof record.p === 'object' ? record.p : undefined;
+  if (record.p !== undefined) {
+    into.pending = record.p && typeof record.p === 'object' ? record.p : undefined;
+    into.pendingRead = true;
+  }
   if (record.legacy && typeof record.legacy === 'object') into.legacy = record.legacy;
 }
 
@@ -152,14 +156,15 @@ function applyLines(into: Building, text: string, first: boolean): void {
 }
 
 /** The records in [from, to) of the file, a line at a time (lines.ts): a log of any size is read. A line
- * too long to hold is counted as damaged (skipped) and the rest is read. Returns where the last whole line ends. */
-async function applyRange(into: Building, handle: import('node:fs/promises').FileHandle, from: number, to: number, first: boolean): Promise<number> {
+ * too long to hold is counted as damaged (skipped) and the rest is read. Returns where the last whole line ends.
+ * `flush` is awaited after each part of the file read, with where its last whole line ends. */
+async function applyRange(into: Building, handle: import('node:fs/promises').FileHandle, from: number, to: number, first: boolean, flush?: (consumed: number) => Promise<void>): Promise<number> {
   let header = first;
   const end = await readLines(handle, from, to, (line) => {
     if (line === undefined) into.skipped += 1;
     else applyLine(into, line, header);
     header = false;
-  });
+  }, flush);
   STATS.bytesRead += to - from;
   return end;
 }
@@ -216,15 +221,46 @@ export async function loadChatLog(id: string, options: { keep?: boolean } = {}):
   }
 }
 
-/** By log path: the version of a damaged log last reported by streamChatLog, so a log read again and again
- * (every search) is reported once per version, as loadChatLog's cache does. */
-const reportedDamage = new Map<string, string>();
+/** Where a reader of a log left off (streamChatLog): the log's generation and file, how much of it ends in complete
+ * lines, and its size and time then. A reader that keeps what it read (search's message index) reads only what was
+ * appended since. */
+export interface LogPlace {
+  gen: string;
+  ino: number;
+  consumed: number;
+  size: number;
+  mtimeMs: number;
+}
 
-/** The log of `id` read a line at a time, each message it adds handed to `visit` in order and let go, and the
- * log not cached: a reader of every conversation (search) holds one record at a time, never a whole log.
- * Returns what the log says besides its messages -- its `legacy` record (transcripts.ts), and how many records
- * could not be read (damaged, or a line too long to hold: lines.ts) -- or undefined when it has none. */
-export async function streamChatLog(id: string, visit: (message: TranscriptMessage) => void): Promise<{ legacy: LegacyBase | undefined; skipped: number } | undefined> {
+/** What streamChatLog read, besides the messages it handed on. */
+export interface LogRead {
+  /** Read from the start: there was no place to go on from, or the log is no longer its continuation. */
+  whole: boolean;
+  /** Where this read left off. */
+  place: LogPlace;
+  /** The last `legacy` record read, and the last `p` (the running turn's journal; `turn` undefined: it ended). */
+  legacy?: LegacyBase;
+  pending?: { turn: PendingTurn | undefined };
+  /** Records read that could not be (damaged, or a line too long to hold: lines.ts). */
+  skipped: number;
+}
+
+/** Whether the log at `info` goes on from `from`: the same file, grown or as it was, and not rewritten in place (the
+ * same size at another time) -- loadChatLog's rule for reading only a log's tail. */
+function continues(from: LogPlace | undefined, info: { ino: number; size: number; mtimeMs: number }): from is LogPlace {
+  if (!from?.gen || from.ino !== info.ino || info.size < from.size) return false;
+  return info.size > from.size || info.mtimeMs === from.mtimeMs;
+}
+
+/** The records of `id`'s log a line at a time, each message one adds handed to `visit` in order and let go, and the log
+ * not cached: a reader of every conversation holds one record at a time, never a whole log. From `from` on when the
+ * log still continues it (nothing at all when it has not changed since), else from the start. `start` is told which,
+ * before the first message; `flush` is awaited after each part of the file read (lines.ts) with where it stands, so a
+ * reader that writes what it is handed holds only that part. Undefined when the chat has no log. */
+export async function streamChatLog(
+  id: string, visit: (message: TranscriptMessage) => void,
+  options: { from?: LogPlace; start?: (whole: boolean) => Promise<void> | void; flush?: (place: LogPlace) => Promise<void> } = {},
+): Promise<LogRead | undefined> {
   const path = sessionLogPath(id);
   const handle = await open(path, 'r').catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined;
@@ -233,15 +269,25 @@ export async function streamChatLog(id: string, visit: (message: TranscriptMessa
   if (!handle) return undefined;
   try {
     const info = await handle.stat();
-    STATS.streamedReads += 1;
-    const building: Building = { gen: '', foreign: false, hasMessages: false, pending: undefined, legacy: undefined, skipped: 0, add: visit };
-    await applyRange(building, handle, 0, info.size, true);
-    const version = `${info.ino}:${info.size}:${info.mtimeMs}`;
-    if (building.skipped && reportedDamage.get(path) !== version) {
-      reportedDamage.set(path, version);
-      lifecycle('store.log-damaged', { session: id, skipped: building.skipped });
+    const from = options.from;
+    if (continues(from, info) && info.size === from.size) {
+      await options.start?.(false);
+      return { whole: false, place: from, skipped: 0 };
     }
-    return { legacy: building.legacy, skipped: building.skipped };
+    const tail = continues(from, info)
+      && (await readRange(handle, 0, GEN_PREFIX_BYTES)).toString('utf8').startsWith(generationPrefix(from.gen));
+    await options.start?.(!tail);
+    const seen = { ino: info.ino, size: info.size, mtimeMs: info.mtimeMs };
+    STATS.streamedReads += 1;
+    const read: Building = { gen: tail ? from.gen : '', foreign: false, hasMessages: false, pending: undefined, pendingRead: false, legacy: undefined, skipped: 0, add: visit };
+    const flush = options.flush;
+    const consumed = await applyRange(read, handle, tail ? from.consumed : 0, info.size, !tail, flush && ((at) => flush({ gen: read.gen, consumed: at, ...seen })));
+    // Read once: a reader that keeps what it read (the message index) is not handed these records again.
+    if (read.skipped) lifecycle('store.log-damaged', { session: id, skipped: read.skipped });
+    return {
+      whole: !tail, place: { gen: read.gen, consumed, ...seen },
+      ...(read.legacy ? { legacy: read.legacy } : {}), ...(read.pendingRead ? { pending: { turn: read.pending } } : {}), skipped: read.skipped,
+    };
   } finally {
     await handle.close();
   }

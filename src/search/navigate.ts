@@ -3,7 +3,7 @@
  * conversation. Pure state; the terminal draws it (tui/prompter.ts
  * showMention) and the editor opens the first mention. */
 
-import { indexOfWord, sessionDoc } from './corpus.js';
+import { chatMessageDoc, indexOfWord } from './corpus.js';
 import type { ConversationHit, Mention, ParsedQuery, SearchResult } from './engine.js';
 import { ago, runsOn, shortId } from './format.js';
 import { maskSecrets } from './secrets.js';
@@ -67,7 +67,7 @@ export class MentionBrowser {
 /** Which occurrence of the query's first word, from the start of the
  * message, the mention is: how the screen finds its row. */
 export async function mentionOccurrence(mention: Mention, query: ParsedQuery): Promise<number> {
-  const message = (await sessionDoc(mention.sessionId))?.messages[mention.messageIndex];
+  const message = await chatMessageDoc(mention.sessionId, mention.messageIndex);
   const word = query.words[0];
   if (!message || !word) return 0;
   let count = 0;

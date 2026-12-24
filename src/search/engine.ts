@@ -21,13 +21,16 @@
  * matches, below every title and exact-phrase tier: an exact identifier,
  * path or error string always outranks a neighbour in meaning.
  *
- * Conversations are searched one after another, each read a message at a
- * time (corpus.ts scanConversation): what a search holds is one message's
- * text and what it found, never the conversations it looked through. What a
- * result shows of a mention (its snippet) is taken as its message is read. */
+ * Conversations are searched one after another, each chat's text read from
+ * its message index (message-index.ts) in large reads (corpus.ts
+ * scanConversation): what a search holds is a read's worth of text and what
+ * it found, never the conversations it looked through. What a result shows of
+ * a mention (its snippet) is taken as its message is read. Each search is
+ * logged (`search`): its time, and what it read and wrote. */
 
 import { conversationGroups, conversationTitle, type ConversationGroup } from './conversations.js';
 import { indexOfWord, scanConversation, type MessageDoc, type ScannedMessage } from './corpus.js';
+import { newIndexStats, type IndexStats } from './message-index.js';
 import { snippet } from './format.js';
 import { lifecycle } from '../runtime/lifecycle-log.js';
 import { redactForLog } from '../runtime/redact.js';
@@ -154,12 +157,16 @@ function messageMentions(message: MessageDoc, query: ParsedQuery, keep: { exact:
   const kept: Array<{ offset: number; length: number; exact: boolean }> = [];
   let count = 0;
   const phrase = query.phrase;
+  const text = message.text;
   phrase.lastIndex = 0;
-  for (let match = phrase.exec(message.text); match; match = phrase.exec(message.text)) {
-    if (count < keep.exact) kept.push({ offset: match.index, length: match[0].length, exact: true });
+  let match: RegExpExecArray | null = null;
+  while (count < keep.exact && (match = phrase.exec(text))) {
+    kept.push({ offset: match.index, length: match[0].length, exact: true });
     count += 1;
-    if (match[0].length === 0) phrase.lastIndex += 1;
   }
+  // The rest are counted, not placed: matched whole by the engine, with no match object each. A query as common as "e"
+  // occurs some 25 million times in a search: placed one by one, counting them was most of its time.
+  if (count === keep.exact) count += text.slice(match ? phrase.lastIndex : 0).match(phrase)?.length ?? 0;
   if (count || query.words.length < 2) return { count, exact: count > 0, kept };
   if (!query.words.every((word) => indexOfWord(message.text, word) >= 0)) return { count, exact: false, kept };
   const words = wordsIn(message.text, query);
@@ -234,7 +241,7 @@ class Nearest {
 }
 
 /** The conversation's hit (undefined: it does not mention the query), and how many records of its logs could not be read. */
-async function conversationHit(group: ConversationGroup, query: ParsedQuery, now: number, semantic?: SearchOptions['semantic']): Promise<{ hit: ConversationHit | undefined; skipped: number }> {
+async function conversationHit(group: ConversationGroup, query: ParsedQuery, now: number, stats: IndexStats, semantic?: SearchOptions['semantic']): Promise<{ hit: ConversationHit | undefined; skipped: number }> {
   const chunks = semantic ? await chunkScores(group.id, semantic.vector, semantic.embedderId) : undefined;
   const nearest = chunks ? new Nearest(chunks) : undefined;
   // Phrase matches and all-words matches, each counted and listed apart: a message holds one kind or the
@@ -260,7 +267,7 @@ async function conversationHit(group: ConversationGroup, query: ParsedQuery, now
       if (!found.exact) wordedAt.add(entry.position);
     }
     nearest?.consider(entry);
-  });
+  }, stats);
   const exactCount = exact.count;
   const counted = exactCount ? exact : worded;
   const mentions = counted.listed;
@@ -293,9 +300,13 @@ async function conversationHit(group: ConversationGroup, query: ParsedQuery, now
   };
 }
 
+const mb = (bytes: number): number => Math.round(bytes / 1e5) / 10;
+
 export async function searchConversations(text: string, options: SearchOptions = {}): Promise<SearchResult | undefined> {
   const query = parseQuery(text);
   if (!query) return undefined;
+  const started = Date.now();
+  const stats = newIndexStats();
   const now = options.now ?? Date.now();
   const groups = (await conversationGroups()).filter((group) => (options.conversationId === undefined || group.id === options.conversationId)
     && group.id !== options.excludeConversationId
@@ -308,7 +319,7 @@ export async function searchConversations(text: string, options: SearchOptions =
   for (const group of groups) {
     const title = conversationTitle(group.newest);
     try {
-      const { hit, skipped } = await conversationHit(group, query, now, options.semantic);
+      const { hit, skipped } = await conversationHit(group, query, now, stats, options.semantic);
       if (hit) hits.push(hit);
       if (skipped) partial.push({ conversationId: group.id, title, skipped });
     } catch (error) {
@@ -320,5 +331,10 @@ export async function searchConversations(text: string, options: SearchOptions =
     }
   }
   hits.sort((left, right) => right.score - left.score || right.updatedAtMs - left.updatedAtMs);
+  // What it took, never what was asked: a query can hold anything.
+  lifecycle('search', {
+    ms: Date.now() - started, words: query.words.length, searched: groups.length, hits: hits.length, unreadable: unreadable.length,
+    ...(options.semantic ? { semantic: true } : {}), readMB: mb(stats.textBytes), logMB: mb(stats.logBytes), appended: stats.appended, written: stats.written,
+  });
   return { query, hits, searched: groups.length, unreadable, partial };
 }

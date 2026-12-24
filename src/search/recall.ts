@@ -17,8 +17,8 @@
  *
  * Never fails or holds up a turn: the whole search runs within RECALL_BUDGET_MS, waits for the embedder
  * only for what is left of it, and is lexical alone (or nothing) without one. */
-import { conversationGroups, findConversation } from './conversations.js';
-import { conversationView, indexOfWord, type ConversationView, type MessageDoc } from './corpus.js';
+import { conversationGroups, findConversation, type ConversationGroup } from './conversations.js';
+import { indexOfWord, withConversationView, type ConversationView, type MessageDoc } from './corpus.js';
 import { isContinuation } from './hindsight.js';
 import { queryVector } from './hybrid.js';
 import { semanticMatches, type SemanticMatch } from './vectors.js';
@@ -75,18 +75,28 @@ export function distinctiveWords(query: string): string[] {
 }
 
 /** Matches by words: each distinctive word of the request found in at most MAX_WORD_HITS messages
- * before the boundary and in none after it. A message scores the words it has. */
-export function lexicalHits(view: ConversationView, outside: readonly number[], inside: readonly number[], words: readonly string[], maxWordHits = MAX_WORD_HITS): RecallHit[] {
+ * before the boundary and in none after it. A message scores the words it has. Each message's text is read
+ * once, in order, and let go. */
+export async function lexicalHits(view: ConversationView, outside: readonly number[], inside: readonly number[], words: readonly string[], maxWordHits = MAX_WORD_HITS): Promise<RecallHit[]> {
+  if (!words.length) return [];
+  const within = new Set(inside);
+  // Per word: in the context (no evidence of one place), or the first messages before the boundary that have it.
+  const held = new Set<string>();
+  const where = new Map<string, Array<{ position: number; at: number }>>(words.map((word) => [word, []]));
+  await view.docs([...outside, ...inside], (position, doc) => {
+    for (const word of words) {
+      const found = where.get(word)!;
+      if (held.has(word) || found.length > maxWordHits) continue;
+      const at = indexOfWord(doc.text, word);
+      if (at < 0) continue;
+      if (within.has(position)) held.add(word);
+      else found.push({ position, at });
+    }
+  });
   const scores = new Map<number, RecallHit>();
   for (const word of words) {
-    if (inside.some((position) => indexOfWord(view.entries[position]!.message.text, word) >= 0)) continue;
-    const found: Array<{ position: number; at: number }> = [];
-    for (const position of outside) {
-      const at = indexOfWord(view.entries[position]!.message.text, word);
-      if (at >= 0) found.push({ position, at });
-      if (found.length > maxWordHits) break;
-    }
-    if (!found.length || found.length > maxWordHits) continue;
+    const found = where.get(word)!;
+    if (held.has(word) || !found.length || found.length > maxWordHits) continue;
     for (const { position, at } of found) {
       const prior = scores.get(position);
       if (prior) prior.score += 1;
@@ -112,12 +122,14 @@ const whole = (message: MessageDoc): string => message.text.replace(/\s+/g, ' ')
 
 /** The note for `hits`: each message's number, who said it, and the message -- whole when all of them
  * fit `maxChars`, else the part that matched. */
-export function recallNote(view: ConversationView, hits: readonly RecallHit[], hasHindsight: boolean, maxChars = RECALL_MAX_CHARS): string {
+export async function recallNote(view: ConversationView, hits: readonly RecallHit[], hasHindsight: boolean, maxChars = RECALL_MAX_CHARS): Promise<string> {
   const room = Math.floor(maxChars / Math.max(1, hits.length));
   const sorted = [...hits].sort((left, right) => left.position - right.position);
-  const fits = sorted.reduce((sum, hit) => sum + whole(view.entries[hit.position]!.message).length, 0) <= maxChars;
+  const docs = new Map<number, MessageDoc>();
+  await view.docs(sorted.map((hit) => hit.position), (position, doc) => docs.set(position, doc));
+  const fits = sorted.reduce((sum, hit) => sum + whole(docs.get(hit.position)!).length, 0) <= maxChars;
   const lines = sorted.map((hit) => {
-    const message = view.entries[hit.position]!.message;
+    const message = docs.get(hit.position)!;
     const where = hit.at >= message.contentLength ? `${message.role} (tool call)` : message.role;
     return `#${hit.position} ${where}: ${fits ? whole(message) : excerpt(message, hit.at, hit.length, room)}`;
   });
@@ -133,15 +145,28 @@ export function recallNote(view: ConversationView, hits: readonly RecallHit[], h
 const GATE_LIFT = 0;
 const GATE_TERM_WEIGHT = 0.3;
 
-/** `matches` re-scored by cosine + weight x (idf share of the request's words in the chunk). */
-function termRanked(view: ConversationView, outside: readonly number[], matches: SemanticMatch[], query: string, weight: number): SemanticMatch[] {
+/** `matches` (one per message: semanticMatches) re-scored by cosine + weight x (idf share of the request's words in the
+ * chunk). The texts are read once, in order, and let go: what is kept is how many messages have each word, and the
+ * matches' chunks. */
+async function termRanked(view: ConversationView, outside: readonly number[], matches: SemanticMatch[], query: string, weight: number): Promise<SemanticMatch[]> {
   const terms = [...new Set((query.toLowerCase().match(/[a-z0-9_][a-z0-9_./:#@-]*[a-z0-9_]/g) ?? []).filter((word) => word.length >= 4 && !EVAL_STOP.has(word)))];
   if (!terms.length) return matches;
-  const texts = outside.map((position) => view.entries[position]!.message.text.toLowerCase());
-  const idf = terms.map((term) => Math.log((texts.length + 1) / (1 + texts.filter((text) => text.includes(term)).length)));
+  const counted = new Set(outside);
+  const having = terms.map(() => 0);
+  const wanted = new Map(matches.map((match) => [match.position, match]));
+  const chunks = new Map<number, string>();
+  await view.docs(new Set([...outside, ...wanted.keys()]), (position, doc) => {
+    if (counted.has(position)) {
+      const text = doc.text.toLowerCase();
+      terms.forEach((term, index) => { if (text.includes(term)) having[index]! += 1; });
+    }
+    const match = wanted.get(position);
+    if (match) chunks.set(position, doc.text.slice(match.offset, match.offset + match.length).toLowerCase());
+  });
+  const idf = having.map((count) => Math.log((outside.length + 1) / (1 + count)));
   const total = idf.reduce((sum, value) => sum + value, 0) || 1;
   return matches.map((match) => {
-    const chunk = view.entries[match.position]!.message.text.slice(match.offset, match.offset + match.length).toLowerCase();
+    const chunk = chunks.get(match.position)!;
     const share = terms.reduce((sum, term, index) => sum + (chunk.includes(term) ? idf[index]! : 0), 0) / total;
     return { ...match, score: match.score + weight * share };
   }).sort((left, right) => right.score - left.score);
@@ -150,8 +175,11 @@ function termRanked(view: ConversationView, outside: readonly number[], matches:
 async function search(sessionId: string, query: string, boundary: number, hasHindsight: boolean, deadline: number, context?: string): Promise<RecallOutcome> {
   const found = findConversation(await conversationGroups(), sessionId);
   if (!found) return { hits: [], skipped: 'no-conversation' };
-  const view = await conversationView(found.group);
-  const own = view.positions.get(found.branch?.id ?? sessionId) ?? view.positions.get(sessionId) ?? [];
+  return withConversationView(found.group, (view) => searchIn(view, found.group, sessionId, found.branch?.id, query, boundary, hasHindsight, deadline, context));
+}
+
+async function searchIn(view: ConversationView, group: ConversationGroup, sessionId: string, branchId: string | undefined, query: string, boundary: number, hasHindsight: boolean, deadline: number, context?: string): Promise<RecallOutcome> {
+  const own = view.positions.get(branchId ?? sessionId) ?? view.positions.get(sessionId) ?? [];
   const cut = Math.min(boundary, own.length);
   const outside = own.slice(0, cut);
   const inside = own.slice(cut);
@@ -160,7 +188,7 @@ async function search(sessionId: string, query: string, boundary: number, hasHin
   // Eval: QUERY=context adds the last assistant turn to both searches, context-meaning to the meaning one only.
   const queryMode = process.env.CLIKCODE_EVAL_RECALL_QUERY;
   const withContext = context && queryMode ? `${context.slice(-1500)}\n\n${query}` : query;
-  const lexical = lexicalHits(view, outside, inside, distinctiveWords(queryMode === 'context' ? withContext : query), evalKnob('WORD_HITS', MAX_WORD_HITS));
+  const lexical = await lexicalHits(view, outside, inside, distinctiveWords(queryMode === 'context' ? withContext : query), evalKnob('WORD_HITS', MAX_WORD_HITS));
   const meaningFirst = process.env.CLIKCODE_EVAL_RECALL_ORDER === 'meaning';
   const hits = meaningFirst ? [] : lexical.slice(0, maxMessages);
   const wait = Math.min(evalKnob('EMBED_WAIT', MAX_EMBED_WAIT_MS), deadline - Date.now());
@@ -177,8 +205,8 @@ async function search(sessionId: string, query: string, boundary: number, hasHin
       const lift = liftKnob !== undefined && liftKnob !== '' && Number.isFinite(Number(liftKnob)) ? Number(liftKnob) : GATE_LIFT;
       const termsKnob = process.env.CLIKCODE_EVAL_GATE_TERMS;
       const termWeight = termsKnob !== undefined && termsKnob !== '' && Number.isFinite(Number(termsKnob)) ? Number(termsKnob) : GATE_TERM_WEIGHT;
-      let matches = await semanticMatches(found.group, view, vector.vector, vector.embedderId, { limit: termWeight ? 400 : 20, ...(min ? { min } : {}), lift });
-      if (termWeight) matches = termRanked(view, outside, matches, query, termWeight).slice(0, 20);
+      let matches = await semanticMatches(group, view, vector.vector, vector.embedderId, { limit: termWeight ? 400 : 20, ...(min ? { min } : {}), lift });
+      if (termWeight) matches = (await termRanked(view, outside, matches, query, termWeight)).slice(0, 20);
       // The best chunk of each message, best first: only the first may be taken, and only if it stands out.
       const best = new Map<number, SemanticMatch>();
       for (const match of matches) if (allowed.has(match.position) && !best.has(match.position)) best.set(match.position, match);
@@ -192,7 +220,7 @@ async function search(sessionId: string, query: string, boundary: number, hasHin
     const taken = new Set(hits.map((hit) => hit.position));
     for (const hit of lexical) { if (hits.length >= maxMessages) break; if (!taken.has(hit.position)) hits.push(hit); }
   }
-  return hits.length ? { hits, note: recallNote(view, hits, hasHindsight, evalKnob('CHARS', RECALL_MAX_CHARS)) } : { hits };
+  return hits.length ? { hits, note: await recallNote(view, hits, hasHindsight, evalKnob('CHARS', RECALL_MAX_CHARS)) } : { hits };
 }
 
 /** `turnText` with what recall found appended, or as it is. `boundary`: how many of the chat's first
