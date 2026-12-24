@@ -7,10 +7,11 @@ import { resetHarnessStateCaches } from '../session/state/index-file.js';
 import { sessionFilePath, sessionLogPath } from '../session/store/paths.js';
 import { conversationGroups } from './conversations.js';
 import { conversationView, corpusBuilds, corpusCacheSize, resetCorpusCache, sessionDoc, setCorpusCacheCharsForTests } from './corpus.js';
-import { parseQuery, parseSince, recencyBoost, searchConversations, titleMatch } from './engine.js';
+import { MAX_MENTIONS, MAX_SNIPPETS, parseQuery, parseSince, recencyBoost, searchConversations, titleMatch } from './engine.js';
 import { hitSnippets, mentionCount, snippet } from './format.js';
 import { maskSecrets } from './secrets.js';
 import { deleteConversations } from '../session/state/deletions.js';
+import { cachedChatLog, chatLogStats, resetChatLogCache } from '../session/store/chat-log.js';
 
 const NOW = Date.parse('2026-10-04T12:00:00Z');
 const daysAgo = (days: number): string => new Date(NOW - days * 86_400_000).toISOString();
@@ -174,7 +175,7 @@ describe('titles, phrase mentions and the merged numbering', () => {
     expect(hit!.mentions.map((mention) => mention.position)).toEqual([2, 4]);
     expect(hit!.mentions.every((mention) => mention.exact)).toBe(true);
     expect(mentionCount(hit!, 8)).toBe('2 mentions of the phrase');
-    const snippets = hitSnippets(hit!, await conversationView((await conversationGroups()).find((group) => group.id === 'mixed')!));
+    const snippets = hitSnippets(hit!);
     expect(snippets).toEqual([
       '@mixed:2 user: [ClikCode] Background work you started in an earlier turn was stopped.',
       '@mixed:4 user: [ClikCode] Background work you started in an earlier turn was stopped again.',
@@ -211,11 +212,12 @@ describe('titles, phrase mentions and the merged numbering', () => {
 
 describe('the transcript cache', () => {
   it('reads a transcript once while its file is unchanged, and again when it changes', async () => {
+    // Adapted 2026-12-23: a search kept what it read here, which held every conversation in memory at once. It reads
+    // each one as it is on disk now (`what a search holds`); a read of one conversation (sessionDoc) is cached.
     await store(chat('cached', [user('mango')]));
-    await searchConversations('mango', { now: NOW });
+    await sessionDoc('cached');
     const built = corpusBuilds();
-    await searchConversations('mango', { now: NOW });
-    await searchConversations('papaya', { now: NOW });
+    await sessionDoc('cached');
     expect(corpusBuilds()).toBe(built);
     // Changed on disk by another process: new size and mtime.
     const path = sessionFilePath('cached');
@@ -224,6 +226,7 @@ describe('the transcript cache', () => {
     await writeFile(path, JSON.stringify(file));
     const hit = (await searchConversations('papaya', { now: NOW }))!.hits[0];
     expect(hit?.conversationId).toBe('cached');
+    expect((await sessionDoc('cached'))!.messages.map((message) => message.text)).toEqual(['mango', 'papaya']);
     expect(corpusBuilds()).toBe(built + 1);
   });
 
@@ -235,7 +238,7 @@ describe('the transcript cache', () => {
       await sessionDoc('lru-b');
       await sessionDoc('lru-a');
       await sessionDoc('lru-c');
-      expect(corpusCacheSize()).toEqual({ docs: 2, chars: 80 });
+      expect(corpusCacheSize()).toEqual({ docs: 2, chars: 80, views: 0 });
       // `a` was used after `b`, so `b` went: reading `a` again builds nothing.
       const built = corpusBuilds();
       await sessionDoc('lru-a');
@@ -281,6 +284,55 @@ describe('the transcript cache', () => {
     await utimes(sessionLogPath('child'), later, later);
     await sessionDoc('child');
     expect(corpusBuilds()).toBe(built + 1);
+  });
+});
+
+describe('what a search holds', () => {
+  it('reads each chat a message at a time and keeps none of it: no parsed log, no cached text', async () => {
+    await store(
+      chat('hold-a', [user('the walrus plan'), assistant('walrus plan ready')]),
+      chat('hold-b', [user('walrus again')]),
+      chat('hold-c', [user('nothing here')]),
+    );
+    // Storing them read their logs in this process: a search starts from none.
+    resetChatLogCache();
+    resetCorpusCache();
+    const fullReads = chatLogStats().fullReads;
+    const result = (await searchConversations('walrus', { now: NOW }))!;
+    expect(result.hits.map((hit) => [hit.conversationId, hit.mentions.length])).toEqual([['hold-a', 2], ['hold-b', 1]]);
+    // 2026-12-23: a search kept every conversation it looked through in memory twice, its parsed log
+    // (chat-log.ts) and its text (corpus.ts), until the MCP server ran out of heap mid-call ("Connection closed").
+    expect(chatLogStats().fullReads).toBe(fullReads);
+    for (const id of ['hold-a', 'hold-b', 'hold-c']) expect(cachedChatLog(id)).toBeUndefined();
+    expect(corpusCacheSize()).toEqual({ docs: 0, chars: 0, views: 0 });
+    // What a result shows of a mention is taken while its message is read.
+    expect(result.hits[0]!.mentions[0]!.snippet).toBe('user: the walrus plan');
+  });
+
+  it('counts every mention and lists a bounded number of them, with a snippet for each of the first messages', async () => {
+    // A query as common as "e" occurs hundreds of millions of times across real conversations; each listed, they filled the heap.
+    const many = Array.from({ length: 30 }, (_, index) => user(`${'e '.repeat(100)}message ${index}`));
+    await store(chat('common', many), chat('words', [user('alpha and then beta'), user('beta, later alpha')]));
+    const hit = (await searchConversations('e', { now: NOW }))!.hits.find((item) => item.conversationId === 'common')!;
+    // 102 in each of 30 messages: 100, and the two of "message".
+    expect([hit.exactCount, hit.mentionTotal, hit.messageTotal]).toEqual([3060, 3060, 30]);
+    // The first MAX_MENTIONS (ten messages' worth), then the first of each message up to the MAX_SNIPPETS-th.
+    expect(hit.mentions.length).toBe(MAX_MENTIONS + (MAX_SNIPPETS - Math.ceil(MAX_MENTIONS / 102)));
+    expect(hitSnippets(hit, MAX_SNIPPETS).map((line) => line.split(' ')[0])).toEqual(Array.from({ length: MAX_SNIPPETS }, (_, index) => `@common:${index}`));
+    expect(mentionCount(hit, 1)).toBe('3060 mentions');
+    const words = (await searchConversations('alpha beta', { now: NOW }))!.hits[0]!;
+    expect([words.exactCount, words.mentionTotal, words.messageTotal, words.mentions.length]).toEqual([0, 2, 2, 2]);
+  });
+
+  it('keeps the views it reads within the same budget as the text they hold', async () => {
+    await store(chat('view-a', [user('a'.repeat(60))]), chat('view-b', [user('b'.repeat(60))]), chat('view-c', [user('c'.repeat(60))]));
+    setCorpusCacheCharsForTests(100);
+    try {
+      const groups = await conversationGroups();
+      for (const id of ['view-a', 'view-b', 'view-c']) await conversationView(groups.find((group) => group.id === id)!);
+      // A view holds its chats' text. Kept by count (32 of them), views held text past the budget the cache keeps.
+      expect(corpusCacheSize()).toEqual({ docs: 1, chars: 60, views: 1 });
+    } finally { setCorpusCacheCharsForTests(32 * 1024 * 1024); }
   });
 });
 

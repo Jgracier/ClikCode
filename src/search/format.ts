@@ -1,7 +1,7 @@
 /** Search results and conversation blocks as compact text for an agent:
  * a few hundred tokens a call, every string masked. */
 
-import type { ConversationView, MessageDoc } from './corpus.js';
+import type { MessageDoc } from './corpus.js';
 import type { ConversationHit, Mention } from './engine.js';
 import { maskSecrets } from './secrets.js';
 
@@ -69,25 +69,22 @@ export function snippet(message: MessageDoc, mention: Pick<Mention, 'offset'>, c
   return `${where}: ${maskSecrets(picked.join(' ⏎ ').replace(/\s+/g, ' ').trim())}`;
 }
 
-/** Snippets for a hit: its first mentions, one per message. They are of
- * the kind counted -- phrase matches when it has any (engine.ts). */
-export function hitSnippets(hit: ConversationHit, view: ConversationView, count = 3): string[] {
+/** Snippets for a hit: its first mentions, one per message, as the search
+ * took them while reading (engine.ts, at most MAX_SNIPPETS messages). They are
+ * of the kind counted -- phrase matches when it has any. */
+export function hitSnippets(hit: ConversationHit, count = 3): string[] {
   const out: string[] = [];
-  let last = -1;
   for (const mention of hit.mentions) {
     if (out.length >= count) break;
-    if (mention.position === last) continue;
-    last = mention.position;
-    const message = view.entries[mention.position]?.message;
-    if (message) out.push(`@${anchorOf(hit.conversationId, mention.position)} ${mention.related !== undefined ? 'related · ' : ''}${snippet(message, mention)}`);
+    if (mention.snippet !== undefined) out.push(`@${anchorOf(hit.conversationId, mention.position)} ${mention.related !== undefined ? 'related · ' : ''}${mention.snippet}`);
   }
   return out;
 }
 
 /** "12 mentions of the phrase", "3 messages with all the words (not the
  * phrase)": what was counted, said. */
-export function mentionCount(hit: Pick<ConversationHit, 'mentions' | 'exactCount'>, words: number): string {
-  const count = hit.mentions.length;
+export function mentionCount(hit: Pick<ConversationHit, 'mentions' | 'mentionTotal' | 'exactCount'>, words: number): string {
+  const count = hit.mentionTotal;
   if (hit.exactCount) return `${count} mention${count === 1 ? '' : 's'}${words > 1 ? ' of the phrase' : ''}`;
   if (!count) return 'no mentions in its messages';
   const related = hit.mentions.filter((mention) => mention.related !== undefined).length;

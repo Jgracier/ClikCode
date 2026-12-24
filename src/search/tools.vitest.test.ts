@@ -3,7 +3,7 @@ import type { HarnessSession, TranscriptMessage } from '../session/model.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { resetHarnessStateCaches } from '../session/state/index-file.js';
-import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendTurnChanges } from '../session/turn-changes.js';
@@ -82,6 +82,17 @@ describe('search_conversations', () => {
     } finally {
       await chmod(log, 0o600);
     }
+  });
+
+  it('says which conversation it searched only in part: records of its log it could not read', async () => {
+    // A complete line that does not parse: damaged, like one too long to hold (lines.ts), and skipped.
+    await appendFile(join(stateDirectory(), 'sessions', `${OTHER}.jsonl`), '{"add":[{"role":"user","content":"token refresh retry, cut sho\n');
+    const result = await run('search_conversations', { query: 'token refresh retry' }, CURRENT);
+    expect(result.isError).toBeUndefined();
+    expect(result.text).toContain('Auth refresh bug — id aaaaaaaa · codex · gpt-5');
+    expect(result.text).toContain('Auth refresh bug — id aaaaaaaa: 1 record of its log could not be read (damaged, or too long to hold in memory) and was not searched.');
+    const none = await run('search_conversations', { query: 'zebra' }, CURRENT);
+    expect(none.text.split('\n')).toEqual(['No conversation mentions "zebra" (searched 1).', 'Auth refresh bug — id aaaaaaaa: 1 record of its log could not be read (damaged, or too long to hold in memory) and was not searched.']);
   });
 
   it('says so when nothing matches, and refuses a bad since', async () => {

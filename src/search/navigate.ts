@@ -58,7 +58,8 @@ export class MentionBrowser {
   status(): string {
     const stop = this.current();
     const chats = this.hits.length > 1 ? ` · chat ${stop.chat + 1} of ${this.hits.length}` : '';
-    const where = stop.mention ? `mention ${stop.index + 1} of ${stop.hit.mentions.length}` : 'title match, no mentions in it';
+    const listed = stop.hit.mentions.length;
+    const where = stop.mention ? `mention ${stop.index + 1} of ${listed}${stop.hit.mentionTotal > listed ? ` listed (${stop.hit.mentionTotal} in all)` : ''}` : 'title match, no mentions in it';
     return `${where}${chats} · ${BROWSE_HINT}`;
   }
 }
@@ -79,7 +80,7 @@ export function searchResultsText(result: SearchResult, now = Date.now(), limit 
   if (!result.hits.length) return `No conversation mentions "${maskSecrets(result.query.text)}".`;
   const lines = [`"${maskSecrets(result.query.text)}" — ${result.hits.length} conversation${result.hits.length === 1 ? '' : 's'}`];
   for (const hit of result.hits.slice(0, limit)) {
-    lines.push(`  ${hit.mentions.length.toString().padStart(3)}  ${maskSecrets(hit.title)}  ${runsOn(hit)} · ${ago(hit.updatedAtMs, now)}${hit.titleMatch ? ' · title' : ''} · ${shortId(hit.sessionId)}`);
+    lines.push(`  ${hit.mentionTotal.toString().padStart(3)}  ${maskSecrets(hit.title)}  ${runsOn(hit)} · ${ago(hit.updatedAtMs, now)}${hit.titleMatch ? ' · title' : ''} · ${shortId(hit.sessionId)}`);
   }
   if (result.hits.length > limit) lines.push(`  … ${result.hits.length - limit} more`);
   return lines.join('\n');
@@ -92,7 +93,7 @@ export function searchResultsPayload(result: SearchResult): Record<string, unkno
     panel: 'search', query: result.query.text, text: searchResultsText(result),
     results: result.hits.map((hit) => ({
       conversationId: hit.conversationId, sessionId: hit.sessionId, title: hit.title, provider: hit.provider, model: hit.model,
-      updatedAt: hit.updatedAt, mentions: hit.mentions.length, exact: hit.exactCount,
+      updatedAt: hit.updatedAt, mentions: hit.mentionTotal, exact: hit.exactCount,
       first: hit.mentions[0] ? { sessionId: hit.mentions[0].sessionId, messageIndex: hit.mentions[0].messageIndex } : undefined,
     })),
   };

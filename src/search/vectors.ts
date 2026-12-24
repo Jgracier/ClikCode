@@ -271,26 +271,50 @@ export const MIN_SIMILARITY = 0.62;
 const LIFT = 0.2;
 const MEDIAN_FROM = 32;
 
-/** This conversation's messages nearest `query`, best first, at most one per
- * message (its best chunk), only those still in the conversation as it is. */
-export async function semanticMatches(group: Pick<ConversationGroup, 'id'>, view: ConversationView, query: Float32Array, embedderId: string, options: { limit?: number; min?: number; lift?: number } = {}): Promise<SemanticMatch[]> {
+/** A message's best chunk against a query: where it is in the message's text, and its cosine. */
+export type ChunkScore = Omit<SemanticMatch, 'position'>;
+
+/** Each message's best chunk against `query`, by the message's fingerprint, from the conversation's vector
+ * file; undefined when it has none for this embedder. What semanticMatches ranks, and what a search that reads
+ * a conversation a message at a time (engine.ts) looks each message up in. */
+export async function chunkScores(conversationId: string, query: Float32Array, embedderId: string): Promise<Map<string, ChunkScore> | undefined> {
   // A search: a file that cannot be read matches nothing (logged), and is not indexed over (indexConversation throws).
-  const have = await load(vectorFilePath(group.id)).catch(fallback('search/vectors', undefined));
-  if (!have || have.embedder !== embedderId || !have.records.size) return [];
-  const positions = new Map<string, number>();
-  for (const [position, entry] of view.entries.entries()) if (!positions.has(entry.message.fingerprint)) positions.set(entry.message.fingerprint, position);
-  const best = new Map<number, SemanticMatch>();
+  const have = await load(vectorFilePath(conversationId)).catch(fallback('search/vectors', undefined));
+  if (!have || have.embedder !== embedderId || !have.records.size) return undefined;
+  const best = new Map<string, ChunkScore>();
   for (const record of have.records.values()) {
-    const position = positions.get(record.fingerprint);
-    if (position === undefined) continue;
     record.unit ??= unit(record);
     if (record.unit.length !== query.length) continue;
     const score = cosine(record.unit, query);
-    const prior = best.get(position);
-    if (!prior || score > prior.score) best.set(position, { position, offset: record.offset, length: record.length, score });
+    const prior = best.get(record.fingerprint);
+    if (!prior || score > prior.score) best.set(record.fingerprint, { offset: record.offset, length: record.length, score });
   }
-  const ranked = [...best.values()].sort((left, right) => right.score - left.score);
-  const median = ranked.length >= MEDIAN_FROM ? ranked[Math.floor(ranked.length / 2)]!.score : -1;
-  const min = Math.max(options.min ?? MIN_SIMILARITY, median + (options.lift ?? LIFT));
+  return best;
+}
+
+/** The score a message must reach to be related, given every message's best score (one per message): the
+ * floor, and in a chat long enough for a median to mean something, LIFT over the median message. */
+export function relatedFloor(scores: readonly number[], options: { min?: number; lift?: number } = {}): number {
+  const median = scores.length >= MEDIAN_FROM ? [...scores].sort((left, right) => right - left)[Math.floor(scores.length / 2)]! : -1;
+  return Math.max(options.min ?? MIN_SIMILARITY, median + (options.lift ?? LIFT));
+}
+
+/** This conversation's messages nearest `query`, best first, at most one per
+ * message (its best chunk), only those still in the conversation as it is. */
+export async function semanticMatches(group: Pick<ConversationGroup, 'id'>, view: ConversationView, query: Float32Array, embedderId: string, options: { limit?: number; min?: number; lift?: number } = {}): Promise<SemanticMatch[]> {
+  const scores = await chunkScores(group.id, query, embedderId);
+  if (!scores) return [];
+  // A message's text in several places (branches share history) is the first of them.
+  const ranked: SemanticMatch[] = [];
+  const seen = new Set<string>();
+  for (const [position, entry] of view.entries.entries()) {
+    const fingerprint = entry.message.fingerprint;
+    if (seen.has(fingerprint)) continue;
+    seen.add(fingerprint);
+    const best = scores.get(fingerprint);
+    if (best) ranked.push({ position, ...best });
+  }
+  ranked.sort((left, right) => right.score - left.score);
+  const min = relatedFloor(ranked.map((match) => match.score), options);
   return ranked.filter((match) => match.score >= min).slice(0, options.limit ?? 20);
 }

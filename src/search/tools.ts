@@ -15,7 +15,7 @@ import { readTurnChanges } from '../session/turn-changes.js';
 import { activeConversations } from './active.js';
 import { conversationGroups, conversationTitle, findConversation, type ConversationGroup } from './conversations.js';
 import { conversationView, type ConversationView } from './corpus.js';
-import { parseQuery, parseSince, allWords, partialWordFloor, searchConversations, wordsIn, type ConversationHit } from './engine.js';
+import { parseQuery, parseSince, allWords, partialWordFloor, searchConversations, wordsIn, MAX_SNIPPETS, type ConversationHit } from './engine.js';
 import { ago, hitSnippets, mentionCount, parseAnchor, renderFullMessage, renderMessage, runsOn, shortId } from './format.js';
 import { formatElapsed } from '../harness/protocol/format.js';
 import { oneLine, presentTopics, rangeLabel, topicsBefore, type HindsightMessage, type PresentedTopic } from './hindsight.js';
@@ -69,7 +69,8 @@ async function excluded(context: ConversationToolContext, includeCurrent: unknow
   return { excludeSessionId: context.currentSessionId, ...(found ? { excludeConversationId: found.group.id } : {}) };
 }
 
-const IN_SNIPPETS = 20;
+/** Every message the search kept a snippet of (engine.ts). */
+const IN_SNIPPETS = MAX_SNIPPETS;
 
 const searchTool: ConversationTool = {
   name: 'search_conversations',
@@ -105,7 +106,10 @@ const searchTool: ConversationTool = {
     const phrase = maskSecrets(result.query.text);
     const unreadable = result.unreadable.map((item) => `Could not read ${maskSecrets(item.title)} — id ${shortId(item.conversationId)}: ${item.error}`);
     if (within && unreadable.length) return { text: unreadable.join('\n'), isError: true };
-    if (!result.hits.length) return { text: [within ? `"${phrase}" does not come up in ${within}.` : `No conversation mentions "${phrase}" (searched ${result.searched}).`, ...unreadable].join('\n') };
+    // Searched without some records: said, so what may be in them is not silently missing.
+    const partial = result.partial.map((item) => `${maskSecrets(item.title)} — id ${shortId(item.conversationId)}: ${item.skipped} record${item.skipped === 1 ? '' : 's'} of its log could not be read (damaged, or too long to hold in memory) and ${item.skipped === 1 ? 'was' : 'were'} not searched.`);
+    const notes = [...unreadable, ...partial];
+    if (!result.hits.length) return { text: [within ? `"${phrase}" does not come up in ${within}.` : `No conversation mentions "${phrase}" (searched ${result.searched}).`, ...notes].join('\n') };
     const words = result.query.words.length;
     const describe = (hit: ConversationHit): string => [
       `${maskSecrets(hit.title)} — id ${shortId(hit.conversationId)}`, runsOn(hit), ago(hit.updatedAtMs, now),
@@ -113,21 +117,18 @@ const searchTool: ConversationTool = {
     ].join(' · ');
     if (within) {
       const hit = result.hits[0]!;
-      const view = await conversationView(findConversation(await conversationGroups(), hit.conversationId)!.group);
-      const snippets = hitSnippets(hit, view, IN_SNIPPETS);
-      const messages = new Set(hit.mentions.map((mention) => mention.position)).size;
+      const snippets = hitSnippets(hit, IN_SNIPPETS);
+      const messages = hit.messageTotal;
       const more = messages > snippets.length ? [`(${messages - snippets.length} more message${messages - snippets.length === 1 ? '' : 's'}; read_conversation(id, at) around the last anchor shows what follows)`] : [];
-      return { text: [`"${phrase}" in ${describe(hit)}. read_conversation(id, at) opens an anchor.`, ...snippets.map((line) => `  ${line}`), ...more].join('\n') };
+      return { text: [`"${phrase}" in ${describe(hit)}. read_conversation(id, at) opens an anchor.`, ...snippets.map((line) => `  ${line}`), ...more, ...notes].join('\n') };
     }
     const shown = result.hits.slice(0, limit);
-    const groups = new Map((await conversationGroups()).map((group) => [group.id, group]));
     const lines = [`"${phrase}": ${result.hits.length} conversation${result.hits.length === 1 ? '' : 's'} (searched ${result.searched})${result.hits.length > shown.length ? `, best ${shown.length} shown` : ''}. read_conversation(id, at) opens one at an anchor; search_conversations(query, in=id) lists every place in one.`];
     for (const [rank, hit] of shown.entries()) {
       lines.push(`${rank + 1}. ${describe(hit)}`);
-      const group = groups.get(hit.conversationId);
-      if (group) for (const line of hitSnippets(hit, await conversationView(group))) lines.push(`   ${line}`);
+      for (const line of hitSnippets(hit)) lines.push(`   ${line}`);
     }
-    return { text: [...lines, ...unreadable].join('\n') };
+    return { text: [...lines, ...notes].join('\n') };
   },
 };
 

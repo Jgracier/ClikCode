@@ -6,7 +6,7 @@ import { highlightWords, rowOfOccurrence } from '../tui/render/search-focus.js';
 const mention = (sessionId: string, messageIndex: number): Mention => ({ sessionId, messageIndex, position: messageIndex, offset: 0, length: 3, exact: true });
 const hit = (id: string, count: number): ConversationHit => ({
   conversationId: id, sessionId: id, title: id, provider: null, model: null, updatedAt: '', updatedAtMs: 0,
-  mentions: Array.from({ length: count }, (_, index) => mention(id, index)), exactCount: count, score: count,
+  mentions: Array.from({ length: count }, (_, index) => mention(id, index)), mentionTotal: count, messageTotal: count, exactCount: count, score: count,
 });
 
 describe('walking mentions', () => {
@@ -28,6 +28,8 @@ describe('walking mentions', () => {
     expect(titled.status()).toBe('title match, no mentions in it · chat 1 of 2 · ↑↓ next/previous · tab next chat · esc done');
     expect(titled.next()).toBe(false);
     expect(new MentionBrowser([hit('only', 2)]).status()).toBe('mention 1 of 2 · ↑↓ next/previous · tab next chat · esc done');
+    // More than a hit lists (engine.ts MAX_MENTIONS): the walk is through those listed, and says how many there are.
+    expect(new MentionBrowser([{ ...hit('many', 2), mentionTotal: 5000 }]).status()).toBe('mention 1 of 2 listed (5000 in all) · ↑↓ next/previous · tab next chat · esc done');
   });
 });
 

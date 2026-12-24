@@ -19,11 +19,18 @@
  * phrase also gets its messages nearest in meaning (vectors.ts) as related
  * mentions, after its word matches, best first. They rank with the word
  * matches, below every title and exact-phrase tier: an exact identifier,
- * path or error string always outranks a neighbour in meaning. */
+ * path or error string always outranks a neighbour in meaning.
+ *
+ * Conversations are searched one after another, each read a message at a
+ * time (corpus.ts scanConversation): what a search holds is one message's
+ * text and what it found, never the conversations it looked through. What a
+ * result shows of a mention (its snippet) is taken as its message is read. */
 
 import { conversationGroups, conversationTitle, type ConversationGroup } from './conversations.js';
-import { conversationView, indexOfWord, type MessageDoc } from './corpus.js';
-import { MIN_SIMILARITY, semanticMatches } from './vectors.js';
+import { indexOfWord, scanConversation, type MessageDoc, type ScannedMessage } from './corpus.js';
+import { snippet } from './format.js';
+import { lifecycle } from '../runtime/lifecycle-log.js';
+import { chunkScores, MIN_SIMILARITY, relatedFloor, type ChunkScore } from './vectors.js';
 
 export interface Mention {
   /** The chat (branch) the message is stored in, and where in it: what the
@@ -38,7 +45,18 @@ export interface Mention {
   exact: boolean;
   /** Found by meaning, not words: the cosine similarity (vectors.ts). */
   related?: number;
+  /** What a result shows of it (format.ts snippet), masked: on the first mention in each of a conversation's
+   * first MAX_SNIPPETS messages of each kind (phrase, all words, related). */
+  snippet?: string;
 }
+
+/** Messages a result can show a snippet of, per conversation: 3 per hit in a list, 20 within one (tools.ts). */
+export const MAX_SNIPPETS = 20;
+
+/** Mentions a hit lists, per conversation: every one is counted (mentionTotal), the first this many are listed,
+ * and the first of each of the first MAX_SNIPPETS messages. A query as common as "e" occurs hundreds of
+ * millions of times in the conversations; listed whole, those alone filled the heap. */
+export const MAX_MENTIONS = 1000;
 
 export interface ConversationHit {
   conversationId: string;
@@ -50,8 +68,13 @@ export interface ConversationHit {
   harness?: string;
   updatedAt: string;
   updatedAtMs: number;
-  /** In the conversation's merged order (related ones after, best first). All exact when exactCount > 0. */
+  /** In the conversation's merged order (related ones after, best first), as many as MAX_MENTIONS lists. All
+   * exact when exactCount > 0. */
   mentions: Mention[];
+  /** Every mention, listed or not: its phrase matches when it has any, else its messages with every word; then
+   * its related messages. And the messages they are in. */
+  mentionTotal: number;
+  messageTotal: number;
   exactCount: number;
   /** The title is the query, or holds every word of it. */
   titleMatch?: 'exact' | 'words';
@@ -88,6 +111,9 @@ export interface SearchResult {
   /** Conversations that could not be read: left out of the hits and named, so one bad
    * history neither hides from the caller nor fails the search of every other. */
   unreadable: Array<{ conversationId: string; title: string; error: string }>;
+  /** Conversations searched without some records of their logs, which could not be read (damaged, or a line
+   * too long to hold: lines.ts): named, with how many, so a mention that may be in them is not silently missing. */
+  partial: Array<{ conversationId: string; title: string; skipped: number }>;
 }
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -120,20 +146,24 @@ export function recencyBoost(updatedAtMs: number, now: number): number {
   return 1 + 1.5 * 0.5 ** (days / 7);
 }
 
-/** Where one message mentions the query. Exact occurrences when it has
- * any; otherwise one mention at the first word, when it holds them all. */
-function messageMentions(message: MessageDoc, query: ParsedQuery): Array<{ offset: number; length: number; exact: boolean }> {
-  const found: Array<{ offset: number; length: number; exact: boolean }> = [];
+/** Where one message mentions the query: exact occurrences when it has
+ * any; otherwise one mention at the first word, when it holds them all.
+ * Every one is counted, and the first `keep` of its kind are returned. */
+function messageMentions(message: MessageDoc, query: ParsedQuery, keep: { exact: number; worded: number }): { count: number; exact: boolean; kept: Array<{ offset: number; length: number; exact: boolean }> } {
+  const kept: Array<{ offset: number; length: number; exact: boolean }> = [];
+  let count = 0;
   const phrase = query.phrase;
   phrase.lastIndex = 0;
   for (let match = phrase.exec(message.text); match; match = phrase.exec(message.text)) {
-    found.push({ offset: match.index, length: match[0].length, exact: true });
+    if (count < keep.exact) kept.push({ offset: match.index, length: match[0].length, exact: true });
+    count += 1;
     if (match[0].length === 0) phrase.lastIndex += 1;
   }
-  if (found.length || query.words.length < 2) return found;
-  if (!query.words.every((word) => indexOfWord(message.text, word) >= 0)) return found;
+  if (count || query.words.length < 2) return { count, exact: count > 0, kept };
+  if (!query.words.every((word) => indexOfWord(message.text, word) >= 0)) return { count, exact: false, kept };
   const words = wordsIn(message.text, query);
-  return words.count ? [{ offset: words.offset, length: words.length, exact: false }] : found;
+  if (!words.count) return { count, exact: false, kept };
+  return { count: 1, exact: false, kept: keep.worded > 0 ? [{ offset: words.offset, length: words.length, exact: false }] : [] };
 }
 
 /** Words in nearly every message: a partial match does not count them. */
@@ -173,34 +203,90 @@ const TITLE_TIER = { exact: 3_000_000, words: 2_000_000 } as const;
 const relatedWeight = (similarity: number): number => 1 + 4 * Math.max(0, (similarity - MIN_SIMILARITY) / (1 - MIN_SIMILARITY));
 const RELATED_CAP = 5;
 
-async function conversationHit(group: ConversationGroup, query: ParsedQuery, now: number, semantic?: SearchOptions['semantic']): Promise<ConversationHit | undefined> {
-  const view = await conversationView(group);
-  let mentions: Mention[] = [];
-  for (const [position, entry] of view.entries.entries()) {
-    for (const mention of messageMentions(entry.message, query)) mentions.push({ sessionId: entry.sessionId, messageIndex: entry.index, position, ...mention });
+/** A conversation's messages nearest the query in meaning, kept as it is read: every message's best score
+ * (what the floor is worked out from), and the RELATED_CAP best with their snippets. A message's text in
+ * several places (branches share history) counts at the first, as semanticMatches does. */
+class Nearest {
+  readonly scores: number[] = [];
+  /** Best first. */
+  readonly best: Array<Mention & { related: number }> = [];
+  private readonly seen = new Set<string>();
+
+  constructor(private readonly chunks: ReadonlyMap<string, ChunkScore>) {}
+
+  consider(entry: ScannedMessage): void {
+    const fingerprint = entry.message.fingerprint;
+    if (this.seen.has(fingerprint)) return;
+    this.seen.add(fingerprint);
+    const chunk = this.chunks.get(fingerprint);
+    if (!chunk) return;
+    this.scores.push(chunk.score);
+    if (this.best.length >= RELATED_CAP && chunk.score <= this.best.at(-1)!.related) return;
+    const mention = {
+      sessionId: entry.sessionId, messageIndex: entry.index, position: entry.position, offset: chunk.offset, length: chunk.length,
+      exact: false, related: chunk.score, snippet: snippet(entry.message, chunk),
+    };
+    const at = this.best.findIndex((other) => other.related < chunk.score);
+    this.best.splice(at < 0 ? this.best.length : at, 0, mention);
+    if (this.best.length > RELATED_CAP) this.best.pop();
   }
-  const exactCount = mentions.filter((mention) => mention.exact).length;
-  if (exactCount) mentions = mentions.filter((mention) => mention.exact);
+}
+
+/** The conversation's hit (undefined: it does not mention the query), and how many records of its logs could not be read. */
+async function conversationHit(group: ConversationGroup, query: ParsedQuery, now: number, semantic?: SearchOptions['semantic']): Promise<{ hit: ConversationHit | undefined; skipped: number }> {
+  const chunks = semantic ? await chunkScores(group.id, semantic.vector, semantic.embedderId) : undefined;
+  const nearest = chunks ? new Nearest(chunks) : undefined;
+  // Phrase matches and all-words matches, each counted and listed apart: a message holds one kind or the
+  // other, and the hit is the phrase matches when there are any.
+  const exact = { listed: [] as Mention[], count: 0, messages: 0 };
+  const worded = { listed: [] as Mention[], count: 0, messages: 0 };
+  // Each kind lists its first MAX_MENTIONS, and the first mention in each of its first MAX_SNIPPETS messages.
+  const room = (kind: typeof exact): number => Math.max(MAX_MENTIONS - kind.listed.length, kind.messages < MAX_SNIPPETS ? 1 : 0);
+  const { skipped } = await scanConversation(group, (entry) => {
+    const found = messageMentions(entry.message, query, { exact: room(exact), worded: room(worded) });
+    if (found.count) {
+      const kind = found.exact ? exact : worded;
+      for (const [index, mention] of found.kept.entries()) {
+        kind.listed.push({
+          sessionId: entry.sessionId, messageIndex: entry.index, position: entry.position, ...mention,
+          ...(index === 0 && kind.messages < MAX_SNIPPETS ? { snippet: snippet(entry.message, mention) } : {}),
+        });
+      }
+      kind.count += found.count;
+      kind.messages += 1;
+    }
+    nearest?.consider(entry);
+  });
+  const exactCount = exact.count;
+  const counted = exactCount ? exact : worded;
+  const mentions = counted.listed;
   let related = 0;
-  if (!exactCount && semantic) {
-    const worded = new Set(mentions.map((mention) => mention.position));
-    for (const match of await semanticMatches(group, view, semantic.vector, semantic.embedderId, { limit: RELATED_CAP })) {
-      if (worded.has(match.position)) continue;
-      const entry = view.entries[match.position]!;
-      mentions.push({ sessionId: entry.sessionId, messageIndex: entry.index, position: match.position, offset: match.offset, length: match.length, exact: false, related: match.score });
-      related += relatedWeight(match.score);
+  let relatedCount = 0;
+  if (!exactCount && nearest) {
+    const floor = relatedFloor(nearest.scores);
+    const wordedAt = new Set(worded.listed.map((mention) => mention.position));
+    for (const match of nearest.best) {
+      if (match.related < floor || wordedAt.has(match.position)) continue;
+      mentions.push(match);
+      related += relatedWeight(match.related);
+      relatedCount += 1;
     }
   }
   const newest = group.newest;
   const named = titleMatch(conversationTitle(newest, Number.POSITIVE_INFINITY), query);
-  if (!mentions.length && !named) return undefined;
+  if (!mentions.length && !named) return { hit: undefined, skipped };
   // Title, then exact (whole tiers), then weighted mentions.
-  const score = (named ? TITLE_TIER[named] : 0) + (exactCount ? 1_000_000 : 0) + (exactCount ? exactCount * 3 : mentions.length - mentions.filter((mention) => mention.related !== undefined).length + related) * recencyBoost(group.updatedAtMs, now);
+  const score = (named ? TITLE_TIER[named] : 0) + (exactCount ? 1_000_000 : 0) + (exactCount ? exactCount * 3 : worded.count + related) * recencyBoost(group.updatedAtMs, now);
   return {
-    conversationId: group.id, sessionId: newest.id, title: conversationTitle(newest),
-    provider: newest.provider ?? null, model: newest.model ?? null,
-    ...(newest.nativeHarness ? { harness: newest.nativeHarness } : {}),
-    updatedAt: newest.updatedAt, updatedAtMs: group.updatedAtMs, mentions, exactCount, ...(named ? { titleMatch: named } : {}), score,
+    hit: {
+      conversationId: group.id, sessionId: newest.id, title: conversationTitle(newest),
+      provider: newest.provider ?? null, model: newest.model ?? null,
+      ...(newest.nativeHarness ? { harness: newest.nativeHarness } : {}),
+      updatedAt: newest.updatedAt, updatedAtMs: group.updatedAtMs,
+      mentions, mentionTotal: counted.count + relatedCount, messageTotal: counted.messages + relatedCount, exactCount,
+      ...(named ? { titleMatch: named } : {}), score,
+    },
+    skipped,
   };
 }
 
@@ -213,14 +299,23 @@ export async function searchConversations(text: string, options: SearchOptions =
     && !group.branches.some((branch) => branch.id === options.excludeSessionId)
     && (options.sinceMs === undefined || group.updatedAtMs >= options.sinceMs));
   const hits: ConversationHit[] = [];
-  // In parallel: each transcript is its own file, and on a warm cache this
-  // is a stat per file.
   const unreadable: SearchResult['unreadable'] = [];
-  const found = await Promise.all(groups.map((group) => conversationHit(group, query, now, options.semantic).catch((error: Error) => {
-    unreadable.push({ conversationId: group.id, title: conversationTitle(group.newest), error: error.message });
-    return undefined;
-  })));
-  for (const hit of found) if (hit) hits.push(hit);
+  const partial: SearchResult['partial'] = [];
+  // One after another, not all at once: run together, every conversation was in memory at the same time.
+  for (const group of groups) {
+    const title = conversationTitle(group.newest);
+    try {
+      const { hit, skipped } = await conversationHit(group, query, now, options.semantic);
+      if (hit) hits.push(hit);
+      if (skipped) partial.push({ conversationId: group.id, title, skipped });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      const errno = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+      unreadable.push({ conversationId: group.id, title, error: reason });
+      // Named in the answer; logged too, or what made a conversation unsearchable is seen only by the agent that asked.
+      lifecycle('search.unreadable', { conversation: group.id, error: reason, ...(errno ? { errno } : {}) });
+    }
+  }
   hits.sort((left, right) => right.score - left.score || right.updatedAtMs - left.updatedAtMs);
-  return { query, hits, searched: groups.length, unreadable };
+  return { query, hits, searched: groups.length, unreadable, partial };
 }
