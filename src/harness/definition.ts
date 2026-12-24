@@ -151,6 +151,9 @@ export type ModelCatalogResult = {
   windows?: Readonly<Record<string, number>>;
   /** Facts published beside a model; absent means unknown, never unsupported. */
   modelInfo?: Readonly<Record<string, { images?: boolean; tools?: boolean; cost?: { input: number; output: number } }>>;
+  /** Alias -> the model id it resolves to, where the vendor's catalog says (Claude Code's alias targets): a model
+   * named by that id is the alias's model. */
+  aliases?: Readonly<Record<string, string>>;
 };
 
 export type NativeUsageProbe = (environment: Readonly<Record<string, string>>) => Promise<string | undefined>;

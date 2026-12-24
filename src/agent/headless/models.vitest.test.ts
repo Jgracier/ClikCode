@@ -35,3 +35,9 @@ it('selects the initiating Gemini account rather than a newer Claude chat', asyn
   catalog.mockResolvedValue({ models: ['only'] });
   await expect(helperRoutes(state, { sessionId: 'source', count: 2 })).rejects.toThrow(/2 distinct/);
 });
+it('takes a model by the id an offered alias resolves to, and runs that exact id', async () => {
+  catalog.mockResolvedValue({ models: ['sonnet', 'opus'], aliases: { sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6' } });
+  const state = { accounts: [account], sessions: [{ id: 'source', route: 'local', nativeHarness: 'gemini', accountId: 'one', updatedAt: 'a' }] } as unknown as HarnessState;
+  expect((await helperRoutes(state, { sessionId: 'source', model: 'claude-sonnet-5-6' }))[0]!.model).toBe('claude-sonnet-5-6');
+  await expect(helperRoutes(state, { sessionId: 'source', model: 'claude-sonnet-5-5' })).rejects.toThrow(/does not offer/);
+});

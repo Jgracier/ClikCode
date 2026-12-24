@@ -46,7 +46,10 @@ export async function helperRoutes(state: Pick<HarnessState, 'sessions' | 'accou
   const catalog = await nativeModelCatalog(harness, first.account);
   const models = budgetModels(harness, first.account, catalog, Date.now(), options.purpose);
   if (options.model) {
-    if (!models.includes(options.model)) throw new Error(`The ${first.harness} account does not offer the helper model ${options.model}.`);
+    // A model named by the id an offered alias resolves to (claude-sonnet-5-6 for `sonnet`) is that alias's model: offered,
+    // and run by its exact id.
+    const offered = models.includes(options.model) || models.some(alias => catalog.aliases?.[alias] === options.model);
+    if (!offered) throw new Error(`The ${first.harness} account does not offer the helper model ${options.model}.`);
     models.splice(0, models.length, options.model);
   }
   const count = options.count ?? 1;

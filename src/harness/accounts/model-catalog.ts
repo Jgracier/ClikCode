@@ -124,13 +124,14 @@ interface CatalogMemoEntry {
 }
 
 interface ModelCatalogMemoFile {
-  v: 1;
+  v: 2;
   entries: Record<string, CatalogMemoEntry>;
 }
 
-const memo = jsonMemo<ModelCatalogMemoFile>('model-catalog.json', () => ({ v: 1, entries: {} }), (parsed) => {
+const memo = jsonMemo<ModelCatalogMemoFile>('model-catalog.json', () => ({ v: 2, entries: {} }), (parsed) => {
   const file = parsed as ModelCatalogMemoFile;
-  return file.v === 1 && file.entries && typeof file.entries === 'object' ? file : undefined;
+  // v2: entries carry `aliases`; a v1 entry would answer without them.
+  return file.v === 2 && file.entries && typeof file.entries === 'object' ? file : undefined;
 });
 
 /** Discoveries running now, by harness+account and the identity of what
@@ -532,6 +533,7 @@ interface DiscoveryState {
   effortValues?: string[];
   windows?: Record<string, number>;
   modelInfo?: ModelCatalogResult['modelInfo'];
+  aliases?: Record<string, string>;
 }
 interface DiscoveryContext {
   harness: AiLocalHarnessDefinition;
@@ -593,6 +595,7 @@ const VENDOR_MODEL_DISCOVERY: Readonly<Record<NonNullable<AiLocalHarnessDefiniti
     (aliases.length ? aliases : CLAUDE_FALLBACK_ALIASES).forEach((model) => d.models.add(model));
     if (table) {
       d.labels = {};
+      d.aliases = { ...table.aliases };
       for (const alias of aliases) {
         const name = table.displayNames[table.aliases[alias]!];
         if (name) d.labels[alias] = name;
@@ -807,6 +810,7 @@ async function nativeModelCatalogUncached(
     ...(d.effortValues?.length ? { effortValues: d.effortValues } : {}),
     ...(d.windows ? { windows: d.windows } : {}),
     ...(d.modelInfo ? { modelInfo: d.modelInfo } : {}),
+    ...(d.aliases ? { aliases: d.aliases } : {}),
   };
 }
 
