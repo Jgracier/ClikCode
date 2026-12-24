@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
-import { utimes, writeFile, readFile } from 'node:fs/promises';
+import { unlink, utimes, writeFile, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { HarnessSession, TranscriptMessage } from '../session/model.js';
 import { readState } from '../session/state/read.js';
@@ -290,6 +291,26 @@ describe('the message index', () => {
     expect(written).toBe(1);
   });
 
+  it('writes a log read whole in several blocks, never holding it all, and appends to them after', async () => {
+    // Past FLUSH_BYTES (8 MB) of text, what is made so far goes into a block of its own.
+    const big = Array.from({ length: 10 }, (_, index) => user(`${index} ${'x'.repeat(1024 * 1024)}`));
+    await store(chat('big', big));
+    const first = newIndexStats();
+    const texts = await indexed('big', first);
+    expect(texts.map((text) => text.slice(0, 2))).toEqual(big.map((message) => message.content!.slice(0, 2)));
+    expect(texts.every((text, index) => text === big[index]!.content)).toBe(true);
+    expect(first.written).toBe(1);
+    // A block's line follows the bytes of the one before (its messages' text: here no braces).
+    const blockLines = async (): Promise<number> => (await readFile(messageIndexPath('big'), 'latin1')).split('{"from":').length - 1;
+    // The messages, once 8 MB of them were made; then the update's final block, with none left.
+    expect(await blockLines()).toBe(2);
+    await setMessages('big', [...big, assistant('done')]);
+    const appended = newIndexStats();
+    expect((await indexed('big', appended)).at(-1)).toBe('done');
+    expect([appended.appended, appended.written]).toEqual([1, 0]);
+    expect(await blockLines()).toBe(3);
+  });
+
   it('ignores what follows its last whole block, and the next update cuts it off', async () => {
     await store(chat('torn', [user('kept')]));
     await indexed('torn');
@@ -341,6 +362,25 @@ describe('the message index', () => {
     expect(hit?.conversationId).toBe('cased');
     const mention = hit!.mentions[0]!;
     expect('We Deployed the KIWI build'.slice(mention.offset, mention.offset + mention.length)).toBe('KIWI build');
+  });
+
+  it('indexes a chat an older build left in <id>.json alone, and again when that file changes', async () => {
+    await store(chat('json-only', [user('first')]));
+    // As an older build left it: the chat in <id>.json alone, no log, no mark.
+    await unlink(sessionLogPath('json-only'));
+    await unlink(join(dirname(sessionLogPath('json-only')), 'json-only.logged'));
+    await writeFile(sessionFilePath('json-only'), JSON.stringify({ v: 1, id: 'json-only', messages: [user('quince'), assistant('pear')] }));
+    resetChatLogCache();
+    expect(await indexed('json-only')).toEqual(['quince', 'pear']);
+    const same = newIndexStats();
+    await indexed('json-only', same);
+    expect(untouched(same)).toEqual([0, 0, 0]);
+    await writeFile(sessionFilePath('json-only'), JSON.stringify({ v: 1, id: 'json-only', messages: [user('quince'), assistant('pear'), user('fig')] }));
+    const changed = newIndexStats();
+    expect(await indexed('json-only', changed)).toEqual(['quince', 'pear', 'fig']);
+    expect(changed.written).toBe(1);
+    // Read, not moved: search writes no log.
+    expect(existsSync(sessionLogPath('json-only'))).toBe(false);
   });
 
   it('goes with the conversation when it is deleted, under its record name too', async () => {
