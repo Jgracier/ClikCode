@@ -105,7 +105,7 @@ export async function openConversation(
  * publishes one. Failing to find out is not a reason to refuse the chat:
  * the model picker asks later. */
 export async function resolveSessionModel(id: string): Promise<void> {
-  const state = await readState({ transcripts: [] });
+  const state = await readState({ transcripts: [id] });
   const session = state.sessions.find((item) => item.id === id);
   if (!session || session.model) return;
   const harness = sessionOrProviderHarness(session);
