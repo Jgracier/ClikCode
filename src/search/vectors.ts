@@ -150,10 +150,25 @@ export function cosine(left: Float32Array, right: Float32Array): number {
   return sum;
 }
 
-interface Loaded { key: string; embedder?: string; records: Map<string, VectorRecord & { unit?: Float32Array }> }
-/** By file, while its size and time are what they were. */
+interface Loaded { key: string; bytes: number; embedder?: string; records: Map<string, VectorRecord & { unit?: Float32Array }> }
+/** By file, while its size and time are what they were. Least recently used first, bounded by the bytes of the
+ * files held: a search looks through every conversation's file, and kept by count (256 files) they all stayed. */
 const loaded = new Map<string, Loaded>();
-const MAX_LOADED = 256;
+const LOADED_BYTES = 64 * 1024 * 1024;
+let loadedBytes = 0;
+
+function keepLoaded(file: string, entry: Loaded): void {
+  const prior = loaded.get(file);
+  if (prior) { loaded.delete(file); loadedBytes -= prior.bytes; }
+  loaded.set(file, entry);
+  loadedBytes += entry.bytes;
+  // The newest stays even alone over the budget: it is being searched now.
+  for (const [oldest, held] of loaded) {
+    if (loadedBytes <= LOADED_BYTES || oldest === file) break;
+    loaded.delete(oldest);
+    loadedBytes -= held.bytes;
+  }
+}
 
 const recordKey = (fingerprint: string, offset: number): string => `${fingerprint}@${offset}`;
 
@@ -165,8 +180,11 @@ async function load(file: string): Promise<Loaded> {
   const info = stated.value;
   const key = info ? `${info.size}:${info.mtimeMs}` : 'none';
   const cached = loaded.get(file);
-  if (cached?.key === key) return cached;
-  const result: Loaded = { key, records: new Map() };
+  if (cached?.key === key) {
+    keepLoaded(file, cached);
+    return cached;
+  }
+  const result: Loaded = { key, bytes: info?.size ?? 0, records: new Map() };
   if (info) {
     // A line at a time (lines.ts): never the whole file as one string.
     let headerless = false;
@@ -184,13 +202,11 @@ async function load(file: string): Promise<Loaded> {
       if (typeof record.fingerprint === 'string' && typeof record.vector === 'string') result.records.set(recordKey(record.fingerprint, record.offset), record);
     });
   }
-  loaded.delete(file);
-  loaded.set(file, result);
-  for (const [oldest] of loaded) { if (loaded.size <= MAX_LOADED) break; loaded.delete(oldest); }
+  keepLoaded(file, result);
   return result;
 }
 
-export function resetVectorCache(): void { loaded.clear(); }
+export function resetVectorCache(): void { loaded.clear(); loadedBytes = 0; }
 
 /** What indexing did: chunks embedded now, and whether any are left. */
 export interface IndexResult { embedded: number; pending: number; skipped?: 'busy' | 'failed' }
