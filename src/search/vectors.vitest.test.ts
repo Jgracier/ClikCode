@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { chmod, readFile, rm } from 'node:fs/promises';
+import { appendFile, chmod, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { HarnessSession, TranscriptMessage } from '../session/model.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
@@ -9,7 +10,7 @@ import { conversationGroups, findConversation } from './conversations.js';
 import { withConversationView } from './corpus.js';
 import { setEmbedderForTests, type Embedder } from './embedder.js';
 import { CONVERSATION_TOOLS } from './tools.js';
-import { CHUNK_CHARS, chunkMessage, indexConversation, resetVectorCache, semanticMatches, vectorFilePath } from './vectors.js';
+import { CHUNK_CHARS, chunkMessage, chunkScores, indexConversation, semanticMatches, vectorFilePath } from './vectors.js';
 
 /** Meaning without shared words: each concept is one dimension, its words
  * point there; any other word lands, faintly, in a hashed one. */
@@ -74,7 +75,6 @@ let embedder: FakeEmbedder;
 beforeEach(async () => {
   embedder = new FakeEmbedder();
   setEmbedderForTests(embedder);
-  resetVectorCache();
   for (const id of [A, B, C]) await rm(vectorFilePath(id), { force: true });
   const state = await readState();
   deleteConversations(state, state.sessions.map((session) => session.id).filter((id) => ![A, B, C].includes(id)));
@@ -134,6 +134,69 @@ describe('indexConversation', () => {
     expect(await withConversationView(await group(A), async (view) => semanticMatches(await group(A), view, query!, 'fake-1'))).toEqual([]);
   });
 
+  it('names messages done once every chunk is in the file, so a later pass reads none of them again', async () => {
+    const messages: TranscriptMessage[] = [
+      { role: 'user', content: 'The login page is broken after the oauth change' },
+      // Says too little to embed: no chunk, and done all the same.
+      { role: 'assistant', content: 'ok' },
+    ];
+    await store(chat(A, 'Auth', messages));
+    expect(await indexConversation(await group(A), embedder)).toEqual({ embedded: 1, pending: 0 });
+    const lines = (await readFile(vectorFilePath(A), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines.filter((line) => line.done).map((line) => [(line.done as string[]).length, line.chunking])).toEqual([[2, 1]]);
+    // Nothing missing and nothing new to name: the file is not written.
+    const size = (await stat(vectorFilePath(A))).size;
+    expect(await indexConversation(await group(A), embedder)).toEqual({ embedded: 0, pending: 0 });
+    expect((await stat(vectorFilePath(A))).size).toBe(size);
+  });
+
+  it('names done what an older build embedded in full, and trusts no done line of another chunking', async () => {
+    const messages: TranscriptMessage[] = [
+      { role: 'user', content: 'The login page is broken after the oauth change' },
+      { role: 'assistant', content: 'Fixed the credentials check in the authentication middleware' },
+    ];
+    await store(chat(A, 'Auth', messages));
+    await indexConversation(await group(A), embedder);
+    // As an older build leaves it: its records, no done line.
+    const file = vectorFilePath(A);
+    const records = (await readFile(file, 'utf8')).trim().split('\n').filter((line) => !line.includes('"done"'));
+    await writeFile(file, `${records.join('\n')}\n`);
+    expect(await indexConversation(await group(A), embedder)).toEqual({ embedded: 0, pending: 0 });
+    expect(embedder.texts).toHaveLength(2);
+    const named = (await readFile(file, 'utf8')).trim().split('\n').filter((line) => line.includes('"done"'));
+    expect(named.map((line) => (JSON.parse(line) as { done: string[] }).done.length)).toEqual([2]);
+    // A done line of another chunking names a message whose chunks are not there: it is embedded all the same.
+    await store(chat(A, 'Auth', [...messages, { role: 'user', content: 'Now ship the release to production servers' }]));
+    const fingerprint = await withConversationView(await group(A), async (view) => view.entries[2]!.message.fingerprint);
+    await appendFile(file, `${JSON.stringify({ done: [fingerprint], chunking: 0 })}\n`);
+    expect(await indexConversation(await group(A), embedder)).toEqual({ embedded: 1, pending: 0 });
+  });
+
+  it('reads vectors.jsonl through vectors.bin: what is appended is added, a file started over is read again', async () => {
+    const messages: TranscriptMessage[] = [{ role: 'user', content: 'The login page is broken after the oauth change' }];
+    await store(chat(A, 'Auth', messages));
+    await indexConversation(await group(A), embedder);
+    const [login] = await embedder.embed(['authenticate credentials']);
+    const first = (await chunkScores(A, login!, 'fake-1'))!;
+    expect(first.size).toBe(1);
+    expect([...first.values()][0]!.score).toBeGreaterThan(0.8);
+    const bin = join(dirname(vectorFilePath(A)), 'vectors.bin');
+    const made = (await stat(bin)).mtimeMs;
+    // Unchanged: read as it is.
+    await chunkScores(A, login!, 'fake-1');
+    expect((await stat(bin)).mtimeMs).toBe(made);
+    await store(chat(A, 'Auth', [...messages, { role: 'assistant', content: 'Reset the password for the sign-in page' }]));
+    await indexConversation(await group(A), embedder);
+    expect((await chunkScores(A, login!, 'fake-1'))!.size).toBe(2);
+    // Started over for another embedder: nothing of fake-1's is read.
+    await writeFile(vectorFilePath(A), `${JSON.stringify({ embedder: 'fake-2', dims: 64 })}\n`);
+    expect(await chunkScores(A, login!, 'fake-1')).toBeUndefined();
+    // Removed: so is what was made from it.
+    await rm(vectorFilePath(A));
+    expect(await chunkScores(A, login!, 'fake-1')).toBeUndefined();
+    await expect(stat(bin)).rejects.toThrow(/ENOENT/);
+  });
+
   it('in a long chat, a match must stand out from the rest, not just clear the floor', async () => {
     const messages: TranscriptMessage[] = Array.from({ length: 40 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: `step ${index}: the postgres table migration` }));
     messages[17] = { role: 'assistant', content: 'Reset the oauth password for the login page' };
@@ -161,7 +224,9 @@ describe('indexConversation', () => {
     await store(chat(A, 'Auth', [{ role: 'user', content: 'The login page is broken after the oauth change' }]));
     await indexConversation(await group(A), embedder);
     const before = await readFile(vectorFilePath(A), 'utf8');
-    resetVectorCache();
+    // Adapted 2026-12-23: search reads vectors.bin, made from this file, while the file is as it was made from; without
+    // it the file itself is read.
+    await rm(join(dirname(vectorFilePath(A)), 'vectors.bin'), { force: true });
     await chmod(vectorFilePath(A), 0o200);
     try {
       await expect(indexConversation(await group(A), embedder)).rejects.toThrow(/EACCES/);

@@ -212,12 +212,13 @@ const relatedWeight = (similarity: number): number => 1 + 4 * Math.max(0, (simil
 const RELATED_CAP = 5;
 
 /** A conversation's messages nearest the query in meaning, kept as it is read: every message's best score
- * (what the floor is worked out from), and the RELATED_CAP best with their snippets. A message's text in
- * several places (branches share history) counts at the first, as semanticMatches does. */
+ * (what the floor is worked out from), and the RELATED_CAP best with their text, for a snippet of those shown
+ * (mention). A message's text in several places (branches share history) counts at the first, as
+ * semanticMatches does. */
 class Nearest {
   readonly scores: number[] = [];
   /** Best first. */
-  readonly best: Array<Mention & { related: number }> = [];
+  readonly best: Array<{ entry: ScannedMessage; chunk: ChunkScore }> = [];
   private readonly seen = new Set<string>();
 
   constructor(private readonly chunks: ReadonlyMap<string, ChunkScore>) {}
@@ -229,20 +230,24 @@ class Nearest {
     const chunk = this.chunks.get(fingerprint);
     if (!chunk) return;
     this.scores.push(chunk.score);
-    if (this.best.length >= RELATED_CAP && chunk.score <= this.best.at(-1)!.related) return;
-    const mention = {
+    if (this.best.length >= RELATED_CAP && chunk.score <= this.best.at(-1)!.chunk.score) return;
+    const at = this.best.findIndex((other) => other.chunk.score < chunk.score);
+    this.best.splice(at < 0 ? this.best.length : at, 0, { entry, chunk });
+    if (this.best.length > RELATED_CAP) this.best.pop();
+  }
+
+  /** One of the best as a related mention, with its snippet. */
+  static mention({ entry, chunk }: { entry: ScannedMessage; chunk: ChunkScore }): Mention & { related: number } {
+    return {
       sessionId: entry.sessionId, messageIndex: entry.index, position: entry.position, offset: chunk.offset, length: chunk.length,
       exact: false, related: chunk.score, snippet: snippet(entry.message, chunk),
     };
-    const at = this.best.findIndex((other) => other.related < chunk.score);
-    this.best.splice(at < 0 ? this.best.length : at, 0, mention);
-    if (this.best.length > RELATED_CAP) this.best.pop();
   }
 }
 
 /** The conversation's hit (undefined: it does not mention the query), and how many records of its logs could not be read. */
-async function conversationHit(group: ConversationGroup, query: ParsedQuery, now: number, stats: IndexStats, semantic?: SearchOptions['semantic']): Promise<{ hit: ConversationHit | undefined; skipped: number }> {
-  const chunks = semantic ? await chunkScores(group.id, semantic.vector, semantic.embedderId) : undefined;
+async function conversationHit(group: ConversationGroup, query: ParsedQuery, now: number, stats: IndexStats, vectorBytes: { read: number }, semantic?: SearchOptions['semantic']): Promise<{ hit: ConversationHit | undefined; skipped: number }> {
+  const chunks = semantic ? await chunkScores(group.id, semantic.vector, semantic.embedderId, vectorBytes) : undefined;
   const nearest = chunks ? new Nearest(chunks) : undefined;
   // Phrase matches and all-words matches, each counted and listed apart: a message holds one kind or the
   // other, and the hit is the phrase matches when there are any.
@@ -275,10 +280,10 @@ async function conversationHit(group: ConversationGroup, query: ParsedQuery, now
   let relatedCount = 0;
   if (!exactCount && nearest) {
     const floor = relatedFloor(nearest.scores);
-    for (const match of nearest.best) {
-      if (match.related < floor || wordedAt.has(match.position)) continue;
-      mentions.push(match);
-      related += relatedWeight(match.related);
+    for (const best of nearest.best) {
+      if (best.chunk.score < floor || wordedAt.has(best.entry.position)) continue;
+      mentions.push(Nearest.mention(best));
+      related += relatedWeight(best.chunk.score);
       relatedCount += 1;
     }
   }
@@ -307,6 +312,7 @@ export async function searchConversations(text: string, options: SearchOptions =
   if (!query) return undefined;
   const started = Date.now();
   const stats = newIndexStats();
+  const vectorBytes = { read: 0 };
   const now = options.now ?? Date.now();
   const groups = (await conversationGroups()).filter((group) => (options.conversationId === undefined || group.id === options.conversationId)
     && group.id !== options.excludeConversationId
@@ -319,7 +325,7 @@ export async function searchConversations(text: string, options: SearchOptions =
   for (const group of groups) {
     const title = conversationTitle(group.newest);
     try {
-      const { hit, skipped } = await conversationHit(group, query, now, stats, options.semantic);
+      const { hit, skipped } = await conversationHit(group, query, now, stats, vectorBytes, options.semantic);
       if (hit) hits.push(hit);
       if (skipped) partial.push({ conversationId: group.id, title, skipped });
     } catch (error) {
@@ -334,7 +340,7 @@ export async function searchConversations(text: string, options: SearchOptions =
   // What it took, never what was asked: a query can hold anything.
   lifecycle('search', {
     ms: Date.now() - started, words: query.words.length, searched: groups.length, hits: hits.length, unreadable: unreadable.length,
-    ...(options.semantic ? { semantic: true } : {}), readMB: mb(stats.textBytes), logMB: mb(stats.logBytes), appended: stats.appended, written: stats.written,
+    ...(options.semantic ? { semantic: true, vectorMB: mb(vectorBytes.read) } : {}), readMB: mb(stats.textBytes), logMB: mb(stats.logBytes), appended: stats.appended, written: stats.written,
   });
   return { query, hits, searched: groups.length, unreadable, partial };
 }

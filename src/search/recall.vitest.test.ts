@@ -6,7 +6,7 @@ import { writeState } from '../session/state/write.js';
 import { resetHarnessStateCaches } from '../session/state/index-file.js';
 import { conversationGroups, findConversation } from './conversations.js';
 import { setEmbedderForTests, type Embedder } from './embedder.js';
-import { indexConversation, resetVectorCache, vectorFilePath } from './vectors.js';
+import { indexConversation, vectorFilePath } from './vectors.js';
 import { RECALL_MAX_CHARS, agentRecallBoundary, distinctiveWords, recall, withRecall } from './recall.js';
 import { stripResourceNotes } from '../turn/resource-note-text.js';
 import { requestKey } from '../session/store-evidence.js';
@@ -70,7 +70,6 @@ let embedder: FakeEmbedder;
 beforeEach(async () => {
   embedder = new FakeEmbedder();
   setEmbedderForTests(embedder);
-  resetVectorCache();
   await rm(vectorFilePath(A), { force: true });
 });
 afterEach(() => setEmbedderForTests(undefined));
