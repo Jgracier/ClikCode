@@ -797,7 +797,7 @@ SCENARIOS = {
         'snap_composer_same': ['list', 'installed', 'opened'],
         'snap_pair_same_row': [('board', 'board-updated', 'Fix the login page'), ('board', 'board-updated', 'Write the migration tests')],
         # Each step of the install is said in the chat as it happens.
-        'ever': ['Installing ClikCode on devbox (dev@devbox.tail-fake.ts.net)', '1/6 Checking the machine', '2/6 Node.js', '3/6 git', '4/6 Getting ClikCode from GitHub', '5/6 Building and installing'],
+        'ever': ['Installing ClikCode on devbox (dev@devbox.tail-fake.ts.net)', '1/6 Checking the machine', '2/6 Node.js', '3/6 git', '4/6 Getting ClikCode', '5/6 Building and installing'],
         'never': ['ENOENT'],
     },
     # The machines Tailscale knows and that are not added are in every list of
@@ -1021,7 +1021,7 @@ SCENARIOS = {
         'watch': [],
         'snap_contains': {'refused': ['macOS 10.12.6 is too old for ClikCode', 'which needs macOS 10.15 or newer', 'Update macOS on', 'dev@devbox.tail-fake.ts.net', 'there yourself and add it again.']},
         'snap_lacks': {'refused': ['2/6 Node.js', 'devbox is added']},
-        'never': ['ENOENT', 'Getting ClikCode from GitHub'],
+        'never': ['ENOENT', 'Getting ClikCode'],
     },
     # The iMac seen live (macOS 10.15, Intel): its Homebrew node and an earlier
     # install's own Node are builds for a newer macOS and do not run. Neither
@@ -1141,7 +1141,7 @@ SCENARIOS = {
             'machines': ['devbox', 'needs update (/machine)'],
             'opened': ['devbox runs another ClikCode build than this one. Type /update to update it'],
             # "on <host>": the fake machines share this one's hostname.
-            'updated': ['1/3 Getting ClikCode from GitHub', '2/3 Building and installing', '3/3 Checking the install', '→', '; chats switch over once they are quiet.'],
+            'updated': ['1/3 Getting ClikCode', '2/3 Building and installing', '3/3 Checking the install', '→', '; chats switch over once they are quiet.'],
             'after': ['devbox', 'connected · 2 chats'],
         },
         'snap_lacks': {'machines': ['updating ClikCode'], 'after': ['needs update']},
