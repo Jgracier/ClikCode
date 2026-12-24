@@ -81,7 +81,7 @@ export interface ChatLog {
   readonly skipped: number;
 }
 
-const STATS = { fullReads: 0, tailReads: 0, appends: 0, rewrites: 0, bytesRead: 0 };
+const STATS = { fullReads: 0, tailReads: 0, streamedReads: 0, appends: 0, rewrites: 0, bytesRead: 0 };
 export function chatLogStats(): Readonly<typeof STATS> { return STATS; }
 
 const cache = new Map<string, ChatLog>();
@@ -95,6 +95,7 @@ export function resetChatLogCache(): void {
   cache.clear();
   pendingCache.clear();
   logged.clear();
+  reportedDamage.clear();
 }
 
 function deepFreeze(value: unknown): void {
@@ -113,8 +114,16 @@ function headerLine(gen: string, id: string): string {
 const GEN_PREFIX_BYTES = 64;
 
 interface Building {
-  gen: string; foreign: boolean; added: TranscriptMessage[]; hasMessages: boolean;
+  gen: string; foreign: boolean; hasMessages: boolean;
   pending: PendingTurn | undefined; legacy: LegacyBase | undefined; skipped: number;
+  /** Takes each message the log adds, in order: kept (loadChatLog), or handed on and let go (streamChatLog). */
+  add: (message: TranscriptMessage) => void;
+}
+
+/** A Building that keeps what the log adds in `added`. */
+function keeping(base: Omit<Building, 'add'>): { building: Building; added: TranscriptMessage[] } {
+  const added: TranscriptMessage[] = [];
+  return { building: { ...base, add: (message) => { added.push(message); } }, added };
 }
 
 /** One line of the log. `header`: the file's first line, which may be the `v`/`gen` header. */
@@ -130,7 +139,7 @@ function applyLine(into: Building, line: string, header: boolean): void {
   if (!record || (record.add !== undefined && !Array.isArray(record.add))) { into.skipped += 1; return; }
   if (record.add) {
     into.hasMessages = true;
-    for (const message of record.add) if (message && typeof message === 'object') into.added.push(message);
+    for (const message of record.add) if (message && typeof message === 'object') into.add(message);
   }
   if (record.p !== undefined) into.pending = record.p && typeof record.p === 'object' ? record.p : undefined;
   if (record.legacy && typeof record.legacy === 'object') into.legacy = record.legacy;
@@ -177,8 +186,10 @@ async function readRange(handle: import('node:fs/promises').FileHandle, from: nu
 }
 
 /** The log of `id` as it is on disk now, or undefined when it has none. Reads
- * only what was appended since the cached version when that is all that changed. */
-export async function loadChatLog(id: string): Promise<ChatLog | undefined> {
+ * only what was appended since the cached version when that is all that changed.
+ * `keep: false`: a log not already cached is read and not cached (a reader of
+ * some other conversation that needs it whole once). */
+export async function loadChatLog(id: string, options: { keep?: boolean } = {}): Promise<ChatLog | undefined> {
   const path = sessionLogPath(id);
   const handle = await open(path, 'r').catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined;
@@ -198,8 +209,39 @@ export async function loadChatLog(id: string): Promise<ChatLog | undefined> {
       log = await readTail(handle, cached, info);
     } else log = await readWhole(handle, info);
     if (log.skipped > (cached?.gen === log.gen ? cached.skipped : 0)) lifecycle('store.log-damaged', { session: id, skipped: log.skipped });
-    cache.set(path, log);
+    if (options.keep !== false || cached) cache.set(path, log);
     return log;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** By log path: the version of a damaged log last reported by streamChatLog, so a log read again and again
+ * (every search) is reported once per version, as loadChatLog's cache does. */
+const reportedDamage = new Map<string, string>();
+
+/** The log of `id` read a line at a time, each message it adds handed to `visit` in order and let go, and the
+ * log not cached: a reader of every conversation (search) holds one record at a time, never a whole log.
+ * Returns what the log says besides its messages -- its `legacy` record (transcripts.ts), and how many records
+ * could not be read (damaged, or a line too long to hold: lines.ts) -- or undefined when it has none. */
+export async function streamChatLog(id: string, visit: (message: TranscriptMessage) => void): Promise<{ legacy: LegacyBase | undefined; skipped: number } | undefined> {
+  const path = sessionLogPath(id);
+  const handle = await open(path, 'r').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  if (!handle) return undefined;
+  try {
+    const info = await handle.stat();
+    STATS.streamedReads += 1;
+    const building: Building = { gen: '', foreign: false, hasMessages: false, pending: undefined, legacy: undefined, skipped: 0, add: visit };
+    await applyRange(building, handle, 0, info.size, true);
+    const version = `${info.ino}:${info.size}:${info.mtimeMs}`;
+    if (building.skipped && reportedDamage.get(path) !== version) {
+      reportedDamage.set(path, version);
+      lifecycle('store.log-damaged', { session: id, skipped: building.skipped });
+    }
+    return { legacy: building.legacy, skipped: building.skipped };
   } finally {
     await handle.close();
   }
@@ -207,11 +249,11 @@ export async function loadChatLog(id: string): Promise<ChatLog | undefined> {
 
 async function readWhole(handle: import('node:fs/promises').FileHandle, info: { ino: number; size: number; mtimeMs: number }): Promise<ChatLog> {
   STATS.fullReads += 1;
-  const building: Building = { gen: '', foreign: false, added: [], hasMessages: false, pending: undefined, legacy: undefined, skipped: 0 };
+  const { building, added } = keeping({ gen: '', foreign: false, hasMessages: false, pending: undefined, legacy: undefined, skipped: 0 });
   const end = await applyRange(building, handle, 0, info.size, true);
-  deepFreeze(building.added);
+  deepFreeze(added);
   return {
-    gen: building.gen, messages: Object.freeze(building.added), hasMessages: building.hasMessages, pending: building.pending,
+    gen: building.gen, messages: Object.freeze(added), hasMessages: building.hasMessages, pending: building.pending,
     legacy: building.legacy, foreign: building.foreign, ino: info.ino, mtimeMs: info.mtimeMs,
     size: info.size, consumed: end, skipped: building.skipped,
   };
@@ -219,16 +261,16 @@ async function readWhole(handle: import('node:fs/promises').FileHandle, info: { 
 
 async function readTail(handle: import('node:fs/promises').FileHandle, cached: ChatLog, info: { ino: number; size: number; mtimeMs: number }): Promise<ChatLog> {
   STATS.tailReads += 1;
-  const building: Building = {
-    gen: cached.gen, foreign: cached.foreign, added: [], hasMessages: cached.hasMessages, pending: cached.pending,
+  const { building, added } = keeping({
+    gen: cached.gen, foreign: cached.foreign, hasMessages: cached.hasMessages, pending: cached.pending,
     legacy: cached.legacy, skipped: cached.skipped,
-  };
+  });
   const end = await applyRange(building, handle, cached.consumed, info.size, false);
-  deepFreeze(building.added);
+  deepFreeze(added);
   return {
     gen: cached.gen,
     // A new array (the one readers hold is frozen); its messages are shared.
-    messages: building.added.length ? Object.freeze([...cached.messages, ...building.added]) : cached.messages,
+    messages: added.length ? Object.freeze([...cached.messages, ...added]) : cached.messages,
     hasMessages: building.hasMessages, pending: building.pending, legacy: building.legacy, foreign: cached.foreign,
     ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, consumed: end, skipped: building.skipped,
   };
@@ -285,9 +327,9 @@ export async function writeChatLog(id: string, content: LogContent): Promise<voi
 /** Parses log text the way loadChatLog does (migration checks what it wrote). */
 export function parseChatLog(text: string): Pick<ChatLog, 'messages' | 'hasMessages' | 'pending' | 'legacy' | 'skipped'> {
   const end = text.lastIndexOf('\n') + 1;
-  const building: Building = { gen: '', foreign: false, added: [], hasMessages: false, pending: undefined, legacy: undefined, skipped: 0 };
+  const { building, added } = keeping({ gen: '', foreign: false, hasMessages: false, pending: undefined, legacy: undefined, skipped: 0 });
   applyLines(building, text.slice(0, end), true);
-  return { messages: building.added, hasMessages: building.hasMessages, pending: building.pending, legacy: building.legacy, skipped: building.skipped + (end < text.length ? 1 : 0) };
+  return { messages: added, hasMessages: building.hasMessages, pending: building.pending, legacy: building.legacy, skipped: building.skipped + (end < text.length ? 1 : 0) };
 }
 
 // ---------------------------------------------------------------------------

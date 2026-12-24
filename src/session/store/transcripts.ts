@@ -86,7 +86,7 @@ import { dirname, join } from 'node:path';
 import type { HarnessSession } from '../model.js';
 import { lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import {
-  appendChatLog, cachedChatLog, chatLogText, hadLog, loadChatLog, loadPendingFile, markLogged, unmarkLogged, parseChatLog, removeChatLog, removePendingFile, storePendingFile, writeChatLog,
+  appendChatLog, cachedChatLog, chatLogText, hadLog, loadChatLog, loadPendingFile, markLogged, unmarkLogged, parseChatLog, removeChatLog, removePendingFile, storePendingFile, streamChatLog, writeChatLog,
   type ChatLog, type LegacyBase, type LogRecord, type PendingTurn, type TranscriptMessage,
 } from './chat-log.js';
 import { cloneData, sameData } from './data.js';
@@ -360,6 +360,38 @@ export async function readSessionTranscript(id: string): Promise<SessionTranscri
     ...(view.messages !== undefined ? { messages: view.messages as TranscriptMessage[] } : {}),
     ...(pendingTurn !== undefined ? { pendingTurn: cloneData(pendingTurn) } : {}),
   };
+}
+
+/** Each message readSessionTranscript would return for `id`, in order, handed to `visit` and let go: for a
+ * reader of other conversations (search, the conversation tools) that needs each message once and must not
+ * hold them all. A log this process already holds (its own conversation) is read as readSessionTranscript
+ * reads it; any other is read a line at a time (chat-log.ts streamChatLog) and not kept. Returns how many
+ * records of the log could not be read, or undefined when the chat has no stored transcript. Throws as
+ * readSessionTranscript does for a log that is gone. */
+export async function eachTranscriptMessage(id: string, visit: (message: TranscriptMessage, index: number) => void): Promise<{ skipped: number } | undefined> {
+  let count = 0;
+  const each = (message: TranscriptMessage): void => { visit(message, count); count += 1; };
+  if (cachedChatLog(id)) {
+    const transcript = await readSessionTranscript(id);
+    transcript.messages?.forEach(each);
+    return { skipped: cachedChatLog(id)?.skipped ?? 0 };
+  }
+  const streamed = await streamChatLog(id, each);
+  if (!streamed) {
+    await refuseLostLog(id);
+    const legacy = await readLegacyTranscript(id);
+    if (!legacy) return undefined;
+    (legacy.messages as TranscriptMessage[] | undefined)?.forEach(each);
+    return { skipped: 0 };
+  }
+  await markLogged(id);
+  // `<id>.json` is not the file the log last took in: a build that predates the log wrote it since, and what
+  // it gained follows the log's messages (legacyIntake). Worked out against the whole log, read for it and not kept.
+  if (((await fileIdentity(sessionFilePath(id))) ?? null) !== (streamed.legacy?.file ?? null)) {
+    const log = await loadChatLog(id, { keep: false });
+    if (log) logView(log, await legacyIntake(id, log)).messages?.slice(count).forEach(each);
+  }
+  return { skipped: streamed.skipped };
 }
 
 /** Messages of a history compared in full against the log when placing it
