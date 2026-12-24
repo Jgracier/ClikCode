@@ -3122,7 +3122,9 @@ SCENARIOS = {
 
 
 def run(name, spec, entry, keep):
-    root = tempfile.mkdtemp(prefix=f'clikcode-e2e-{name}-')
+    # Under /tmp, not the caller's TMPDIR: the root's paths are drawn on screen (install steps, the folder notice) and
+    # wrap by their length, and a ClikCode chat's own TMPDIR (~/.clikcode/t/<id>) is 30 characters longer.
+    root = tempfile.mkdtemp(prefix=f'clikcode-e2e-{name}-', dir='/tmp')
     if spec.get('rebuild_entry'):
         installed = os.path.join(root, 'installed')
         shutil.copytree(os.path.dirname(entry), installed)
