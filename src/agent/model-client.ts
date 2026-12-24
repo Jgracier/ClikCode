@@ -200,9 +200,8 @@ export interface AgentTurnInput {
   homeDir?: string;
   /** Default context window when the model client reports none. */
   contextWindow?: number;
-  /** ClikCode's compaction threshold for this conversation (turn/context-tune.ts modelThreshold):
-   * the view the model reads is held within it, as a vendor is launched to compact at it. Absent
-   * with compaction off: then only the model's own limits bound the view. */
+  /** The conversation's working size (turn/context-tune.ts workingSize): the view the model reads is held
+   * within it, whether or not compaction is on. Absent: only the model's own limits bound the view. */
   contextLimit?: number;
   /** The session's own context profile setting. CLIKCODE_CONTEXT_PROFILE
    * still overrides it; absent, the profile is chosen from the model

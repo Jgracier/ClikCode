@@ -25,7 +25,7 @@ import { usageExhaustedMessage } from './usage-exhausted.js';
 import { signInGatewayForTurn } from '../gateway/sign-in-for-turn.js';
 import { seedAgentConversation } from './agent-history.js';
 import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
-import { modelThreshold, workingSize } from './context-tune.js';
+import { workingSize } from './context-tune.js';
 import { readBudgetFor } from '../agent/turn-runtime.js';
 import { ConversationStore } from '../agent/conversation.js';
 import { stateDirectory } from '../session/store/paths.js';
@@ -186,9 +186,11 @@ async function runAgentTurnOn(input: {
   // The coding agent runs here, on this machine; the model server supplies
   // the model step and nothing else. A server that cannot serve one fails the
   // turn with its own reason (for-session.ts gatewayErrorMessage).
-  // One compaction rule for every conversation (turn/compaction.ts): with a threshold set, what this agent's model reads
-  // is held within it, as a vendor is launched to compact at it; off, only the model's own limits bound it.
-  const contextLimit = modelThreshold(state.globalSettings, attributedTo, session.model ?? null, modelClient.contextHints?.contextWindow);
+  // What this agent's model reads is held within the conversation's working size (context-tune.ts workingSize): the
+  // threshold where one is set, else this model's tuned level. Compaction off leaves compacting to a vendor, and this agent
+  // has none, so off bounded it only by the window: an Orchestrator on a 4M-window model sent 967k tokens a turn
+  // (2026-12-23). What is older stays reachable (hindsight, the record file).
+  const contextLimit = workingSize(state.globalSettings, attributedTo, session.model ?? null, modelClient.contextHints?.contextWindow);
   const readLimit = readBudgetFor(modelClient, contextLimit);
   // A /compact let the agent's memory go (compaction-run.ts compactByRewrite): it is seeded afresh with half of what this model works
   // with, as a vendor's rewritten thread is (vendor-thread-takeup.ts), so it is not due again at once.
