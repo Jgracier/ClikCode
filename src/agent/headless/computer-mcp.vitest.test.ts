@@ -16,7 +16,7 @@ describe('the bounded computer tools server', () => {
       let context: Record<string, unknown> | undefined;
       const image = { mimeType: 'image/png', data: 'aW1hZ2U=' };
       const screenshot = { name: 'browser_use', description: 'd', parameters: {}, run: async (_args: unknown, ctx: Record<string, unknown>) => { context = ctx; return { output: 'shot', images: [image] }; } } as never;
-      const handle = computerMcpHandler({ tab: 't', maxCalls: 5, tools: [screenshot], activity: '', signal: controller.signal, ...(acceptsImages === undefined ? {} : { acceptsImages }) });
+      const handle = computerMcpHandler({ tab: 't', maxCalls: 50, tools: [screenshot], activity: '', signal: controller.signal, ...(acceptsImages === undefined ? {} : { acceptsImages }) });
       const call = () => handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_use', arguments: { action: 'screenshot' } } });
       const result = await call() as { result: { content: unknown[] } };
       // The tool gets the caller's cancellation joined with the call's own time limit, so it is a derived signal, not the caller's own.
@@ -55,8 +55,18 @@ describe('the bounded computer tools server', () => {
     await call(2, { action: 'observe' });
     const third = await call(3, { action: 'observe' });
     expect(third.result.content[0]!.text).toContain('Call budget of 2 used');
+    // Past the budget the agent is sent to its report tool, and near the end every answer says how many calls are left.
+    expect(third.result.content[0]!.text).toContain('report tool');
     expect(seen).toHaveLength(2);
     expect(seen.every(a => a.tab === 'agent-acme')).toBe(true);
+  });
+
+  it('tells the agent how many calls are left once few are', async () => {
+    const handle = computerMcpHandler({ tab: 'agent-acme', maxCalls: 10, tools: [tool([])], stateDir: '/tmp/none', activity: '' });
+    const call = (n: number) => handle({ jsonrpc: '2.0', id: n, method: 'tools/call', params: { name: 'browser_use', arguments: { action: 'observe' } } }) as Promise<Reply>;
+    expect((await call(1)).result.content.map(c => c.text)).toHaveLength(1);
+    const second = await call(2);
+    expect(second.result.content.map(c => c.text)).toContain('8 computer tool calls left in this run. If a tool records your result (a report tool), call it before they run out; it does not use this budget.');
   });
 
   it('shares one budget with the other servers through the activity file, and marks each call start and end', async () => {
@@ -127,7 +137,7 @@ describe('the bounded computer tools server', () => {
 it('preserves structured computer outcomes independently of display wording', async () => {
   const structuredContent = { kind: 'email-code', code: '123456' };
   const t = { name: 'account_use', description: 'd', parameters: {}, run: async () => ({ output: 'localized display', structuredContent }) } as never;
-  const handle = computerMcpHandler({ tab: 't', maxCalls: 5, tools: [t], activity: '' });
+  const handle = computerMcpHandler({ tab: 't', maxCalls: 50, tools: [t], activity: '' });
   expect(await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'account_use', arguments: {} } })).toMatchObject({ result: { structuredContent, content: [{ type: 'text', text: 'localized display' }] } });
 });
 

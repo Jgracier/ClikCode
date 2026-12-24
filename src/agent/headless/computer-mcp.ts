@@ -107,15 +107,16 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
   };
   // Checking the budget and taking a call are one step: two calls at once (or two servers sharing the activity file) cannot
   // both see the last call free. The activity file's lock covers every server on it; without one the count is in this process.
-  const takeCall = async (): Promise<boolean> => {
-    if (!activity) { if (calls >= options.maxCalls) return false; calls++; return true; }
+  // Answers the calls left after this one, or false when none is left.
+  const takeCall = async (): Promise<number | false> => {
+    if (!activity) { if (calls >= options.maxCalls) return false; calls++; return options.maxCalls - calls; }
     return withFileLock(`${activity}.lock`, async () => {
       // A budget that cannot be read is not free: the call is refused, not taken past it.
       const read = await readActivity(activity);
       if (!read.known || read.value.started >= options.maxCalls) return false;
       calls++;
       await markActivity(activity, '+');
-      return true;
+      return options.maxCalls - read.value.started - 1;
     });
   };
   return async message => {
@@ -129,7 +130,10 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
         const name = String(message.params?.name ?? '');
         const tool = (await load()).find(t => t.name === name);
         if (!tool) return { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `Unknown tool "${name}" (or not allowed in this run).` } };
-        if (!await takeCall()) return reply({ content: [{ type: 'text', text: `Call budget of ${options.maxCalls} used. Stop now and give your final answer.` }], isError: true });
+        const left = await takeCall();
+        // The answer is whatever records the run's result: a caller's own report tool, where it gave one, is not a computer call and stays
+        // open (connector worker: connector_task tool=report). "Give your final answer" alone made agents end in prose and nothing was recorded.
+        if (left === false) return reply({ content: [{ type: 'text', text: `${BUDGET_USED(options.maxCalls)}` }], isError: true });
         // Which actions headless agents use, and how each ends, is counted (no arguments or output), so the tools can be cut to what is used.
         const began = Date.now();
         const action = String((message.params?.arguments as { action?: unknown } | undefined)?.action ?? '').slice(0, 40);
@@ -167,6 +171,8 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
           if (!ok) why = mask(result.output);
           return reply({ content: [
             { type: 'text', text: scrubSecrets(result.output) },
+            // Near the end of the budget the agent is told, so it records its result before the calls run out rather than after.
+            ...(left <= BUDGET_WARN_LEFT ? [{ type: 'text', text: BUDGET_LOW(left) }] : []),
             ...(options.acceptsImages === false ? [] : (result.images ?? []).map(image => ({ type: 'image', data: image.data, mimeType: image.mimeType }))),
           ], ...(result.structuredContent ? { structuredContent: scrubStructured(result.structuredContent) } : {}), isError: !!result.isError });
         } catch (error) {
@@ -178,6 +184,11 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
     }
   };
 }
+
+/** Calls left at which every answer carries a warning. */
+export const BUDGET_WARN_LEFT = 8;
+export const BUDGET_LOW = (left: number): string => `${left} computer tool call${left === 1 ? '' : 's'} left in this run. If a tool records your result (a report tool), call it before they run out; it does not use this budget.`;
+export const BUDGET_USED = (max: number): string => `Call budget of ${max} used for computer tools: no more browser or account calls. Record your result now with the tool you were given for it (a report tool), which still works; only if you have none, give your final answer.`;
 
 /** How long calls still running may finish once the server is told to stop, before its tab is closed. */
 export const STOP_DRAIN_MS = 3_000;
