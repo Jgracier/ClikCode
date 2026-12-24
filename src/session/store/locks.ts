@@ -3,7 +3,7 @@
  * visibly gone, is broken rather than waited on forever. */
 
 import { randomBytes } from 'node:crypto';
-import { readlinkSync } from 'node:fs';
+import { readFileSync, readlinkSync } from 'node:fs';
 import { link, open, readdir, readFile, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -23,11 +23,26 @@ export function pidIsAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     // EPERM means the process exists but belongs to another user.
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
+  return !isZombie(pid);
+}
+
+/** A process that has exited but was not reaped (Linux state Z, or X while it is torn down) still answers kill(pid, 0). A
+ * chat restarted in place (execve) cannot reap the children of the image it replaced, so each that exits stays a zombie
+ * under it for the chat's life: measured 2026-12-24, 22 such children (node workers, claude, codex, ssh) under two resumed
+ * chats on one machine, every one of them read as alive by every lock and liveness check that asked. */
+function isZombie(pid: number): boolean {
+  let stat: string;
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+  } catch {
+    return false; // no procfs (macOS), or the process is gone between the two reads: kill(0) already answered
+  }
+  const state = stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3);
+  return state === 'Z' || state === 'X';
 }
 
 /** `pidns` is this process's pid namespace (Linux): a pid only means

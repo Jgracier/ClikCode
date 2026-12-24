@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from '
 import { readlinkSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LOCK_TUNING, breakStaleLock, lockLooksStale, withFileLock, writeOwnerFile } from './locks.js';
+import { LOCK_TUNING, breakStaleLock, lockLooksStale, pidIsAlive, withFileLock, writeOwnerFile } from './locks.js';
+import { spawn } from 'node:child_process';
 import { lifecycle } from '../../runtime/lifecycle-log.js';
 import { runChild } from '../state/testing/concurrency.js';
 
@@ -250,5 +251,25 @@ describe('a lock left without its owner', () => {
       expect(await readdir(root!)).toEqual(['l.lock']);
     });
     expect(await readdir(root)).toEqual([]);
+  });
+});
+
+// A chat restarted in place (execve) cannot reap the children of the image it replaced: each that exits stays a zombie, and
+// kill(pid, 0) still answers for it.
+describe.runIf(process.platform === 'linux')('pidIsAlive', () => {
+  it('reads an exited, unreaped process as gone, and its living parent as alive', async () => {
+    // sh starts `true` in the background and becomes `sleep`, which never reaps it: `true` exits and stays a zombie.
+    const parent = spawn('sh', ['-c', 'true & echo $!; exec sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    try {
+      const zombie = Number(await new Promise<string>((resolve) => parent.stdout.once('data', (d: Buffer) => resolve(d.toString().trim()))));
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline && !(await readFile(`/proc/${zombie}/stat`, 'utf8').catch(() => '')).includes(') Z')) await new Promise((r) => setTimeout(r, 20));
+      expect(await readFile(`/proc/${zombie}/stat`, 'utf8')).toContain(') Z');
+      expect(pidIsAlive(zombie)).toBe(false);
+      expect(pidIsAlive(parent.pid!)).toBe(true);
+      expect(pidIsAlive(process.pid)).toBe(true);
+    } finally {
+      parent.kill('SIGKILL');
+    }
   });
 });
