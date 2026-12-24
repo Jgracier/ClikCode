@@ -25,10 +25,46 @@ export type CdpEventListener = (method: string, params: Record<string, unknown>,
 
 export interface HostedContext { id: string; server: string }
 
+/** One CDP cookie as Chrome reports it (and accepts it back). */
+export type SavedCookie = Record<string, unknown> & { name: string; domain: string; expires?: number };
+/** Where an egress's cookies are kept between Chrome's lives. */
+export interface CookieStore { load(name: string): Promise<SavedCookie[]>; save(name: string, cookies: SavedCookie[]): Promise<void> }
+
+/** How long a kept cookie is trusted when the site gave it no expiry, and how often a live context is written down. */
+export const COOKIE_KEEP_S = 30 * 24 * 3_600;
+export const COOKIE_SAVE_MS = 90_000;
+
+/** The cookies worth putting back into a new context: those not expired. Session cookies (no expiry) are kept for COOKIE_KEEP_S from `nowS`. */
+export function cookiesToRestore(saved: readonly SavedCookie[], nowS = Date.now() / 1000): SavedCookie[] {
+  return saved.filter(c => typeof c.name === 'string' && typeof c.domain === 'string' && (c.expires === undefined || c.expires <= 0 || c.expires > nowS))
+    .map(c => (c.expires === undefined || c.expires <= 0) ? { ...c, expires: Math.floor(nowS + COOKIE_KEEP_S) } : c);
+}
+
+/** The egress's cookies on disk (`computer/egress-cookies/<name>.json`, 0600 in a 0700 folder: they hold the vendor sign-ins and the captcha vendors' trust cookies). */
+export function fileCookieStore(stateDir: string): CookieStore {
+  const dir = path.join(laneDir(stateDir), 'egress-cookies');
+  const file = (name: string): string => path.join(dir, `${name}.json`);
+  return {
+    async load(name) {
+      try { const parsed = JSON.parse(await fs.readFile(file(name), 'utf8')) as unknown; return Array.isArray(parsed) ? parsed.filter((c): c is SavedCookie => !!c && typeof c === 'object' && typeof (c as SavedCookie).name === 'string') : []; }
+      catch { return []; } // fallback-ok: no kept cookies yet (or an unreadable file): the context starts cold, as it always did
+    },
+    async save(name, cookies) {
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      const tmp = `${file(name)}.${process.pid}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify(cookies), { mode: 0o600 });
+      await fs.rename(tmp, file(name));
+    },
+  };
+}
+
 /** The host's egress contexts: made on first request, reused while their proxy is current and Chrome still has them. */
 export class EgressContexts {
   private readonly held = new Map<string, Promise<HostedContext>>();
-  constructor(private readonly cdp: () => Promise<BrowserCdp>, private readonly server: (name: string) => Promise<string | undefined>) {}
+  private timer: ReturnType<typeof setInterval> | undefined;
+  /** `store`: where each egress's cookies are kept, so a context made after Chrome restarted is not cold: Google's, Cloudflare's, AWS WAF's and
+   * hCaptcha's judgement of a browser rides on the cookies it keeps, and a context that began empty on every restart was judged as a new visitor each time. */
+  constructor(private readonly cdp: () => Promise<BrowserCdp>, private readonly server: (name: string) => Promise<string | undefined>, private readonly store?: CookieStore) {}
 
   ensure(name: string): Promise<HostedContext> {
     const previous = this.held.get(name);
@@ -43,13 +79,35 @@ export class EgressContexts {
       const made = await cdp.send('Target.createBrowserContext', { disposeOnDetach: false, proxyServer: server });
       const id = typeof made.browserContextId === 'string' ? made.browserContextId : '';
       if (!id) throw new Error('Chrome did not make the egress context.');
-      lifecycle('browser.egress.context', { egress: name, host: true });
+      const restored = this.store ? cookiesToRestore((await this.store.load(name).catch(quiet('agent/computer/egress-host'))) ?? []) : [];
+      if (restored.length) await cdp.send('Storage.setCookies', { cookies: restored, browserContextId: id }).catch(quiet('agent/computer/egress-host'));
+      lifecycle('browser.egress.context', { egress: name, host: true, cookies: restored.length });
+      this.keepWriting();
       return { id, server };
     })();
     // One request at a time per egress: a second waits for the first and reuses what it made.
     this.held.set(name, next);
     next.catch(() => { if (this.held.get(name) === next) this.held.delete(name); });
     return next;
+  }
+
+  /** Writes every live context's cookies down. A context with none yet is not written over what was kept. */
+  async flush(): Promise<void> {
+    if (!this.store) return;
+    for (const [name, held] of [...this.held]) {
+      try {
+        const { id } = await held;
+        const got = await (await this.cdp()).send('Storage.getCookies', { browserContextId: id });
+        const cookies = Array.isArray(got.cookies) ? (got.cookies as SavedCookie[]) : [];
+        if (cookies.length) await this.store.save(name, cookies);
+      } catch (error) { quiet('agent/computer/egress-host')(error); }
+    }
+  }
+
+  private keepWriting(): void {
+    if (!this.store || this.timer) return;
+    this.timer = setInterval(() => { void this.flush(); }, COOKIE_SAVE_MS);
+    this.timer.unref?.();
   }
 
   /** Opens a page at `url` in the egress's context; its target id. */
@@ -171,7 +229,7 @@ export async function serveEgress(socketPath: string, contexts: Pick<EgressConte
 /** The host's egress service: tunnels, contexts and the socket. */
 export async function startEgressService(stateDir: string, profile: string, tunnels: TunnelManager = tunnelManager(stateDir), openProfile?: SeparateProfileOpener, videorec?: HostRequestHandler): Promise<{ socket: string; contexts: EgressContexts; stop(): Promise<void> }> {
   const cdp = rawBrowserCdp(profile);
-  const contexts = new EgressContexts(cdp, name => egressServer(stateDir, name, tunnels));
+  const contexts = new EgressContexts(cdp, name => egressServer(stateDir, name, tunnels), fileCookieStore(stateDir));
   const socket = egressSocketPath(stateDir);
   const { HostRecordings } = await import('./network-recordings.js');
   const { readTabRecords } = await import('./tab-registry.js');
@@ -186,7 +244,7 @@ export async function startEgressService(stateDir: string, profile: string, tunn
   });
   await recordings.clearStale();
   const served = await serveEgress(socket, contexts, openProfile, asked => recordings.handle(asked), videorec);
-  return { socket, contexts, stop: async () => { await served.stop(); tunnels.closeAll(); } };
+  return { socket, contexts, stop: async () => { await contexts.flush().catch(quiet('agent/computer/egress-host')); await served.stop(); tunnels.closeAll(); } };
 }
 
 /** Thrown when no host of this build serves egress contexts (an older host, or none): the caller may make its own context instead. */

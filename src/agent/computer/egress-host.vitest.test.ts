@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { EgressContexts, EgressNotServed, egressSocketPath, requestHostedContext, requestSeparateProfile, serveEgress, type BrowserCdp } from './egress-host.js';
+import { COOKIE_KEEP_S, EgressContexts, EgressNotServed, cookiesToRestore, fileCookieStore, type CookieStore, type SavedCookie, egressSocketPath, requestHostedContext, requestSeparateProfile, serveEgress, type BrowserCdp } from './egress-host.js';
 
 function fakeCdp() {
   const calls: Array<[string, Record<string, unknown> | undefined]> = [];
@@ -132,5 +132,55 @@ describe('asking the host over its socket', () => {
     await expect(requestHostedContext(dir, 'prod', async () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); })).rejects.toThrow(/EACCES/);
     await expect(requestHostedContext(dir, 'prod', async () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); })).rejects.not.toBeInstanceOf(EgressNotServed);
     await expect(requestHostedContext(dir, 'prod', async () => JSON.stringify({ pid: 1, egressSocket: path.join(dir, 'computer', 'nobody.sock') }))).rejects.toBeInstanceOf(EgressNotServed);
+  });
+});
+
+
+describe('the cookies an egress context keeps across Chrome restarts', () => {
+  const now = 1_800_000_000;
+  const cookie = (name: string, over: Partial<SavedCookie> = {}): SavedCookie => ({ name, value: 'v', domain: '.google.com', path: '/', ...over });
+  const memory = (kept: Record<string, SavedCookie[]> = {}): CookieStore & { kept: Record<string, SavedCookie[]> } => ({ kept, load: async name => kept[name] ?? [], save: async (name, cookies) => { kept[name] = cookies; } });
+
+  it('puts the kept ones into a new context, dropping the expired and giving session cookies a month', () => {
+    const got = cookiesToRestore([cookie('NID', { expires: now + 100 }), cookie('old', { expires: now - 5 }), cookie('session', { expires: -1 }), cookie('bare')], now);
+    expect(got.map(c => c.name)).toEqual(['NID', 'session', 'bare']);
+    expect(got.find(c => c.name === 'session')!.expires).toBe(now + COOKIE_KEEP_S);
+  });
+
+  it('restores them as the context is made, and writes the live context\'s cookies down on a flush', async () => {
+    const f = fakeCdp();
+    const store = memory({ prod: [cookie('NID', { expires: Date.now() / 1000 + 1_000 })] });
+    const calls = f.calls;
+    const cdp: BrowserCdp = { send: async (method, params) => { if (method === 'Storage.getCookies') { calls.push([method, params]); return { cookies: [cookie('NID', { expires: Date.now() / 1000 + 2_000 }), cookie('cf_clearance', { domain: 'vendor.example' })] }; } return f.cdp.send(method, params); } };
+    const contexts = new EgressContexts(async () => cdp, async () => 'socks5://127.0.0.1:41000', store);
+    await contexts.ensure('prod');
+    const set = calls.find(([m]) => m === 'Storage.setCookies');
+    expect(set?.[1]).toMatchObject({ browserContextId: 'ctx-1', cookies: [expect.objectContaining({ name: 'NID' })] });
+    await contexts.flush();
+    expect(store.kept.prod!.map(c => c.name)).toEqual(['NID', 'cf_clearance']);
+  });
+
+  it('never writes an empty jar over what was kept', async () => {
+    const f = fakeCdp();
+    const kept = { prod: [cookie('NID')] };
+    const store = memory(kept);
+    const cdp: BrowserCdp = { send: async (method, params) => method === 'Storage.getCookies' ? { cookies: [] } : f.cdp.send(method, params) };
+    const contexts = new EgressContexts(async () => cdp, async () => 'socks5://127.0.0.1:41000', store);
+    await contexts.ensure('prod');
+    await contexts.flush();
+    expect(store.kept.prod!.map(c => c.name)).toEqual(['NID']);
+  });
+
+  it('are kept in a private file per egress', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'egress-cookies-'));
+    try {
+      const store = fileCookieStore(dir);
+      expect(await store.load('prod')).toEqual([]);
+      await store.save('prod', [cookie('NID')]);
+      expect((await store.load('prod')).map(c => c.name)).toEqual(['NID']);
+      const file = path.join(dir, 'computer', 'egress-cookies', 'prod.json');
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+      expect((await fs.stat(path.dirname(file))).mode & 0o777).toBe(0o700);
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
   });
 });
