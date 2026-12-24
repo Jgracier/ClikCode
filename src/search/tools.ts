@@ -238,6 +238,7 @@ const activeTool: ConversationTool = {
       const head = `- ${maskSecrets(item.title)} — id ${shortId(item.conversationId)} · ${runsOn(item)} · ${state}`;
       const parts = [head];
       if (item.awaitingApproval) parts.push(`  WAITING FOR APPROVAL: ${maskSecrets(item.awaitingApproval.title)} (since ${ago(Date.parse(item.awaitingApproval.since), now)})`);
+      if (item.queueWaiting) parts.push(`  ${maskSecrets(item.queueWaiting)}`);
       if (item.lastAsk) parts.push(`  asked: ${maskSecrets(item.lastAsk)}`);
       if (item.step) parts.push(`  now: ${maskSecrets(item.step)}`);
       for (const agent of item.subagents ?? []) parts.push(`  sub-agent: ${maskSecrets(agent)}`);

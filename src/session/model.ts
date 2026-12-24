@@ -297,6 +297,8 @@ export interface HarnessSession {
    * Saved with the conversation so a worker that replaces the one that heard the Stop holds it too. Set when the stopped turn ends
    * (worker-io.ts holdQueue); cleared where a turn begins (turn/checkpoint.ts beginPendingTurn). */
   queueHeld?: true;
+  /** Why what is queued is not running: its provider's usage, or a model that refused the last turn (session/queue-wait.ts). */
+  queueWait?: import('./queue-wait.js').QueueWait;
   /** A turn that ran out of usage everywhere, parked until the provider's
    * quota resets ("Wait for reset"); the worker sends it then. */
   resumeAt?: import('../turn/usage-exhausted.js').ResumeAt;

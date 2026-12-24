@@ -230,6 +230,8 @@ export function holdQueuedTurns(session: HarnessSession): boolean {
 export function beginPendingTurn(session: HarnessSession, prompt: string, now: string, automatic?: string): void {
   // A turn is starting: whatever Stop was holding back is released to run after it (HarnessSession.queueHeld).
   delete session.queueHeld;
+  // And whatever it waited on is over (HarnessSession.queueWait).
+  delete session.queueWait;
   const pending = session.pendingTurn;
   // The same request, and it never produced output. A retry is that one
   // line, not a second copy of it in the transcript.

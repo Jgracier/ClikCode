@@ -21,7 +21,7 @@ describe('a turn that runs folded notifications', () => {
       const session = {
         id: 's', route: 'gateway', accountId: null, provider: 'gateway', model: null, effort: 'platform-managed', permissionMode: 'bypass',
         createdAt: now, updatedAt: now, status: 'active', messages: [],
-        queuedTurns: [entry('n1', 'notification'), entry('n2', 'notification'), entry('typed')],
+        queuedTurns: [entry('n1', 'notification'), entry('n2', 'notification'), entry('typed')], queueWait: { reason: 'model', detail: 'paused' },
       } as unknown as HarnessSession;
       state.sessions.push(session);
       await writeState(state);
@@ -31,6 +31,8 @@ describe('a turn that runs folded notifications', () => {
       await checkpoint.close();
       const saved = (await readState({ transcripts: ['s'] })).sessions.find((item) => item.id === 's');
       expect(saved?.queuedTurns?.map((item) => item.id)).toEqual(['typed']);
+      // What the queue waited on is over once a turn begins.
+      expect(saved?.queueWait).toBeUndefined();
     } finally {
       if (previous === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = previous;
       await rm(root, { recursive: true, force: true });

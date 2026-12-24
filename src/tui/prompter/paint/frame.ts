@@ -1,4 +1,5 @@
 /** One frame, start to finish: the stages below, in the order they always ran. */
+import chalk from 'chalk';
 import { stdout as output } from 'node:process';
 import { terminalCellWidth } from '../../render/width.js';
 import type { PickerOption } from '../../../harness/prompter.js';
@@ -10,6 +11,8 @@ import type { TerminalHarnessPrompter } from '../../prompter.js';
 import { frameBands } from './bands.js';
 import { frameMessages, writeTranscript } from './transcript.js';
 import { queuedMessagesOf, queuedMessageRows } from './queued.js';
+import { fitHint } from '../../render/footer-rows.js';
+import { queueWaitLine } from '../../../session/queue-wait.js';
 import { buildFooter } from './footer.js';
 
 
@@ -88,6 +91,8 @@ export function paint(this: TerminalHarnessPrompter, composer: string, options: 
       steers: [...this.turnSteers.values()], ...(pendingPrompt ? { prompt: pendingPrompt } : {}), materialized: materializedPendingTurn,
     });
     liveConversation.push(...queuedMessageRows(queuedMessages, enterAt, escAt, inner, userRows));
+    // What is queued and why it is not running (session/queue-wait.ts): a held queue said nothing, and the chat looked idle.
+    if (session.queueWait && session.queuedTurns?.length) liveConversation.push('', `  ${chalk.yellow(fitHint(queueWaitLine(session.queueWait), Math.max(1, inner - 4)))}`);
   }
   const conversationLines = liveConversationLines(liveConversation, true);
   const { footer, composerStart, pickerRows } = buildFooter.call(this, { inner, rowWidth, width, prompt, options, selected, palette, session, targetHeight, bands });

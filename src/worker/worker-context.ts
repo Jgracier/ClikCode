@@ -71,7 +71,7 @@ export interface WorkerContext {
   /** The last turn's model refused it for capacity (turn/model-refusal.ts): what is queued waits until `until`, or,
    * with no time named, until the person's next turn. `of` is the refused choice (modelChoiceKey): once the chat runs
    * on another, nothing is held. Cleared by any turn that ends otherwise. */
-  modelHold: { until?: number; of: string } | undefined;
+  modelHold: { until?: number; of: string; detail?: string } | undefined;
   /** This worker is stopping on an older build with work queued: a successor on the installed build runs it
    * (worker-queue.ts drainQueue). */
   queueHandover: boolean;

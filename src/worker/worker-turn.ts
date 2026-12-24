@@ -31,6 +31,9 @@ import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import { turnBackendForAccount } from '../turn/account-routing.js';
 import { modelChoiceKey, modelHoldAfter } from '../turn/model-refusal.js';
 
+/** The refusal's own words, one line, for the queue's wait (session/queue-wait.ts). */
+const oneLineDetail = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim().slice(0, 200);
+
 type SubmitCommand = Extract<ClientCommand, { type: 'submit' }>;
 
 /** How long a hard Stop waits for the stopped turn's write in flight. */
@@ -364,7 +367,7 @@ export function createTurnRunner(ctx: WorkerContext) {
       if (turnOutcome !== 'cancelled') {
         const hold = turnError === undefined ? undefined : modelHoldAfter(turnError);
         const refused = hold ? (await currentSessionAndAccount().catch(quiet('worker/worker-turn')))?.session : undefined;
-        ctx.modelHold = hold ? { ...hold, of: modelChoiceKey(refused) } : undefined;
+        ctx.modelHold = hold ? { ...hold, of: modelChoiceKey(refused), detail: oneLineDetail(turnError) } : undefined;
       }
       await turnKey.release().catch(quiet('worker/worker-turn'));
       await finalizeTurn(command, turnId, turnStarted, turnOutcome, lastHarness, liveInput, submissions);

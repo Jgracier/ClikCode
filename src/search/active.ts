@@ -6,6 +6,7 @@
  * the chats a live worker runs (its prompt and tool calls so far). Nothing
  * is spawned, attached to or written. */
 
+import { queueWaitLine } from '../session/queue-wait.js';
 import type { HarnessSession } from '../session/model.js';
 import { livePendingTurns, liveWorkers, sessionActivity, type LiveTurn } from '../session/liveness.js';
 import { readTurnActivities } from '../turn/turn-activities.js';
@@ -31,6 +32,8 @@ interface ActiveConversation {
   subagents?: string[];
   turnStartedAt?: string;
   awaitingApproval?: { title: string; since: string };
+  /** Why what is queued for it is not running, and until when (session/queue-wait.ts). */
+  queueWaiting?: string;
   /** Which workers run could not be read: a `recent` row may be working; not known. */
   liveness?: 'unknown';
   updatedAt: string;
@@ -99,6 +102,7 @@ export async function activeConversations(options: ActiveOptions = {}): Promise<
       ...(turn ? { step: stepOf(turn), turnStartedAt: turn.startedAt } : {}),
       ...(turn?.subagents?.length ? { subagents: turn.subagents.map((agent) => oneLine(`${agent.label}${agent.step ? `: ${agent.step}` : ''}`, 120)) } : {}),
       ...(approval ? { awaitingApproval: approval } : {}),
+      ...(chosen.queueWait && chosen.queuedTurns?.length ? { queueWaiting: queueWaitLine(chosen.queueWait, now) } : {}),
       ...(!workers.known && state !== 'working' ? { liveness: 'unknown' as const } : {}),
       // A running turn is newer than the transcript it has not saved yet.
       ...latest(group.newest.updatedAt, group.updatedAtMs, turn?.updatedAt),

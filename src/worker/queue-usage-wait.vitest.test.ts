@@ -150,10 +150,13 @@ describe('the worker queue after its model refused a turn for capacity', () => {
   });
 
   it('with no time named (out of credit), waits without holding the worker up', async () => {
-    const runTurn = await queueOn(held(new ModelRefusedError('out of credit right now', 503)));
+    const runTurn = await queueOn({ ...held(new ModelRefusedError('out of credit right now', 503))!, detail: 'Every provider is out of credit' });
     await ctx.queue.drainQueue();
     expect(runTurn).not.toHaveBeenCalled();
     expect(waitsForQuota(ctx)).toBe(false);
+    // Said on the conversation, where the window and active_conversations read it.
+    const saved = (await readState({ transcripts: ['s1'] })).sessions.find((item) => item.id === 's1');
+    expect(saved?.queueWait).toEqual({ reason: 'model', detail: 'Every provider is out of credit' });
   });
 
   it('runs the notices waiting at its head as one turn, the others taken out with it', async () => {

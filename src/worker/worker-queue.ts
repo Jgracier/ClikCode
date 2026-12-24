@@ -5,9 +5,10 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { enqueueSessionTurn } from '../turn/checkpoint.js';
 import { takeShellNotifications } from '../agent/session-state.js';
-import { diagnostic, fallback, lifecycle } from '../runtime/lifecycle-log.js';
+import { diagnostic, fallback, lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { queueWaitsForUsage } from '../session/exhaustion.js';
 import { modelChoiceKey } from '../turn/model-refusal.js';
+import { sameQueueWait, type QueueWait } from '../session/queue-wait.js';
 import { RESUME_MAX_SLEEP_MS } from '../turn/usage-exhausted.js';
 import { turnNeedsWindow } from '../session/queue-next.js';
 import { consumeQueuedTurn } from './consume-queued.js';
@@ -85,12 +86,20 @@ export function createWorkerQueue(ctx: WorkerContext) {
    * next drain (a turn's end, a window) when none does. Never longer than one look (RESUME_MAX_SLEEP_MS). */
   /** The same for a model that refused the last turn for capacity (turn/model-refusal.ts): until the time it named,
    * or, none named, until the person's next turn clears it. */
-  const modelWait = (session: HarnessSession): { until?: Date } | undefined => {
+  /** The wait, saved on the conversation where every view of it reads it (session/queue-wait.ts); written only when it changed. */
+  const sayQueueWait = async (wait: QueueWait): Promise<void> => {
+    const latest = await readState({ transcripts: [sessionId] });
+    const found = latest.sessions.find((item) => item.id === sessionId);
+    if (!found || sameQueueWait(found.queueWait, wait)) return;
+    found.queueWait = wait;
+    await writeState(latest);
+  };
+  const modelWait = (session: HarnessSession): { until?: Date; detail?: string } | undefined => {
     const hold = ctx.modelHold;
     if (!hold) return undefined;
     // Lapsed, or the chat now runs on something else (a /model, an Orchestrator's configure_conversation): not held.
     if ((hold.until !== undefined && hold.until <= Date.now()) || hold.of !== modelChoiceKey(session)) { ctx.modelHold = undefined; return undefined; }
-    return hold.until !== undefined ? { until: new Date(hold.until) } : {};
+    return { ...(hold.until !== undefined ? { until: new Date(hold.until) } : {}), ...(hold.detail ? { detail: hold.detail } : {}) };
   };
   const waitsForUsage = async (session: HarnessSession): Promise<boolean> => {
     stopUsageWait();
@@ -98,6 +107,8 @@ export function createWorkerQueue(ctx: WorkerContext) {
     const wait = refused ?? queueWaitsForUsage((await readState({ transcripts: [] })).accounts, session.provider);
     if (!wait) return false;
     lifecycle(refused ? 'worker.queue.model-wait' : 'worker.queue.usage-wait', { queued: session.queuedTurns?.length ?? 0, ...(wait.until ? { until: wait.until.toISOString() } : {}) });
+    await sayQueueWait({ reason: refused ? 'model' : 'usage', ...(wait.until ? { until: wait.until.toISOString() } : {}), ...(refused?.detail ? { detail: refused.detail } : {}) })
+      .catch(quiet('worker/worker-queue'));
     if (wait.until) {
       // Not unref'd: this timer is what the worker is staying up for.
       ctx.usageWait = setTimeout(() => {
