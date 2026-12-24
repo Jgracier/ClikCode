@@ -93,10 +93,10 @@ export function harnessInstallDirs(
   // Hermes's calls.
   if (platform === 'win32') dirs.add(join(options.home ?? homedir(), '.local', 'share', 'clikcode', 'git', 'cmd'));
   else dirs.add(toolboxBinDir());
+  // npm's global prefix is the one set (environment, npmrc, %APPDATA%\npm), else Node's own, whose executables sit beside it -- never
+  // both: with a prefix set, what sits beside Node is not npm's, and a scenario that sets its own prefix would reach the machine's.
   const userPrefix = userNpmPrefix(options);
-  if (userPrefix) dirs.add(npmPrefixBinDir(userPrefix, platform));
-  // npm's default prefix is Node's own, whose executables sit beside it.
-  dirs.add(dirname(process.execPath));
+  dirs.add(userPrefix ? npmPrefixBinDir(userPrefix, platform) : dirname(process.execPath));
   dirs.add(npmPrefixBinDir(managedNpmPrefix(), platform));
   return [...dirs];
 }

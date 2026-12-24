@@ -5,7 +5,7 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { allLocalHarnesses } from '@clikcode/router/ai-local-harness';
 import { harnessInstallRoute, manualInstallCommand } from './install-route.js';
@@ -89,6 +89,10 @@ describe('where an installed binary is looked for', () => {
     const dirs = harnessInstallDirs(allLocalHarnesses(), { platform: 'linux', env: {}, home: '/home/me' });
     expect(dirs).toContain(join('/home/me', '.local/bin'));
     expect(dirs[dirs.length - 1]).toMatch(/tools[\\/]npm[\\/]bin$/);
+    expect(dirs).toContain(dirname(process.execPath));
+    const prefixed = harnessInstallDirs(allLocalHarnesses(), { platform: 'linux', env: { npm_config_prefix: '/opt/npm' }, home: '/home/me' });
+    expect(prefixed).toContain('/opt/npm/bin');
+    expect(prefixed).not.toContain(dirname(process.execPath));
     const windows = harnessInstallDirs(allLocalHarnesses(), { platform: 'win32', env: { LOCALAPPDATA: 'L', ProgramFiles: 'P' }, home: 'H' });
     expect(windows).toEqual(expect.arrayContaining(['L/cursor-agent', 'L/agy/bin', 'L/hermes/bin', 'P/Kiro-Cli']));
   });
