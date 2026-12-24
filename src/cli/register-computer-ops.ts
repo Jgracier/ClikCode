@@ -25,6 +25,7 @@ export function registerComputerAbilities(program: Command, computer: Command): 
     .option('--gateway-model <name>', 'Run on this one Gateway model (the agent definition\'s pin). A limit or an unserved model ends the run with that error — never another model. Default: the subscription route')
     .option('--account <id>', 'Run on this subscription account, no chat involved (default CLIKCODE_AGENT_ACCOUNT); wins over --session. Same-vendor failover on a usage limit still applies')
     .option('--model <name>', 'Use this model from the initiating account catalog instead of the budget selection')
+    .option('--effort <level>', 'Reasoning level, passed to the vendor CLI as it names it (Claude Code --effort: low, medium, high, xhigh, max; Codex model_reasoning_effort)')
     .option('--record-file <file>', 'Write every step of the run to this file as JSON lines, secrets hidden: what the agent said, each tool call with its input, each answer (Claude Code)')
     .action(async (flags: import('../commands/computer-ops.js').AgentRunFlags) => (await import('../commands/computer-ops.js')).agentRun(flags));
 

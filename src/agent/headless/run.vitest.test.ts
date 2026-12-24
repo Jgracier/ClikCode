@@ -8,6 +8,11 @@ import { agentArgs, ENV_LAUNCHER_SOURCE, superviseAgent } from './run.js';
 const base = { dir: '/tmp/d', config: '/tmp/d/mcp.json', final: '/tmp/d/final.txt', prompt: 'do it' };
 
 describe('the headless agent command line', () => {
+  it('passes the reasoning level as each vendor names it', () => {
+    expect(agentArgs({ ...base, useCodex: false, servers: {}, model: 'claude-sonnet-5-6', effort: 'xhigh' })).toEqual(expect.arrayContaining(['--model', 'claude-sonnet-5-6', '--effort', 'xhigh']));
+    expect(agentArgs({ ...base, useCodex: true, servers: {}, effort: 'high' })).toEqual(expect.arrayContaining(['-c', 'model_reasoning_effort="high"']));
+    expect(agentArgs({ ...base, useCodex: false, servers: {} })).not.toContain('--effort');
+  });
   it('has no --allowedTools when no MCP server is given, so the next flag is not swallowed', () => {
     const args = agentArgs({ ...base, useCodex: false, servers: {} });
     expect(args).not.toContain('--allowedTools');

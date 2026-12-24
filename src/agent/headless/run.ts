@@ -31,6 +31,7 @@ export interface HeadlessAgentOptions {
   /** Bind the route to this chat (else the most recent local chat). */ sessionId?: string;
   /** Bind the route to this subscription account, no chat: wins over sessionId. A background agent (the connector loop) runs so. */ accountId?: string;
   /** An explicitly selected model, validated against the account catalog. */ model?: string;
+  /** The reasoning level, passed through to the vendor CLI (Claude Code --effort, Codex model_reasoning_effort). */ effort?: string;
   /** The one Gateway model this run uses (the agent definition's pin). Absent: the subscription route. */
   gatewayModel?: string;
   /** Stops the run (Ctrl-C): the agent and its tool servers are stopped as on a timeout, the temporary directory removed. */ signal?: AbortSignal;
@@ -168,7 +169,7 @@ async function runOnRoute(options: HeadlessAgentOptions, trace: { route?: string
           launch[name] = { command: process.execPath, args: [join(dir, ENV_LAUNCHER), envFile, entry.command, ...(entry.args ?? [])] };
         }
       }
-      const args = agentArgs({ useCodex, ...(model ? { model } : {}), servers: launch, dir, config, final, prompt, ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}) });
+      const args = agentArgs({ useCodex, ...(model ? { model } : {}), ...(options.effort ? { effort: options.effort } : {}), servers: launch, dir, config, final, prompt, ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}) });
       // A signed-in native account, never a key, token, gateway URL or cloud switch inherited from the parent.
       const env = viaGateway ? gatewayCliEnvironment(gatewayLink!, join(dir, 'claude-home'), 'connector-agent') : subscriptionCliEnvironment(account.nativeProfile!);
       if (!useCodex) {
@@ -257,11 +258,11 @@ export function systemPromptPlacement(harness: string, systemPrompt: string | un
 /** The vendor CLI's command line. Under Claude Code the servers come from the config file; under Codex each server is named in
  * -c overrides with its command and args only (its environment is in a file the launcher reads, ENV_LAUNCHER). With no MCP
  * server at all there are no tools to allow, and no --allowedTools (an empty list would swallow the next flag). */
-export function agentArgs(input: { useCodex: boolean; model?: string; servers: Record<string, McpServerEntry>; dir: string; config: string; final: string; prompt: string; systemPrompt?: string }): string[] {
-  const { useCodex, model, servers, dir, config, final, prompt, systemPrompt } = input;
+export function agentArgs(input: { useCodex: boolean; model?: string; effort?: string; servers: Record<string, McpServerEntry>; dir: string; config: string; final: string; prompt: string; systemPrompt?: string }): string[] {
+  const { useCodex, model, effort, servers, dir, config, final, prompt, systemPrompt } = input;
   const names = Object.keys(servers);
   if (useCodex) {
-    return ['exec', ...(model ? ['-m', model] : []), '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-C', dir, '-s', 'read-only',
+    return ['exec', ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : []), '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-C', dir, '-s', 'read-only',
       '-c', 'approval_policy="never"', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"',
       // A TOML basic string: JSON's escapes are TOML's.
       ...(systemPrompt ? ['-c', `developer_instructions=${JSON.stringify(systemPrompt)}`] : []),
@@ -269,7 +270,7 @@ export function agentArgs(input: { useCodex: boolean; model?: string; servers: R
         '-c', `mcp_servers.${name}.required=true`, '-c', `mcp_servers.${name}.default_tools_approval_mode="approve"`]),
       '-o', final, prompt];
   }
-  return ['-p', prompt, ...(model ? ['--model', model] : []), ...(systemPrompt ? ['--system-prompt', systemPrompt] : []), '--output-format', 'stream-json', '--verbose', '--mcp-config', config, '--strict-mcp-config', '--tools', '',
+  return ['-p', prompt, ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(systemPrompt ? ['--system-prompt', systemPrompt] : []), '--output-format', 'stream-json', '--verbose', '--mcp-config', config, '--strict-mcp-config', '--tools', '',
     ...(names.length ? ['--allowedTools', ...names.map(name => `mcp__${name}__*`)] : []), '--permission-mode', 'dontAsk', '--no-session-persistence'];
 }
 
