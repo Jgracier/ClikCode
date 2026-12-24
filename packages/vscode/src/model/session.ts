@@ -1,4 +1,5 @@
 /** The chat-level state a session snapshot sets, and what a new conversation starts from. */
+import { sessionDisplayModel } from '../../../../src/session/reported-model.js';
 import { pendingPromptText } from '../../../../src/tui/render/pending-prompt';
 import type { HarnessSession, IdeModelLabel } from '../protocol';
 import { withSavedTraces } from './traces';
@@ -60,7 +61,7 @@ export function applySession(model: ChatModel, session: HarnessSession, account?
     // A snapshot from the worker names no provider: the name stands while it is the same one.
     ...(provider ? (provider.name ? { providerName: provider.name } : { providerName: undefined }) : model.providerId === providerId && model.providerName ? { providerName: model.providerName } : { providerName: undefined }),
     // Automatic reads as the Gateway's own `auto`, never as a model it routed to.
-    model: session.route === 'gateway' && !session.model && !session.gatewayAgentId ? 'auto' : session.reported?.model ?? session.model ?? undefined,
+    model: session.route === 'gateway' && !session.model && !session.gatewayAgentId ? 'auto' : sessionDisplayModel(session) ?? undefined,
     account,
     agentId: session.route === 'gateway' ? session.gatewayAgentId : undefined,
     effort: session.route === 'gateway' ? undefined : session.effort || undefined,

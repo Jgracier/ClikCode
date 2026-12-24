@@ -1,4 +1,5 @@
 /** The status and waiting rows, and when a frame is painted: coalesced repaints, the waiting-band repaint and the resting repaint. */
+import { sessionDisplayModel } from '../../session/reported-model.js';
 import chalk from 'chalk';
 import { isKeyShaped } from '../../gateway/login/vendor-sign-in.js';
 import { commandPaletteMatches } from '../command-palette.js';
@@ -37,13 +38,13 @@ export function statusText(this: TerminalHarnessPrompter, width: number): string
   // session opens (resolveNativeModel), so an empty one here means the
   // harness publishes nothing at all. Showing no model is honest; showing
   // a fabricated one is not.
-  const rawModel = harness?.modelArgvPrefix ? session.reported?.model ?? session.model ?? undefined : undefined;
+  const rawModel = harness?.modelArgvPrefix ? sessionDisplayModel(session) ?? undefined : undefined;
   // A Gateway conversation shows the model that answered, as a vendor's
   // report of its own model is shown: the one chosen, or for Auto the
   // Gateway's pick, named once its first frame says which. ClikCode Local's
   // model is its engine's catalog entry, named by label.
   const model = session.route === 'clikcode-local' ? localModelLabel(session.model)
-    : isGatewayService(session) ? sessionModelLabel(session, session.reported?.model ?? session.model) : nativeModelLabel(harness?.command, rawModel);
+    : isGatewayService(session) ? sessionModelLabel(session, sessionDisplayModel(session)) : nativeModelLabel(harness?.command, rawModel);
   const effort = harness && harnessSupportsEffort(harness) ? session.effort : undefined;
   // The title is not on this line: it sits on the rule under the composer,
   // so a long one never truncates the provider, model or directory.

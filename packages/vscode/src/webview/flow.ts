@@ -3,7 +3,7 @@
  * a webview makes -- which colour class a status wears. Pure, and free of
  * anything that styles a terminal, so the page bundles it. */
 import { describeCommands } from '../../../../src/harness/protocol/background-agents';
-import { answerWriting, backgroundTerminalsLabel, decisionRow, endsWithSummary, explores, liveTokenTarget, smoothTokens, tensedLabel, tokenMeterLabel, turnStatus, turnSummary, type Decision, type StatusTone } from '../../../../src/harness/protocol/turn-flow';
+import { answerWriting, backgroundTerminalsLabel, chatTurnStatus, decisionRow, endsWithSummary, explores, liveTokenTarget, smoothTokens, tensedLabel, tokenMeterLabel, turnSummary, type Decision, type StatusTone } from '../../../../src/harness/protocol/turn-flow';
 import { shimmerCycleMs, SPIN_MS } from '../../../../src/harness/protocol/timings';
 import { TOOL_CATEGORY } from '../../../../src/harness/protocol/tool-category';
 import type { HarnessActivityEvent, ToolCategory } from '../../../../src/harness/prompter';
@@ -23,26 +23,25 @@ export interface WorkingStatus {
   /** The colour class: thinking blue, the running call's own colour, the
    * permission colour while asking. */
   toneClass: string;
+  held: boolean;
+  spin: boolean;
 }
 
 /** The working line, by turn-flow's rule: waiting on the user, else the open
  * call's verb, else the reasoning's heading, else "writing" while answer
  * text arrives, else "Working". */
-export function workingStatus(live: LiveTurn | undefined, asking: boolean, now: number, reconnecting = false): WorkingStatus {
-  // The bridge is coming back: not working, not waiting on the user.
-  if (reconnecting) return { label: 'Reconnecting…', tone: 'thinking', toneClass: 'tone-stopped' };
-  // Stopping, it says so, whatever call is still open (the terminal's rule).
-  const stopping = Boolean(live?.stopping);
-  const status = turnStatus({
-    phase: stopping ? 'stopping' : live ? live.phase ?? live.waitingLabel : 'starting',
-    ...(live?.toolPhase && !stopping ? { toolPhase: live.toolPhase } : {}),
-    ...(live?.thought && !stopping ? { thought: live.thought.text } : {}),
+export function workingStatus(live: LiveTurn | undefined, asking: boolean, _now: number, reconnecting = false): WorkingStatus {
+  const status = chatTurnStatus({
+    phase: live ? live.phase ?? live.waitingLabel : 'starting',
+    toolPhase: live?.toolPhase,
+    thought: live?.thought?.text,
     asking,
+    stopping: live?.stopping,
+    reconnecting,
+    rowRunning: live?.activities.some((activity) => activity.kind === 'tool-start'),
     writing: answerWriting({ writingAt: live?.writingAt, callAt: live?.callAt }),
   });
-  // One running accent for every tone, tool and harness (look.ts).
-  const toneClass = 'tone-accent';
-  return { ...status, label: `${titleCase(status.label.replace(/(…|\.\.\.)$/, '').trim() || 'working')}…`, toneClass };
+  return { ...status, toneClass: reconnecting ? 'tone-stopped' : 'tone-accent' };
 }
 
 /** How many of a running turn's earliest groups fold under "N earlier

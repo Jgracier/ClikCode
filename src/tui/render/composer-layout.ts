@@ -4,7 +4,7 @@
 import { TAB_WIDTH, nextCharacterIndex, terminalCellWidth } from './width.js';
 import { expandTabs } from './text.js';
 
-interface ComposerLayout {
+export interface ComposerLayout {
   rows: string[];
   cursorRow: number;
   cursorWidth: number;

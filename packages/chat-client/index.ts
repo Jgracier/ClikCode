@@ -6,10 +6,11 @@
  * Node or VS Code; it is built into one file by scripts/build-chat-client.mjs
  * and vendored by the client. */
 export {
-  answeredApproval, applyEvent, chatModelLabel, connectionLost, emptyModel, enterAgainReady, preparing, queuedRowLabel, reconnecting, rejectedPrompt,
-  submittingPrompt, typedDuringTurn, withNote,
+  answeredApproval, applyEvent, chatModelLabel, connectionLost, emptyModel, enterAgainReady, liveChildren, preparing, queuedRowLabel, reconnecting, rejectedPrompt,
+  submittingPrompt, turnMarks, turnNoticeNotes, typedDuringTurn, withNote,
 } from '../vscode/src/model.js';
 export type { Activity, Approval, ChatModel, Note } from '../vscode/src/model.js';
+export * from './presentation.js';
 export { SessionDeltaReceiver } from '../../src/ide/session-delta.js';
 export { IDE_PROTOCOL } from '../../src/ide/protocol-version.js';
 export type {

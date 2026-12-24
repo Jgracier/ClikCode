@@ -1,4 +1,5 @@
 /** One structured CLI attempt, including its native session and background process. */
+import { modelSelectionKey } from '../session/reported-model.js';
 import type { SteerPort } from './live-input.js';
 import { lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { randomUUID } from 'node:crypto';
@@ -57,6 +58,7 @@ export async function runVendorCliAttempt(input: {
   onStreamError: (error: { message: string; statusCode?: number; kind?: string }) => void;
 }): Promise<NativeTurnResult> {
   const { harness, session, turnText, model, environment, images, signal, run, checkpoint, effort, sharedObserver, onOutputStart, onStreamError } = input;
+  const modelSelection = modelSelectionKey(session);
   const prompter = run.prompter;
   let turnOutput: Awaited<ReturnType<typeof captureNativeHarnessTurn>> = { stdout: '', stderr: '', exitCode: 0 };
   // A previous turn's vendor may still be running background work. On this account its
@@ -263,7 +265,7 @@ export async function runVendorCliAttempt(input: {
       if (reported?.model || reported?.permissionMode) {
         session.reported = {
           at: new Date().toISOString(),
-          ...(reported.model ? { model: reported.model } : {}),
+          ...(reported.model ? { model: reported.model, modelSelection } : {}),
           ...(reported.permissionMode ? { permissionMode: reported.permissionMode } : {}),
         };
         checkpoint.touch();

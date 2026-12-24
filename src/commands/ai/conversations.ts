@@ -164,8 +164,10 @@ export async function moveToProvider(
   const model = selection.model ?? (listed(recalled) ? recalled : null) ?? carriedHandoffModel(current, account?.models ?? [],
     lastUsedModel ?? state.providerSettings[harness.provider]?.model ?? null);
   rememberRouteModel(current);
-  if (running) parkNativeThread(current);
-  else leaveProvider(current);
+  if (running) {
+    parkNativeThread(current);
+    delete current.reported;
+  } else leaveProvider(current);
   Object.assign(current, {
     route: 'local', provider: harness.provider, nativeHarness: harness.command, accountId, model,
     effort: defaults.effort, permissionMode: defaults.permissionMode,

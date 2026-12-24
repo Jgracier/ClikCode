@@ -176,19 +176,35 @@ export type StatusTone = 'thinking' | 'tool' | 'asking';
  * answer text arrives, else one neutral "Working" label. Setup and model
  * startup are not separate animated stages. */
 export function turnStatus(state: {
-  phase?: string; toolPhase?: string; thought?: string; asking?: boolean; writing?: boolean;
+  phase?: string; toolPhase?: string; thought?: string; thoughtHeading?: string; asking?: boolean; writing?: boolean;
   /** Background commands are all that runs (waitingOnCommands): said in place of 'thinking'. */
   waitingOn?: string;
 }): { label: string; tone: StatusTone } {
   if (state.asking) return { label: 'waiting for you', tone: 'asking' };
   if (state.toolPhase) return { label: state.toolPhase, tone: 'tool' };
-  const heading = reasoningHeading(state.thought);
+  const heading = state.thoughtHeading?.trim() || reasoningHeading(state.thought);
   const phase = state.phase?.replace(/(…|\.\.\.)$/, '').trim();
   const thinking = !phase || /^thinking$/i.test(phase);
   const working = /^working$/i.test(phase ?? '');
   if (state.waitingOn && !heading && !state.writing && (thinking || /^background work$/i.test(phase ?? ''))) return { label: state.waitingOn, tone: 'thinking' };
   const label = heading ?? (working ? 'Working' : !thinking ? phase! : state.writing ? 'writing' : 'Working');
   return { label, tone: 'thinking' };
+}
+
+/** The working line shared by graphical chat clients. A running call
+ * animates its own row, while a blocked or reconnecting turn holds still. */
+export function chatTurnStatus(state: Parameters<typeof turnStatus>[0] & {
+  stopping?: boolean; reconnecting?: boolean; rowRunning?: boolean;
+}): { label: string; tone: StatusTone; held: boolean; spin: boolean } {
+  if (state.reconnecting) return { label: 'Reconnecting…', tone: 'thinking', held: true, spin: false };
+  const status = turnStatus(state.stopping
+    ? { phase: 'stopping', asking: state.asking }
+    : state);
+  const label = status.label.replace(/(…|\.\.\.)$/, '').trim() || 'Working';
+  return {
+    label: `${label[0]!.toUpperCase()}${label.slice(1)}…`, tone: status.tone,
+    held: Boolean(state.asking), spin: !state.asking && !state.rowRunning,
+  };
 }
 
 /** Tokens in `chars` characters of response, as a model counts them. */

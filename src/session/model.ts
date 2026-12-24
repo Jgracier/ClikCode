@@ -228,7 +228,7 @@ export interface HarnessSession {
    * was asked for. `model` is the model it actually ran -- a session set to
    * `automatic`, or one whose vendor silently substituted, showed the request
    * and not the answer. `permissionMode` is the mode it applied. */
-  reported?: { at: string; model?: string; permissionMode?: string };
+  reported?: { at: string; model?: string; modelSelection?: string; permissionMode?: string };
   messages?: TranscriptMessage[];
   /** Last thing asked, for the conversation list. Written when the transcript
    * changes, so the list does not open the transcript. */

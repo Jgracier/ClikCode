@@ -244,16 +244,14 @@ export function Working({ live, asking, usage, reconnecting: away = false }: { l
   const status = workingStatus(live, asking, now, away);
   // Not working: waiting on the user, or the bridge coming back. A still
   // mark, no shimmer, no clock.
-  const held = asking || away;
-  // A running row spins for itself; this line then keeps a still mark.
-  const rowRunning = Boolean(live?.activities.some((activity) => activity.kind === 'tool-start'));
+  const held = status.held;
   const thought = asking ? undefined : live?.thought?.text;
   return (
     <div class="working-wrap">
       <div class={`working status-${status.tone}`} role="status">
         {/* Waiting on the user is not working: a still dot, as the terminal
             shows it, and no clock -- it is stopped. */}
-        {held || rowRunning ? <span class={`spinner ${status.toneClass}`} aria-hidden="true">●</span>
+        {!status.spin ? <span class={`spinner ${status.toneClass}`} aria-hidden="true">●</span>
           : <Spinner tone={status.toneClass} />}
         <span class={workingLabelClass(status.toneClass, held)} style={held ? undefined : shimmerStyle(status.label)} title={thought ? (thought.length > 600 ? `…${thought.slice(-600)}` : thought) : undefined}>{status.label}</span>
         {thought ? (

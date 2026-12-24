@@ -1,4 +1,5 @@
 /** ClikCode's own agent turn, using Gateway or a local model for inference. */
+import { modelSelectionKey } from '../session/reported-model.js';
 import { diagnostic } from '../runtime/lifecycle-log.js';
 import { agentMcpServer, gatewayAgentSession, gatewayRunLifecycle, type GatewayAgentSession, type GatewayRunOutcome } from '../gateway/agent-session.js';
 import type Conf from 'conf';
@@ -266,7 +267,7 @@ async function runAgentTurnOn(input: {
         onServedModel: (served) => {
           // Auto stays Auto: a Gateway that names its pick is not echoed back onto the chat.
           if (!session.model && !session.gatewayAgentId) return;
-          session.reported = { ...session.reported, at: new Date().toISOString(), model: served };
+          session.reported = { ...session.reported, at: new Date().toISOString(), model: served, modelSelection: modelSelectionKey(session) };
           checkpoint.touch();
           prompter?.render(session);
         },

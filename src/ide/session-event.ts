@@ -1,5 +1,6 @@
 /** The `session` event, with the model named the way the terminal names it
  * so the editor never re-derives a label from an id. */
+import { sessionDisplayModel } from '../session/reported-model.js';
 import { sessionModelLabel } from '../harness/output.js';
 import type { HarnessSession } from '../session/model.js';
 import { GATEWAY_LABEL } from '../session/route.js';
@@ -21,7 +22,7 @@ function sessionProvider(session: HarnessSession): { id?: string; name?: string 
 export function sessionEvent(session: HarnessSession, account?: string): Extract<IdeEvent, { type: 'session' }> {
   // Auto is `auto` and reads "Auto": the model the Gateway routed to is not shown.
   const automatic = session.route === 'gateway' && !session.model && !session.gatewayAgentId;
-  const model = automatic ? 'auto' : session.reported?.model ?? session.model ?? undefined;
+  const model = automatic ? 'auto' : sessionDisplayModel(session) ?? undefined;
   const label = model ? sessionModelLabel(session, model) : undefined;
   const provider = sessionProvider(session);
   const context = contextGaugeInfo(session, model);

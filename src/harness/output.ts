@@ -6,6 +6,7 @@
  * loop and the command surface because both emit through it, and while it
  * lived in one of them the other could not be lifted out.
  */
+import { sessionDisplayModel } from '../session/reported-model.js';
 import { stdout as output } from 'node:process';
 import chalk from 'chalk';
 import { TERMINAL } from '../tui/active-terminal.js';
@@ -43,7 +44,7 @@ export function sessionModelLabel(session: HarnessSession, model: string | null 
 }
 
 export function renderSessionCard(session: HarnessSession, account?: string): string {
-  const shownModel = sessionModelLabel(session);
+  const shownModel = sessionModelLabel(session, sessionDisplayModel(session));
   return [
     chalk.bold.cyan('ClikCode'),
     ...(session.name ? [line('chat', session.name)] : []),

@@ -144,7 +144,7 @@ export class IdeBridge {
       },
       requireSession: () => bridge.requireSession(),
       current: (id) => bridge.current(id),
-      emitSession: () => bridge.emitSession(),
+      emitSession: async () => { await bridge.emitSession(); },
       enqueue: (job) => bridge.enqueue(job),
       report: (error) => bridge.report(error),
       switchTo: (id) => bridge.switchTo(id),
@@ -164,7 +164,7 @@ export class IdeBridge {
     this.turns = new BridgeTurns(this.host, this.uploads);
     // A model download is not this chat's wait: it shows on the busy line, and the chat that asked is told how it ended.
     this.stopDownloadFeed = followModelDownloadsInEditor((event) => channel.send(event), {
-      sessionId: () => this.sessionId, refresh: () => this.emitSession(),
+      sessionId: () => this.sessionId, refresh: async () => { await this.emitSession(); },
     });
   }
   private readonly stopDownloadFeed: () => void;
@@ -478,15 +478,15 @@ export class IdeBridge {
     return this.sessionId;
   }
 
-  private async current(id = this.requireSession()): Promise<{ session: HarnessSession; account?: string }> {
-    const state = await readState({ transcripts: [id] });
+  private async current(id = this.requireSession(), transcript = true): Promise<{ session: HarnessSession; account?: string }> {
+    const state = await readState({ transcripts: transcript ? [id] : [] });
     const session = state.sessions.find((item) => item.id === id);
     if (!session) throw new Error(`AI session "${id}" was not found`);
     const account = session.accountId ? state.accounts.find((item) => item.id === session.accountId)?.label : undefined;
     return { session, ...(account ? { account } : {}) };
   }
 
-  private async emitSession(): Promise<void> {
+  private async emitSession(): Promise<HarnessSession | undefined> {
     if (!this.sessionId) return;
     const { session, account } = await this.current();
     // The usage the editor was last sent rides on the snapshot, so a window that reads only it has the label too.
@@ -502,6 +502,7 @@ export class IdeBridge {
       this.link.worker.client.send({ type: 'settings-changed', settings: liveSettingsOf(session) });
     }
     this.shownLiveSettings = liveKey;
+    return session;
   }
 
   // ---- conversations -------------------------------------------------------
@@ -523,14 +524,14 @@ export class IdeBridge {
       if (!handed) throw new Error('The ClikDeploy key for this chat is not valid.');
       saveChatClikDeployKey(id, handed);
     }
-    const { session } = await timed('currentMs', () => this.current(id));
+    const { session } = await timed('currentMs', () => this.current(id, false));
     // As a terminal does on open: a conversation with no provider gets the one
     // the user is signed in to, without asking; with none, the first message
     // or /provider asks.
     if (!session.nativeHarness && !isClikCodeAgent(session)) await autoSelectSessionHarness(id).catch(fallback('ide/bridge', false));
     await timed('modelMs', () => resolveSessionModel(id));
     await timed('switchMs', () => this.switchTo(id, steps));
-    lifecycle('bridge.open', { ms: Date.now() - began, ...steps, messages: session.messages?.length ?? 0, running: this.link.worker !== undefined });
+    lifecycle('bridge.open', { ms: Date.now() - began, ...steps, messages: session.listMessageCount ?? 0, running: this.link.worker !== undefined });
     for (const message of notices) this.channel.send({ type: 'notice', message, level: 'warning' });
     void this.synchronizeOpened(id);
   }
@@ -564,7 +565,7 @@ export class IdeBridge {
     lifecycle('bridge.conversation');
     this.preparedRoute = undefined;
     await timed('claimMs', () => claimConversation(id));
-    await timed('emitMs', () => this.emitSession());
+    const shown = await timed('emitMs', () => this.emitSession());
     // Follow a turn another client has running here, and have a worker that
     // is already up paint what it has streamed; nothing is started for a
     // conversation that has none yet.
@@ -572,7 +573,7 @@ export class IdeBridge {
       const record = await readWorkerRecord(id).catch(quiet('ide/bridge'));
       if (record && await workerIsReachable(record.socketPath)) await this.link.workerFor(id).catch(quiet('ide/bridge'));
     });
-    await timed('routeMs', () => this.prepareRoute());
+    await timed('routeMs', () => this.prepareRoute(shown));
     void this.refreshUsage().catch(quiet('ide/bridge'));
   }
 
@@ -634,8 +635,8 @@ export class IdeBridge {
   /** The conversation's route is ready before the first message: MCP servers
    * and the Gateway connection for an agent route, and nothing left running
    * for one that moved off it. Mirrors the interactive loop's preparedRoute. */
-  private async prepareRoute(): Promise<void> {
-    const { session } = await this.current();
+  private async prepareRoute(shown?: HarnessSession): Promise<void> {
+    const session = shown ?? (await this.current()).session;
     await reconcileLocalModelLeases(session, this.elsewhere()).catch(quiet('ide/bridge'));
     const key = `${session.id} ${session.route} ${session.nativeHarness ?? ''} ${session.accountId ?? ''}`;
     if (key === this.preparedRoute) return;

@@ -1,5 +1,6 @@
 /** What one vendor turn's transports report, folded into the checkpoint and the
  * screen: the shared observer, usage and pending work. */
+import { modelSelectionKey } from '../session/reported-model.js';
 import { diagnostic, lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { COMPACTED, compactSetting, contextTokens, nextCompactionRecord, noteContextStep, noteVendorFloor, overWindow } from './compaction.js';
 import { knownVendorMeasures, rememberVendorMeasure } from './vendor-floors.js';
@@ -160,11 +161,12 @@ export function createVendorObserver(ctx: VendorTurnContext) {
    * for it (codex's rate limits and steering, the structured CLI's own idle
    * bookkeeping) -- so a member absent from a transport's literal is a
    * deliberate default, not a forgotten one. */
+  let modelSelection = modelSelectionKey(session);
   const sharedObserver = {
     onActivity, onThought, onUsage: noteUsage,
     onServedModel: (model: string): void => {
       ctx.model = model;
-      session.reported = { ...session.reported, at: new Date().toISOString(), model };
+      session.reported = { ...session.reported, at: new Date().toISOString(), model, modelSelection };
       checkpoint.touch();
     },
     // The vendor's own count of what still runs in the background, by kind:
@@ -243,6 +245,7 @@ export function createVendorObserver(ctx: VendorTurnContext) {
     /** The per-attempt resets, and the transport this attempt runs on. */
     beginAttempt(transport: VendorTransport): void {
       activeTransport = transport;
+      modelSelection = modelSelectionKey(session);
     },
     resetAttempt(): void {
       turnUsage = undefined;
