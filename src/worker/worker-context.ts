@@ -72,6 +72,9 @@ export interface WorkerContext {
    * with no time named, until the person's next turn. `of` is the refused choice (modelChoiceKey): once the chat runs
    * on another, nothing is held. Cleared by any turn that ends otherwise. */
   modelHold: { until?: number; of: string } | undefined;
+  /** This worker is stopping on an older build with work queued: a successor on the installed build runs it
+   * (worker-queue.ts drainQueue). */
+  queueHandover: boolean;
   idleTimer: NodeJS.Timeout | undefined;
   /** The turn currently in flight, if any -- all cleared together when the
    * turn ends. A `cancel` with nothing running is simply a no-op. */

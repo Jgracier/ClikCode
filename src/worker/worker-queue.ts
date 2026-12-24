@@ -11,6 +11,7 @@ import { modelChoiceKey } from '../turn/model-refusal.js';
 import { RESUME_MAX_SLEEP_MS } from '../turn/usage-exhausted.js';
 import { turnNeedsWindow } from '../session/queue-next.js';
 import { consumeQueuedTurn } from './consume-queued.js';
+import { currentWorkerBuild } from './registry.js';
 import { sendEvent } from './broadcast-observer.js';
 import { markTurnRunning, markTurnOver, releaseTurnControls } from './worker-turn.js';
 import type { HarnessSession } from '../session/model.js';
@@ -135,6 +136,18 @@ export function createWorkerQueue(ctx: WorkerContext) {
         if (!runnable) { broadcastQueueChanged(); return; }
       }
       if (await waitsForUsage(current)) { ctx.queuedUserTurn = false; return; }
+      // A newer build is installed and no window is attached: what is queued runs on it, in a successor, rather than on
+      // this one. A worker draining its queue turn after turn is never quiet, so it never retired and kept running an
+      // old build for as long as work arrived (2026-12-23). An attached window asks for the swap itself.
+      if (ctx.spawnedBuild && observer.attachedCount === 0) {
+        const installed = currentWorkerBuild();
+        if (installed && installed !== ctx.spawnedBuild) {
+          lifecycle('worker.queue.handover', { queued: current.queuedTurns?.length ?? 0 });
+          ctx.queueHandover = true;
+          void ctx.shutdown('replaced by a newer ClikCode build');
+          return;
+        }
+      }
       // The notifications waiting at the head go to the model as one turn. One turn each read the whole conversation to
       // take in one line: fifteen finish notices behind a refused model were fifteen turns (2026-12-23). The entries stay
       // as they are (the queue is add-or-remove only, merge.ts) and leave it with the turn that claims the first.

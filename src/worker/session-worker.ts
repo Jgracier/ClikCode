@@ -156,7 +156,7 @@ export async function runSessionWorker(sessionId: string, options: { warm?: bool
     // Gone only when known gone or replaced: a home that cannot be stat'd now (EACCES, EIO) does not end the worker.
     homeGone: () => { const now = homeIdentity(); return started.known && now.known && now.value !== startedHome; },
     spawnedBuild: runningBuild(),
-    turnRunning: false, activeQueuedTurnId: undefined, draining: false, queuedUserTurn: false, stalledQueuedTurnId: undefined, usageWait: undefined, modelHold: undefined,
+    turnRunning: false, activeQueuedTurnId: undefined, draining: false, queuedUserTurn: false, stalledQueuedTurnId: undefined, usageWait: undefined, modelHold: undefined, queueHandover: false,
     idleTimer: undefined, activeController: undefined, activeLiveInput: undefined, activeSubmissions: undefined,
     activeRestoreDraft: undefined, submitsInFlight: 0, shuttingDown: false, pendingCancel: undefined, stopAnnounced: false, resumingTurn: false, retireWhenIdle: false, recordWrite: Promise.resolve(),
     warming: undefined,

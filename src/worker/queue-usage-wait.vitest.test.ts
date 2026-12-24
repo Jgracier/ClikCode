@@ -15,6 +15,9 @@ import { QUOTA_MARK_DEFAULT_MS } from '../harness/accounts/usage-reading.js';
 import { waitsForQuota, type WorkerContext } from './worker-context.js';
 import { ModelRefusedError, modelChoiceKey, modelHoldAfter, turnModelError } from '../turn/model-refusal.js';
 
+const build = vi.hoisted(() => ({ installed: undefined as string | undefined }));
+vi.mock('./registry.js', async (importOriginal) => ({ ...await importOriginal<typeof import('./registry.js')>(), currentWorkerBuild: () => build.installed }));
+
 const { createWorkerQueue } = await import('./worker-queue.js');
 
 const HOUR = 3_600_000;
@@ -158,6 +161,22 @@ describe('the worker queue after its model refused a turn for capacity', () => {
     await ctx.queue.drainQueue();
     expect(runTurn).toHaveBeenCalledTimes(1);
     expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ queuedTurnId: 'n1', foldedQueuedTurnIds: ['n2'], text: 'chat 1 finished\n\nchat 2 finished' }));
+  });
+
+  it('hands its queue to a successor on the installed build when it runs an older one and nobody is attached', async () => {
+    const runTurn = await queueOn(undefined);
+    const shutdown = vi.fn(async () => undefined);
+    Object.assign(ctx, { spawnedBuild: 'program-old', shutdown });
+    Object.assign(ctx.observer, { attachedCount: 0 });
+    build.installed = 'program-new';
+    try {
+      await ctx.queue.drainQueue();
+    } finally {
+      build.installed = undefined;
+    }
+    expect(runTurn).not.toHaveBeenCalled();
+    expect(ctx.queueHandover).toBe(true);
+    expect(shutdown).toHaveBeenCalledWith('replaced by a newer ClikCode build');
   });
 
   it('holds nothing once the chat runs on another model', async () => {

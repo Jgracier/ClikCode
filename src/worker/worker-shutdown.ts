@@ -135,7 +135,7 @@ export function createShutdown(ctx: WorkerContext) {
     // A turn parked for the reset, or a queue waiting on it, is owed: stopped by nobody's choice (a
     // newer build, the 24-hour ceiling), a successor -- on whatever build is
     // installed now -- sends it. Stopped by a signal, it stays stopped.
-    const owed = waitsForQuota(ctx);
+    const owed = waitsForQuota(ctx) || ctx.queueHandover;
     ctx.resumeWaiter.stop();
     if (ctx.usageWait) clearTimeout(ctx.usageWait);
     ctx.usageWait = undefined;
