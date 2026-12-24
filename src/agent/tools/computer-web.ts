@@ -56,7 +56,8 @@ import { chooseOption } from '../computer/page-choose.js';
 import { followPopup, SIGN_IN_CLICK } from '../computer/google-popup.js';
 import { captureSecret } from '../computer/secret-capture.js';
 import { emailConnected, emailStatus, findEmail, loginAddresses, siteBrands } from '../computer/email-api.js';
-import { codeFromMailbox, emailVerificationCode, passwordFromMailbox, looksLikeCodeEmail, looksLikeLinkEmail, verificationCode } from '../computer/email-code.js';
+import { codeFromMailbox, passwordFromMailbox, looksLikeCodeEmail, looksLikeLinkEmail } from '../computer/email-code.js';
+import { verificationCode, emailVerificationCode } from '../computer/mail-extract.js';
 import { connectEmail } from '../computer/email-consent.js';
 import { beginJournal, noteStep, recordVerified } from '../computer/recipe-recorder.js';
 import { chooseValue, labelledCandidates } from '../computer/read-value.js';
@@ -289,7 +290,6 @@ export function findInSnapshot(snapshot: string, text: string): string {
 }
 
 /** A page address for the agent to read: a long query value or fragment (an emailed token, an OAuth code) is shortened, so it neither costs a page of text nor puts a one-use secret in the chat. */
-export { verificationCode };
 export function displayUrl(url: string): string {
   try {
     const parsed = new URL(url);

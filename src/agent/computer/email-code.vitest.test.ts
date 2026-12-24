@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EMAIL_CLIENT_SECRET, senderMatch, startConsent, type GoogleEndpoints } from './email-api.js';
-import { codeFromMailbox, emailedCode, emailedPassword, passwordFromMailbox, holdForEmail, emailVerificationCode, looksLikeCodeEmail, looksLikeLinkEmail, verificationCode } from './email-code.js';
+import { codeFromMailbox, emailedCode, emailedPassword, passwordFromMailbox, holdForEmail, looksLikeCodeEmail, looksLikeLinkEmail } from './email-code.js';
+import { emailVerificationCode, verificationCode } from './mail-extract.js';
 import { saveNamedSecret } from './credential-vault.js';
 import { Parked } from './parking.js';
 import { listTasks } from './work-queue.js';
@@ -147,7 +148,7 @@ describe('verification mail, not marketing', () => {
 
 describe('codes worded loosely', () => {
   it('reads a code a few words after the word "code" ("Enter this activation code on the website: 4501")', async () => {
-    const { verificationCode } = await import('./email-code.js');
+    const { verificationCode } = await import('./mail-extract.js');
     expect(verificationCode('Welcome to Vincario! Activate Your Account Enter this activation code on the website: 4501 Or click here')).toBe('4501');
     expect(verificationCode('Your one-time passcode for sign in is 820417.')).toBe('820417');
     // Words after "code" are never the code, and a code-less mail stays code-less.

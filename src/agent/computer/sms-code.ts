@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process';
 import { SSH_PIPE } from '../../remote/ssh.js';
 import { objectOrEmpty, updateJsonFile } from '../../session/store/json-file.js';
-import { verificationCode } from './email-code.js';
+import { textedCode } from './mail-extract.js';
 import { computerSettingsPath, readComputerSettings } from './settings.js';
 import { check } from '../../runtime/lifecycle-log.js';
 import { identitySecretName, readIdentitySecret } from './credential-vault.js';
@@ -35,14 +35,6 @@ export function messagesQuery(sinceUnixSeconds: number, limit = 12): string {
   const since = Math.max(0, Math.floor(sinceUnixSeconds));
   const sent = `((CASE WHEN m.date > 100000000000 THEN m.date / 1000000000 ELSE m.date END) + ${APPLE_EPOCH})`;
   return `SELECT ${sent} || char(31) || coalesce(h.id, char(63)) || char(31) || replace(replace(coalesce(m.text, char(32)), char(10), char(32)), char(13), char(32)) FROM message m LEFT JOIN handle h ON m.handle_id = h.ROWID WHERE m.is_from_me = 0 AND ${sent} >= ${since} ORDER BY m.date DESC LIMIT ${Math.max(1, Math.min(50, Math.floor(limit)))};`;
-}
-
-/** The code in a text: the email rule, then the forms texts use ("G-123456 is your Google verification code"). */
-export function textedCode(text: string): string | undefined {
-  return verificationCode(text)
-    // "verification code is: 3250", "Your verification PIN is 5824", "OTP: 4410" (CallHub's and others' texts, missed on 2026-11-18).
-    ?? /\b(?:code|otp|passcode|pin)\s*(?:is\s*)?[:#-]?\s*(?:[A-Z]{1,3}-)?(\d{4,8})\b/i.exec(text)?.[1]
-    ?? /(?:^|[^\w])(?:[A-Z]{1,3}-)?(\d{4,8})\b[^.\n]{0,50}\b(?:code|otp|passcode|pin)\b/i.exec(text)?.[1];
 }
 
 export interface TextedCode { code: string; from: string; at: number }

@@ -11,7 +11,7 @@ vi.mock('./credential-vault.js', async original => {
 });
 import { MARKETING, senderMatch, disconnectEmail, emailHealth, EMAIL_TOKEN_SECRET, EMAIL_CLIENT_SECRET, emailConnected, emailStatus, startConsent, waitForEmail, type GoogleEndpoints } from './email-api.js';
 import { saveNamedSecret } from './credential-vault.js';
-import { verificationCode } from '../tools/computer-web.js';
+import { verificationCode } from './mail-extract.js';
 import { saveProfile } from './profiles.js';
 
 let dir: string;

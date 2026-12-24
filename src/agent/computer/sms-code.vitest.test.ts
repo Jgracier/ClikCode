@@ -3,7 +3,8 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { askTwilio, codeFromRows, codesFromRows, messagesQuery, setSmsSource, setTwilioSms, smsProblem, smsSource, textedCode, twilioSms, waitForTextedCode } from './sms-code.js';
+import { askTwilio, codeFromRows, codesFromRows, messagesQuery, setSmsSource, setTwilioSms, smsProblem, smsSource, twilioSms, waitForTextedCode } from './sms-code.js';
+import { textedCode } from './mail-extract.js';
 
 const row = (at: number, from: string, text: string) => `${at}\u001f${from}\u001f${text}`;
 

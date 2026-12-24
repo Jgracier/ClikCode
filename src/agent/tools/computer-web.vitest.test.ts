@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { sameAddress, approvedFile, inOrder, requiredNoValue, withSignInHints, verificationCode, arrangeSnapshot, changedLines, collapseOptions, displayUrl, computerWebTool, findInSnapshot } from './computer-web.js';
+import { sameAddress, approvedFile, inOrder, requiredNoValue, withSignInHints, arrangeSnapshot, changedLines, collapseOptions, displayUrl, computerWebTool, findInSnapshot } from './computer-web.js';
+import { verificationCode } from '../computer/mail-extract.js';
 
 describe('arrangeSnapshot', () => {
   const longMiddle = Array.from({ length: 900 }, (_, index) => `    - link "Item number ${index} of the long list" [ref=e${100 + index}]`).join('\n');
