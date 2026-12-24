@@ -30,6 +30,7 @@ import { conversationGroups, conversationTitle, type ConversationGroup } from '.
 import { indexOfWord, scanConversation, type MessageDoc, type ScannedMessage } from './corpus.js';
 import { snippet } from './format.js';
 import { lifecycle } from '../runtime/lifecycle-log.js';
+import { redactForLog } from '../runtime/redact.js';
 import { chunkScores, MIN_SIMILARITY, relatedFloor, type ChunkScore } from './vectors.js';
 
 export interface Mention {
@@ -313,7 +314,7 @@ export async function searchConversations(text: string, options: SearchOptions =
       const errno = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
       unreadable.push({ conversationId: group.id, title, error: reason });
       // Named in the answer; logged too, or what made a conversation unsearchable is seen only by the agent that asked.
-      lifecycle('search.unreadable', { conversation: group.id, error: reason, ...(errno ? { errno } : {}) });
+      lifecycle('search.unreadable', { conversation: group.id, ...(errno ? { errno } : {}), message: redactForLog(reason).slice(0, 200) });
     }
   }
   hits.sort((left, right) => right.score - left.score || right.updatedAtMs - left.updatedAtMs);

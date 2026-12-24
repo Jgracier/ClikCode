@@ -68,12 +68,26 @@ it('binds a conversation tool to the chat whose worker started the server', asyn
     messages: [{ role: 'user', content: 'the flux capacitor needs 1.21 gigawatts' }, { role: 'assistant', content: 'noted' }] } as never);
   await writeState(state);
   const call = (chat: () => Promise<string | undefined>) => handleMcpRequest({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'hindsight', arguments: { query: 'gigawatts' } } }, undefined, chat) as unknown as Promise<CallResult>;
-  const bound = await call(async () => id);
-  expect(bound.result.isError).toBe(false);
-  expect(bound.result.content[0]!.text).toContain('gigawatts');
-  const unbound = await call(async () => undefined);
-  expect(unbound.result.isError).toBe(true);
-  expect(unbound.result.content[0]!.text).toBe('hindsight is this conversation, and this call has none.');
+  const { lifecycleLogPath } = await import('../runtime/lifecycle-log.js');
+  const { readFile } = await import('node:fs/promises');
+  const enabled = process.env.CLIKCODE_LIFECYCLE_LOG;
+  process.env.CLIKCODE_LIFECYCLE_LOG = '1';
+  try {
+    await rm(lifecycleLogPath(), { force: true });
+    const bound = await call(async () => id);
+    expect(bound.result.isError).toBe(false);
+    expect(bound.result.content[0]!.text).toContain('gigawatts');
+    const unbound = await call(async () => undefined);
+    expect(unbound.result.isError).toBe(true);
+    expect(unbound.result.content[0]!.text).toBe('hindsight is this conversation, and this call has none.');
+    // Each call is logged as it starts and as it ends, with the heap: a server that dies mid-call is seen in ClikCode's log.
+    const logged = (await readFile(lifecycleLogPath(), 'utf8')).trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+      .filter(line => String(line.event).startsWith('mcp.tool') && line.name === 'hindsight');
+    expect(logged.map(line => [line.event, line.ok])).toEqual([['mcp.tool.start', undefined], ['mcp.tool', true], ['mcp.tool.start', undefined], ['mcp.tool', false]]);
+    expect(logged[1]!.heapMB).toEqual(expect.any(Number));
+  } finally {
+    if (enabled === undefined) delete process.env.CLIKCODE_LIFECYCLE_LOG; else process.env.CLIKCODE_LIFECYCLE_LOG = enabled;
+  }
 });
 
 it('lists the computer tools behind one loader for a harness that re-reads tool lists, and tells the client once they load', async () => {

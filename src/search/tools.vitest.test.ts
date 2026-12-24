@@ -3,7 +3,8 @@ import type { HarnessSession, TranscriptMessage } from '../session/model.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { resetHarnessStateCaches } from '../session/state/index-file.js';
-import { appendFile, chmod, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { lifecycleLogPath } from '../runtime/lifecycle-log.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendTurnChanges } from '../session/turn-changes.js';
@@ -71,15 +72,21 @@ describe('search_conversations', () => {
     const log = join(stateDirectory(), 'sessions', `${CURRENT}.jsonl`);
     await chmod(log, 0o000);
     await utimes(log, new Date(), new Date(NOW + 60_000));
+    const enabled = process.env.CLIKCODE_LIFECYCLE_LOG;
+    process.env.CLIKCODE_LIFECYCLE_LOG = '1';
     try {
       const result = await run('search_conversations', { query: 'token refresh retry', includeCurrent: true });
       expect(result.isError).toBeUndefined();
       expect(result.text).toContain('Auth refresh bug — id aaaaaaaa');
       expect(result.text).toMatch(/Could not read This chat — id bbbbbbbb: /);
+      // And logged: the answer goes only to the agent that asked.
+      const logged = (await readFile(lifecycleLogPath(), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(logged.filter((line) => line.event === 'search.unreadable').at(-1)).toMatchObject({ conversation: CURRENT, errno: 'EACCES' });
       const within = await run('search_conversations', { query: 'token', in: 'bbbbbbbb' });
       expect(within.isError).toBe(true);
       expect(within.text).toMatch(/^Could not read This chat/);
     } finally {
+      if (enabled === undefined) delete process.env.CLIKCODE_LIFECYCLE_LOG; else process.env.CLIKCODE_LIFECYCLE_LOG = enabled;
       await chmod(log, 0o600);
     }
   });

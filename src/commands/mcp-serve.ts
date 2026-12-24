@@ -16,7 +16,7 @@ import { ROLE_TOOLS, holdsOrchestrator } from '../search/role-tools.js';
 import type { callWorkerTool } from './computer-tool-client.js';
 import { currentToolName } from '../agent/computer/tool-names.js';
 import { untilInputEnds } from '../cli/stop-signal.js';
-import { fallback, quiet } from '../runtime/lifecycle-log.js';
+import { fallback, lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { DEFER_COMPUTER_TOOLS_ENV } from '../agent/mcp/config.js';
 import { holdTools, readHeldTools } from '../agent/mcp/held-tools.js';
 
@@ -140,12 +140,20 @@ export async function handleMcpRequest(message: Rpc, call = callInWorker, chat =
       if (await roleListChanged(chat)) listChanged = true;
       const conversationTool = CONVERSATION_TOOLS.find(tool => tool.name === name) ?? ROLE_TOOLS.find(tool => tool.name === name);
       if (conversationTool) {
+        // Logged at both ends, with the heap: a server that dies in a call (out of heap, 2026-12-23) left
+        // nothing here, only "Connection closed" with its client.
+        const started = Date.now();
+        lifecycle('mcp.tool.start', { name });
+        let ok = false;
         try {
           const currentSessionId = await chat().catch(quiet('commands/mcp-serve'));
           const result = await conversationTool.run(args, currentSessionId ? { currentSessionId } : {});
+          ok = !result.isError;
           return reply({ content: [{ type: 'text', text: result.text }], isError: Boolean(result.isError) });
         } catch (error) {
           return reply({ content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true });
+        } finally {
+          lifecycle('mcp.tool', { name, ok, ms: Date.now() - started, heapMB: Math.round(process.memoryUsage().heapUsed / 2 ** 20) });
         }
       }
       const always = (await alwaysTools()).some(tool => tool.name === name);
