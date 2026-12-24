@@ -518,7 +518,8 @@ export class ChatIndex {
     await this.handle.close();
   }
 
-  /** Reads the messages' bytes (with their extra: `extra`) in as few reads as fit READ_BYTES. */
+  /** Reads the messages' bytes (with their extra: `extra`) in as few reads as fit READ_BYTES, each read made while
+   * the one before is handed out: two buffers, and the reading does not wait on the disk between. */
   private async read(
     indices: readonly number[], extra: boolean,
     onFile: (index: number, buffer: Buffer, start: number, message: IndexedMessage) => void,
@@ -526,13 +527,12 @@ export class ChatIndex {
   ): Promise<void> {
     const filed = this.state.messages.length;
     const span = (message: IndexedMessage): number => message.textBytes + (extra ? message.extraBytes : 0);
-    let buffer = Buffer.allocUnsafe(0);
-    for (let next = 0; next < indices.length;) {
-      const first = indices[next]!;
-      if (first >= filed) { onHeld(first, this.held[first - filed]!); next += 1; continue; }
-      // One read: this message and the ones after it that are near and fit.
-      const start = this.state.messages[first]!.at;
-      let end = start + span(this.state.messages[first]!);
+    // Each read: a message and the ones after it that are near and fit. Held messages come after every filed one.
+    const reads: Array<{ next: number; last: number; start: number; end: number }> = [];
+    let next = 0;
+    while (next < indices.length && indices[next]! < filed) {
+      const start = this.state.messages[indices[next]!]!.at;
+      let end = start + span(this.state.messages[indices[next]!]!);
       let last = next;
       while (last + 1 < indices.length && indices[last + 1]! < filed) {
         const message = this.state.messages[indices[last + 1]!]!;
@@ -541,13 +541,34 @@ export class ChatIndex {
         end = Math.max(end, to);
         last += 1;
       }
-      if (buffer.length < end - start) buffer = Buffer.allocUnsafe(Math.max(end - start, Math.min(READ_BYTES, 1024 * 1024)));
-      const read = await readAt(this.handle, buffer, end - start, start);
-      if (read < end - start) throw new Error(`the search index of ${this.id} ended before its messages did`);
-      this.stats.textBytes += read;
-      for (let index = next; index <= last; index += 1) onFile(indices[index]!, buffer, this.state.messages[indices[index]!]!.at - start, this.state.messages[indices[index]!]!);
+      reads.push({ next, last, start, end });
       next = last + 1;
     }
+    const buffers = [Buffer.allocUnsafe(0), Buffer.allocUnsafe(0)];
+    const fill = async (step: number): Promise<Buffer> => {
+      const { start, end } = reads[step]!;
+      const slot = step % 2;
+      if (buffers[slot]!.length < end - start) buffers[slot] = Buffer.allocUnsafe(Math.max(end - start, Math.min(READ_BYTES, 1024 * 1024)));
+      const read = await readAt(this.handle, buffers[slot]!, end - start, start);
+      if (read < end - start) throw new Error(`the search index of ${this.id} ended before its messages did`);
+      this.stats.textBytes += read;
+      return buffers[slot]!;
+    };
+    let filling = reads.length ? fill(0) : undefined;
+    try {
+      for (let step = 0; step < reads.length; step += 1) {
+        const current = filling!;
+        filling = undefined;
+        const buffer = await current;
+        filling = step + 1 < reads.length ? fill(step + 1) : undefined;
+        const { next: from, last, start } = reads[step]!;
+        for (let index = from; index <= last; index += 1) onFile(indices[index]!, buffer, this.state.messages[indices[index]!]!.at - start, this.state.messages[indices[index]!]!);
+      }
+    } finally {
+      // A visit threw while the next read was being made: that read ends before the caller closes the file.
+      if (filling) await filling.catch(quiet('search/message-index'));
+    }
+    for (; next < indices.length; next += 1) onHeld(indices[next]!, this.held[indices[next]! - filed]!);
   }
 }
 
