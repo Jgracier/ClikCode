@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { arrangeSnapshot } from './computer-web.js';
-import { capSections, collapseRepeats, dedupeLinks, shortenText } from './snapshot-condense.js';
+import { AGENT_VIEW_CAP, agentView, capSections, collapseRepeats, dedupeLinks, foldChrome, shortenText, unwrapLayout } from './snapshot-condense.js';
 
 const link = (name: string, ref: number, url: string, indent = 6): string => `${' '.repeat(indent)}- link "${name}" [ref=e${ref}] [cursor=pointer]:\n${' '.repeat(indent + 2)}- /url: ${url}`;
 
@@ -103,5 +103,56 @@ describe('collapseRepeats', () => {
     const folded = collapseRepeats(['- combobox "Plan":', ...options], { optionsOnly: true, minRun: 8 });
     expect(folded).toHaveLength(8);
     expect(folded.at(-1)).toBe('  - (… 34 more options; choose one by its text)');
+  });
+});
+
+describe('agent view (a headless agent run re-reads every page it was shown, on every turn)', () => {
+  it('is far smaller than the chat view, under its cap, and keeps the form, its buttons and the page title', () => {
+    const page = signupPage();
+    const chat = arrangeSnapshot(page);
+    const agent = arrangeSnapshot(page, false, 'agent');
+    expect(agent.length).toBeLessThan(chat.length * 0.75);
+    expect(agent.length).toBeLessThan(AGENT_VIEW_CAP + 2_000);
+    for (const ref of ['e6', 'e900', 'e901', 'e902', 'e903']) expect(refsOf(agent).has(ref)).toBe(true);
+    // full is the same for both: the way to ask for everything.
+    expect(arrangeSnapshot(page, true, 'agent')).toBe(arrangeSnapshot(page, true));
+  });
+
+  it('shows the main content first, after one line for the rest and the sign-in, sign-up and developer links the rest holds', () => {
+    const page = [
+      '- generic [ref=e1]:', '  - banner [ref=e2]:', ...link('Pricing', 3, '/pricing', 4).split('\n'), ...link('Sign in', 4, '/login', 4).split('\n'), ...link('Developers', 5, '/dev', 4).split('\n'),
+      '  - main [ref=e6]:', '    - generic [ref=e7]:', '      - heading "Create your account" [level=1] [ref=e8]', '      - textbox "Email" [ref=e9]', '      - button "Sign up" [ref=e10]',
+      '  - contentinfo [ref=e11]:', ...Array.from({ length: 20 }, (_, i) => link(`Footer ${i}`, 20 + i, `/f/${i}`, 4)).flatMap(l => l.split('\n')),
+    ];
+    const out = agentView(page);
+    expect(out[0]).toMatch(/^- \(\d+ lines outside the main content folded: .*find: "words" or full: true shows them\)$/);
+    expect(out.join('\n')).toContain('- link "Sign in" [ref=e4]:\n  - /url: /login');
+    expect(out.join('\n')).toContain('link "Developers" [ref=e5]');
+    expect(out.join('\n')).not.toMatch(/Pricing|Footer 3/);
+    // The wrapper is gone and what it held starts at the left; click marks go from links.
+    expect(out).toContain('- main [ref=e6]:');
+    expect(out).toContain('  - heading "Create your account" [level=1] [ref=e8]');
+    expect(out.join('\n')).not.toContain('cursor=pointer');
+  });
+
+  it('without a main landmark, a long run before the page title is folded; a short one stays', () => {
+    const menu = Array.from({ length: 50 }, (_, i) => link(`Topic ${i}`, 100 + i, `/t/${i}`, 2)).flatMap(l => l.split('\n'));
+    const body = ['  - heading "API keys" [level=1] [ref=e9]', '  - paragraph [ref=e10]: Create a key in the Dashboard.', '  - button "Copy" [ref=e11]'];
+    const out = agentView(['- generic [ref=e1]:', ...menu, ...body]);
+    expect(out[0]).toMatch(/lines before the page title folded/);
+    expect(out.join('\n')).not.toContain('Topic 7');
+    expect(out).toContain('- heading "API keys" [level=1] [ref=e9]');
+    const short = agentView(['- generic [ref=e1]:', ...menu.slice(0, 6), ...body]);
+    expect(short.join('\n')).toContain('Topic 1');
+  });
+
+  it('folds each menu to a line that says how to see it, keeping its account links and boxes', () => {
+    const nav = ['- navigation "Docs" [ref=e1]:', '  - searchbox "Search" [ref=e2]', ...Array.from({ length: 8 }, (_, i) => link(`Guide ${i}`, 10 + i, `/g/${i}`, 2)).flatMap(l => l.split('\n')), ...link('Log in', 30, '/login', 2).split('\n')];
+    expect(foldChrome(nav)).toEqual(['- navigation "Docs": (16 lines folded, 9 links; find: "words" or full: true shows them)', '  - searchbox "Search" [ref=e2]', '  - link "Log in" [ref=e30] [cursor=pointer]:', '    - /url: /login']);
+  });
+
+  it('drops a picture or text inside a control that only repeats its name, and a colon with nothing under it', () => {
+    expect(unwrapLayout(['- link "Dropdown closed SDKs" [ref=e1] [cursor=pointer]:', '  - /url: /sdks', '  - img "Dropdown closed" [ref=e2]', '  - generic [ref=e3]: SDKs', '- button "Go" [ref=e4]:', '  - generic [ref=e5]:']))
+      .toEqual(['- link "Dropdown closed SDKs" [ref=e1]:', '  - /url: /sdks', '- button "Go" [ref=e4]']);
   });
 });

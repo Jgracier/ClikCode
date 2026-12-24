@@ -1,4 +1,5 @@
 /** Page-level browser actions in ClikCode's own Chrome profile. */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { handBrowserSession } from '../computer/browser-session.js';
 import { approach, holdMs } from '../computer/human-input.js';
 import { pickLink, describeLink, type LinkPick } from '../computer/email-links.js';
@@ -49,7 +50,7 @@ import { approvedUploadPath, isUploadPath } from '../computer/upload-files.js';
 import { bindDownloads, describeDownloads, downloadNotes } from '../computer/downloads.js';
 import { SEND_TO_HELP, SEND_TO_SCHEMA } from './store-secret.js';
 import { declaredAuthKind, declaredConnectionValues, destinationProblem, normalizeSendTo, type Destination } from '../computer/secret-destinations.js';
-import { ACTIONABLE, collapseRepeats, condenseSnapshot } from './snapshot-condense.js';
+import { ACTIONABLE, AGENT_VIEW_CAP, agentView, collapseRepeats, condenseSnapshot, unwrapLayout } from './snapshot-condense.js';
 import { REF, rememberRefs, resolveRef } from '../computer/page-refs.js';
 import { chooseOption } from '../computer/page-choose.js';
 import { followPopup, SIGN_IN_CLICK } from '../computer/google-popup.js';
@@ -221,7 +222,8 @@ export function collapseOptions(snapshot: string, keep = 6): string {
   return collapseRepeats(snapshot.split('\n'), { keep, minRun: keep + 2, optionsOnly: true }).join('\n');
 }
 
-export function arrangeSnapshot(snapshot: string, full = false): string {
+export function arrangeSnapshot(snapshot: string, full = false, view: PageView = 'chat'): string {
+  const agent = view === 'agent' && !full;
   snapshot = collapseOptions(snapshot);
   const lines = snapshot.split('\n');
   const end = (from: number): number => { let at = from + 1; while (at < lines.length && indentOf(lines[at]!) > indentOf(lines[from]!)) at++; return at; };
@@ -232,13 +234,14 @@ export function arrangeSnapshot(snapshot: string, full = false): string {
   for (let at = 0; at < lines.length;) {
     const line = lines[at]!;
     if (OVERLAY.test(line)) { const to = end(at); const base = indentOf(line); overlays.push(...collapseRepeats(lines.slice(at, to).map(item => item.slice(base)))); at = to; continue; }
-    if (!full && hasMain && (EDGE.test(line) || (SIDE_MENU.test(line) && end(at) - at > LONG_MENU_LINES))) { folded = true; at = end(at); continue; }
+    if (!full && !agent && hasMain && (EDGE.test(line) || (SIDE_MENU.test(line) && end(at) - at > LONG_MENU_LINES))) { folded = true; at = end(at); continue; }
     kept.push(line); at++;
   }
-  const cap = full ? 40_000 : 14_000;
+  const cap = full ? 40_000 : agent ? AGENT_VIEW_CAP : 14_000;
   let body = full ? kept.join('\n') : condenseSnapshot(kept.join('\n'));
+  if (agent) body = agentView(body.split('\n')).join('\n');
   // A dialog is the thing to act on: the page behind it is a few lines of context, not a second copy of the site.
-  if (!full && overlays.length && kept.length > BEHIND_DIALOG_LINES) {
+  if (!full && overlays.length && body.split('\n').length > BEHIND_DIALOG_LINES) {
     const rows = body.split('\n');
     body = [...rows.slice(0, BEHIND_DIALOG_LINES), `- (… ${rows.length - BEHIND_DIALOG_LINES} more lines of the page behind the dialog; observe with full: true to see them)`].join('\n');
   }
@@ -251,10 +254,14 @@ export function arrangeSnapshot(snapshot: string, full = false): string {
     // What is cut from the middle is the text and links; its forms and buttons stay.
     const middle = rows.slice(head, tail);
     const controls = middle.filter(row => ACTIONABLE.test(row));
-    body = [...rows.slice(0, head), `- (… ${middle.length - controls.length} lines trimmed from the middle of a long page (text and links only; its forms and buttons are kept); scroll, or observe with full: true …)`, ...controls.slice(0, 120), ...rows.slice(tail)].join('\n');
+    const shownControls = controls.slice(0, agent ? 60 : 120);
+    const said = agent
+      ? `- (… ${middle.length - shownControls.length} lines trimmed from the middle of a long page (text and links${controls.length > shownControls.length ? `, and ${controls.length - shownControls.length} of its controls` : ''}); observe with find: "words" for a part, or full: true for all …)`
+      : `- (… ${middle.length - controls.length} lines trimmed from the middle of a long page (text and links only; its forms and buttons are kept); scroll, or observe with full: true …)`;
+    body = [...rows.slice(0, head), said, ...shownControls, ...rows.slice(tail)].join('\n');
   }
   // What is open is shown before the page, and whole, up to a limit: a list no folding could shorten must not cost a page of text on every call.
-  let open = overlays.join('\n');
+  let open = (agent ? unwrapLayout(overlays) : overlays).join('\n');
   if (!full && open.length > OPEN_CAP) {
     const rows = open.slice(0, OPEN_CAP).split('\n').slice(0, -1);
     open = [...rows, `- (… ${overlays.length - rows.length} more lines of what is open; observe with find: "words" for a part of it, or full: true for all of it)`].join('\n');
@@ -292,6 +299,12 @@ export function displayUrl(url: string): string {
     return parsed.href.replace(/%E2%80%A6/g, '…');
   } catch { return url.slice(0, 200); }
 }
+
+/** How a page is shown: `chat` for a person's chat, `agent` for a headless agent run (computer mcp), whose every answer it re-reads each turn. */
+export type PageView = 'chat' | 'agent';
+/** The view of the browser call running now: a call's context says it (ToolContext.pageView) and every page look under it reads it. */
+const pageViewScope = sharedState('page-view-scope', () => new AsyncLocalStorage<PageView>());
+const currentView = (): PageView => pageViewScope.getStore() ?? 'chat';
 
 const lastSeen = sharedState('page-last-seen', () => new WeakMap<Page, { url: string; shown: string }>());
 
@@ -335,13 +348,13 @@ export async function observeComputerPage(page: Page, acceptsImages: boolean, fu
   if (compact && !full && before && before.url === page.url()) {
     const changed = changedLines(before.shown, shown);
     if (changed) {
-      const head = arrangeSnapshot(shown, false).split('\n\n')[0]!;
+      const head = arrangeSnapshot(shown, false, currentView()).split('\n\n')[0]!;
       const open = head.startsWith('Open now') ? `${head}\n\n` : '';
       const body = changed.count ? `Changed on the page (${changed.count} new or changed line${changed.count === 1 ? '' : 's'}; the rest is as before, observe for the whole page):\n${changed.text.slice(0, 8_000)}` : 'Nothing on the page changed (observe for the whole page).';
       return { output: `Page: ${displayUrl(page.url())}\n\n${open}${body}${hidden ? `\n\n[${hidden} key-like value${hidden === 1 ? '' : 's'} hidden. Use capture_secret to save it without reading it: target = the [secret:ref-N] placeholder, or the label beside it such as "API key".]` : ''}` };
     }
   }
-  const snapshot = arrangeSnapshot(shown, full);
+  const snapshot = arrangeSnapshot(shown, full, currentView());
   const headings = snapshot.split('\n')
     .flatMap(line => /^\s*- heading (.+?) \[level=1\](?: \[|:|$)/.exec(line)?.[1] ?? [])
     .slice(0, 3)
@@ -536,16 +549,18 @@ export const computerWebTool = defineTool<WebArgs>({
   describe: async (args) => `ClikCode browser: ${args.action}${args.url ? ` ${args.url}` : ''}${args.target ? ` ${args.target}` : ''}${uploadPaths(args).length ? ` (sends ${uploadPaths(args).join(', ')})` : ''}${args.action === 'fill' ? ` (${args.text?.length ?? 0} characters)` : ''}${args.action === 'evaluate' ? `\nscript (in full):\n${args.expression ?? ''}` : ''}`,
   // One chat's browser calls run in the order they were made. The model can send two at once (a capture and
   // the click that closes the dialog it reads), and a one-time key does not survive that race.
-  run: (args, hostCtx) => {
-    // `profile` is what callers naturally write for `label` (the profile to use); it used to be ignored without a word.
-    const profileAlias = (args as { profile?: unknown }).profile;
-    if (typeof profileAlias === 'string' && profileAlias && !args.label) args.label = profileAlias;
-    if (args.action === 'handoff' || args.action === 'show') return liveViewAction(args, hostCtx).catch((error: unknown) => ({ output: error instanceof Error ? error.message : String(error), isError: true }));
-    // Listing what the vault holds touches no tab: it does not wait behind a slow sign-in or email wait on the same tab.
-    if (args.action === 'secrets' || (args.action === 'accounts' && !args.method)) return runBody(args, hostCtx, () => undefined);
-    return runInOrder(args, hostCtx);
-  },
+  run: (args, hostCtx) => hostCtx.pageView === 'agent' ? pageViewScope.run('agent', () => runWebCall(args, hostCtx)) : runWebCall(args, hostCtx),
 });
+
+function runWebCall(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult> {
+  // `profile` is what callers naturally write for `label` (the profile to use); it used to be ignored without a word.
+  const profileAlias = (args as { profile?: unknown }).profile;
+  if (typeof profileAlias === 'string' && profileAlias && !args.label) args.label = profileAlias;
+  if (args.action === 'handoff' || args.action === 'show') return liveViewAction(args, hostCtx).catch((error: unknown) => ({ output: error instanceof Error ? error.message : String(error), isError: true }));
+  // Listing what the vault holds touches no tab: it does not wait behind a slow sign-in or email wait on the same tab.
+  if (args.action === 'secrets' || (args.action === 'accounts' && !args.method)) return runBody(args, hostCtx, () => undefined);
+  return runInOrder(args, hostCtx);
+}
 
 /** What still makes sense when a new tab has just taken the front: looking at it, going somewhere, or picking another tab. */
 const AFTER_NEW_TAB = new Set(['open', 'observe', 'screenshot', 'console', 'cookies', 'switch']);

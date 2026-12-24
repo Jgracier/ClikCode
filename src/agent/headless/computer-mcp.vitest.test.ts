@@ -45,6 +45,14 @@ describe('the bounded computer tools server', () => {
     expect(blockedAddress([/console\.aws/i], { url: 'https://aws.amazon.com/pricing' })).toBe(false);
   });
 
+  it('runs every call as an agent run: pages come back in the compact agent view', async () => {
+    const contexts: Array<{ pageView?: string }> = [];
+    const spy = { name: 'browser_use', description: 'd', parameters: { type: 'object' }, run: async (_: unknown, ctx: { pageView?: string }) => { contexts.push(ctx); return { output: 'ok' }; } } as never;
+    const handle = computerMcpHandler({ tab: 'agent-acme', maxCalls: 5, tools: [spy], stateDir: '/tmp/none', activity: '' });
+    await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_use', arguments: { action: 'open', url: 'https://acme.test' } } });
+    expect(contexts[0]?.pageView).toBe('agent');
+  });
+
   it('lists only its tools, forces its own tab, and refuses calls past the budget', async () => {
     const seen: Array<Record<string, unknown>> = [];
     const handle = computerMcpHandler({ tab: 'agent-acme', maxCalls: 2, tools: [tool(seen)], stateDir: '/tmp/none', activity: '' });

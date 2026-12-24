@@ -40,6 +40,9 @@ export interface ToolContext {
   net?: NetworkSeams;
   /** The model answering this step can see images (ModelClient.acceptsImages). */
   acceptsImages?: boolean;
+  /** `agent`: a headless agent run (clikcode computer mcp), which re-reads every answer on each turn: pages are shown in the agent view
+   * (snapshot-condense.ts agentView: menus folded, layout wrappers out, a smaller cap). Absent: a person's chat. */
+  pageView?: 'agent';
   /** The bash tool's OS sandbox (sandbox.ts), resolved by the caller from
    * the session's setting. Absent = off. */
   sandbox?: import('./sandbox.js').SandboxMode;

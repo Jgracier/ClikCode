@@ -149,7 +149,7 @@ export function computerMcpHandler(options: ComputerMcpOptions): (message: Rpc) 
           const args = { ...(message.params?.arguments ?? {}), ...(name === 'computer_use' ? {} : { tab: options.tab }) } as Record<string, unknown>;
           const stateDir = options.stateDir ?? stateDirectory();
           options.signal?.throwIfAborted();
-          const context = { cwd: process.cwd(), stateDir, homeDir: homedir(), signal: options.signal, acceptsImages: options.acceptsImages ?? true, emitOutput: () => undefined } as unknown as ToolContext;
+          const context = { cwd: process.cwd(), stateDir, homeDir: homedir(), signal: options.signal, acceptsImages: options.acceptsImages ?? true, pageView: 'agent', emitOutput: () => undefined } as unknown as ToolContext;
           if (blockedAddress(patterns, args)) return reply({ content: [{ type: 'text', text: refusal }], isError: true });
           await bindEgress(stateDir);
           // One call never holds the agent past its ceiling: a page or process that stops answering returns an error the agent can act on
