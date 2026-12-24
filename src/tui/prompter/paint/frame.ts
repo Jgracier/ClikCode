@@ -92,7 +92,7 @@ export function paint(this: TerminalHarnessPrompter, composer: string, options: 
     });
     liveConversation.push(...queuedMessageRows(queuedMessages, enterAt, escAt, inner, userRows));
     // What is queued and why it is not running (session/queue-wait.ts): a held queue said nothing, and the chat looked idle.
-    if (session.queueWait && session.queuedTurns?.length) liveConversation.push('', `  ${chalk.yellow(fitHint(queueWaitLine(session.queueWait), Math.max(1, inner - 4)))}`);
+    if (session.queueWait && session.queuedTurns?.length) liveConversation.push('', `  ${chalk.dim(`↳ ${fitHint(queueWaitLine(session.queueWait), Math.max(1, inner - 4))}`)}`);
   }
   const conversationLines = liveConversationLines(liveConversation, true);
   const { footer, composerStart, pickerRows } = buildFooter.call(this, { inner, rowWidth, width, prompt, options, selected, palette, session, targetHeight, bands });
