@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { readState } from '../state/read.js';
 import { writeState } from '../state/write.js';
 import { resetHarnessStateCaches } from '../state/index-file.js';
 import { runChild } from '../state/testing/concurrency.js';
-import { cachedChatLog, chatLogCacheSize, chatLogStats, loadChatLog, parseChatLog, setChatLogCacheBudget } from './chat-log.js';
+import { cachedChatLog, chatLogCacheSize, chatLogStats, loadChatLog, loadPendingFile, parseChatLog, resetChatLogCache, setChatLogCacheBudget, storePendingFile, type PendingTurn } from './chat-log.js';
 import { MIGRATION_FAULTS, readSessionTranscript } from './transcripts.js';
 import { listStoredSessionIds } from './records.js';
 import { deleteConversations } from '../state/deletions.js';
@@ -200,6 +200,71 @@ describe('the parsed-log cache', () => {
     } finally {
       setChatLogCacheBudget(previous);
     }
+  });
+});
+
+describe('the streaming journal (<id>.pending)', () => {
+  const step = (n: number): PendingTurn => ({
+    turnId: 't1', prompt: 'go', startedAt: now, updatedAt: `${now}#${n}`, outputStarted: n > 0,
+    response: Array.from({ length: n }, (_, i) => `part ${i} `).join(''),
+    activities: Array.from({ length: n }, (_, i) => ({ kind: 'tool', name: 'Bash', input: `${'x'.repeat(400)} ${i}`, status: i === n - 1 ? 'running' : 'done', at: i })),
+    ...(n % 3 ? { thought: { text: `thinking ${n}` } } : {}),
+  } as unknown as PendingTurn);
+
+  it('appends what each save changed, and writes the journal whole only once its steps outweigh it', async () => {
+    await home();
+    const before = { ...chatLogStats() };
+    let whole = 0;
+    for (let n = 0; n <= 300; n += 1) {
+      await storePendingFile('s', step(n));
+      whole += JSON.stringify(step(n)).length;
+    }
+    const written = chatLogStats().pendingBytes - before.pendingBytes;
+    // Written whole at every save this was the sum of every save's journal (14 MB here); now a few times the last one.
+    expect(written).toBeLessThan(whole / 15);
+    expect(written).toBeLessThan(6 * JSON.stringify(step(300)).length);
+    expect(chatLogStats().pendingSteps - before.pendingSteps).toBeGreaterThan(250);
+    // Read by another process: exactly the last save.
+    resetChatLogCache();
+    expect(await loadPendingFile('s')).toEqual(step(300));
+  }, 60_000);
+
+  it('a reader in another process that has read the journal reads only the steps appended since', async () => {
+    await home();
+    for (let n = 0; n <= 100; n += 1) await storePendingFile('s', step(n));
+    vi.resetModules();
+    const reader = await import('./chat-log.js');
+    let checked = false;
+    for (let n = 101; n < 160 && !checked; n += 1) {
+      expect(await reader.loadPendingFile('s')).toEqual(step(n - 1));
+      const steps = chatLogStats().pendingSteps;
+      await storePendingFile('s', step(n));
+      // Written whole this time (its steps outweighed it): the reader reads it whole, as it must.
+      if (chatLogStats().pendingSteps === steps) continue;
+      const read = reader.chatLogStats().bytesRead;
+      expect(await reader.loadPendingFile('s')).toEqual(step(n));
+      // The step, the file's first bytes and one more: not the journal (~45 KB).
+      expect(reader.chatLogStats().bytesRead - read).toBeLessThan(2_000);
+      checked = true;
+    }
+    expect(checked).toBe(true);
+  });
+
+  it('reads a journal an older build wrote whole, and one whose last step a crash cut short', async () => {
+    await home();
+    await mkdir(join(root, 'sessions'), { recursive: true, mode: 0o700 });
+    await writeFile(path('old.pending'), JSON.stringify(step(5)), { mode: 0o600 });
+    expect(await loadPendingFile('old')).toEqual(step(5));
+    for (let n = 0; n <= 40; n += 1) await storePendingFile('cut', step(n));
+    await appendFile(path('cut.pending'), '{"step":1,"set":{"updatedAt":"half');
+    resetChatLogCache();
+    expect(await loadPendingFile('cut')).toEqual(step(40));
+  });
+
+  it('starts with the journal whole on one line, which a build before steps reads as it always did', async () => {
+    await home();
+    await storePendingFile('s', step(3));
+    expect(JSON.parse(await readFile(path('s.pending'), 'utf8'))).toEqual(step(3));
   });
 });
 

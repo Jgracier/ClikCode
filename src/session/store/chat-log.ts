@@ -23,14 +23,15 @@
  * a record here: appended, it would add the whole answer again at every step;
  * overwritten in place at the log's tail, a crash mid-write can leave the
  * old record's end behind the new one's start -- a line that may even parse.
- * So it is `<id>.pending`, replaced whole by rename: a reader sees one step or
- * the next. Not `<id>.turn`, the same journal for `<id>.json` (records.ts):
+ * So it is `<id>.pending`: the journal whole, then each step as what changed
+ * (see "The streaming journal" below), written whole again by rename once its
+ * steps outweigh it. Not `<id>.turn`, the same journal for `<id>.json` (records.ts):
  * builds that predate the log remove that file whenever they write
  * `<id>.json` and lay it over their own copy of the chat. */
 
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, readFile, stat, unlink } from 'node:fs/promises';
+import { appendFile, open, readFile, stat, unlink } from 'node:fs/promises';
 import type { HarnessSession } from '../model.js';
 import { check, knownAs, lifecycle, quiet, type Check } from '../../runtime/lifecycle-log.js';
 import { readLines } from './lines.js';
@@ -81,7 +82,7 @@ export interface ChatLog {
   readonly skipped: number;
 }
 
-const STATS = { fullReads: 0, tailReads: 0, streamedReads: 0, appends: 0, rewrites: 0, bytesRead: 0 };
+const STATS = { fullReads: 0, tailReads: 0, streamedReads: 0, appends: 0, rewrites: 0, bytesRead: 0, pendingWholes: 0, pendingSteps: 0, pendingBytes: 0 };
 export function chatLogStats(): Readonly<typeof STATS> { return STATS; }
 
 /**
@@ -420,18 +421,174 @@ export function parseChatLog(text: string): Pick<ChatLog, 'messages' | 'hasMessa
 // The streaming journal
 // ---------------------------------------------------------------------------
 
-interface CachedPending { ino: number; mtimeMs: number; size: number; turn: PendingTurn }
-const pendingCache = new Map<string, CachedPending>();
+// `<id>.pending` is the running turn's journal, saved several times a second while it streams. Its first line is the journal
+// whole -- exactly what builds before this wrote as the whole file, so they still read it -- and each later line is a STEP: what
+// changed since the line before. A field set or dropped; a string that only grew, by what it grew; a list (activities, marks...)
+// from the first item that changed. Written whole at every save, a long turn's journal (1,801 activities and 1,412 marks, 2.6 MB,
+// 2026-12-24) cost gigabytes of writes an hour per running chat, and every reader parsed it all again for each save. A step is
+// appended; the file is written whole again, atomically by rename, only once its steps outweigh its first line, so a turn writes a
+// few times its journal's final size in all. A reader that has read the file reads only the steps after what it read. A line
+// without its `\n` is an append still going on, or one a crash cut short: not read, as in the log.
 
-/** The running turn's journal as its answer streams, newer than the log's `p`
- * for the same turn. Replaced whole, atomically and unsynced: a crash keeps the
- * previous step, or the log's `p`. */
+/** One field of the journal as the file holds it: a list item by item, anything else whole (and a string's own text). */
+type PendingField = { list: string[] } | { json: string; text?: string };
+type PendingImage = Map<string, PendingField>;
+
+interface CachedPending {
+  ino: number; mtimeMs: number; size: number;
+  /** Bytes of the file read or written, all of them whole lines, and its first bytes: an append continues exactly these. */
+  consumed: number; head: string;
+  turn: PendingTurn;
+  /** Set where this process wrote the file: the journal as written, the first line's bytes and the steps' since. */
+  written?: { image: PendingImage; base: number; steps: number };
+}
+const pendingCache = new Map<string, CachedPending>();
+const PENDING_HEAD_BYTES = 64;
+
+function pendingImage(turn: PendingTurn): PendingImage {
+  const image: PendingImage = new Map();
+  for (const [key, value] of Object.entries(turn)) {
+    if (value === undefined) continue;
+    image.set(key, Array.isArray(value) ? { list: value.map((item) => JSON.stringify(item)) } : { json: JSON.stringify(value), ...(typeof value === 'string' ? { text: value } : {}) });
+  }
+  return image;
+}
+
+function imageText(image: PendingImage): string {
+  return `{${[...image].map(([key, field]) => `${JSON.stringify(key)}:${'list' in field ? `[${field.list.join(',')}]` : field.json}`).join(',')}}`;
+}
+
+/** The step from `before` to `after`, as one line without its `\n`; undefined when nothing changed. */
+function pendingStep(before: PendingImage, after: PendingImage): string | undefined {
+  const set: string[] = [], grow: string[] = [], lists: string[] = [], unset: string[] = [];
+  for (const [key, field] of after) {
+    const old = before.get(key);
+    const name = JSON.stringify(key);
+    if ('list' in field) {
+      const held = old && 'list' in old ? old.list : [];
+      let from = 0;
+      while (from < field.list.length && from < held.length && field.list[from] === held[from]) from += 1;
+      if (old && 'list' in old && from === field.list.length && from === held.length) continue;
+      lists.push(`${name}:[${[String(from), ...field.list.slice(from)].join(',')}]`);
+    } else if (!old || 'list' in old || old.json !== field.json) {
+      if (old && !('list' in old) && old.text !== undefined && field.text !== undefined && field.text.startsWith(old.text)) grow.push(`${name}:${JSON.stringify(field.text.slice(old.text.length))}`);
+      else set.push(`${name}:${field.json}`);
+    }
+  }
+  for (const key of before.keys()) if (!after.has(key)) unset.push(JSON.stringify(key));
+  if (!set.length && !grow.length && !lists.length && !unset.length) return undefined;
+  const parts = [`"step":1`];
+  if (set.length) parts.push(`"set":{${set.join(',')}}`);
+  if (grow.length) parts.push(`"grow":{${grow.join(',')}}`);
+  if (lists.length) parts.push(`"lists":{${lists.join(',')}}`);
+  if (unset.length) parts.push(`"unset":[${unset.join(',')}]`);
+  return `{${parts.join(',')}}`;
+}
+
+/** `turn` with one step laid over it (a new object; `turn` is not changed), or undefined when the line is not a step that fits it. */
+function applyPendingStep(turn: PendingTurn, line: string): PendingTurn | undefined {
+  let step: { step?: unknown; set?: Record<string, unknown>; grow?: Record<string, unknown>; lists?: Record<string, unknown>; unset?: unknown };
+  try { step = JSON.parse(line); } catch { return undefined; }
+  if (!step || step.step !== 1) return undefined;
+  const next: Record<string, unknown> = { ...turn };
+  for (const [key, value] of Object.entries(step.set ?? {})) next[key] = value;
+  for (const [key, value] of Object.entries(step.grow ?? {})) {
+    if (typeof next[key] !== 'string' || typeof value !== 'string') return undefined;
+    next[key] = next[key] + value;
+  }
+  for (const [key, value] of Object.entries(step.lists ?? {})) {
+    const held = Array.isArray(next[key]) ? next[key] as unknown[] : [];
+    if (!Array.isArray(value) || !Number.isInteger(value[0]) || value[0] < 0 || value[0] > held.length) return undefined;
+    next[key] = [...held.slice(0, value[0]), ...value.slice(1)];
+  }
+  if (step.unset !== undefined) {
+    if (!Array.isArray(step.unset)) return undefined;
+    for (const key of step.unset) delete next[String(key)];
+  }
+  return next as PendingTurn;
+}
+
+const isTurn = (value: unknown): value is PendingTurn => Boolean(value) && typeof value === 'object' && typeof (value as PendingTurn).startedAt === 'string';
+
+/** The journal a file's text holds, and how many of its bytes that took (whole lines only). A file from a build before this is
+ * one JSON object without a `\n`. A step that does not fit ends the read there: the journal as of the step before. */
+export function parsePendingText(text: string): { turn: PendingTurn; consumed: number } | undefined {
+  const end = text.lastIndexOf('\n') + 1;
+  if (end === 0) {
+    const turn: unknown = JSON.parse(text);
+    return isTurn(turn) ? { turn, consumed: Buffer.byteLength(text) } : undefined;
+  }
+  const lines = text.slice(0, end - 1).split('\n');
+  let turn: unknown = JSON.parse(lines[0]!);
+  if (!isTurn(turn)) return undefined;
+  let consumed = Buffer.byteLength(lines[0]!) + 1;
+  for (const line of lines.slice(1)) {
+    const next = applyPendingStep(turn as PendingTurn, line);
+    if (!next) break;
+    turn = next;
+    consumed += Buffer.byteLength(line) + 1;
+  }
+  return { turn: turn as PendingTurn, consumed };
+}
+
+/** The running turn's journal as its answer streams, newer than the log's `p` for the same turn. A step appended when this
+ * process wrote the file and nothing has replaced it since, else the journal whole, atomically; unsynced either way: a crash
+ * keeps the previous step, or the log's `p`. */
 export async function storePendingFile(id: string, turn: PendingTurn): Promise<void> {
   const path = sessionPendingPath(id);
-  await atomicWriteFile(path, JSON.stringify(turn), { durable: false });
+  const image = pendingImage(turn);
+  const held = pendingCache.get(path);
+  if (held?.written && held.turn.startedAt === turn.startedAt && held.turn.turnId === turn.turnId) {
+    const info = await stat(path).catch(quiet('session/store/chat-log'));
+    if (info && info.ino === held.ino && info.size === held.size && info.mtimeMs === held.mtimeMs) {
+      const step = pendingStep(held.written.image, image);
+      if (step === undefined) {
+        pendingCache.set(path, { ...held, turn, written: { ...held.written, image } });
+        return;
+      }
+      const bytes = Buffer.byteLength(step) + 1;
+      if (held.written.steps + bytes <= held.written.base) {
+        await appendFile(path, `${step}\n`);
+        STATS.pendingSteps += 1;
+        STATS.pendingBytes += bytes;
+        const after = await stat(path).catch(quiet('session/store/chat-log'));
+        if (after) pendingCache.set(path, { ino: after.ino, mtimeMs: after.mtimeMs, size: after.size, consumed: held.consumed + bytes, head: held.head, turn, written: { image, base: held.written.base, steps: held.written.steps + bytes } });
+        else pendingCache.delete(path);
+        return;
+      }
+    }
+  }
+  const text = `${imageText(image)}\n`;
+  await atomicWriteFile(path, text, { durable: false });
+  const base = Buffer.byteLength(text);
+  STATS.pendingWholes += 1;
+  STATS.pendingBytes += base;
   const info = await stat(path).catch(quiet('session/store/chat-log'));
-  if (info) pendingCache.set(path, { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, turn });
+  if (info) pendingCache.set(path, { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, consumed: base, head: Buffer.from(text).subarray(0, PENDING_HEAD_BYTES).toString('latin1'), turn, written: { image, base, steps: 0 } });
   else pendingCache.delete(path);
+}
+
+/** The steps appended to a file this process has read, laid over what it read; undefined when the file is not that one grown. */
+async function readPendingSteps(path: string, cached: CachedPending, size: number): Promise<{ turn: PendingTurn; consumed: number } | undefined> {
+  const handle = await open(path, 'r').catch(quiet('session/store/chat-log'));
+  if (!handle) return undefined;
+  try {
+    const head = (await readRange(handle, 0, Math.min(PENDING_HEAD_BYTES, size))).toString('latin1');
+    if (head !== cached.head.slice(0, head.length) || (await readRange(handle, cached.consumed - 1, 1)).toString('latin1') !== '\n') return undefined;
+    const text = (await readRange(handle, cached.consumed, size - cached.consumed)).toString('utf8');
+    const end = text.lastIndexOf('\n') + 1;
+    let turn = cached.turn;
+    let consumed = cached.consumed;
+    for (const line of end ? text.slice(0, end - 1).split('\n') : []) {
+      const next = applyPendingStep(turn, line);
+      if (!next) return undefined;
+      turn = next;
+      consumed += Buffer.byteLength(line) + 1;
+    }
+    return { turn, consumed };
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function loadPendingFile(id: string): Promise<PendingTurn | undefined> {
@@ -444,10 +601,17 @@ export async function loadPendingFile(id: string): Promise<PendingTurn | undefin
   const cached = pendingCache.get(path);
   if (cached && cached.ino === info.ino && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.turn;
   try {
-    const turn = JSON.parse(await readFile(path, 'utf8')) as PendingTurn;
-    if (!turn || typeof turn !== 'object' || typeof turn.startedAt !== 'string') return undefined;
-    pendingCache.set(path, { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, turn });
-    return turn;
+    const grown = cached && cached.ino === info.ino && info.size > cached.consumed ? await readPendingSteps(path, cached, info.size) : undefined;
+    if (grown) {
+      pendingCache.set(path, { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, consumed: grown.consumed, head: cached!.head, turn: grown.turn });
+      return grown.turn;
+    }
+    const buffer = await readFile(path);
+    STATS.bytesRead += buffer.length;
+    const read = parsePendingText(buffer.toString('utf8'));
+    if (!read) return undefined;
+    pendingCache.set(path, { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, consumed: read.consumed, head: buffer.subarray(0, PENDING_HEAD_BYTES).toString('latin1'), turn: read.turn });
+    return read.turn;
   } catch { /* fallback-ok: display: an unreadable streamed journal leaves the log's own pending turn standing; nothing is removed */
     return undefined;
   }

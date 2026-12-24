@@ -6,7 +6,7 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { resetHarnessStateCaches } from '../session/state/index-file.js';
 import type { HarnessSession } from '../session/model.js';
-import { parseChatLog } from '../session/store/chat-log.js';
+import { parseChatLog, parsePendingText } from '../session/store/chat-log.js';
 import { DurableTurnCheckpoint } from './turn-journal.js';
 
 /** A streaming answer is the transcript's business. The index -- every
@@ -47,7 +47,7 @@ createdAt: now, updatedAt: now, status: 'active', messages: [{ role: 'user', con
       const stored = parseChatLog(await readFile(join(root, 'sessions', 's.jsonl'), 'utf8'));
       expect(stored.pending).toMatchObject({ prompt: 'go', outputStarted: false });
       expect(stored.pending!.response).toBeUndefined();
-      const turn = JSON.parse(await readFile(join(root, 'sessions', 's.pending'), 'utf8'));
+      const turn = parsePendingText(await readFile(join(root, 'sessions', 's.pending'), 'utf8'))!.turn;
       expect(turn.response).toBe('part 0 part 1 part 2 part 3 ');
       resetHarnessStateCaches();
       expect((await readState()).sessions.find((item) => item.id === 's')?.pendingTurn?.response).toBe('part 0 part 1 part 2 part 3 ');

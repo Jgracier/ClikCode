@@ -6,7 +6,7 @@ import { readState } from '../state/read.js';
 import { writeState, writeTranscriptCheckpoint } from '../state/write.js';
 import { resetHarnessStateCaches } from '../state/index-file.js';
 import type { HarnessSession } from '../model.js';
-import { parseChatLog } from './chat-log.js';
+import { parseChatLog, parsePendingText } from './chat-log.js';
 
 const previousHome = process.env.CLIKCODE_HOME;
 let root = '';
@@ -50,7 +50,7 @@ describe('a fork of another chat', () => {
       // The streamed answer goes to the turn's own file; the log keeps
       // the journal as the turn started.
       expect(stored.pending!.response).toBe('');
-      const turn = JSON.parse(await readFile(join(root, 'sessions', 'c.pending'), 'utf8'));
+      const turn = parsePendingText(await readFile(join(root, 'sessions', 'c.pending'), 'utf8'))!.turn;
       expect(turn.response).toBe(child.pendingTurn.response);
     }
     resetHarnessStateCaches();
