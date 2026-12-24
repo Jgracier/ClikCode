@@ -33,6 +33,21 @@ export async function computerGeneratedPasswords(setting: string | undefined): P
     : 'Generated passwords are off: a signup form uses the profile password if there is one, else asks you for the password privately. Turn on with `clikcode computer passwords on`.\n');
 }
 
+export async function computerAgentMail(setting: string | undefined): Promise<void> {
+  const { agentMailDomain, setAgentMailDomain } = await import('../agent/computer/settings.js');
+  const dir = stateDirectory();
+  if (setting === 'off') await setAgentMailDomain(dir, undefined);
+  else if (setting) {
+    if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/i.test(setting)) throw new Error('Say a domain or off: clikcode computer agent-mail agents.example.com');
+    await setAgentMailDomain(dir, setting);
+  }
+  const domain = await agentMailDomain(dir);
+  if (isJsonDefaultMode()) return emitResult({ computer: { agentMailDomain: domain ?? null } });
+  process.stdout.write(domain
+    ? `Agent mail is ${domain}: an unattended sign-up uses <site>-<code>@${domain}, an address whose mail the agent's own inbox reads. Turn off with \`clikcode computer agent-mail off\`.\n`
+    : 'Agent mail is off: an unattended sign-up uses a plus-address of the profile email. Turn on with `clikcode computer agent-mail <domain>`.\n');
+}
+
 export async function computerUnattended(setting: string | undefined): Promise<void> {
   const { setUnattended, unattendedEnabled } = await import('../agent/computer/settings.js');
   const dir = stateDirectory();

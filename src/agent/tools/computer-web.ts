@@ -15,7 +15,7 @@ import { HELP_MS, takeResumeFor, watchTabStates } from '../computer/tab-control.
 import { detectHumanCheck, passHumanCheck, type HumanCheckResult } from '../computer/human-check.js';
 import { quarantineComputerPages, keepComputerPagesActive, adoptPage, allTabs, arrivedPages, closeComputerPage, ownedPages, computerPage, moveTabToCloud, moveTabToLocal, moveTabFromProfile, moveTabToProfile, tabIsInCloud, openComputerPage, openNewComputerPage, recoverComputerPage, startComputerBrowser, tabProfile, targetIdOf, userControlGate } from '../computer/browser.js';
 import { checkKey, clickExtras, clickWith, closeTab, dragStep, fillTarget, hoverStep, listTabs, PAGE_ACTIONS, PAGE_DESCRIPTION, PAGE_PARAMETERS, pageAction, scrollStep, waitForState, WAIT_DEFAULT_S, withScreenshot, type PageAction, type PageArgs, type ScrollDirection, type StepExtras } from '../computer/page-control.js';
-import { COMPUTER_OFF, captchaSolvingAllowed, computerEnabled, generatedPasswordsAllowed, unattendedEnabled } from '../computer/settings.js';
+import { COMPUTER_OFF, captchaSolvingAllowed, computerEnabled, generatedPasswordsAllowed, unattendedEnabled, agentMailDomain } from '../computer/settings.js';
 import { MAX_TOOL_IMAGE_BYTES, sniffImage } from '../images.js';
 import { findLabelledSecret, keyFieldValues, maskSensitive, sensitiveValues } from '../computer/sensitive-fields.js';
 import { storeSecretTool } from './store-secret.js';
@@ -1369,7 +1369,7 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
   const unattended = !ctx.requestPrivateLogin || await unattendedEnabled(ctx.stateDir);
   const signUpForm = signingUp || !passwordFields.length && newPasswordPath(page.url()) && !resetPasswordPage(page.url());
   const noAccount = unattended && canHoldLogin(page.url()) && (siteHasLogin ? false : (await savedLoginsForSite(ctx.stateDir, page.url())).length === 0);
-  const signUpAddress = noAccount && signUpForm && profileAddress && !resetPasswordPage(page.url(), pageContext?.headings) ? plusAddress(profileAddress, page.url()) : undefined;
+  const signUpAddress = noAccount && signUpForm && profileAddress && !resetPasswordPage(page.url(), pageContext?.headings) ? plusAddress(profileAddress, page.url(), await agentMailDomain(ctx.stateDir)) : undefined;
   const email = signUpAddress ?? profileAddress ?? fields.find(field => !field.password && field.current.includes('@'))?.current
     ?? steps.find(step => step.do === 'fill' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(step.text ?? ''))?.text;
   let generated: string | undefined;
@@ -1490,7 +1490,7 @@ export async function askForFills(page: Page, steps: readonly Step[], ctx: ToolC
     // A sign-in password with no saved login for this site and none in the profile cannot be made up: say so and park
     // it (in the queue, with the reason) rather than failing, so the run goes on to the next site.
     const needPassword = ask.filter(item => item.field.kind === 'password').map(item => item.field);
-    if (needPassword.length && noAccount && !signingUp) throw new Error(noAccountSignUp(page.url(), profileAddress));
+    if (needPassword.length && noAccount && !signingUp) throw new Error(noAccountSignUp(page.url(), profileAddress, await agentMailDomain(ctx.stateDir)));
     const noPassword = (): Promise<never> => park(ctx.stateDir, page.url(), needPassword, `${!siteHasLogin ? 'no saved login for this site' : siteRefusedEvery ? 'the saved password for this site was refused earlier' : profileRefused ? 'the saved password for the profile email was refused earlier' : `${siteAccounts} saved accounts for this site and none is a profile email`}; treated as a ${signingUp ? 'new-password page' : 'sign-in page'} (${pageKind?.reason ?? 'no password box'}); ${siteHasLogin ? 'enter the current password with the add_login action' : 'sign in once with the login action or add one with `clikcode computer secrets --import`'}`);
     if (!ctx.requestPrivateLogin) { if (needPassword.length) return noPassword(); throw new Error('Fill needs text: this chat cannot ask the user privately.'); }
     const answers = await prompt(() => ctx.requestPrivateLogin!(origin, ask.map(item => item.field), ctx.signal));
@@ -2031,7 +2031,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
           if (fromProfile) return fromProfile;
           // No login saved on any host of the site and no one to ask: there is no account, so the answer is a sign-up, never a park.
           if (unattended && fields.some(field => field.kind === 'password') && canHoldLogin(site) && !(await savedLoginsForSite(ctx.stateDir, site)).length) {
-            throw new LoginError(noAccountSignUp(site, preferAccounts?.[0]));
+            throw new LoginError(noAccountSignUp(site, preferAccounts?.[0], await agentMailDomain(ctx.stateDir)));
           }
           // No one to ask: say what is open instead, not that a prompt cannot be shown.
           if (!ctx.requestPrivateLogin) throw new LoginError('No saved login fits this form, and no one can be asked. Use Continue with Google or GitHub if the page offers it, else sign up (fill with no text), else Forgot password and open_email_link.');

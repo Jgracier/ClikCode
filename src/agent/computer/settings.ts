@@ -128,6 +128,17 @@ export async function setUnattended(stateDir: string, on: boolean): Promise<void
   await writeSettings(stateDir, { unattended: on });
 }
 
+/** A domain whose every address is this agent's own inbox (`clikcode computer agent-mail <domain>`): an unattended sign-up uses an address there
+ * (`<site>-<code>@<domain>`) instead of a plus-address of the profile email. None unless set (or unknown settings). */
+export async function agentMailDomain(stateDir: string): Promise<string | undefined> {
+  const settings = await readComputerSettings(stateDir);
+  const value = settings.known ? settings.value.agentMailDomain : undefined;
+  return typeof value === 'string' && /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/i.test(value) ? value.toLowerCase() : undefined;
+}
+export async function setAgentMailDomain(stateDir: string, domain: string | undefined): Promise<void> {
+  await updateJsonFile(computerSettingsPath(stateDir), objectOrEmpty, ({ agentMailDomain: _old, ...rest }) => ({ ...rest, ...(domain ? { agentMailDomain: domain.toLowerCase() } : {}) }));
+}
+
 /** On unless the user turned it off (`clikcode computer captcha off`): when a human check asks a puzzle, ClikCode
  * solves it itself -- a picture of the challenge goes to the initiating chat's subscription models and its answer is
  * played back into the page at a visitor's pace. This is built-in captcha solving, the same capability other

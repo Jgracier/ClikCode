@@ -214,3 +214,15 @@ it('an unattended sign-up address is a plus-address of the profile email tagged 
   expect(noAccountSignUp('https://login.acme.io/signin', 'ada@example.com')).toContain('ada+acme@example.com');
   expect(noAccountSignUp('https://login.acme.io/signin', 'ada@example.com')).toContain('acme.io');
 });
+
+it('with an agent mail domain, a sign-up address is the site and a short code at that domain, the same every time, and the plus-address is the fallback', () => {
+  const a = plusAddress('user@example.com', 'https://authn-test.adyen.com/authn/ui/login', 'agents.clikdeploy.com');
+  expect(a).toMatch(/^adyen-[0-9a-f]{4}@agents\.clikdeploy\.com$/);
+  expect(plusAddress('user@example.com', 'https://www.adyen.com/signup', 'agents.clikdeploy.com')).toBe(a);
+  expect(plusAddress('other@clikdeploy.com', 'https://www.adyen.com/signup', 'agents.clikdeploy.com')).not.toBe(a);
+  expect(plusAddress('justin+x@clikdeploy.com', 'https://www.adyen.com/', 'Agents.ClikDeploy.com')).toMatch(/^adyen-[0-9a-f]{4}@agents\.clikdeploy\.com$/);
+  // An address with no site name (an IP) keeps the profile email; no domain set keeps the plus-address.
+  expect(plusAddress('user@example.com', 'https://127.0.0.1:8443/signup', 'agents.clikdeploy.com')).toBe('user@example.com');
+  expect(plusAddress('user@example.com', 'https://www.adyen.com/')).toBe('justin+adyen@clikdeploy.com');
+  expect(noAccountSignUp('https://login.acme.io/signin', 'user@example.com', 'agents.clikdeploy.com')).toContain(plusAddress('user@example.com', 'https://login.acme.io/', 'agents.clikdeploy.com'));
+});
