@@ -5,6 +5,7 @@ import type { Page } from 'playwright-core';
 import { CredentialError, removeSavedLogin, savedLoginFields, savedLoginsForSite, saveLoginFields, saveNamedSecret, setLoginRejected, UNKNOWN_ACCOUNT } from './credential-vault.js';
 import { saysAccountExists } from './password-reset.js';
 import { sharedState } from './shared-state.js';
+import { registrableDomain, registrableName } from './site-domain.js';
 import { fallback, swallowed } from '../../runtime/lifecycle-log.js';
 
 export { saysAccountExists };
@@ -146,6 +147,25 @@ export async function settleSignup(stateDir: string, page: Page): Promise<string
     named.delete(page);
     return `Saved the new login for ${new URL(page.url()).hostname} (${waiting.username}) in ClikCode Secrets Manager${name ? `; the password is also saved as the secret "${name}"` : ''}.`;
   } catch (error) { swallowed('agent/computer/signup-login', error); return undefined; } // The page is navigating, or the vault failed: still pending, the next step looks again.
+}
+
+/** The address an unattended sign-up uses: a plus-address of the profile email tagged with the site's name (justin+adyen@clikdeploy.com).
+ * Mail to it lands in the same mailbox, so the inbox reads its codes and links, and each vendor's account is its own address. An address
+ * that already carries a tag is kept as it is. */
+export function plusAddress(email: string, url: string): string {
+  const at = email.lastIndexOf('@');
+  if (at <= 0 || email.slice(0, at).includes('+')) return email;
+  let tag = '';
+  try { const host = new URL(url).hostname; if (!/^[\d.]+$|:/.test(host)) tag = registrableName(host).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30); } catch { /* fallback-ok: not an address: no tag */ }
+  return tag ? `${email.slice(0, at)}+${tag}${email.slice(at)}` : email;
+}
+
+/** What an unattended run is told on a sign-in form when no login is saved on any host of the site: there is no account to sign in
+ * with, so it makes one. Nobody is asked and nothing is parked: no account is not a person's job. */
+export function noAccountSignUp(url: string, email: string | undefined): string {
+  let site = url;
+  try { site = registrableDomain(new URL(url).hostname); } catch { /* fallback-ok: display: shown as given */ }
+  return `no-account: no login is saved for any ${site} address, so there is no account to sign in with. Sign up now: open the site's sign-up page (Sign up, Create account, Register, Start free, Get started; from this page or the home page) and fill the form with no text. ${email ? `The email box gets ${plusAddress(email, url)}, ` : 'The email box gets a plus-address of the profile email, '}the password boxes get a new password saved for the site, and the inbox tool reads the confirmation mail. Use Continue with Google or GitHub instead only when the page offers it.`;
 }
 
 export { generatePassword } from './password-policy.js';

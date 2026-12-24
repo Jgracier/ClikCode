@@ -12,7 +12,8 @@ import { runSteps } from '../tools/computer-web.js';
 import { lockCredentialVault, saveLoginFields, savedLoginFields, savedLoginsForSite, setLoginRejected } from './credential-vault.js';
 import { listTasks } from './work-queue.js';
 import { readPasswordPolicy } from './password-retry.js';
-import { setGeneratedPasswords } from './settings.js';
+import { setGeneratedPasswords, setUnattended } from './settings.js';
+import { plusAddress } from './signup-login.js';
 
 const enabled = process.env.CLIKCODE_COMPUTER_SMOKE === '1';
 
@@ -79,7 +80,8 @@ beforeAll(async () => {
   });
   await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
   base = `https://127.0.0.1:${(server.address() as { port: number }).port}`;
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  // signup.acme.test is this server too: a named host, so a plus-address takes the site's name.
+  browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--host-resolver-rules=MAP signup.acme.test 127.0.0.1'] });
 }, 60_000);
 
 afterAll(async () => { await browser?.close(); server?.close(); if (work) await rm(work, { recursive: true, force: true }); });
@@ -224,6 +226,37 @@ it.skipIf(!enabled)('a sign-in fill with no saved login and no profile password 
   expect(failure?.message).toContain('no saved login for this site');
   expect(failure?.message).not.toContain('did not provide');
   expect(await listTasks(stateDir, { status: 'needs-human' })).toHaveLength(1);
+}, 60_000);
+
+it.skipIf(!enabled)('unattended, a sign-in form for a site with no login saved on any of its hosts says to sign up, and parks nothing', async () => {
+  const asked = { count: 0 };
+  const { run } = await signIn(asked);
+  await setUnattended(stateDir, true);
+  const { saveProfile } = await import('./profiles.js');
+  await saveProfile(stateDir, { label: 'Personal', fields: { email: 'ada@example.com' } });
+  const failure = await run().then(() => undefined, (error: unknown) => error as Error);
+  expect(failure?.message).toContain('no-account');
+  expect(failure?.message).toContain('Sign up now');
+  expect(failure?.message).not.toContain('Parked');
+  expect(asked.count).toBe(0);
+  expect(await listTasks(stateDir, { status: 'needs-human' })).toHaveLength(0);
+}, 60_000);
+
+it.skipIf(!enabled)('unattended, a sign-up for a site with no saved login fills the email box with a plus-address of the profile email and saves the login under it', async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'clikcode-pw-state-')); made.push(stateDir);
+  const named = base.replace('127.0.0.1', 'signup.acme.test');
+  const tab = await (await browser!.newContext({ ignoreHTTPSErrors: true })).newPage();
+  await tab.goto(`${named}/signup/plain`);
+  await setUnattended(stateDir, true);
+  const { saveProfile } = await import('./profiles.js');
+  await saveProfile(stateDir, { label: 'Personal', fields: { email: 'ada@example.com' } });
+  const ctx = { stateDir, acceptsImages: false, requestPrivateLogin: async () => undefined } as unknown as ToolContext;
+  const result = await runSteps(tab, [{ do: 'fill', target: 'Email' }, { do: 'fill', target: 'Password' }, { do: 'fill', target: 'Confirm password' }, { do: 'click', target: 'Create account' }], ctx);
+  const address = plusAddress('ada@example.com', `${named}/`);
+  expect(address).toBe('ada+acme@example.com');
+  expect(new URL(tab.url()).pathname).toBe('/welcome');
+  expect(result.output).toContain('Saved the new login');
+  expect((await savedLoginsForSite(stateDir, `${named}/`)).map(login => login.label)).toEqual([address]);
 }, 60_000);
 
 it.skipIf(!enabled)('a park says the profile email\'s saved password was refused, not that no saved account is a profile email', async () => {

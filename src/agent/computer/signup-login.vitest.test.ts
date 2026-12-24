@@ -5,7 +5,7 @@ import { afterEach, expect, it } from 'vitest';
 import type { Page } from 'playwright-core';
 import { generatePassword } from './signup-login.js';
 import { lockCredentialVault, readNamedSecret, saveLoginFields, savedLoginFields, savedLoginsForSite } from './credential-vault.js';
-import { expectSignup, holdSignup, nameSignupSecret, savedPasswordFor, settleSignup, sitePasswordFor, UNKNOWN_ACCOUNT } from './signup-login.js';
+import { expectSignup, holdSignup, nameSignupSecret, noAccountSignUp, plusAddress, savedPasswordFor, settleSignup, sitePasswordFor, UNKNOWN_ACCOUNT } from './signup-login.js';
 
 let stateDir = '';
 afterEach(async () => { if (stateDir) { lockCredentialVault(stateDir); await rm(stateDir, { recursive: true, force: true }); stateDir = ''; } });
@@ -204,4 +204,13 @@ it('with no login saved before, the entry the sign-up made is removed when the a
   state.text = 'This email is already registered.';
   expect(await signupFoundExistingAccount(stateDir, page)).toContain('No password is saved');
   expect(await savedLoginsForSite(stateDir, page.url())).toEqual([]);
+});
+
+it('an unattended sign-up address is a plus-address of the profile email tagged with the site, and a tagged address is kept', () => {
+  expect(plusAddress('user@example.com', 'https://authn-test.adyen.com/authn/ui/login')).toBe('justin+adyen@clikdeploy.com');
+  expect(plusAddress('ada@gmail.com', 'https://www.example.co.uk/signup')).toBe('ada+example@gmail.com');
+  expect(plusAddress('ada+mapbox@gmail.com', 'https://adyen.com/')).toBe('ada+mapbox@gmail.com');
+  expect(plusAddress('ada@example.com', 'https://127.0.0.1:8443/signup')).toBe('ada@example.com');
+  expect(noAccountSignUp('https://login.acme.io/signin', 'ada@example.com')).toContain('ada+acme@example.com');
+  expect(noAccountSignUp('https://login.acme.io/signin', 'ada@example.com')).toContain('acme.io');
 });

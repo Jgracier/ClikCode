@@ -130,11 +130,12 @@ it('reports an existing browser session without saving an email-only attempt', a
   await expect(readdir(join(stateDir, 'computer', 'vault', 'items'))).rejects.toThrow();
 });
 
-it('does not fall back to a phone credential link when no private client UI is attached', async () => {
+it('does not fall back to a phone credential link when no private client UI is attached: with no login saved for the site, it says to sign up', async () => {
   stateDir = await mkdtemp(join(tmpdir(), 'clikcode-private-login-headless-'));
   const result = await computerWebTool.run({ action: 'login' }, { stateDir } as ToolContext);
   expect(result.isError).toBe(true);
-  expect(result.output).toContain('No saved login fits this form');
+  expect(result.output).toContain('no-account');
+  expect(result.output).toContain('Sign up now');
   expect(result.output).not.toContain('https://jgracier.github.io');
 });
 

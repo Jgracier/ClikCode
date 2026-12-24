@@ -62,8 +62,8 @@ it('refuses with the real reason: no login, several logins, a refused login, an 
   expect((await sendLogin({ site: 'two.example.com', label: 'b@example.com', to: 'test-key' }, ctx())).isError).toBeUndefined();
   await setLoginRejected(dir, 'https://two.example.com', one, true);
   expect((await sendLogin({ site: 'two.example.com', label: 'a@example.com', to: 'test-key' }, ctx())).output).toContain('was refused by the site earlier');
-  await saveLoginFields(dir, 'https://early.example.com', { username: '(email not captured)', password: 'pw-c-123456' });
-  const missing = await sendLogin({ site: 'early.example.com', to: 'test-basic', with: { integration: 'x' } }, ctx());
+  await saveLoginFields(dir, 'https://early.example.net', { username: '(email not captured)', password: 'pw-c-123456' });
+  const missing = await sendLogin({ site: 'early.example.net', to: 'test-basic', with: { integration: 'x' } }, ctx());
   expect(missing.output).toContain('has no username or email yet');
   expect(missing.structuredContent).toEqual({ kind: 'delivery', deliveries: [], cause: 'username-missing' });
   expect((await sendLogin({ site: 'two.example.com', label: 'b@example.com', to: 'nowhere' }, ctx())).output).toContain('no destination named "nowhere"');
