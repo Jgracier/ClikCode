@@ -96,6 +96,30 @@ async function outlinedShot(frame: Frame, layout: PuzzleLayout, index: number): 
   finally { await frame.evaluate(unmark).catch(quiet('agent/computer/human-check-grid')); }
 }
 
+/** The whole challenge with every square numbered in its top-left corner (1-based, left to right, top to bottom), the numbers taken away again. */
+async function numberedShot(frame: Frame, layout: PuzzleLayout): Promise<Buffer | undefined> {
+  const mark = `(() => { const tiles = document.querySelectorAll(${JSON.stringify(layout.tileSelector)}); tiles.forEach((tile, i) => {
+    const r = tile.getBoundingClientRect(); const tag = document.createElement('div'); tag.className = 'clikcode-number'; tag.textContent = String(i + 1);
+    tag.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;background:#000;color:#fff;font:bold 16px sans-serif;line-height:20px;min-width:22px;text-align:center;border:1px solid #fff;left:' + (r.left + 2) + 'px;top:' + (r.top + 2) + 'px';
+    document.body.appendChild(tag); }); return tiles.length; })()`;
+  const unmark = `(() => { document.querySelectorAll('.clikcode-number').forEach(tag => tag.remove()); })()`;
+  try {
+    if (!await frame.evaluate(mark)) return undefined;
+    if (layout.region) return await frame.page().screenshot({ type: 'jpeg', quality: 90, timeout: 8_000, clip: layout.region });
+    return await (await frame.frameElement()).screenshot({ type: 'jpeg', quality: 90, timeout: 8_000 }) as Buffer;
+  } catch (error) { swallowed('agent/computer/human-check-grid', error); return undefined; }
+  finally { await frame.evaluate(unmark).catch(quiet('agent/computer/human-check-grid')); }
+}
+
+/** The squares (0-based) the voters name when the whole numbered grid is shown at once; undefined when nothing usable came back. */
+export async function wholeGrid(frame: Frame, layout: PuzzleLayout, askGrid: NonNullable<Asks['grid']>): Promise<number[] | undefined> {
+  const size = Math.round(Math.sqrt(layout.tiles.length)) || 4;
+  const shot = await numberedShot(frame, layout);
+  if (!shot) return undefined;
+  const named = await askGrid({ image: { mimeType: 'image/jpeg', data: shot.toString('base64') }, instruction: layout.instruction, target: layout.target, size }).catch(quiet('agent/computer/human-check-grid'));
+  return named?.map(n => n - 1).filter(i => i >= 0 && i < layout.tiles.length);
+}
+
 /** Ask about each listed square and return the indices that hold the target. The pictures are taken one after
  * another (the outline is shared page state); the asks then run together. */
 export async function matchingTiles(frame: Frame, layout: PuzzleLayout, indices: number[], askTile: Asks['tile'], timing: { shotsMs: number; asksMs: number } = { shotsMs: 0, asksMs: 0 }, lenient = false): Promise<number[]> {
@@ -202,7 +226,7 @@ async function newChallenge(hands: Hands, frame: Frame, box: Box, before: Puzzle
 }
 
 /** Challenges swapped for another, per run, before a sixteen-square grid is answered. */
-export const MAX_SWAPS = 12;
+export const MAX_SWAPS = 3;
 
 /** One round of the picture grid: ask about every unselected square, click the matches (again for the squares a
  * "click until none are left" grid replaces), and say where the Verify button is. `reloaded`: the widget had said a matching square was
@@ -219,6 +243,18 @@ export async function gridRound(hands: Hands, frame: Frame, box: Box, swaps?: { 
   const sixteen = swaps && layout.tileSelector === 'td.rc-imageselect-tile' && layout.tiles.length === 16 && !layout.dynamic;
   // The twelve swaps all came back sixteen-square (367 of 374 swaps did, captcha-log 2026-12-08/09): answering that kind cleared 1% of rounds
   // and ended every such run at the time or ask limit after 3-4 minutes. The run ends here, typed, and the caller takes another route.
+  // The whole picture with its squares numbered, asked at once, is how this kind is read; a challenge swapped for another is each time one more
+  // request to Google, and 12 of them per run (some 800 on 2026-12-24) are what its "automated queries" refusal is made of.
+  if (sixteen && asks.grid && !layout.tiles.some(tile => tile.selected)) {
+    const named = await wholeGrid(frame, layout, asks.grid);
+    if (named) {
+      trace?.(`16 squares, "${layout.instruction}": the whole grid read at once, squares [${named.map(i => i + 1).join(',')}]`);
+      for (const index of named) { const at = layout.tiles[index]; if (at) await visitorClick(page.mouse, toTarget(at), random, sleep); }
+      const verify = (await readLayout(frame, box))?.verify ?? layout.verify;
+      return { confirm: verify ? toTarget(verify) : { x: box.x + box.width * 0.7, x2: box.x + box.width * 0.95, y: box.y + box.height - 50, y2: box.y + box.height - 15 } };
+    }
+    trace?.('16 squares: the whole grid could not be read (no two voters answered)');
+  }
   if (sixteen && swaps.refreshed >= MAX_SWAPS) return 'sixteen-only';
   if (sixteen && layout.reload && swaps.refreshed < MAX_SWAPS) {
     swaps.refreshed++;

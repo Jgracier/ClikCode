@@ -159,13 +159,13 @@ describe('reading text and spoken digits', () => {
 describe('the spoken challenge is heard by Cartesia Ink first', () => {
   const connection = { baseUrl: 'https://gw.test', apiKey: 'k' };
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-  it('asks Ink alone first, a second opinion first after a refused answer', async () => {
-    const { transcribeOrder } = await import('./captcha-model.js');
-    expect(transcribeOrder(0)[0]).toBe('ink-whisper');
-    expect(transcribeOrder(1)[0]).toBe('whisper-large-v3');
-    expect(transcribeOrder(2)[0]).toBe('scribe_v2');
-    expect(transcribeOrder(3)[0]).toBe('whisper-large-v3');
-    expect(new Set(transcribeOrder(1)).size).toBe(transcribeOrder(1).length);
+  it('asks Cartesia Ink and no other speech model, whatever was refused before', async () => {
+    const { askTranscript, TRANSCRIBE_MODEL } = await import('./captcha-model.js');
+    expect(TRANSCRIBE_MODEL).toBe('ink-whisper');
+    const asked: string[] = [];
+    const fetchImpl = (async (_url: string, init: { body: FormData }) => { asked.push(String(init.body.get('model'))); return reply({ text: 'seven two' }); }) as unknown as typeof fetch;
+    expect(await askTranscript(Buffer.from('x'), 'audio/mpeg', { connection, fetchImpl, rejected: 3 })).toBe('seven two');
+    expect(asked).toEqual(['ink-whisper']);
   });
   it('returns Ink\'s words and names the model that heard', async () => {
     const { askTranscript } = await import('./captcha-model.js');
@@ -178,14 +178,18 @@ describe('the spoken challenge is heard by Cartesia Ink first', () => {
     expect(headers[0]).toMatchObject({ 'x-clikdeploy-spend': 'subsidized', 'x-tags': 'feature=captcha-audio' });
     expect(lines[0]).toMatch(/^audio: ink-whisper heard/);
   });
-  it('says every model that gave nothing, and takes the next in the order (counted, not silent)', async () => {
+  it('says that Ink gave nothing and asks Ink once more (counted, not silent), never another vendor\'s model', async () => {
     const { askTranscript } = await import('./captcha-model.js');
     const asked: string[] = []; const lines: string[] = [];
-    const fetchImpl = (async (_url: string, init: { body: FormData }) => { const m = String(init.body.get('model')); asked.push(m); return m === 'ink-whisper' ? reply({ error: 'x' }, 500) : reply({ text: 'seven two' }); }) as unknown as typeof fetch;
+    let calls = 0;
+    const fetchImpl = (async (_url: string, init: { body: FormData }) => { asked.push(String(init.body.get('model'))); return calls++ === 0 ? reply({ error: 'x' }, 500) : reply({ text: 'seven two' }); }) as unknown as typeof fetch;
     expect(await askTranscript(Buffer.from('x'), 'audio/mpeg', { connection, fetchImpl, trace: l => lines.push(l) })).toBe('seven two');
-    expect(asked).toEqual(['ink-whisper', 'whisper-large-v3']);
+    expect(asked).toEqual(['ink-whisper', 'ink-whisper']);
     expect(lines.join('\n')).toMatch(/ink-whisper gave nothing \(HTTP 500\)/);
-    expect(lines.join('\n')).toMatch(/whisper-large-v3 heard.*fallback after ink-whisper failed/);
+    expect(lines.join('\n')).toMatch(/ink-whisper heard.*asked again/);
+    // Two failures end it: no third model to fall to.
+    const none = (async () => reply({ error: 'x' }, 500)) as unknown as typeof fetch;
+    expect(await askTranscript(Buffer.from('x'), 'audio/mpeg', { connection, fetchImpl: none })).toBeUndefined();
   });
 });
 
@@ -255,5 +259,23 @@ describe('subsidized-only voters', () => {
     expect(unsubsidizedRefusals.get('metered')).toBe(1);
     expect(isBenched('gateway:metered')).toBe(true);
     resetCaptchaVoters();
+  });
+});
+
+describe('the whole numbered grid is asked at once', () => {
+  const voter = (name: string, text: string) => ({ name, key: `gateway:${name}`, client: { step: async () => ({ text }) } as unknown as ModelClient });
+  const question = { image: { mimeType: 'image/jpeg', data: 'x' }, instruction: 'Select all squares with buses', target: 'buses', size: 4 };
+  it('names the squares most voters name, 1-based, and says the squares form one photo', async () => {
+    const { askGridSquares, gridQuestionText, parseGridSquares } = await import('./captcha-model.js');
+    expect(gridQuestionText(question)).toMatch(/4 by 4 grid of 16 squares[\s\S]*form one photo[\s\S]*any part of buses/);
+    expect(parseGridSquares('{"squares": [3, 4, 4, 99, "x", 0]}', 16)).toEqual([3, 4]);
+    expect(parseGridSquares('no idea', 16)).toBeUndefined();
+    const got = await askGridSquares(question, { voters: async () => [voter('a', '{"squares":[2,3,6]}'), voter('b', '{"squares":[3,6,7]}'), voter('c', '{"squares":[3,6]}')] });
+    expect(got).toEqual([3, 6]);
+  });
+  it('is no answer when fewer than two voters gave one, and an empty list is an answer (none match)', async () => {
+    const { askGridSquares } = await import('./captcha-model.js');
+    expect(await askGridSquares(question, { voters: async () => [voter('a', '{"squares":[1]}'), voter('b', 'I cannot help')] })).toBeUndefined();
+    expect(await askGridSquares(question, { voters: async () => [voter('a', '{"squares":[]}'), voter('b', '{"squares": []}')] })).toEqual([]);
   });
 });

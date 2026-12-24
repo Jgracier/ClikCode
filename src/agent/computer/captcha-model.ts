@@ -449,6 +449,40 @@ export async function askTileMatch(question: TileQuestion, options: AskOptions =
   return yes;
 }
 
+/** A whole grid asked about at once: the challenge picture with every square numbered in its corner, the task, and the grid size. */
+export interface GridQuestion { image: ImageInput; instruction: string; target: string; size: number }
+
+export function gridQuestionText(question: Pick<GridQuestion, 'instruction' | 'target' | 'size'>): string {
+  const n = question.size * question.size;
+  return `This is an image-selection test: "${question.instruction}". The picture is a ${question.size} by ${question.size} grid of ${n} squares, each with a small white number on black in its top-left corner (1 to ${n}, left to right, then top to bottom). `
+    + (question.size >= 4 ? 'The squares together form one photo, so an object spreads over several squares: name every square that shows any part of it, including a small part at an edge. ' : 'Each square is a separate photo. ')
+    + `Which numbered squares contain any part of ${question.target}? If none do, answer an empty list. Answer with JSON only: {"squares": [<number>, ...]}.`;
+}
+
+/** The squares named in a voter's JSON answer, or undefined when it holds none (a refusal or prose). */
+export function parseGridSquares(text: string, squares: number): number[] | undefined {
+  const list = /"squares"\s*:\s*\[([^\]]*)\]/.exec(text)?.[1];
+  if (list === undefined) return undefined;
+  return [...new Set(list.split(',').map(n => Number(n.trim())).filter(n => Number.isInteger(n) && n >= 1 && n <= squares))].sort((a, b) => a - b);
+}
+
+/** Which squares of a numbered grid hold the target: those most of the answering voters name (every one of two). Asking about the whole picture
+ * is what the sixteen-square reCAPTCHA needs: its object spreads over several squares, and one outlined square at a time cleared 1% of such
+ * rounds (15 of 1,331, captcha-log 2026-12-08/09). Squares are returned 1-based. Undefined is no usable answer (fewer than two voters answered). */
+export async function askGridSquares(question: GridQuestion, options: AskOptions = {}): Promise<number[] | undefined> {
+  const total = question.size * question.size;
+  const polled = await poll({ roster: 'order', system: 'You answer image-selection questions with JSON only.', text: gridQuestionText(question), images: [question.image], parse: answer => parseGridSquares(answer, total), maxOutputTokens: 1200 }, options);
+  if (!polled) return undefined;
+  const answers = polled.answers.filter((a): a is number[] => a !== undefined);
+  if (answers.length < 2) return undefined;
+  const votes = new Map<number, number>();
+  for (const answer of answers) for (const square of answer) votes.set(square, (votes.get(square) ?? 0) + 1);
+  const need = answers.length === 2 ? 2 : Math.floor(answers.length / 2) + 1;
+  const picked = [...votes].filter(([, count]) => count >= need).map(([square]) => square).sort((a, b) => a - b);
+  credit(polled, options, answer => picked.length === answer.length && picked.every(square => answer.includes(square)));
+  return picked;
+}
+
 /** Which squares of a grid show the same thing as an example picture (GeeTest's "select N images with" + a
  * sample)? The squares, numbered from 1 left to right then top to bottom, that at least two voters name -- the
  * `want` most-named of them. The whole grid is asked about at once: the squares are told apart by comparing them
@@ -609,26 +643,19 @@ export async function askCaptchaText(image: ImageInput, options: AskOptions = {}
 
 // ── listening ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Speech-to-text models for the spoken challenge, by the Gateway's own /v1/audio/transcriptions. Cartesia Ink (ink-whisper, the batch-capable
- * Ink) hears the clip first; after an answer the widget rejected, the next clip goes to a second opinion from another vendor (whisper-large-v3,
- * then scribe_v2), alternating. Fixed order, no setting: the subscription holds Ink at no per-clip cost to the run. */
-export const TRANSCRIBE_FIRST = 'ink-whisper';
-export const TRANSCRIBE_SECOND = ['whisper-large-v3', 'scribe_v2'] as const;
+/** Speech-to-text for the spoken challenge: Cartesia Ink (ink-whisper) through the Gateway's own /v1/audio/transcriptions, and nothing else
+ * (owner rule 2026-12-24: all voice and speech is Cartesia; the second opinions from other vendors, whisper-large-v3 and scribe_v2, are gone).
+ * A clip that gives no words is asked once more; a refused answer is a new clip, which is asked the same way. */
+export const TRANSCRIBE_MODEL = 'ink-whisper';
+/** Asks per clip: the first, and one more when Ink gave an error or no words. */
+export const TRANSCRIBE_TRIES = 2;
 const TRANSCRIBE_MS = 30_000;
 /** Internal work, served subsidized-only like the voters (Ink is on the subscription) and tagged apart from agent turns. A clip no subsidized
  * source can take is a refusal (that model gives nothing, the next is asked), never a metered charge. */
 export const TRANSCRIBE_HEADERS = (apiKey: string): Record<string, string> => ({ authorization: `Bearer ${apiKey}`, ...gatewayFeatureHeaders('captcha-audio'), ...(CAPTCHA_SUBSIDIZED_ONLY ? { 'x-clikdeploy-spend': 'subsidized' } : {}) });
 
-/** The models to ask, in order, when `rejected` clips in this run were typed and refused: Ink alone at first, then the second opinions
- * (each ahead of Ink in turn), Ink last. */
-export function transcribeOrder(rejected: number): string[] {
-  if (rejected <= 0) return [TRANSCRIBE_FIRST, ...TRANSCRIBE_SECOND];
-  const second = TRANSCRIBE_SECOND[(rejected - 1) % TRANSCRIBE_SECOND.length]!;
-  return [second, TRANSCRIBE_FIRST, ...TRANSCRIBE_SECOND.filter(model => model !== second)];
-}
-
 export interface TranscriptOptions { signal?: AbortSignal; fetchImpl?: typeof fetch; connection?: { baseUrl: string; apiKey: string };
-  /** Clips of this run the widget has already refused: 0 asks Ink; more asks a second opinion first. */ rejected?: number;
+  /** Clips of this run the widget has already refused (said in the trace; Ink is asked either way). */ rejected?: number;
   /** Where a model that failed and the one that took over are said (a counted, visible fallback). */ trace?: (line: string) => void }
 
 /** The words spoken in an audio challenge clip, through the account's Gateway. Ink first; the next model only when the one before gave an
@@ -647,8 +674,8 @@ export async function askTranscript(audio: Buffer, mimeType: string, options: Tr
   }
   const fetchImpl = options.fetchImpl ?? fetch;
   const name = /wav/i.test(mimeType) ? 'clip.wav' : /ogg/i.test(mimeType) ? 'clip.ogg' : 'clip.mp3';
-  const order = transcribeOrder(options.rejected ?? 0);
-  for (const [index, model] of order.entries()) {
+  for (let index = 0; index < TRANSCRIBE_TRIES; index++) {
+    const model = TRANSCRIBE_MODEL;
     if (options.signal?.aborted) return undefined;
     let why = 'no words';
     try {
@@ -661,7 +688,7 @@ export async function askTranscript(audio: Buffer, mimeType: string, options: Tr
       const response = await fetchImpl(`${connection.baseUrl}/v1/audio/transcriptions`, { method: 'POST', headers: TRANSCRIBE_HEADERS(connection.apiKey), body: form, signal });
       if (response.ok) {
         const text = String(((await response.json()) as { text?: unknown }).text ?? '').trim();
-        if (text) { options.trace?.(`audio: ${model} heard "${text.slice(0, 80)}"${index > 0 || (options.rejected ?? 0) > 0 ? ` (${index > 0 ? 'fallback after ' + order[index - 1] + ' failed' : 'second opinion after a refused answer'})` : ''}`); return text; }
+        if (text) { options.trace?.(`audio: ${model} heard "${text.slice(0, 80)}"${index > 0 ? ' (asked again after the first gave nothing)' : (options.rejected ?? 0) > 0 ? ` (a new clip after ${options.rejected} refused)` : ''}`); return text; }
       } else why = `HTTP ${response.status}`;
     } catch (error) {
       why = error instanceof Error ? error.message.slice(0, 80) : String(error).slice(0, 80);

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Frame, Page } from 'playwright-core';
 import { gridRound, type PuzzleLayout } from './human-check-grid.js';
 import type { Asks, Hands } from './human-check-hands.js';
-import type { TileQuestion } from './captcha-model.js';
+import type { GridQuestion, TileQuestion } from './captcha-model.js';
 
 const box = { x: 0, y: 0, width: 400, height: 580 };
 type Tile = PuzzleLayout['tiles'][number];
@@ -41,7 +41,7 @@ function fakeGrid(options: { dynamic: boolean; said?: 'more' | 'wrong'; swapAfte
       if (outline) { state.outlined = Number(outline[1]); return true; }
       return true;
     },
-    frameElement: async () => ({ screenshot: async () => Buffer.from(tiles[state.outlined]!.key) }),
+    frameElement: async () => ({ screenshot: async () => Buffer.from(tiles[state.outlined]?.key ?? 'whole') }),
   } as unknown as Frame;
   const page = { context: () => ({ clearCookies: async (filter: { name: string }) => { if (filter.name === '_GRECAPTCHA') state.cookiesCleared++; } }), mouse: { move: async (x: number, y: number) => { state.mouse = { x, y }; }, down: async () => undefined, up: async () => click() } } as unknown as Page;
   return { frame, page, state };
@@ -140,11 +140,36 @@ describe('a sixteen-square grid', () => {
     expect(grid.state.reloads).toBe(1);
     expect(grid.state.cookiesCleared).toBe(1);
     expect(lines.some(line => /fresh judgement/.test(line))).toBe(true);
-    expect(lines.at(-1)).toMatch(/another challenge \(swap 1 of 12\)/);
-    swaps.refreshed = 12;
+    expect(lines.at(-1)).toMatch(/another challenge \(swap 1 of 3\)/);
+    swaps.refreshed = 3;
     expect(await gridRound(hands(grid.page, voters(['k5'], seen)), grid.frame, box, swaps)).toBe('sixteen-only');
     expect(seen).toHaveLength(0);
     expect(grid.state.reloads).toBe(1);
+  });
+
+  it('is read whole, numbered, in one ask when the voters can: the named squares are clicked and nothing is swapped', async () => {
+    const grid = fakeGrid({ dynamic: false, squares: 16 });
+    const tiles: TileQuestion[] = [];
+    const wholes: GridQuestion[] = [];
+    const lines: string[] = [];
+    const asks = { tile: voters([], tiles), grid: async (q: GridQuestion) => { wholes.push(q); return [2, 3, 7]; } } as unknown as Asks;
+    const round = await gridRound({ page: grid.page, random: fixedRandom(), sleep: async () => undefined, asks, trace: line => lines.push(line) }, grid.frame, box, { refreshed: 0 });
+    expect(round).toMatchObject({ confirm: { x: 300 } });
+    expect(wholes).toHaveLength(1);
+    expect(wholes[0]).toMatchObject({ size: 4, target: 'cars', instruction: 'Select all images with cars' });
+    expect(Buffer.from(wholes[0]!.image.data, 'base64').toString()).toBe('whole');
+    // 1-based in the answer, 0-based on the page.
+    expect(grid.state.clicked).toEqual([1, 2, 6]);
+    expect(tiles).toHaveLength(0);
+    expect(grid.state.reloads).toBe(0);
+    expect(lines.some(line => /whole grid read at once, squares \[2,3,7\]/.test(line))).toBe(true);
+  });
+
+  it('falls back to a swapped challenge when no two voters answered for the whole grid', async () => {
+    const grid = fakeGrid({ dynamic: false, squares: 16 });
+    const asks = { tile: voters([]), grid: async () => undefined } as unknown as Asks;
+    expect(await gridRound({ page: grid.page, random: fixedRandom(), sleep: async () => undefined, asks }, grid.frame, box, { refreshed: 0 })).toBe('swapped');
+    expect(grid.state.clicked).toEqual([]);
   });
 
   it('leaves the nine-square grid to be answered', async () => {

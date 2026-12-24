@@ -2,7 +2,7 @@
  * person's, room for a challenge that hangs off a small window, and the questions put to the models. */
 import type { Frame, Page } from 'playwright-core';
 import type { ImageInput } from '../model-client.js';
-import type { AskOptions, NumberedDrag, TileQuestion } from './captcha-model.js';
+import type { AskOptions, GridQuestion, NumberedDrag, TileQuestion } from './captcha-model.js';
 import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { glideMouse } from './human-input.js';
 
@@ -13,6 +13,8 @@ export type Point = { x: number; y: number };
  * tests supply their own. */
 export interface Asks {
   tile(question: TileQuestion): Promise<boolean | undefined>;
+  /** The whole numbered grid at once: the 1-based squares that hold the target (the sixteen-square reCAPTCHA, whose object spreads over several squares). */
+  grid?(question: GridQuestion): Promise<number[] | undefined>;
   likeExample(example: ImageInput, grid: ImageInput, want: number): Promise<number[] | undefined>;
   points(images: ImageInput[], instruction: string): Promise<Point[] | undefined>;
   ordered(image: ImageInput): Promise<Point[] | undefined>;
@@ -33,6 +35,7 @@ export function subscriptionAsks(signal?: AbortSignal, more: Pick<AskOptions, 'm
   const model = () => import('./captcha-model.js');
   return {
     tile: question => model().then(m => m.askTileMatch(question, options)),
+    grid: question => model().then(m => m.askGridSquares(question, options)),
     likeExample: (example, grid, want) => model().then(m => m.askSquaresLikeExample(example, grid, want, 9, options)),
     points: (images, instruction) => model().then(m => m.askClickPoints(images, instruction, options)),
     ordered: image => model().then(m => m.askOrderedPoints(image, options)),
