@@ -149,6 +149,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     // straight after this -- and fail the same way, for ever. When it
     // cannot be taken out, it is not run again by this worker.
     if (command.queuedTurnId) {
+      for (const id of command.foldedQueuedTurnIds ?? []) await consumeQueuedTurn(sessionId, id).catch(quiet('worker/worker-turn'));
       await consumeQueuedTurn(sessionId, command.queuedTurnId).catch((consumeError: unknown) => {
         ctx.stalledQueuedTurnId = command.queuedTurnId;
         diagnostic('worker.queue-stalled', consumeError instanceof Error ? consumeError.message : String(consumeError));
@@ -338,6 +339,7 @@ export function createTurnRunner(ctx: WorkerContext) {
         liveInput,
         liveSettings: ctx.liveSettings,
         ...(command.queuedTurnId ? { queuedTurnId: command.queuedTurnId } : {}),
+        ...(command.foldedQueuedTurnIds?.length ? { foldedQueuedTurnIds: command.foldedQueuedTurnIds } : {}),
       });
       running.catch(quiet('worker/worker-turn'));
       await Promise.race([running, forced]);

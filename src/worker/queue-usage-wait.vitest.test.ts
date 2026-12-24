@@ -153,6 +153,13 @@ describe('the worker queue after its model refused a turn for capacity', () => {
     expect(waitsForQuota(ctx)).toBe(false);
   });
 
+  it('runs the notices waiting at its head as one turn, the others taken out with it', async () => {
+    const runTurn = await queueOn(undefined);
+    await ctx.queue.drainQueue();
+    expect(runTurn).toHaveBeenCalledTimes(1);
+    expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ queuedTurnId: 'n1', foldedQueuedTurnIds: ['n2'], text: 'chat 1 finished\n\nchat 2 finished' }));
+  });
+
   it('holds nothing once the chat runs on another model', async () => {
     const runTurn = await queueOn(held(new ModelRefusedError('out of credit right now', 503)), 'auto');
     await ctx.queue.drainQueue();

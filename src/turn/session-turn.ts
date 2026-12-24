@@ -41,6 +41,9 @@ export interface TurnRunOptions {
   /** What the user changes mid-turn, held by the worker (turn/live-settings.ts). Seeded here. */
   liveSettings?: LiveSettings;
   queuedTurnId?: string;
+  /** Queued notifications folded into this turn's prompt behind `queuedTurnId` (worker-queue.ts drainQueue): taken out
+   * of the queue in the same write that claims it. One already gone (taken back meanwhile) is passed over. */
+  foldedQueuedTurnIds?: readonly string[];
   /** ClikCode sends this prompt itself, and why: saved with it and drawn as
    * ClikCode's notice instead of the user's message (TranscriptMessage.automatic). */
   automatic?: string;

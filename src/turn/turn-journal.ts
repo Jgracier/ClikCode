@@ -134,13 +134,14 @@ export class DurableTurnCheckpoint {
   }
 
   static async start(
-    state: HarnessState, session: HarnessSession, prompt: string, queuedTurnId?: string, automatic?: string,
+    state: HarnessState, session: HarnessSession, prompt: string, queuedTurnId?: string, automatic?: string, foldedQueuedTurnIds: readonly string[] = [],
   ): Promise<DurableTurnCheckpoint> {
     // Taking a queued turn off the queue is what claims it. One already gone
     // was run by another submit of the same entry (a second window whose
     // read of the queue predates that run): running it again is the double.
     const before = queuedTurnId ? { queuedTurns: session.queuedTurns, pendingTurn: cloneData(session.pendingTurn), messages: session.messages, updatedAt: session.updatedAt } : undefined;
     if (queuedTurnId && !consumeSessionTurn(session, queuedTurnId, 'started')) throw queuedTurnAlreadyRunError(queuedTurnId);
+    if (queuedTurnId) for (const id of foldedQueuedTurnIds) consumeSessionTurn(session, id, 'folded');
     const checkpoint = new DurableTurnCheckpoint(state, session);
     beginPendingTurn(session, prompt, new Date().toISOString(), automatic);
     if (!before) {
@@ -441,7 +442,7 @@ export class DurableTurnCheckpoint {
 export async function startTurnCheckpoint(
   state: HarnessState, session: HarnessSession, prompt: string, run: TurnRunOptions,
 ): Promise<DurableTurnCheckpoint> {
-  const checkpoint = await DurableTurnCheckpoint.start(state, session, prompt, run.queuedTurnId, run.automatic);
+  const checkpoint = await DurableTurnCheckpoint.start(state, session, prompt, run.queuedTurnId, run.automatic, run.foldedQueuedTurnIds);
   run.onCheckpoint?.(checkpoint);
   // What the observer sees that no driver reports to the journal (a plan, a
   // notice, a thought, an approval's outcome) is kept with the turn.

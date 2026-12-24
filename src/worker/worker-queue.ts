@@ -107,6 +107,10 @@ export function createWorkerQueue(ctx: WorkerContext) {
     broadcastQueueChanged();
     return true;
   };
+  const leadingNotifications = (queued: NonNullable<HarnessSession['queuedTurns']>) => {
+    const end = queued.findIndex((item) => item.kind !== 'notification');
+    return end === -1 ? queued : queued.slice(0, end);
+  };
   const drainQueue = async (): Promise<void> => {
     if (ctx.turnRunning || ctx.draining) return;
     ctx.draining = true;
@@ -131,7 +135,13 @@ export function createWorkerQueue(ctx: WorkerContext) {
         if (!runnable) { broadcastQueueChanged(); return; }
       }
       if (await waitsForUsage(current)) { ctx.queuedUserTurn = false; return; }
-      if (startTurn({ type: 'submit', text: head.text, echo: true, queuedTurnId: head.id })) observer.noteTurnSender(undefined);
+      // The notifications waiting at the head go to the model as one turn. One turn each read the whole conversation to
+      // take in one line: fifteen finish notices behind a refused model were fifteen turns (2026-12-23). The entries stay
+      // as they are (the queue is add-or-remove only, merge.ts) and leave it with the turn that claims the first.
+      const folded = head.kind === 'notification' ? leadingNotifications(current.queuedTurns ?? []).slice(1) : [];
+      if (folded.length) lifecycle('worker.queue.folded', { id: head.id, notifications: folded.length + 1 });
+      const text = [head, ...folded].map((item) => item.text).join('\n\n');
+      if (startTurn({ type: 'submit', text, echo: true, queuedTurnId: head.id, ...(folded.length ? { foldedQueuedTurnIds: folded.map((item) => item.id) } : {}) })) observer.noteTurnSender(undefined);
       ctx.queuedUserTurn = false;
     } finally {
       ctx.draining = false;
