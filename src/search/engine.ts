@@ -241,6 +241,8 @@ async function conversationHit(group: ConversationGroup, query: ParsedQuery, now
   // other, and the hit is the phrase matches when there are any.
   const exact = { listed: [] as Mention[], count: 0, messages: 0 };
   const worded = { listed: [] as Mention[], count: 0, messages: 0 };
+  // Every message with all the words, listed or not: a related mention is never one of them.
+  const wordedAt = new Set<number>();
   // Each kind lists its first MAX_MENTIONS, and the first mention in each of its first MAX_SNIPPETS messages.
   const room = (kind: typeof exact): number => Math.max(MAX_MENTIONS - kind.listed.length, kind.messages < MAX_SNIPPETS ? 1 : 0);
   const { skipped } = await scanConversation(group, (entry) => {
@@ -255,6 +257,7 @@ async function conversationHit(group: ConversationGroup, query: ParsedQuery, now
       }
       kind.count += found.count;
       kind.messages += 1;
+      if (!found.exact) wordedAt.add(entry.position);
     }
     nearest?.consider(entry);
   });
@@ -265,7 +268,6 @@ async function conversationHit(group: ConversationGroup, query: ParsedQuery, now
   let relatedCount = 0;
   if (!exactCount && nearest) {
     const floor = relatedFloor(nearest.scores);
-    const wordedAt = new Set(worded.listed.map((mention) => mention.position));
     for (const match of nearest.best) {
       if (match.related < floor || wordedAt.has(match.position)) continue;
       mentions.push(match);

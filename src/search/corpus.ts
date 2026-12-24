@@ -226,9 +226,11 @@ class Numbering {
           at.push(position);
           return { position, forkAfter: index ? at[index - 1]! : -1 };
         }
+        // Only the first chat starts here (a later one starts with every chat before it sharing), or a chat
+        // past where it parted from them: neither is a fork's first message.
         const position = this.length++;
         at.push(position);
-        return { position, ...(!first && index === 0 ? { forkAfter: -1 } : {}) };
+        return { position };
       },
       done: () => {
         this.placed.push({ fingerprints, at });
