@@ -165,3 +165,23 @@ describe('NetworkRecorder', () => {
     expect(recorder.trace().calls[0]).toMatchObject({ login: true, responseBody: { data: { token: '[secret]' } } });
   });
 });
+
+describe('NetworkRecorder sign-in kind', () => {
+  it('records a Google sign-in when the tab itself goes to Google, not when a frame loads Google', async () => {
+    const framed = fakeSession({});
+    const onPage = new NetworkRecorder();
+    await onPage.attach(framed, 'T1');
+    framed.emit('Network.requestWillBeSent', { requestId: '0', type: 'Document', frameId: 'T1', request: { url: 'https://app.acme.test/login', method: 'GET', headers: {} } });
+    framed.emit('Network.requestWillBeSent', { requestId: '1', type: 'Document', frameId: 'F2', request: { url: 'https://accounts.google.com/gsi/iframe/select', method: 'GET', headers: {} } });
+    await onPage.settle();
+    expect(onPage.trace().signIn).toBeUndefined();
+
+    const top = fakeSession({});
+    const google = new NetworkRecorder();
+    await google.attach(top, 'T1');
+    top.emit('Network.requestWillBeSent', { requestId: '0', type: 'Document', frameId: 'T1', request: { url: 'https://app.acme.test/login', method: 'GET', headers: {} } });
+    top.emit('Network.requestWillBeSent', { requestId: '1', type: 'Document', frameId: 'T1', request: { url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x', method: 'GET', headers: {} } });
+    await google.settle();
+    expect(google.trace().signIn).toBe('google');
+  });
+});

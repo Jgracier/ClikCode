@@ -6,8 +6,10 @@
 import type { Page } from 'playwright-core';
 import { runCli } from './run-cli.js';
 import { swallowed } from '../../runtime/lifecycle-log.js';
-import { connectionState } from './secret-destinations.js';
+import { connectionState, destinationProblem, sendToDestinations, type Destination } from './secret-destinations.js';
 import { cookiesWithValues } from './page-environment.js';
+import { followPopup } from './google-popup.js';
+import { GOOGLE_BUTTON } from './keygrab.js';
 
 type BrowserSpec = { auth?: { session?: { browser?: boolean; loginUrl?: string; answer?: { cookies?: string[] } } }; http?: { baseUrl?: string; allowedOrigins?: string[] } };
 
@@ -44,8 +46,46 @@ export function sessionCookiesOf<T extends { name: string; domain: string }>(coo
   return [...kept.values()];
 }
 
+export interface HandOptions {
+  signal?: AbortSignal;
+  /** The connector signs in with Google (auth.session.signIn): when the browser holds no session, its login page's "Sign in with
+   * Google" button is pressed and Google's account chooser followed (the browser's own Google sign-in), never anything typed. */
+  signIn?: 'google';
+  /** Where the session goes instead of the person's own connection (connect_connector): capture_secret's destinations. */
+  sendTo?: readonly Destination[];
+  stateDir?: string;
+  /** The Google account to choose in the chooser (the profile email). */
+  email?: string;
+  /** How long to wait for the session cookies after Google hands back (default 20 s). */
+  waitMs?: number;
+}
+
+const tick = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Press the page's "Sign in with Google" button and follow Google to the end. Answers why it could not, or undefined once Google
+ * handed back. The cookies are read afterwards by the caller: only they say the sign-in worked. */
+export async function signInWithGoogle(page: Page, loginUrl: string | undefined, options: Pick<HandOptions, 'signal' | 'email'> = {}): Promise<string | undefined> {
+  if (loginUrl && /^https:\/\//.test(loginUrl) && new URL(page.url()).origin !== new URL(loginUrl).origin) {
+    await page.goto(loginUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  }
+  const button = page.getByRole('button', { name: GOOGLE_BUTTON }).or(page.getByRole('link', { name: GOOGLE_BUTTON })).first();
+  if (!(await button.isVisible({ timeout: 5_000 }).catch(() => false))) return `the page at ${new URL(page.url()).origin} shows no Sign in with Google button`;
+  const before = page.url();
+  const popup = page.context().waitForEvent('page', { timeout: 8_000 }).catch(() => undefined);
+  await button.click({ timeout: 10_000 });
+  const opened = await Promise.race([popup, page.waitForURL((url) => url.href !== before, { timeout: 8_000 }).then(() => undefined, () => undefined)]);
+  const followed = await followPopup(page, opened ?? page, { ...(options.email ? { email: options.email } : {}), ...(options.signal ? { signal: options.signal } : {}) });
+  return followed.note && /stopped at|did not finish|not recognize|could not be read|keeps coming back/.test(followed.note) ? followed.note : undefined;
+}
+
 /** Connect `integration` with the session this page's browser holds. Answers in words the agent can act on; never a value. */
-export async function handBrowserSession(page: Page, integration: string, signal?: AbortSignal): Promise<{ ok: boolean; message: string }> {
+export async function handBrowserSession(page: Page, integration: string, options: HandOptions = {}): Promise<{ ok: boolean; message: string }> {
+  const { signal } = options;
+  if (options.sendTo?.length) {
+    if (!options.stateDir) return { ok: false, message: 'send_to needs the computer state folder' };
+    const problem = await destinationProblem(options.stateDir, options.sendTo);
+    if (problem) return { ok: false, message: `${problem} Nothing was sent.` };
+  }
   const stored = await runCli('clikdeploy', ['tools', 'run', 'connector_spec_get', '--args-json', JSON.stringify({ id: integration })], { signal, timeoutMs: 30_000, maxChars: 4_000_000 });
   if (stored.missing) return { ok: false, message: 'the clikdeploy command is not installed on this computer' };
   const spec = specOf(stored.text);
@@ -55,11 +95,27 @@ export async function handBrowserSession(page: Page, integration: string, signal
   const names = session.answer?.cookies ?? [];
   const addresses = apiAddresses(spec);
   if (!names.length || !addresses.length) return { ok: false, message: `${integration}'s spec names no session cookie or no fixed API address, so there is nothing to hand over` };
-  const all = (await Promise.all(addresses.map((address) => cookiesWithValues(page, address)))).flat();
-  const cookies = sessionCookiesOf(all, names);
-  const missing = names.filter((name) => !cookies.some((cookie) => cookie.name === name));
-  if (missing.length) return { ok: false, message: `this browser holds no ${missing.join(', ')} cookie for ${addresses.map((a) => new URL(a).hostname).join(', ')}: sign in at ${session.loginUrl ?? 'the vendor'} in this tab first (login), then capture_session again. Nothing was sent.` };
+  const held = async () => {
+    const cookies = sessionCookiesOf((await Promise.all(addresses.map((address) => cookiesWithValues(page, address)))).flat(), names);
+    return { cookies, missing: names.filter((name) => !cookies.some((cookie) => cookie.name === name)) };
+  };
+  let { cookies, missing } = await held();
+  let googleSaid: string | undefined;
+  if (missing.length && options.signIn === 'google') {
+    googleSaid = await signInWithGoogle(page, session.loginUrl, options);
+    // Google hands back before the vendor has set its session: the cookies are what say it worked.
+    for (const end = Date.now() + (options.waitMs ?? 20_000); !googleSaid && missing.length && Date.now() < end; ) {
+      await tick(1_000);
+      ({ cookies, missing } = await held());
+    }
+  }
+  if (missing.length) return { ok: false, message: `this browser holds no ${missing.join(', ')} cookie for ${addresses.map((a) => new URL(a).hostname).join(', ')}${googleSaid ? ` (Sign in with Google: ${googleSaid})` : options.signIn === 'google' ? ' after Sign in with Google' : ''}: sign in at ${session.loginUrl ?? 'the vendor'} in this tab first (login), then capture_session again. Nothing was sent.` };
   const body = { integrationId: integration, cookies: cookies.map(({ name, value, domain, path, expires }) => ({ name, value, domain, path, expires })) };
+  if (options.sendTo?.length && options.stateDir) {
+    const sent = await sendToDestinations(options.stateDir, options.sendTo, JSON.stringify(body.cookies), signal);
+    const lines = sent.map((delivery) => `${delivery.ok ? 'SENT' : 'NOT SENT'} - ${delivery.label}: ${delivery.message}`);
+    return { ok: sent.every((delivery) => delivery.ok), message: `${integration}'s session (${cookies.map((c) => c.name).join(', ')}):\n${lines.join('\n')}` };
+  }
   const sent = await runCli('clikdeploy', ['tools', 'run', 'connect_connector', '--args-json', '-', '--confirm'], { stdin: JSON.stringify(body), signal, timeoutMs: 60_000 });
   if (sent.missing) return { ok: false, message: 'the clikdeploy command is not installed on this computer' };
   const state = await connectionState(integration, signal);

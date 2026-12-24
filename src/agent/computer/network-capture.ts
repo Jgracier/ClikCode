@@ -73,6 +73,8 @@ async function readWithin(work: Promise<unknown>): Promise<unknown> {
 export class NetworkRecorder {
   readonly startedAt = new Date();
   origin: string | undefined;
+  /** A recorded page's own window went to Google's sign-in (the "Sign in with Google" popup, or a redirect through it). */
+  signIn: 'google' | undefined;
   private readonly calls: RawCall[] = [];
   private readonly held = new Map<string, Held>();
   private readonly early = new Map<string, Record<string, string>>();
@@ -163,6 +165,8 @@ export class NetworkRecorder {
     }
     const top = event.type === 'Document' && (!topFrame || event.frameId === topFrame);
     if (top && !this.origin && /^https?:/.test(request.url)) this.origin = new URL(request.url).origin;
+    // Only a window's own navigation: the Sign in with Google button is an accounts.google.com iframe on most sign-in pages, used or not.
+    if (top && googleSignInPage(request.url)) this.signIn = 'google';
     let kind: TraceKind | undefined = KIND[event.type ?? ''];
     if (!kind && event.type === 'Document' && request.method.toUpperCase() === 'POST' && this.origin && safeOrigin(request.url) === this.origin) kind = 'document-form';
     if (!kind || !/^https?:/.test(request.url)) return;
@@ -253,10 +257,12 @@ export class NetworkRecorder {
   get size(): number { return this.calls.length; }
 
   trace(stoppedAt = new Date()): Trace {
-    return buildTrace({ origin: this.origin ?? 'about:blank', startedAt: this.startedAt, stoppedAt, calls: this.calls, storage: this.storage, ...(this.options.allParties ? { allParties: true } : {}) });
+    return buildTrace({ origin: this.origin ?? 'about:blank', startedAt: this.startedAt, stoppedAt, calls: this.calls, storage: this.storage, ...(this.options.allParties ? { allParties: true } : {}), ...(this.signIn ? { signIn: this.signIn } : {}) });
   }
 }
 
+/** Google's own sign-in pages (account chooser, password, consent of a "Sign in with Google"). */
+export const googleSignInPage = (url: string): boolean => { try { const u = new URL(url); return u.protocol === 'https:' && u.hostname === 'accounts.google.com'; } catch { return false; } }; // fallback-ok: not an address is no sign-in page
 const safeOrigin = (url: string): string | undefined => { try { return new URL(url).origin; } catch { return undefined; } }; // fallback-ok: not an address: no origin
 
 /** Reads both storages in the page, capped, as plain values. */

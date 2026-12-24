@@ -27,7 +27,9 @@ export interface TraceCall {
   requestHeaders: Record<string, string>; requestContentType: string | null; requestBody: unknown;
   responseContentType: string | null; responseBody: unknown; setsCookies: string[]; auth: TraceAuth[]; login: boolean;
 }
-export interface Trace { version: 1; origin: string; startedAt: string; stoppedAt: string; calls: TraceCall[] }
+/** `signIn`: how the recording's sign-in was made, when a recorded page showed it: `google`, a page went through accounts.google.com (the
+ * "Sign in with Google" popup or redirect). ClikDeploy builds a browser sign-in made again with Google from it (auth.session.signIn). */
+export interface Trace { version: 1; origin: string; startedAt: string; stoppedAt: string; signIn?: 'google'; calls: TraceCall[] }
 
 /** One request as the recorder saw it, real values included. Never written anywhere as it is. */
 export interface RawCall {
@@ -350,6 +352,8 @@ export interface TraceInput {
   storage: ReadonlyMap<string, StorageHit>;
   /** Keep calls to other sites too (the one-call `network` action shows everything the page did). */
   allParties?: boolean;
+  /** How the sign-in was made, when a recorded page showed it (NetworkRecorder). */
+  signIn?: 'google';
 }
 
 /** Builds the trace. Calls are expected in the order they were sent; third-party calls are dropped (unless allParties), then the
@@ -403,7 +407,7 @@ export function buildTrace(input: TraceInput): Trace {
       login: login[index]! || hasPasswordField(sent),
     };
   });
-  return { version: TRACE_VERSION, origin: input.origin, startedAt: input.startedAt.toISOString(), stoppedAt: input.stoppedAt.toISOString(), calls: calls.map(call => hideValues(call, known)) };
+  return { version: TRACE_VERSION, origin: input.origin, startedAt: input.startedAt.toISOString(), stoppedAt: input.stoppedAt.toISOString(), ...(input.signIn ? { signIn: input.signIn } : {}), calls: calls.map(call => hideValues(call, known)) };
 }
 
 /** Where a credential came from: a path in an earlier kept answer (exact value first, then a string holding it), then page storage,

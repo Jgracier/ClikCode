@@ -2060,7 +2060,10 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
     case 'capture_session': {
       const integration = args.target?.trim();
       if (!integration) throw new Error('capture_session needs target: the ClikDeploy connector id (rocket-money).');
-      const handed = await handBrowserSession(page, integration, ctx.signal);
+      // method: the provider the connector signs in through (auth.session.signIn); Google is the one a browser can replay.
+      const signIn = args.method === undefined ? undefined : args.method === 'google' ? 'google' as const : (() => { throw new Error('capture_session method is "google" or left out.'); })();
+      const sendTo = normalizeSendTo(args.send_to);
+      const handed = await handBrowserSession(page, integration, { ...(ctx.signal ? { signal: ctx.signal } : {}), ...(signIn ? { signIn } : {}), ...(signIn ? await profileEmail(ctx.stateDir).then((email) => email ? { email } : {}, () => ({})) : {}), ...(sendTo?.length ? { sendTo, stateDir: ctx.stateDir } : {}) });
       return { output: scrubSecrets(handed.message), ...(handed.ok ? {} : { isError: true }) };
     }
     case 'capture_secret': {

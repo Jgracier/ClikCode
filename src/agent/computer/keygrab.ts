@@ -66,7 +66,7 @@ type KeygrabResult = { ok: true; note: string; steps: number; route: string; /**
 const KEY_NAME = 'ClikCode';
 const KEY_PATHS = ['/settings/api-keys', '/account/api', '/dashboard/api', '/developers', '/developer', '/api-keys', '/keys', '/settings/tokens'] as const;
 
-const GOOGLE_BUTTON = /^(?:[\w ]{0,24}?\s)?(?:with|using|via)\s+google\b|^google$/i;
+export const GOOGLE_BUTTON = /^(?:[\w ]{0,24}?\s)?(?:with|using|via)\s+google\b|^google$/i;
 const GITHUB_BUTTON = /^(?:[\w ]{0,24}?\s)?(?:with|using|via)\s+github\b|^github$/i;
 /** A social or share link to the provider's own site (a footer icon), not a sign-in button. */
 const SOCIAL_HOST = /(^|\.)(github\.com|google\.com|plus\.google\.com)$/i;
