@@ -5,6 +5,7 @@
  * from (a JSON path in an earlier recorded answer, a localStorage or sessionStorage key, a cookie) and every value that was or looks
  * like a secret becomes "[secret]". */
 import { keyShaped } from './secret-finder.js';
+import { registrableDomain } from './site-domain.js';
 
 export const TRACE_VERSION = 1;
 /** Calls kept in one trace, and per method + address + query names. */
@@ -51,25 +52,7 @@ export type StorageHit = { storage: 'localStorage' | 'sessionStorage'; key: stri
 
 // ── first party ──
 
-/** Two-label suffixes under which a name is registered one label further down (example.co.uk), and hosting suffixes where each
- * customer's subdomain is its own site (acme.vercel.app). Not the whole public suffix list: the common cases a vendor app uses. */
-const MULTI_SUFFIX = /^(?:(?:co|com|net|org|gov|edu|ac|or|ne|go|gob|nic|ltd|plc|sch|mil)\.[a-z]{2})$/;
-const HOSTED = new Set(['vercel.app', 'netlify.app', 'herokuapp.com', 'github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'web.app', 'firebaseapp.com', 'appspot.com',
-  'azurewebsites.net', 'cloudfront.net', 'amazonaws.com', 'onrender.com', 'fly.dev', 'up.railway.app', 'glitch.me', 'repl.co', 'ngrok.io', 'ngrok-free.app', 'clikdeploy.app']);
-
-/** The registrable part of a host name: app.vendor.com and api.vendor.com are both vendor.com. An IP address or a one-label name
- * (localhost) is itself. */
-export function registrableDomain(host: string): string {
-  const name = host.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
-  if (/^[\d.]+$/.test(name) || name.includes(':')) return name;
-  const labels = name.split('.');
-  if (labels.length <= 2) return name;
-  const lastTwo = labels.slice(-2).join('.');
-  const lastThree = labels.slice(-3).join('.');
-  if (HOSTED.has(lastThree) && labels.length > 3) return labels.slice(-4).join('.');
-  if (HOSTED.has(lastTwo) || MULTI_SUFFIX.test(lastTwo)) return lastThree;
-  return lastTwo;
-}
+export { registrableDomain };
 
 export function isFirstParty(origin: string, url: string): boolean {
   try { return registrableDomain(new URL(origin).hostname) === registrableDomain(new URL(url).hostname); } catch { return false; } // fallback-ok: an address that does not parse is no site's

@@ -73,7 +73,7 @@ const commit = (() => {
  * inlined with them. Everything else imported from source stays external and
  * must therefore be listed in package.json `dependencies`.
  */
-const INLINE_PACKAGES = new Set(['chalk', 'commander', 'conf', 'cross-spawn', 'marked']);
+const INLINE_PACKAGES = new Set(['chalk', 'commander', 'conf', 'cross-spawn', 'marked', 'tldts']);
 const builtins = new Set(builtinModules);
 
 function packageName(specifier) {

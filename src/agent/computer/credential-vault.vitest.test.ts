@@ -42,17 +42,29 @@ it('labels a login by its non-secret fields only', () => {
   expect(loginLabel({ password: 'secret' })).toBe('Saved login');
 });
 
-it('treats a cloud sign-in host in any region as the same site, and nothing looser', async () => {
-  expect(siteKey('https://us-east-2.signin.aws.amazon.com/oauth')).toBe('https://signin.aws.amazon.com');
+it('matches a saved login by registrable domain (eTLD+1): any host of the company, never another company or hosting customer', async () => {
+  expect(siteKey('https://us-east-2.signin.aws.amazon.com/oauth')).toBe('https://amazon.com');
+  expect(siteKey('https://www.example.co.uk/login')).toBe('https://example.co.uk');
   expect(sameSite('https://eu-west-1.signin.aws.amazon.com', 'https://signin.aws.amazon.com/signin')).toBe(true);
-  expect(sameSite('https://ap-southeast-2.signin.aws.amazon.com', 'https://us-gov-west-1.signin.aws.amazon.com')).toBe(true);
-  expect(sameSite('https://accounts.google.com', 'https://mail.google.com')).toBe(false);
+  expect(sameSite('https://ca-test.adyen.com/ca/ca/login.shtml', 'https://authn-test.adyen.com/authn/ui/login')).toBe(true);
+  expect(sameSite('https://accounts.google.com', 'https://mail.google.com')).toBe(true);
+  expect(sameSite('https://www.example.com', 'https://example.com')).toBe(true);
+  expect(sameSite('https://acme.vercel.app', 'https://other.vercel.app')).toBe(false);
+  expect(sameSite('https://acme.github.io', 'https://other.github.io')).toBe(false);
+  expect(sameSite('https://acme.clikdeploy.app', 'https://other.clikdeploy.app')).toBe(false);
+  expect(sameSite('https://shop.acme.co.uk', 'https://shop.other.co.uk')).toBe(false);
   expect(sameSite('https://signin.aws.amazon.com', 'https://signin.aws.amazon.com.evil.example')).toBe(false);
   expect(sameSite('https://us-east-2.evil.example', 'https://amazon.com')).toBe(false);
+  expect(sameSite('https://adyen.com.evil.example', 'https://adyen.com')).toBe(false);
   expect(sameSite('http://signin.aws.amazon.com', 'https://signin.aws.amazon.com')).toBe(false);
+  expect(sameSite('https://app.example.com:8443', 'https://app.example.com')).toBe(false);
   dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-region-'));
   const id = await saveLoginFields(dir, 'https://us-east-2.signin.aws.amazon.com/signin', { accountId: '123456789012', username: 'admin', password: 'x' });
   expect((await savedLoginsForSite(dir, 'https://us-west-2.signin.aws.amazon.com/oauth')).map(login => login.id)).toEqual([id]);
+  const adyen = await saveLoginFields(dir, 'https://ca-test.adyen.com/ca/ca/login.shtml', { username: 'admin', password: 'y' });
+  expect((await savedLoginsForSite(dir, 'https://authn-test.adyen.com/authn/ui/login')).map(login => login.id)).toEqual([adyen]);
+  expect(await savedLoginFields(dir, 'https://authn-test.adyen.com/authn/ui/login', adyen)).toMatchObject({ username: 'admin' });
+  expect(await savedLoginsForSite(dir, 'https://adyen.example.com/')).toEqual([]);
 });
 
 it('lists saved logins across sites for the user and removes only the one named', async () => {

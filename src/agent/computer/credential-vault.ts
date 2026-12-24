@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteFile } from '../../session/store/files.js';
 import { withFileLock } from '../../session/store/locks.js';
+import { registrableDomain, registrableName } from './site-domain.js';
 
 const SESSION_MS = 10 * 60_000;
 const sessions = new Map<string, { key: Buffer; expires: number }>();
@@ -22,15 +23,12 @@ function siteOrigin(url: string): string {
   catch { /* fail-open-ok: invalid URL */ }
   throw new CredentialError('Private credentials require an HTTPS website.');
 }
-/** Cloud providers sign users in on a regional host (us-east-2.signin.aws.amazon.com).
- * Only that leading region label is ignored when matching a saved login, so the
- * same account works whichever region the redirect picks. Nothing else is loosened. */
-const REGION_LABEL = /^[a-z]{2}(?:-[a-z]+)+-\d+\./;
-/** `www.` is the same site as the bare host: a login saved at example.com is found at www.example.com and back. */
-const WWW_LABEL = /^www\./;
+/** The site a saved login belongs to: scheme, registrable domain (eTLD+1) and port. A company signs in on whichever of its hosts it likes
+ * (Adyen's login is saved at ca-test.adyen.com, its sign-in form is on authn-test.adyen.com; AWS picks us-east-2.signin.aws.amazon.com),
+ * so a login saved on one host of a company is found on its others. A hosting customer (acme.vercel.app) is its own site. */
 export function siteKey(url: string): string {
   const { protocol, hostname, port } = new URL(siteOrigin(url));
-  return `${protocol}//${hostname.replace(REGION_LABEL, '').replace(WWW_LABEL, '')}${port ? `:${port}` : ''}`;
+  return `${protocol}//${registrableDomain(hostname)}${port ? `:${port}` : ''}`;
 }
 export function sameSite(a: string, b: string): boolean {
   try { return siteKey(a) === siteKey(b); } catch { return false; } // fallback-ok: an address that does not parse is no site, so never the same one
@@ -109,14 +107,10 @@ function itemFields(item: Item): Record<string, string> {
   return { ...item.fields };
 }
 
-const TWO_PART_TLD = /^(?:co|com|org|net|gov|ac|edu)\.[a-z]{2}$/;
 /** What to call a site: its own name, not the part of the address around it (login.wordnik.com is Wordnik, app.kit.com is Kit). */
 export function siteName(urlOrOrigin: string): string {
-  let host = '';
-  try { host = new URL(urlOrOrigin).hostname.replace(/^www\./, ''); } catch { return urlOrOrigin; } // fallback-ok: display: shown as given
-  const labels = host.split('.');
-  const tail = labels.slice(-2).join('.');
-  const own = labels.length >= 3 && TWO_PART_TLD.test(tail) ? labels.at(-3)! : labels.length >= 2 ? labels.at(-2)! : labels[0]!;
+  let own = '';
+  try { own = registrableName(new URL(urlOrOrigin).hostname); } catch { return urlOrOrigin; } // fallback-ok: display: shown as given
   return own.charAt(0).toUpperCase() + own.slice(1);
 }
 

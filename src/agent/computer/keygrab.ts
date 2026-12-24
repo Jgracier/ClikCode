@@ -17,6 +17,7 @@ import { detectBlocker } from './signup-recipes.js';
 import { allAtOnce, broadestOption, revealedOptions, selectorsOf } from './keygrab-scope.js';
 import { exploreForKeys, menuOpeners } from './keygrab-explore.js';
 import { sleep as sleepFor } from '../../runtime/sleep.js';
+import { registrableDomain } from './site-domain.js';
 
 export interface KeyControl { name: string; leaf?: boolean; href?: string; /** Inside the page footer (social and legal links live there, not sign-in). */ footer?: boolean; /** Inside a navigation or side bar. */ nav?: boolean; /** Opens a menu (aria-haspopup or aria-expanded). */ menu?: boolean; /** Found inside an iframe (same-origin or not). */ frame?: boolean }
 /** What the page shows right now. `fields` are the visible text-like boxes (by label or placeholder), passwords included. */
@@ -196,11 +197,7 @@ export function startCandidates(url: string, alternates: string[] = []): string[
 
 const HOSTS_OF_SIGN_IN = /(^|\.)(accounts\.google\.com|google\.com|github\.com)$/i;
 /** The site a host belongs to (twilio.com for 1console.twilio.com, example.co.uk for app.example.co.uk). */
-export function siteOf(host: string): string {
-  const labels = host.toLowerCase().replace(/^www\./, '').split('.');
-  const keep = labels.length > 2 && /^(?:co|com|org|net|gov|ac)$/.test(labels.at(-2)!) && labels.at(-1)!.length === 2 ? 3 : 2;
-  return labels.slice(-keep).join('.');
-}
+export const siteOf = registrableDomain;
 /** The pages a sign-in passes through on another site: the vendor's key page is never on one of these. */
 const SIGN_IN_PAGE = /^(?:accounts\.google\.com|github\.com|login\.microsoftonline\.com|appleid\.apple\.com)$/i;
 const hostOf = (url: string): string => { try { return new URL(url).hostname; } catch { return ''; } }; // fallback-ok: not an address: no host

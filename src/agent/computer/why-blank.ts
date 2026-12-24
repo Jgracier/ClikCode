@@ -8,16 +8,15 @@ import { quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { captureScripts, readConsole, watchConsole } from './console-log.js';
 import { safeUrl } from './network-capture.js';
 import { sleep } from '../../runtime/sleep.js';
+import { registrableDomain } from './site-domain.js';
 
 type Problem = { kind: 'failed' | 'blocked' | 'status' | 'pending'; url: string; thirdParty: boolean; detail: string; type: string };
 
 const MAX_LINES = 12;
 const BLOCKED = /BLOCKED_BY_CLIENT|BLOCKED_BY_RESPONSE|BLOCKED_BY_ORB|BLOCKED_BY_CSP|CORS|ERR_NETWORK_ACCESS_DENIED|ERR_INSECURE_PRIVATE/i;
 
-/** Same registrable-ish site: the last two labels of the host. */
-const siteOf = (host: string): string => host.split('.').slice(-2).join('.');
 export function isThirdParty(pageUrl: string, requestUrl: string): boolean {
-  try { return siteOf(new URL(pageUrl).hostname) !== siteOf(new URL(requestUrl).hostname); } catch { /* fallback-ok: display: not a URL is not called third party */ return false; }
+  try { return registrableDomain(new URL(pageUrl).hostname) !== registrableDomain(new URL(requestUrl).hostname); } catch { /* fallback-ok: display: not a URL is not called third party */ return false; }
 }
 
 export function describeProblems(pageUrl: string, problems: readonly Problem[], consoleText: string, waitedMs: number): string {

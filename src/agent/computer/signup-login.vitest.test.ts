@@ -78,12 +78,13 @@ it('keeps the password a signup replaces as previous_password, which a sign-in p
   expect(login!.label).toBe('ada@example.com');
 });
 
-it('finds a generated login on the www and bare host alike', async () => {
+it('finds a generated login on every host of the same registrable domain, and on no other', async () => {
   stateDir = await mkdtemp(join(tmpdir(), 'clikcode-signup-'));
   await saveLoginFields(stateDir, 'https://www.example.com/signup', { username: 'ada@example.com', password: 'Gen-4-ever-Zq9' });
   expect(await savedLoginsForSite(stateDir, 'https://example.com/login')).toHaveLength(1);
   expect(await savedPasswordFor(stateDir, 'https://example.com/login', 'Ada@Example.com')).toBe('Gen-4-ever-Zq9');
-  expect(await savedLoginsForSite(stateDir, 'https://other.example.com/')).toEqual([]);
+  expect(await savedLoginsForSite(stateDir, 'https://other.example.com/')).toHaveLength(1);
+  expect(await savedLoginsForSite(stateDir, 'https://example.org/')).toEqual([]);
   expect(await savedPasswordFor(stateDir, 'https://example.com/login', undefined)).toBeUndefined();
 });
 

@@ -14,7 +14,7 @@ it('uses the saved login for the origin, and the one named by label', async () =
   await saveLoginFields(dir, 'https://files.example.test/', { username: 'bob', password: 'two-pass' });
   expect(await httpCredentialsFor(dir, 'https://files.example.test/private')).toEqual({ username: 'ada', password: 'one-pass' });
   expect(await httpCredentialsFor(dir, 'https://files.example.test/', { label: 'bob' })).toEqual({ username: 'bob', password: 'two-pass' });
-  expect(await httpCredentialsFor(dir, 'https://other.example.test/')).toBeUndefined();
+  expect(await httpCredentialsFor(dir, 'https://other.example.org/')).toBeUndefined();
 });
 
 it('asks the user once, privately, when nothing is saved, and keeps the answer', async () => {
