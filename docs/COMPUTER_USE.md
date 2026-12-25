@@ -658,13 +658,24 @@ From then on `read_email_code` and `open_email_link` read the mail through the G
 
 The consent needs a Google OAuth **Desktop** client: save it as the secrets `email/google-client-id` and `email/google-client-secret` (capture_secret from the console's Copy buttons; or one JSON secret `email/google-client`) or set `CLIKCODE_GOOGLE_CLIENT_ID` / `CLIKCODE_GOOGLE_CLIENT_SECRET`. An app left in Google's *testing* mode has its refresh token expire after 7 days (a later call then says to reconnect); a client in production does not expire, and consent shows Google's "unverified app" notice, which `email connect` presses through (100 consents allowed before verification).
 
+### Lines: one interface, any source
+
+`read_email_code`, `open_email_link`, `read_sms_code`, the sign-in flows and key capture never read a mailbox or a phone themselves. They ask the **line registry** (`src/agent/computer/line-provider.ts`) for the newest wanted message of a kind (`email` or `text`), and a **LineProvider** answers: `lines()` (what it holds), `read(query)` (from, subject, site, `want` code or link or key, how far back, how long to wait, take it for this waiter), and an optional `send`. A provider that has nothing in time or fails hands over to the next; the wait is shared, and only when none answers does the read fail, with the first provider's own words.
+
+Two providers ship, and a source added later is another `register()`, not a branch in a consumer:
+
+- `local`: the Gmail mailboxes connected on this computer and the Twilio number or Mac saved with `clikcode computer sms`. A message taken for a waiter is recorded in `computer/email-consumed.json` under the file lock (and `sms-consumed.json`).
+- `clikdeploy`: when this computer is signed in to ClikDeploy, the lines ClikDeploy attached to the agent, through the platform tools `list_lines` and `read_line_inbox` over the same sign-in the ClikDeploy tools use (nothing else of the platform is called). The platform keeps the claim; the message id is passed through.
+
+`clikcode computer lines` shows the lines and the order; `clikcode computer lines order clikdeploy,local` changes it (setting `lineProviders` in `computer/settings.json`), `order default` resets it (local first, then ClikDeploy). Matching a message to a vendor, choosing its links and reading its code are the pure functions in `mail-extract.ts`, the same file ClikDeploy carries a generated copy of.
+
 ### Emailed codes and links fill themselves
 
 With a mailbox connected, a one-time-code box that `login` or `fill` (no text) meets is filled from the email, with no agent call. The right email is found by checks, not by guessing:
 
 1. The sender must belong to the page's site (sender domain or name, then the subject, then the start of the body).
 2. It must have arrived after the page asked, and read like a verification message (a newsletter holding a number is refused).
-3. Each email is taken once: the ids already handed out are kept in `computer/email-consumed.json`, so two agents never get the same message.
+3. Each email is taken once: the local provider keeps the ids already handed out in `computer/email-consumed.json`, so two agents never get the same message (a ClikDeploy line is claimed by the platform).
 4. Two different senders that both fit are not chosen between: the step is held.
 5. The inbox is read first, then spam, over three passes of 30 seconds. If nothing comes, the signup is recorded in the queue as `needs-human` with reason `email` and the step stops, so the run goes on to the next vendor; `clikcode computer queue --reason email` lists them.
 

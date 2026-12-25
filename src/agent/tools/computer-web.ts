@@ -55,9 +55,11 @@ import { REF, rememberRefs, resolveRef } from '../computer/page-refs.js';
 import { chooseOption } from '../computer/page-choose.js';
 import { followPopup, SIGN_IN_CLICK } from '../computer/google-popup.js';
 import { captureSecret } from '../computer/secret-capture.js';
-import { emailConnected, emailStatus, findEmail, loginAddresses, siteBrands } from '../computer/email-api.js';
+import { emailStatus, loginAddresses, siteBrands } from '../computer/email-api.js';
 import { codeFromMailbox, passwordFromMailbox, looksLikeCodeEmail, looksLikeLinkEmail } from '../computer/email-code.js';
-import { verificationCode, emailVerificationCode } from '../computer/mail-extract.js';
+import { verificationCode } from '../computer/mail-extract.js';
+import { lines } from '../computer/line-providers.js';
+import { codeOf } from '../computer/line-provider.js';
 import { connectEmail } from '../computer/email-consent.js';
 import { beginJournal, noteStep, recordVerified } from '../computer/recipe-recorder.js';
 import { chooseValue, labelledCandidates } from '../computer/read-value.js';
@@ -1742,7 +1744,7 @@ const mailboxLabel = async (stateDir: string, account?: number): Promise<string>
  * verify link while its agent asked three times for a code, each a "No email matched" (2026-12-01). Not consumed. */
 async function otherKindNote(ctx: ToolContext, page: Page, args: WebArgs, want: 'code' | 'link'): Promise<string> {
   const other = want === 'code' ? 'link' : 'code';
-  const mail = await findEmail(ctx.stateDir, { address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, accept: other === 'link' ? looksLikeLinkEmail : looksLikeCodeEmail, timeoutMs: 6_000, ownMs: 3_000, signal: ctx.signal }).catch(quiet('agent/tools/computer-web'));
+  const mail = await lines.read({ stateDir: ctx.stateDir }, { kind: 'email', address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, want: other, accept: other === 'link' ? looksLikeLinkEmail : looksLikeCodeEmail, waitMs: 6_000, ownMs: 3_000, signal: ctx.signal }).catch(quiet('agent/tools/computer-web'));
   if (!mail) return '';
   return ` An email for this site with a ${other} and no ${want} is in ${mail.mailbox} ("${mail.subject.slice(0, 80)}"): use ${other === 'link' ? 'open_email_link' : 'read_email_code'}.`;
 }
@@ -1923,8 +1925,8 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       return { output: `${result?.output ? `${result.output}\n\n` : ''}${describeCalls(calls, dropped, args.bodies === true)}`, ...(result?.isError ? { isError: true } : {}) };
     }
     case 'open_email_link': {
-      if (await emailConnected(ctx.stateDir)) {
-        const mail = await findEmail(ctx.stateDir, { address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, consume: true, accept: args.from || args.subject ? (m => m.links.length > 0) : looksLikeLinkEmail, timeoutMs: (args.seconds ?? 90) * 1000, signal: ctx.signal })
+      if (await lines.has({ stateDir: ctx.stateDir }, 'email')) {
+        const mail = await lines.read({ stateDir: ctx.stateDir }, { kind: 'email', address: args.address, hints: await mailboxHints(ctx.stateDir, page), from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, consume: true, want: 'link', accept: args.from || args.subject ? (m => m.links.length > 0) : looksLikeLinkEmail, waitMs: (args.seconds ?? 90) * 1000, signal: ctx.signal })
           .catch(async (error: unknown) => {
             if (!(error instanceof Error) || !/^No email matched/.test(error.message)) throw error;
             throw new Error(`${error.message}${await otherKindNote(ctx, page, args, 'link')}`);
@@ -1977,25 +1979,24 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
     case 'read_sms_code': {
       // Only a text sent after the page was last acted on (the click that asked for it) counts, else the last three minutes; a code
       // handed out once never comes back, so a resend gets the new one. Without from, the text must name the page's site.
-      const { waitForTextedCode } = await import('../computer/sms-code.js');
       const since = pageActedAt.get(page) ?? Date.now() - 180_000;
-      const found = await waitForTextedCode(ctx.stateDir, { since, ...(args.seconds ? { seconds: args.seconds } : {}), ...(args.from ? { from: args.from } : { site: args.site ? emailSiteScope(args, page.url()).site : page.url() }), ...(ctx.signal ? { signal: ctx.signal } : {}) });
-      if ('error' in found) throw new Error(found.error);
-      return { structuredContent: { kind: 'sms-code', code: found.code }, output: `Code: ${found.code} (texted by ${found.from}). Type it into the page that asked for it.` };
+      const found = await lines.read({ stateDir: ctx.stateDir }, { kind: 'text', since, ...(args.seconds ? { waitMs: args.seconds * 1000 } : {}), want: 'code', consume: true, ...(args.from ? { from: args.from } : { site: args.site ? emailSiteScope(args, page.url()).site : page.url() }), ...(ctx.signal ? { signal: ctx.signal } : {}) });
+      const code = codeOf(found)!;
+      return { structuredContent: { kind: 'sms-code', code }, output: `Code: ${code} (texted by ${found.from}). Type it into the page that asked for it.` };
     }
     case 'read_email_code': {
-      if (await emailConnected(ctx.stateDir)) {
+      if (await lines.has({ stateDir: ctx.stateDir }, 'email')) {
         // The mail arrives when the vendor sends it: wait for it instead of looking once.
         const hints = await mailboxHints(ctx.stateDir, page);
-        const mail = await findEmail(ctx.stateDir, { address: args.address, hints, from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, consume: true, accept: args.from || args.subject ? (m => emailVerificationCode(m) !== undefined) : looksLikeCodeEmail, timeoutMs: (args.seconds ?? 90) * 1000, signal: ctx.signal })
+        const mail = await lines.read({ stateDir: ctx.stateDir }, { kind: 'email', address: args.address, hints, from: args.from, subject: args.subject, ...emailSiteScope(args, page.url(), await pageNames(page)), spam: true, consume: true, want: 'code', accept: args.from || args.subject ? (m => codeOf(m) !== undefined) : looksLikeCodeEmail, waitMs: (args.seconds ?? 90) * 1000, signal: ctx.signal })
           .catch(async (error: unknown) => {
             if (!(error instanceof Error) || !/^No email matched/.test(error.message)) throw error;
             // Say where it looked: the usual cause is that the mail went to another address, not that the filter was wrong.
             const note = await otherKindNote(ctx, page, args, 'code');
             if (note) throw new Error(`${error.message}${note}`);
-            throw new Error(`${error.message} Looked in ${args.address ?? (await emailStatus(ctx.stateDir)).mailboxes.map(m => m.email).join(', ')} (inbox and spam, the last 15 minutes). If the site emailed another address, connect that mailbox (email_connect with address). If the sender's name differs, leave from out: the page's site then picks the email.`);
+            throw new Error(`${error.message} Looked in ${args.address ?? (await lines.lines({ stateDir: ctx.stateDir }, 'email')).map(l => l.line).join(', ')} (inbox and spam, the last 15 minutes). If the site emailed another address, connect that mailbox (email_connect with address). If the sender's name differs, leave from out: the page's site then picks the email.`);
           });
-        const code = emailVerificationCode(mail);
+        const code = codeOf(mail);
         if (!code) throw new Error(`The email from ${args.from ?? args.subject} has no code in it. It says: "${mail.text.replace(/\s+/g, ' ').slice(0, 160)}".`);
         return { structuredContent: { kind: 'email-code', code, mailbox: mail.mailbox }, output: `Code: ${code} (read from ${mail.mailbox}). Type it into the page that asked for it.` };
       }

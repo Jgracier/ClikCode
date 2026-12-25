@@ -3,8 +3,10 @@
  * never an email another agent already took, inbox first and then spam, a few passes. When it does not come, the signup is
  * put on hold in the queue (reason email) so the run goes on and a person or a later retry finishes it.
  */
-import { emailVerificationCode, SCRIPT_CODE_WORDS } from './mail-extract.js';
-import { emailConnected, EmailAmbiguous, MARKETING, findEmail, loginAddresses, type GoogleEndpoints } from './email-api.js';
+import { SCRIPT_CODE_WORDS } from './mail-extract.js';
+import { EmailAmbiguous, MARKETING, loginAddresses } from './email-api.js';
+import { lines as defaultLines } from './line-providers.js';
+import { codeOf, type LineRegistry } from './line-provider.js';
 import { Parked, vendorOf } from './parking.js';
 import { saveTask } from './work-queue.js';
 
@@ -13,10 +15,10 @@ import { saveTask } from './work-queue.js';
 const CODE_WORDS = /\b(?:code|otp|passcode|pin|verify|verification|confirm(?:ation)?|one[- ]time|sign[- ]?in|log[- ]?in|security alert|c[oó]digo|codice|kod|inloggen|anmeld\w*|connexion|verifi\w+|best[aä]tig\w*|bevestig\w*|confirm\w*)\b/i;
 const LINK_WORDS = /\b(?:verify|verification|confirm(?:ation)?|activate|activation|sign[- ]?in|log[- ]?in|magic|reset|set (?:your )?password|welcome|complete (?:your )?(?:sign|regist)|inloggen|aanmelden|bevestig\w*|anmeld\w*|best[aä]tig\w*|passwort|connexion|confirmer|r[ée]initialis\w*|iniciar sesi[oó]n|confirmar|restablecer|accedi|conferma|reimposta)/i;
 /** An email that is a verification message with a code in it, not a newsletter that happens to hold a six-digit number. */
-export function looksLikeCodeEmail(mail: { subject: string; text: string }): boolean {
+export function looksLikeCodeEmail(mail: { subject: string; text: string; code?: string }): boolean {
   if (MARKETING.test(mail.subject) || MARKETING.test(mail.text.slice(0, 200))) return false;
   const head = `${mail.subject} ${mail.text.slice(0, 300)}`;
-  return emailVerificationCode(mail) !== undefined && (CODE_WORDS.test(head) || SCRIPT_CODE_WORDS.test(head));
+  return codeOf(mail) !== undefined && (CODE_WORDS.test(head) || SCRIPT_CODE_WORDS.test(head));
 }
 /** An email that is a verification or sign-in message with a link to follow. */
 export function looksLikeLinkEmail(mail: { subject: string; text: string; links: string[] }): boolean {
@@ -26,15 +28,15 @@ export function looksLikeLinkEmail(mail: { subject: string; text: string; links:
 
 type EmailedCode = { code: string } | { hold: string };
 
-export async function emailedCode(stateDir: string, options: { site: string; since: number; signal?: AbortSignal; passes?: number; passMs?: number; pollMs?: number; endpoints?: GoogleEndpoints }): Promise<EmailedCode> {
+export async function emailedCode(stateDir: string, options: { site: string; since: number; signal?: AbortSignal; passes?: number; passMs?: number; pollMs?: number; lines?: LineRegistry }): Promise<EmailedCode> {
   const passes = options.passes ?? 3, passMs = options.passMs ?? 30_000;
   // The mailbox the site's account was made with (its saved login) is read first; the others after it.
   const hints = await loginAddresses(stateDir, options.site);
   for (let pass = 0; pass < passes; pass++) {
     try {
       // The first pass reads the inbox; later passes also look in spam, where a new sender's first email often lands.
-      const mail = await findEmail(stateDir, { hints, site: options.site, since: options.since, timeoutMs: passMs, pollMs: options.pollMs, spam: pass > 0, consume: true, accept: looksLikeCodeEmail, signal: options.signal, endpoints: options.endpoints });
-      return { code: emailVerificationCode(mail)! };
+      const mail = await (options.lines ?? defaultLines).read({ stateDir }, { kind: 'email', hints, site: options.site, since: options.since, waitMs: passMs, pollMs: options.pollMs, spam: pass > 0, consume: true, want: 'code', accept: looksLikeCodeEmail, signal: options.signal });
+      return { code: codeOf(mail)! };
     } catch (error) {
       if (error instanceof EmailAmbiguous) return { hold: error.message };
       if (options.signal?.aborted) throw error;
@@ -52,9 +54,9 @@ export async function holdForEmail(stateDir: string, site: string, why: string):
 }
 
 /** The emailed code when a mailbox is connected, else undefined (the caller asks as before). A code that does not come puts the signup on hold. */
-export async function codeFromMailbox(stateDir: string, site: string, since: number, signal?: AbortSignal): Promise<string | undefined> {
-  if (!(await emailConnected(stateDir))) return undefined;
-  const found = await emailedCode(stateDir, { site, since, signal });
+export async function codeFromMailbox(stateDir: string, site: string, since: number, signal?: AbortSignal, lines: LineRegistry = defaultLines): Promise<string | undefined> {
+  if (!(await lines.has({ stateDir }, 'email'))) return undefined;
+  const found = await emailedCode(stateDir, { site, since, signal, lines });
   if ('code' in found) return found.code;
   return holdForEmail(stateDir, site, found.hold);
 }
@@ -89,10 +91,11 @@ const PASSWORD_EMAIL_DAYS = 30;
  * claimed: it stays the account's password), with the mailbox it came to, which is the account's sign-in address. Undefined when
  * no mailbox is connected or none was sent.
  */
-export async function passwordFromMailbox(stateDir: string, site: string, options: { signal?: AbortSignal; timeoutMs?: number; endpoints?: GoogleEndpoints } = {}): Promise<{ password: string; mailbox: string } | undefined> {
-  if (!(await emailConnected(stateDir))) return undefined;
+export async function passwordFromMailbox(stateDir: string, site: string, options: { signal?: AbortSignal; timeoutMs?: number; lines?: LineRegistry } = {}): Promise<{ password: string; mailbox: string } | undefined> {
+  const lines = options.lines ?? defaultLines;
+  if (!(await lines.has({ stateDir }, 'email'))) return undefined;
   try {
-    const mail = await findEmail(stateDir, { hints: await loginAddresses(stateDir, site), site, since: Date.now() - PASSWORD_EMAIL_DAYS * 86_400_000, timeoutMs: options.timeoutMs ?? 8_000, pollMs: 2_000, spam: true, accept: mail => emailedPassword(mail) !== undefined, signal: options.signal, endpoints: options.endpoints });
+    const mail = await lines.read({ stateDir }, { kind: 'email', hints: await loginAddresses(stateDir, site), site, since: Date.now() - PASSWORD_EMAIL_DAYS * 86_400_000, waitMs: options.timeoutMs ?? 8_000, pollMs: 2_000, spam: true, accept: mail => emailedPassword(mail) !== undefined, signal: options.signal });
     return { password: emailedPassword(mail)!, mailbox: mail.mailbox };
   } catch (error) {
     if (options.signal?.aborted) throw error;

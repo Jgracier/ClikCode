@@ -235,7 +235,7 @@ export async function emailHealth(stateDir: string, options: { address?: string;
   } catch (error) { return { readable: false, reason: error instanceof Error ? error.message : String(error) }; }
 }
 
-interface FoundEmail { id: string; from: string; subject: string; text: string; links: string[]; /** The same links with their text, for choosing among them. */ anchors?: MailAnchor[]; receivedAt: number; /** The mailbox it was found in. */ mailbox?: string }
+export interface FoundEmail { id: string; from: string; subject: string; text: string; links: string[]; /** The same links with their text, for choosing among them. */ anchors?: MailAnchor[]; receivedAt: number; /** The mailbox it was found in. */ mailbox?: string }
 type Part = { mimeType?: string; body?: { data?: string }; parts?: Part[] };
 const decode = (data?: string): string => (data ? Buffer.from(data, 'base64url').toString('utf8') : '');
 function collect(part: Part | undefined, kind: string, out: string[] = []): string[] {

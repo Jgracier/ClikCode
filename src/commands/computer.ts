@@ -612,6 +612,21 @@ export async function computerSms(setting: string | undefined): Promise<void> {
   process.stdout.write(where ? `Texted codes are read from ${where}.${check ? ` ${check}` : ''}\n` : 'No phone is set up to read texted codes. Run: clikcode computer sms twilio:+<number>:<account sid>, or clikcode computer sms <user@host>\n');
 }
 
+/** `clikcode computer lines [order <a,b>|order default]`: the lines email and texts are read from, and the order their providers are tried in
+ * (agent/computer/line-provider.ts). Nothing but names and addresses is shown. */
+export async function computerLines(action: string | undefined, value: string | undefined): Promise<void> {
+  const dir = stateDirectory();
+  const [{ lines }, { setLineOrder }] = await Promise.all([import('../agent/computer/line-providers.js'), import('../agent/computer/line-provider.js')]);
+  if (action === 'order') {
+    if (!value) throw new Error('Name the providers in order, e.g. local,clikdeploy, or default.');
+    await setLineOrder(dir, value === 'default' ? undefined : value.split(',').map(name => name.trim()).filter(Boolean));
+  } else if (action) throw new Error('Say order <provider,provider>|default, or nothing to list: clikcode computer lines');
+  const order = (await lines.order({ stateDir: dir })).map(provider => provider.id);
+  const held = await lines.lines({ stateDir: dir });
+  if (isJsonDefaultMode()) return emitResult({ computer: { lineProviders: order, lines: held } });
+  process.stdout.write(`Read in this order: ${order.join(', ') || 'none'}.\n${held.map(line => `  ${line.provider}: ${line.line} (${line.kind})`).join('\n') || '  No line is set up.'}\n`);
+}
+
 /** `clikcode computer cards [usage-only|off|uses]`: the standing rule for cards (agent/computer/card-rule.ts), and the uses approved. */
 export async function computerCards(setting: string | undefined): Promise<void> {
   const dir = stateDirectory();

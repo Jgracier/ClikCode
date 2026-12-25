@@ -11,6 +11,8 @@ export { siteOf };
 import type { ParkedRecord } from './keygrab-park.js';
 import { OPENS_ANOTHER_APP, PRESSABLE_SITE, withPageControls, type PageControl } from './page-controls.js';
 import { scrubSecrets } from './secret-scrubber.js';
+import { lines } from './line-providers.js';
+import { codeOf } from './line-provider.js';
 
 export const DEFAULT_TAB = 'keygrab';
 const clean = (text: string): string => scrubSecrets(text).replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -175,11 +177,11 @@ export async function liveKeygrabPort(options: LiveKeygrabOptions): Promise<Keyg
       return (await emailStatus(options.stateDir)).mailboxes.map(m => m.email).find(address => !free.test(address));
     },
     smsCode: async (since: number) => {
-      const { smsSource, twilioSms, waitForTextedCode } = await import('./sms-code.js');
-      if (!await smsSource(options.stateDir) && !await twilioSms(options.stateDir)) return undefined;
+      const env = { stateDir: options.stateDir };
+      if (!await lines.has(env, 'text')) return undefined;
       // The text must name this vendor: two keygrabs on the one sign-up number must not take each other's codes.
-      const found = await waitForTextedCode(options.stateDir, { since, seconds: 90, site: (await page()).url(), ...(options.signal ? { signal: options.signal } : {}) });
-      return 'error' in found ? undefined : found.code;
+      const found = await lines.read(env, { kind: 'text', since, waitMs: 90_000, want: 'code', consume: true, site: (await page()).url(), ...(options.signal ? { signal: options.signal } : {}) }).catch(quiet('agent/computer/keygrab-live'));
+      return found ? codeOf(found) : undefined;
     },
     resetLink: async () => {
       for (const subject of ['password', 'reset']) if (!(await run({ action: 'open_email_link', subject, seconds: 60 })).isError) return true;

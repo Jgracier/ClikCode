@@ -7,12 +7,16 @@ import { EMAIL_CLIENT_SECRET, startConsent, type GoogleEndpoints } from './email
 import { codeFromMailbox, emailedCode, emailedPassword, passwordFromMailbox, holdForEmail, looksLikeCodeEmail, looksLikeLinkEmail } from './email-code.js';
 import { emailVerificationCode, senderMatch, verificationCode } from './mail-extract.js';
 import { saveNamedSecret } from './credential-vault.js';
+import { LineRegistry } from './line-provider.js';
+import { createLocalLineProvider } from './line-provider-local.js';
 import { Parked, vendorOf } from './parking.js';
 import { listTasks } from './work-queue.js';
 
 let dir: string;
 let server: http.Server;
 let endpoints: GoogleEndpoints;
+/** The registry with this machine's own provider alone, reading the test's stand-in for Gmail. */
+const viaLocal = () => new LineRegistry().register(createLocalLineProvider({ endpoints }));
 type Msg = { id: string; at: number; from: string; subject: string; html: string; spam?: boolean };
 let messages: Msg[] = [];
 const b64 = (text: string): string => Buffer.from(text).toString('base64url');
@@ -70,8 +74,8 @@ describe('the emailed code', () => {
   it('gives each agent the code from its own site when two signups wait on one mailbox', async () => {
     messages = [mail('a', 'no-reply@acme.io', '111111'), mail('b', 'no-reply@globex.com', '222222')];
     const [acme, globex] = await Promise.all([
-      emailedCode(dir, { site: 'https://acme.io/signup', since: Date.now() - 60_000, endpoints, ...fast }),
-      emailedCode(dir, { site: 'https://globex.com/join', since: Date.now() - 60_000, endpoints, ...fast }),
+      emailedCode(dir, { site: 'https://acme.io/signup', since: Date.now() - 60_000, lines: viaLocal(), ...fast }),
+      emailedCode(dir, { site: 'https://globex.com/join', since: Date.now() - 60_000, lines: viaLocal(), ...fast }),
     ]);
     expect(acme).toEqual({ code: '111111' });
     expect(globex).toEqual({ code: '222222' });
@@ -79,36 +83,36 @@ describe('the emailed code', () => {
 
   it('hands one email to one waiter only', async () => {
     messages = [mail('only', 'no-reply@acme.io', '333333')];
-    const results = await Promise.all([1, 2].map(() => emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, endpoints, passes: 1, ...fast })));
+    const results = await Promise.all([1, 2].map(() => emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, lines: viaLocal(), passes: 1, ...fast })));
     expect(results.filter(r => 'code' in r)).toHaveLength(1);
     expect(results.filter(r => 'hold' in r)).toHaveLength(1);
   });
 
   it('does not choose between two different senders that both fit', async () => {
     messages = [mail('x', 'no-reply@acme.io', '444444'), mail('y', 'Acme <support@lookalike.net>', '555555')];
-    const result = await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, endpoints, ...fast });
+    const result = await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, lines: viaLocal(), ...fast });
     expect(result).toMatchObject({ hold: expect.stringMatching(/not choosing between them/) });
   });
 
   it('takes the newest of a resend from the same sender', async () => {
     messages = [mail('old', 'no-reply@acme.io', '111111', { at: Date.now() - 20_000 }), mail('new', 'no-reply@acme.io', '999999')];
-    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, endpoints, ...fast })).toEqual({ code: '999999' });
+    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, lines: viaLocal(), ...fast })).toEqual({ code: '999999' });
   });
 
   it('ignores mail from before the page asked and mail with no code', async () => {
     messages = [mail('stale', 'no-reply@acme.io', '123123', { at: Date.now() - 600_000 }), { ...mail('hello', 'no-reply@acme.io', '000000'), html: '<p>Welcome to Acme!</p>' }];
-    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, endpoints, passes: 1, ...fast })).toMatchObject({ hold: expect.stringMatching(/no email with a code for acme/) });
+    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, lines: viaLocal(), passes: 1, ...fast })).toMatchObject({ hold: expect.stringMatching(/no email with a code for acme/) });
   });
 
   it('looks in spam on a later pass, not the first', async () => {
     messages = [mail('spam', 'no-reply@acme.io', '777777', { spam: true })];
-    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, endpoints, passes: 1, ...fast })).toMatchObject({ hold: expect.any(String) });
-    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, endpoints, passes: 3, ...fast })).toEqual({ code: '777777' });
+    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, lines: viaLocal(), passes: 1, ...fast })).toMatchObject({ hold: expect.any(String) });
+    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, lines: viaLocal(), passes: 3, ...fast })).toEqual({ code: '777777' });
   });
 
   it('waits for mail that has not come yet, within the passes', async () => {
     setTimeout(() => { messages = [mail('late', 'no-reply@acme.io', '888888')]; }, 300);
-    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, endpoints, passes: 4, ...fast })).toEqual({ code: '888888' });
+    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, lines: viaLocal(), passes: 4, ...fast })).toEqual({ code: '888888' });
   });
 });
 
@@ -122,7 +126,7 @@ describe('putting a signup on hold', () => {
 
   it('returns nothing, and asks nobody, when no mailbox is connected', async () => {
     const lone = await fs.mkdtemp(path.join(os.tmpdir(), 'email-none-'));
-    try { expect(await codeFromMailbox(lone, 'https://acme.io', Date.now())).toBeUndefined(); } finally { await fs.rm(lone, { recursive: true, force: true }); }
+    try { expect(await codeFromMailbox(lone, 'https://acme.io', Date.now(), undefined, viaLocal())).toBeUndefined(); } finally { await fs.rm(lone, { recursive: true, force: true }); }
   });
 
   it('reads codes the way the old reader did', () => {
@@ -142,7 +146,7 @@ describe('verification mail, not marketing', () => {
 
   it('does not type a newsletter that arrives after the page asked', async () => {
     messages = [{ ...mail('news', 'newsletter@info.acme.io', '123456'), subject: 'Security New Features in September', html: '<p>New features this month. Ref 123456.</p>' }];
-    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, endpoints, passes: 1, ...fast })).toMatchObject({ hold: expect.any(String) });
+    expect(await emailedCode(dir, { site: 'https://acme.io', since: Date.now() - 60_000, lines: viaLocal(), passes: 1, ...fast })).toMatchObject({ hold: expect.any(String) });
   });
 });
 
@@ -179,7 +183,7 @@ it('reads a subject-only code and refuses conflicting subject and body codes', (
 
 it('retrieves a Bubbles-style message through the mailbox code reader', async () => {
   messages = [mail('bubbles', 'code@mail.auth.usebubbles.com', '1234', { subject: '1234 is your bubbles login code', html: '<p>Let’s verify your account by adding in the code below:</p><p>1234</p>' })];
-  expect(await emailedCode(dir, { site: 'https://www.usebubbles.com', since: Date.now() - 60000, endpoints, ...fast })).toEqual({ code: '1234' });
+  expect(await emailedCode(dir, { site: 'https://www.usebubbles.com', since: Date.now() - 60000, lines: viaLocal(), ...fast })).toEqual({ code: '1234' });
 });
 
 describe('a password the site emailed', () => {
@@ -194,10 +198,10 @@ describe('a password the site emailed', () => {
 
   it('finds it in the mailbox from weeks ago, says which mailbox it came to, and leaves the email for a later sign-in', async () => {
     messages = [{ id: 'p', at: Date.now() - 10 * 86_400_000, from: 'TimeBuzzer <hello@timebuzzer.com>', subject: 'Your TimeBuzzer account', html: '<p>Password: <b>Q9x!mT4z</b></p>' }];
-    const first = await passwordFromMailbox(dir, 'https://my.timebuzzer.com/login', { endpoints, timeoutMs: 500 });
+    const first = await passwordFromMailbox(dir, 'https://my.timebuzzer.com/login', { lines: viaLocal(), timeoutMs: 500 });
     expect(first).toEqual({ password: 'Q9x!mT4z', mailbox: 'me@example.com' });
-    expect(await passwordFromMailbox(dir, 'https://my.timebuzzer.com/login', { endpoints, timeoutMs: 500 })).toEqual(first);
-    expect(await passwordFromMailbox(dir, 'https://acme.io/login', { endpoints, timeoutMs: 300 })).toBeUndefined();
+    expect(await passwordFromMailbox(dir, 'https://my.timebuzzer.com/login', { lines: viaLocal(), timeoutMs: 500 })).toEqual(first);
+    expect(await passwordFromMailbox(dir, 'https://acme.io/login', { lines: viaLocal(), timeoutMs: 300 })).toBeUndefined();
   });
 });
 
