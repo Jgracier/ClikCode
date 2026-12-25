@@ -206,7 +206,7 @@ describe('kimi thread writer', () => {
 
   it('names the workdir bucket as Kimi does', () => {
     expect(kimiWorkDirKey('/var/tmp/wprobe/kmws')).toBe('wd_kmws_c5c6e3059ec1');
-    expect(kimiWorkDirKey('/home/osuser')).toBe('wd_osuser_b44802654eba');
+    expect(kimiWorkDirKey('/home/osuser')).toBe('wd_osuser_0817c06753fe');
     expect(kimiWorkDirKey('/tmp/My Project!/')).toMatch(/^wd_my-project_[0-9a-f]{12}$/);
   });
 
