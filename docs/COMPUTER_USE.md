@@ -42,8 +42,8 @@ ClikCode's browser is your own Chrome on your own connection, so most "are you h
 checks never appear. When one does, four things happen in order:
 
 1. **One press.** A checkbox-style check ("I'm not a robot", "Verify you are human") gets
-   the single press any visitor makes (`browser_use` action `human_check`; the connector
-   runner does it by itself).
+   the single press any visitor makes (`browser_use` action `human_check`; an unattended
+   run presses it by itself).
 2. **Captcha solving (the default).** When the check asks a puzzle, ClikCode solves it
    itself: a picture of the challenge goes to your chat subscription models, and its answer
    is clicked back into the page at a visitor's pace — jittered cursor paths, uneven pauses,
@@ -58,13 +58,13 @@ checks never appear. When one does, four things happen in order:
    use tier hints; unknown tiers keep vendor order. Explicitly unsupported image or tool
    capabilities are excluded. Picture votes share one roster per solve and require two distinct available
    models. There is no Gateway or unrelated API fallback. Other harnesses use their
-   catalog-declared ACP or CLI transport; a harness without per-turn MCP cannot run a
-   connector tool task and reports that capability gap.
+   catalog-declared ACP or CLI transport; a harness without per-turn MCP cannot be given
+   a task-specific tool (`agent run --mcp-config`) and reports that capability gap.
    Native chat models do not provide audio transcription; the solver keeps the visual challenge.
 3. **The managed browser, if you turned it on.** `clikcode computer browser-use auto`
    keeps the local browser for everything and lets a tab move to Browser Use Cloud only
-   when a page blocks it (`browser_use` action `cloud`; the connector runner does it once
-   per vendor). That service works on the challenge by itself. `on` runs every tab there;
+   when a page blocks it (`browser_use` action `cloud`; an unattended run does it once
+   per site). That service works on the challenge by itself. `on` runs every tab there;
    `off` (the default) is local only and stops the cloud session.
 4. **You.** `handoff` gives you a live view of the same tab on your phone or any device on your tailnet.
 
@@ -643,15 +643,6 @@ Agents rarely call `recipe save`, so ClikCode does it. Every successful `browser
 
 With no `label`, the profile used is the one called `Personal`, else the one with the most standard fields (name, email, phone, address, ...). It is never "the first by name", so a second profile such as `ClikDeploy admin` is only used when a call names it with `label`, or when it can fill more of the form's fields than Personal (`bestProfileFor`). Saving with no label merges into that same profile instead of creating another.
 
-## Choosing a key's scope
-
-When a vendor offers a choice when creating a key (scopes, permissions, "restricted" and "unrestricted" keys):
-
-1. Ask ClikDeploy what the connector needs. Its `connector_scope_check` tool (find it with `clikdeploy tools search connector_scope_check`; it may not exist yet) answers which scopes or permissions the connector's operations require. If it does not exist, read the operations in the connector spec (`connector_spec_get`) and the vendor's reference for which permission each one needs.
-2. Pick the least-privilege key that covers every operation the connector exposes (read-only scopes when the operations are reads; add a write scope only for the operations that write). Name the key for what it is for (`clikdeploy <integration>`), set no expiry the vendor does not require, and restrict by IP or resource only when the vendor allows it without breaking ClikDeploy's calls.
-3. Choose the unrestricted key only when the vendor offers no scopes, when scoped keys cannot call an operation the spec lists (say which in a `notes` entry), or when `connector_scope_check` says the full scope is required. Record the choice and why in the site's notes and the queue task note.
-4. Never widen a key to make a test pass without recording it; a connector that needs more than it declared is a spec problem to report, not a reason to take every permission.
-
 ## Worker notes and where progress is kept
 
 Durable notes go under `~/.clikcode`, never `/tmp` (a cleanup or reboot loses `/tmp`, and a restarted agent then repeats the work).
@@ -665,7 +656,7 @@ Durable notes go under `~/.clikcode`, never `/tmp` (a cleanup or reboot loses `/
 
 From then on `read_email_code` and `open_email_link` read the mail through the Gmail API and **wait for it to arrive** (`seconds`, default 90), instead of looking once in a browser inbox. They return only the code or open the link; the token is read inside the worker and never appears in a result. With no mailbox connected they use the browser inbox as before.
 
-The consent needs a Google OAuth **Desktop** client: save it as the secrets `email/google-client-id` and `email/google-client-secret` (capture_secret from the console's Copy buttons; or one JSON secret `email/google-client`) or set `CLIKCODE_GOOGLE_CLIENT_ID` / `CLIKCODE_GOOGLE_CLIENT_SECRET`. An app left in Google's *testing* mode has its refresh token expire after 7 days (a later call then says to reconnect); the ClikDeploy project is in production, so it does not, and consent shows Google's "unverified app" notice, which `email connect` presses through (100 consents allowed before verification).
+The consent needs a Google OAuth **Desktop** client: save it as the secrets `email/google-client-id` and `email/google-client-secret` (capture_secret from the console's Copy buttons; or one JSON secret `email/google-client`) or set `CLIKCODE_GOOGLE_CLIENT_ID` / `CLIKCODE_GOOGLE_CLIENT_SECRET`. An app left in Google's *testing* mode has its refresh token expire after 7 days (a later call then says to reconnect); a client in production does not expire, and consent shows Google's "unverified app" notice, which `email connect` presses through (100 consents allowed before verification).
 
 ### Emailed codes and links fill themselves
 

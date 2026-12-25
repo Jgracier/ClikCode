@@ -627,6 +627,8 @@ streams at full speed.
 
 ## Development
 
+More docs are indexed in [docs/README.md](docs/README.md); what belongs in ClikCode and what in ClikDeploy is in [docs/CLIKDEPLOY_BOUNDARY.md](docs/CLIKDEPLOY_BOUNDARY.md).
+
 If you want to work on ClikCode itself:
 
 ```sh

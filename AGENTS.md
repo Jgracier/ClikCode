@@ -19,3 +19,7 @@ there that the user then has to find and delete.
   own HOME/XDG/profile directories, not just CLIKCODE_HOME.
 - Code in ClikCode itself must not open a vendor session the user did not ask
   for. A background check that needs one (model discovery) cleans it up.
+
+## Keep ClikDeploy's policy out
+
+ClikCode is public. Capabilities live here; a platform's policy, prompts, vendor lists, ids, hostnames and personal details never do (see `docs/CLIKDEPLOY_BOUNDARY.md`). Fixtures use placeholders.
