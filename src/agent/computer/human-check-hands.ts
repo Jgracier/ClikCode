@@ -2,7 +2,7 @@
  * person's, room for a challenge that hangs off a small window, and the questions put to the models. */
 import type { Frame, Page } from 'playwright-core';
 import type { ImageInput } from '../model-client.js';
-import type { AskOptions, GridQuestion, NumberedDrag, TileQuestion } from './captcha-model.js';
+import type { AskOptions, GridQuestion, NumberedDrag, Roster, TileQuestion } from './captcha-model.js';
 import { lifecycle, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import { glideMouse } from './human-input.js';
 
@@ -25,12 +25,21 @@ export interface Asks {
 }
 
 export function subscriptionAsks(signal?: AbortSignal, more: Pick<AskOptions, 'meter' | 'order'> = {}): Asks {
-  // One roster per solve: discovering it for every square scattered one grid
-  // across many native processes instead of coalescing its questions.
+  // One roster per solve: rediscovering voters for every square repeated a
+  // Gateway catalogue read for every question in the grid. Tile votes have a
+  // separate cached roster because they use the short-answer model setting.
   let voters: Promise<import('./captcha-model.js').Voter[]> | undefined;
+  const gatewayVoters = new Map<Roster, Promise<import('./captcha-model.js').Voter[]>>();
   const options: AskOptions = { ...more, ...(signal ? { signal } : {}), seats: {
     subscription: () => voters ??= import('./captcha-subscription.js').then(m => m.subscriptionVoters()),
-    gateway: roster => import('./captcha-model.js').then(m => m.gatewayVoters(roster)),
+    gateway: roster => {
+      let cached = gatewayVoters.get(roster);
+      if (!cached) {
+        cached = import('./captcha-model.js').then(m => m.gatewayVoters(roster));
+        gatewayVoters.set(roster, cached);
+      }
+      return cached;
+    },
   } };
   const model = () => import('./captcha-model.js');
   return {

@@ -1,5 +1,6 @@
-/** CAPTCHA picture questions run on the initiating chat's native subscription:
- * Models come from its harness catalog. No Gateway quota or API key.
+/** CAPTCHA picture questions use the initiating chat's subscription models and
+ * the explicitly subsidized Gateway roster. Gateway candidates are discovered
+ * once per solve by human-check-hands.ts; no metered Gateway source is allowed.
  *
  * One shape throughout: a small roster of models is asked the same question at once, each answer is parsed, and an
  * answer counts only when voters agree. Waiting stops as soon as enough of them do, so the slowest model never
