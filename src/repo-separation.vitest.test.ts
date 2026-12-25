@@ -14,7 +14,7 @@ const FORBIDDEN: Array<[string, RegExp]> = [
   ['the operator work mailbox', new RegExp(j('justin', String.raw`(\+[a-z]+)?@clikdeploy\.com`), 'i')],
   ['the platform agent-mail domain', new RegExp(j('agents', String.raw`\.clikdeploy\.com`), 'i')],
   ['an operator phone number', new RegExp(j(String.raw`\+1`, '(873|7192497)'))],
-  ['an operator home path', new RegExp(j('/home/', 'osuser'))],
+  ['an operator home path', new RegExp(j('/home/', 'justin', '-gracier'))],
   ['an internal ClikDeploy agent or user id', new RegExp(j('cm', '(xh0mzqw|wh2588)'))],
 ];
 // Files that legitimately hold such a pattern: this test, and the one test whose expected value is a hash of a path.
