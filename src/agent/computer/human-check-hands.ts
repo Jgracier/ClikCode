@@ -35,7 +35,7 @@ export function subscriptionAsks(signal?: AbortSignal, more: Pick<AskOptions, 'm
     gateway: roster => {
       let cached = gatewayVoters.get(roster);
       if (!cached) {
-        cached = import('./captcha-model.js').then(m => m.gatewayVoters(roster));
+        cached = import('./captcha-model.js').then(m => m.gatewayVoters(roster, more.order?.[roster]));
         gatewayVoters.set(roster, cached);
       }
       return cached;

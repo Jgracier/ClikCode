@@ -103,7 +103,7 @@ export function parseVoterList(text: string, what = '--captcha-voters'): string[
 }
 /** Which Gateway models vote, in order: CLIKCODE_CAPTCHA_GATEWAY_VOTERS (set by `--captcha-voters`; empty or `none`: no seats), else the
  * `captchaVoters` computer setting, else the current subsidized vision models from the Gateway catalog. */
-export async function gatewayVoterNames(stateDir?: string): Promise<{ names: string[]; from: 'option' | 'setting' | 'default' }> {
+export async function gatewayVoterNames(stateDir?: string, measuredOrder: readonly string[] = []): Promise<{ names: string[]; from: 'option' | 'setting' | 'default' }> {
   const named = process.env[GATEWAY_VOTERS_ENV];
   if (named !== undefined) return { names: parseVoterList(named, GATEWAY_VOTERS_ENV), from: 'option' };
   const [{ computerTunable }, { stateDirectory }] = await Promise.all([import('./settings.js'), import('../../session/store/paths.js')]);
@@ -116,7 +116,7 @@ export async function gatewayVoterNames(stateDir?: string): Promise<{ names: str
   try {
     const { gatewayModels } = await import('../../gateway/models.js');
     const list = await gatewayModels({ subscriptions: true });
-    return { names: subsidizedVisionVoters(list, GATEWAY_VOTERS), from: 'default' };
+    return { names: subsidizedVisionVoters(list, GATEWAY_VOTERS, measuredOrder), from: 'default' };
   } catch (error) {
     // A Gateway catalog outage must not prevent the computer's own subscription
     // voters from answering. No Gateway call is attempted without a fresh list.
@@ -135,7 +135,7 @@ const MAX_GATEWAY_VOTERS = GATEWAY_VOTERS.length;
  * provider health excludes a source that has repeatedly failed, while small
  * samples remain eligible so a newly available model can be tried. Preferred
  * models keep their measured order; other currently safe models are reserves. */
-export function subsidizedVisionVoters(list: GatewayModelList, preferred: readonly string[] = GATEWAY_VOTERS): string[] {
+export function subsidizedVisionVoters(list: GatewayModelList, preferred: readonly string[] = GATEWAY_VOTERS, measuredOrder: readonly string[] = []): string[] {
   const models = list.models.filter(model => model.vision === true);
   const usable = new Map<string, { score: number; attempts: number }>();
   for (const model of models) {
@@ -148,7 +148,10 @@ export function subsidizedVisionVoters(list: GatewayModelList, preferred: readon
       usable.set(model.id, { score: -1, attempts: 0 });
     }
   }
-  const ordered = [...preferred.filter(id => usable.has(id))];
+  // Site-accepted answers are the relevant accuracy signal. Prefer those
+  // measured winners before the bootstrap roster, then use provider health for
+  // models without enough CAPTCHA evidence.
+  const ordered = [...new Set([...measuredOrder, ...preferred])].filter(id => usable.has(id));
   const seen = new Set(ordered);
   const reserves = [...usable.entries()].filter(([id]) => !seen.has(id))
     .sort((a, b) => b[1].score - a[1].score || b[1].attempts - a[1].attempts || a[0].localeCompare(b[0]));
@@ -178,8 +181,8 @@ export async function checkCaptchaVoters(names: readonly string[], list?: () => 
   }
   return { seated, unavailable };
 }
-export async function gatewayVoters(roster: Roster): Promise<Voter[]> {
-  const { names: models } = await gatewayVoterNames();
+export async function gatewayVoters(roster: Roster, measuredOrder: readonly string[] = []): Promise<Voter[]> {
+  const { names: models } = await gatewayVoterNames(undefined, measuredOrder);
   const out: Voter[] = [];
   for (const model of models) {
     // A grid square's yes/no is asked with reasoning off: two output tokens, half the time (measured 2026-11-26).
@@ -252,11 +255,11 @@ export async function votersFor(roster: Roster, options: AskOptions): Promise<Vo
   const measured = options.order?.[roster] ?? [];
   const available = voters.filter(voter => !isBenched(voter.key ?? voter.name, now));
   if (voters.length && !available.length) throw new Error(`Picture voters temporarily unavailable: ${voters.map(v => `${v.name}: ${benchReasons.get(v.key ?? v.name) ?? 'recent failure'}`).join('; ')}`);
-  // Gateway seats stay ahead of the chat's own voters whatever was measured for them; within each group the measured order decides.
-  const group = (voter: Voter): number => (voter.key?.startsWith('gateway:') ? 0 : 1);
+  // The challenge's accepted answer ranks models, not the route that supplied
+  // them. Stable ordering preserves the configured roster for unmeasured ties.
   return available.sort((a, b) => {
     const rank = (name: string) => { const at = measured.indexOf(name); return at < 0 ? measured.length : at; };
-    return group(a) - group(b) || rank(a.name) - rank(b.name);
+    return rank(a.name) - rank(b.name);
   });
 }
 
