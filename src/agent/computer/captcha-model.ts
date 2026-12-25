@@ -127,6 +127,7 @@ export async function gatewayVoterNames(stateDir?: string): Promise<{ names: str
 const SUBSIDIZED_ACCESS = new Set(['subscription', 'free', 'credit']);
 const MIN_RELIABILITY_SAMPLE = 8;
 const MIN_RELIABILITY = 0.7;
+const MAX_GATEWAY_VOTERS = GATEWAY_VOTERS.length;
 
 /** Current model IDs safe to ask as Gateway voters: vision-capable and with a
  * currently serving credit, subscription or free source. Persisted 7-day
@@ -150,7 +151,10 @@ export function subsidizedVisionVoters(list: GatewayModelList, preferred: readon
   const seen = new Set(ordered);
   const reserves = [...usable.entries()].filter(([id]) => !seen.has(id))
     .sort((a, b) => b[1].score - a[1].score || b[1].attempts - a[1].attempts || a[0].localeCompare(b[0]));
-  return [...ordered, ...reserves.map(([id]) => id)];
+  // poll() uses the first VOTERS as active seats and the rest as sequential
+  // reserves. Keep the old roster's total budget so a large Gateway catalog
+  // cannot turn one CAPTCHA round into an unbounded chain of model calls.
+  return [...ordered, ...reserves.map(([id]) => id)].slice(0, MAX_GATEWAY_VOTERS);
 }
 export interface VoterCheck { seated: string[]; unavailable: Array<{ name: string; why: string }>; unchecked?: boolean }
 /** Holds voter names to what the Gateway lists: a name it does not list is reported, never seated silently. With no list at hand
