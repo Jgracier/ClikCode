@@ -505,7 +505,10 @@ export async function solveHumanCheck(page: Page, deps: SolveDeps = {}): Promise
   const family = log.familyOf(result.widget, steps);
   const routeRecords = routes.finish(result.outcome === 'cleared', result.seen, askingStopped(meter), result.failure === 'solver-unavailable');
   // The spoken clip was not asked for because Google refused it on this connection lately: said in the record, not left out of it.
-  if (audio === 'refused' && result.widget === 'recaptcha' && !routeRecords.some(route => route.route === 'audio')) { routeRecords.push({ route: 'audio', outcome: 'refused', reason: 'audio-refused-automated-queries', seconds: 0, asks: 0 }); deps.trace?.('audio: not asked, Google refused it on this connection lately'); }
+  if (audio === 'refused' && result.widget === 'recaptcha' && !routeRecords.some(route => route.route === 'audio')) {
+    routeRecords.push({ route: 'audio', outcome: 'skipped', reason: 'audio-recent-refusal', seconds: 0, asks: 0 });
+    deps.trace?.('audio: not asked, Google refused it on this connection lately');
+  }
   const clips = routeRecords.reduce((n, route) => n + (route.clips ?? 0), 0);
   const tab = process.env.CLIKCODE_COMPUTER_TAB;
   const facts = await pageProfileFacts(page);

@@ -2,10 +2,10 @@
  * record in captcha-log.jsonl says which route cleared or failed and why (never page text, an answer or a secret). */
 
 export type RouteName = 'grid' | 'audio';
-export type RouteOutcome = 'cleared' | 'failed' | 'refused' | 'timeout' | 'capped';
+export type RouteOutcome = 'cleared' | 'failed' | 'refused' | 'timeout' | 'capped' | 'skipped';
 /** Why a route ended the way it did. Every failed route carries one. */
 export type RouteReason =
-  | 'audio-refused-automated-queries' | 'audio-not-offered' | 'audio-clip-unfetched' | 'stt-nothing-heard' | 'stt-mismatch'
+  | 'audio-refused-automated-queries' | 'audio-recent-refusal' | 'audio-not-offered' | 'audio-clip-unfetched' | 'stt-nothing-heard' | 'stt-mismatch'
   | 'escalated-grids' | 'sixteen-only' | 'ask-cap' | 'deadline' | 'voter-latency' | 'voters-unavailable' | 'no-clear-after-cutoff' | 'switched-to-audio' | 'other';
 
 export interface RouteRecord {

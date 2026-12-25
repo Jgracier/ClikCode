@@ -73,7 +73,11 @@ export async function computerCaptcha(setting: string | undefined): Promise<void
     for (const row of tally) process.stdout.write(`  ${row.family}: ${row.cleared} of ${row.runs}, ${Math.round(row.seconds / row.runs)}s\n`);
     if (routes.length) {
       process.stdout.write('reCAPTCHA routes (cleared of tried, average seconds and asks; why the others ended):\n');
-      for (const row of routes) process.stdout.write(`  ${row.route}: ${row.cleared} of ${row.runs}, ${Math.round(row.seconds / row.runs)}s, ${Math.round(row.asks / row.runs)} asks; ${Object.entries(row.reasons).sort((a, b) => b[1] - a[1]).map(([why, n]) => `${why} ${n}`).join(', ') || 'none failed'}\n`);
+      for (const row of routes) {
+        const attempts = row.runs ? `${row.cleared} of ${row.runs}, ${Math.round(row.seconds / row.runs)}s, ${Math.round(row.asks / row.runs)} asks` : 'no attempts';
+        const reasons = Object.entries(row.reasons).sort((a, b) => b[1] - a[1]).map(([why, n]) => `${why} ${n}`).join(', ');
+        process.stdout.write(`  ${row.route}: ${attempts}${reasons ? ` (${reasons})` : ''}\n`);
+      }
     }
     if (logFailed) process.stdout.write(`Captcha records that could not be written: ${logFailed}.\n`);
     if (cost.asks) process.stdout.write(`Model asks: ${cost.asks} (${cost.subscription} on your own subscription, the rest on Gateway credit). Most asked: ${cost.models.slice(0, 5).map(row => `${row.model} ${row.asks}`).join(', ')}.\n`);

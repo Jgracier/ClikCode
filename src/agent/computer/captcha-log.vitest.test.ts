@@ -203,9 +203,11 @@ describe('route records', () => {
     const at = new Date().toISOString();
     await recordCaptcha(dir, { at, host: 'a.test', family: 'recaptcha', outcome: 'cleared', seconds: 40, steps: ['pictures', 'audio'], tab: 'loop-x', routes: [{ route: 'grid', outcome: 'failed', reason: 'no-clear-after-cutoff', seconds: 90, asks: 120 }, { route: 'audio', outcome: 'cleared', seconds: 12, asks: 0, stt: ['ink-whisper'], clips: 1 }] });
     await recordCaptcha(dir, { at, host: 'b.test', family: 'recaptcha', outcome: 'still-there', seconds: 200, steps: ['pictures'], routes: [{ route: 'grid', outcome: 'timeout', reason: 'voter-latency', seconds: 200, asks: 300 }] });
+    await recordCaptcha(dir, { at, host: 'c.test', family: 'recaptcha', outcome: 'still-there', seconds: 20, steps: ['pictures'], tab: 'loop-y', routes: [{ route: 'audio', outcome: 'skipped', reason: 'audio-recent-refusal', seconds: 0, asks: 0 }] });
     const tally = await routeTally(dir);
     expect(tally.find(r => r.route === 'grid')).toMatchObject({ runs: 2, cleared: 0, reasons: { 'failed:no-clear-after-cutoff': 1, 'timeout:voter-latency': 1 } });
-    expect(tally.find(r => r.route === 'audio')).toMatchObject({ runs: 1, cleared: 1 });
+    expect(tally.find(r => r.route === 'audio')).toMatchObject({ runs: 1, cleared: 1, skipped: 1, seconds: 12, reasons: { 'skipped:audio-recent-refusal': 1 } });
+    expect(await routeTally(dir, 30, Date.now(), 'loop-y')).toMatchObject([{ route: 'audio', runs: 0, cleared: 0, skipped: 1 }]);
     expect((await routeTally(dir, 30, Date.now(), 'loop-x')).map(r => r.route).sort()).toEqual(['audio', 'grid']);
     // A log that cannot be written is counted (here the log path is a directory).
     const broken = await fs.mkdtemp(path.join(os.tmpdir(), 'cl-broken-'));

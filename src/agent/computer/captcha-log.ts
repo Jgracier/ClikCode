@@ -268,7 +268,7 @@ export async function captchaTally(stateDir: string, days = 30, now = Date.now()
   return [...byFamily.values()].sort((a, b) => b.runs - a.runs);
 }
 
-export interface RouteTally { route: string; runs: number; cleared: number; seconds: number; asks: number; reasons: Record<string, number> }
+export interface RouteTally { route: string; runs: number; cleared: number; skipped: number; seconds: number; asks: number; reasons: Record<string, number> }
 /** Per route (grid, audio): how often it was tried, cleared, the seconds and asks it took, and why the others failed. Records older than the
  * routes (before 2026-12-09) are not counted. */
 export async function routeTally(stateDir: string, days = 30, now = Date.now(), connector?: string): Promise<RouteTally[]> {
@@ -276,8 +276,13 @@ export async function routeTally(stateDir: string, days = 30, now = Date.now(), 
   for (const record of await recordsSince(stateDir, now - days * 86_400_000)) {
     if (connector && record.tab !== connector) continue;
     for (const route of record.routes ?? []) {
-      const tally = by.get(route.route) ?? { route: route.route, runs: 0, cleared: 0, seconds: 0, asks: 0, reasons: {} };
-      tally.runs++; tally.seconds += route.seconds; tally.asks += route.asks;
+      const tally = by.get(route.route) ?? { route: route.route, runs: 0, cleared: 0, skipped: 0, seconds: 0, asks: 0, reasons: {} };
+      if (route.outcome === 'skipped') tally.skipped++;
+      else {
+        tally.runs++;
+        tally.seconds += route.seconds;
+        tally.asks += route.asks;
+      }
       if (route.outcome === 'cleared') tally.cleared++;
       else { const key = `${route.outcome}:${route.reason ?? 'other'}`; tally.reasons[key] = (tally.reasons[key] ?? 0) + 1; }
       by.set(route.route, tally);
