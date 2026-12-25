@@ -255,7 +255,7 @@ describe('subsidized-only voters', () => {
         ...Array.from({ length: 8 }, (_, index) => ({ id: `extra-${index}`, vision: true, sources: [{ id: `provider-${index}`, access: 'free', status: 'serving', attempts7d: 10, successRate7d: 0.99 }] })),
       ],
     } as unknown as import('../../gateway/models.js').GatewayModelList;
-    expect(subsidizedVisionVoters(list)).toEqual(['gpt-4.1-mini', 'qwen4-35b-a3b', 'gemma-4-31b', 'new-free-vision', 'extra-0', 'extra-1']);
+    expect(subsidizedVisionVoters(list)).toEqual(['gpt-4.1-mini', 'qwen4-35b-a3b', 'gemma-4-31b', 'extra-0', 'extra-1', 'extra-2']);
   });
 
   it('ask subsidized-only, and a voter refused for want of a subsidized source sits out, counted; a spare answers in its place', async () => {
