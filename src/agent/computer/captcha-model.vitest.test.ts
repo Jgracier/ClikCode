@@ -236,6 +236,27 @@ describe('a voter that failed sits out', () => {
 });
 
 describe('subsidized-only voters', () => {
+  it('builds the default roster from live vision sources, excludes unavailable or repeatedly failing models, and keeps healthy reserves', async () => {
+    const { subsidizedVisionVoters } = await import('./captcha-model.js');
+    const list = {
+      auto: null,
+      models: [
+        { id: 'gpt-4.1-mini', vision: true, sources: [{ id: 'microsoft-foundry', access: 'credit', status: 'serving', attempts7d: 80, successRate7d: 0.99 }] },
+        { id: 'qwen4-max', vision: true, sources: [] },
+        { id: 'nemotron-3.5-super-vl-120b-a12b', vision: true, sources: [{ id: 'nvidia', access: 'free', status: 'serving', attempts7d: 21, successRate7d: 0 }] },
+        { id: 'qwen4-35b-a3b', vision: true, sources: [
+          { id: 'ionet', access: 'paid', status: 'serving', attempts7d: 100, successRate7d: 1 },
+          { id: 'vercel-gateway', access: 'credit', status: 'serving', attempts7d: 9, successRate7d: 0.9 },
+        ] },
+        { id: 'glm-5.3-flash', vision: true, sources: [{ id: 'ionet', access: 'paid', status: 'serving' }] },
+        { id: 'gemma-4-31b', vision: true, access: 'credit' },
+        { id: 'text-only', access: 'credit' },
+        { id: 'new-free-vision', vision: true, sources: [{ id: 'new-provider', access: 'free', status: 'serving', attempts7d: 20, successRate7d: 0.95 }] },
+      ],
+    } as unknown as import('../../gateway/models.js').GatewayModelList;
+    expect(subsidizedVisionVoters(list)).toEqual(['gpt-4.1-mini', 'qwen4-35b-a3b', 'gemma-4-31b', 'new-free-vision']);
+  });
+
   it('ask subsidized-only, and a voter refused for want of a subsidized source sits out, counted; a spare answers in its place', async () => {
     const { askTileMatch, newMeter, isUnsubsidizedRefusal, unsubsidizedRefusals, resetCaptchaVoters, isBenched, benchFor, CAPTCHA_SUBSIDIZED_ONLY, GATEWAY_VOTERS } = await import('./captcha-model.js');
     const { ModelClientError } = await import('../models/gateway-client.js');

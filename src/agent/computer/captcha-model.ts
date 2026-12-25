@@ -6,6 +6,7 @@
  * holds a puzzle up. */
 import { fallback, quiet, swallowed } from '../../runtime/lifecycle-log.js';
 import type { ImageInput, ModelClient } from '../model-client.js';
+import type { GatewayModelList } from '../../gateway/models.js';
 import { gatewayFeatureHeaders } from '../../gateway/feature-tag.js';
 
 // ── who is asked ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -100,14 +101,56 @@ export function parseVoterList(text: string, what = '--captcha-voters'): string[
   return names;
 }
 /** Which Gateway models vote, in order: CLIKCODE_CAPTCHA_GATEWAY_VOTERS (set by `--captcha-voters`; empty or `none`: no seats), else the
- * `captchaVoters` computer setting (empty: the built-in roster), else GATEWAY_VOTERS. */
+ * `captchaVoters` computer setting, else the current subsidized vision models from the Gateway catalog. */
 export async function gatewayVoterNames(stateDir?: string): Promise<{ names: string[]; from: 'option' | 'setting' | 'default' }> {
   const named = process.env[GATEWAY_VOTERS_ENV];
   if (named !== undefined) return { names: parseVoterList(named, GATEWAY_VOTERS_ENV), from: 'option' };
   const [{ computerTunable }, { stateDirectory }] = await Promise.all([import('./settings.js'), import('../../session/store/paths.js')]);
   const setting = (await computerTunable(stateDir ?? stateDirectory(), 'captchaVoters')).trim();
   if (setting) return { names: parseVoterList(setting, 'captchaVoters'), from: 'setting' };
-  return { names: [...GATEWAY_VOTERS], from: 'default' };
+  // The list is account-scoped and the available sources change as credit, free
+  // allowances and providers change. A hard-coded model can remain in /v1/models
+  // while no subsidized source can serve it; the spend guard then refuses every
+  // vote. Use the Gateway's current source inventory when it exposes one.
+  try {
+    const { gatewayModels } = await import('../../gateway/models.js');
+    const list = await gatewayModels({ subscriptions: true });
+    return { names: subsidizedVisionVoters(list, GATEWAY_VOTERS), from: 'default' };
+  } catch (error) {
+    // A Gateway catalog outage must not prevent the computer's own subscription
+    // voters from answering. No Gateway call is attempted without a fresh list.
+    quiet('agent/computer/captcha-model')(`Gateway voter catalog unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    return { names: [], from: 'default' };
+  }
+}
+
+const SUBSIDIZED_ACCESS = new Set(['subscription', 'free', 'credit']);
+const MIN_RELIABILITY_SAMPLE = 8;
+const MIN_RELIABILITY = 0.7;
+
+/** Current model IDs safe to ask as Gateway voters: vision-capable and with a
+ * currently serving credit, subscription or free source. Persisted 7-day
+ * provider health excludes a source that has repeatedly failed, while small
+ * samples remain eligible so a newly available model can be tried. Preferred
+ * models keep their measured order; other currently safe models are reserves. */
+export function subsidizedVisionVoters(list: GatewayModelList, preferred: readonly string[] = GATEWAY_VOTERS): string[] {
+  const models = list.models.filter(model => model.vision === true);
+  const usable = new Map<string, { score: number; attempts: number }>();
+  for (const model of models) {
+    if (model.sources) {
+      const sources = model.sources.filter(source => SUBSIDIZED_ACCESS.has(source.access) && source.status === 'serving' && !IGNORED_PROVIDERS.includes(source.id as typeof IGNORED_PROVIDERS[number])
+        && (source.attempts7d === undefined || source.attempts7d < MIN_RELIABILITY_SAMPLE || (source.successRate7d ?? 0) >= MIN_RELIABILITY));
+      if (!sources.length) continue;
+      usable.set(model.id, { score: Math.max(...sources.map(source => source.successRate7d ?? -1)), attempts: Math.max(...sources.map(source => source.attempts7d ?? 0)) });
+    } else if (model.access && SUBSIDIZED_ACCESS.has(model.access)) {
+      usable.set(model.id, { score: -1, attempts: 0 });
+    }
+  }
+  const ordered = [...preferred.filter(id => usable.has(id))];
+  const seen = new Set(ordered);
+  const reserves = [...usable.entries()].filter(([id]) => !seen.has(id))
+    .sort((a, b) => b[1].score - a[1].score || b[1].attempts - a[1].attempts || a[0].localeCompare(b[0]));
+  return [...ordered, ...reserves.map(([id]) => id)];
 }
 export interface VoterCheck { seated: string[]; unavailable: Array<{ name: string; why: string }>; unchecked?: boolean }
 /** Holds voter names to what the Gateway lists: a name it does not list is reported, never seated silently. With no list at hand
