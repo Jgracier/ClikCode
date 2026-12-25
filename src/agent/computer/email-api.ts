@@ -10,6 +10,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { claimMessage, isClaimed } from './email-consumed.js';
 import { vendorOf } from './parking.js';
+import { anchorsOf, fromMatches, hrefsOf, htmlToText, senderMatch, subjectMatches, textLinksOf, type MailAnchor } from './mail-extract.js';
 import { profileEmail } from './profiles.js';
 import { identitySecretName, readIdentitySecret, readNamedSecret, saveIdentitySecret, deleteNamedSecret, namedSecretNames, savedLoginsForSite, CredentialError, UnreadableSecretError } from './credential-vault.js';
 import { sleep } from '../../runtime/sleep.js';
@@ -235,7 +236,6 @@ export async function emailHealth(stateDir: string, options: { address?: string;
 }
 
 interface FoundEmail { id: string; from: string; subject: string; text: string; links: string[]; /** The same links with their text, for choosing among them. */ anchors?: MailAnchor[]; receivedAt: number; /** The mailbox it was found in. */ mailbox?: string }
-interface MailAnchor { href: string; text: string; button?: boolean; image?: boolean }
 type Part = { mimeType?: string; body?: { data?: string }; parts?: Part[] };
 const decode = (data?: string): string => (data ? Buffer.from(data, 'base64url').toString('utf8') : '');
 function collect(part: Part | undefined, kind: string, out: string[] = []): string[] {
@@ -244,13 +244,6 @@ function collect(part: Part | undefined, kind: string, out: string[] = []): stri
   for (const child of part.parts ?? []) collect(child, kind, out);
   return out;
 }
-function htmlToText(html: string): string {
-  return html.replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
-}
-/** An href's value, quoted or not: Twilio's reset button is `href=https://...` with no quotes, and reading only quoted values left
- * every agent with the support-docs link alone (the reset "had no link"). */
-const HREF = /href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))/gi;
-const hrefValue = (m: RegExpMatchArray): string => (m[1] ?? m[2] ?? m[3] ?? '').replace(/&amp;/g, '&');
 
 /** Text with a stylesheet dumped into it removed. Simple Fatoora's plain part opens with 2 KB of its HTML's CSS rules
  * (`.dark-card { background-color: #111827 !important; }`): the words "code" and "verify" fell past the first 300 characters
@@ -272,50 +265,12 @@ export function mailText(plain: string, html: string): string {
   return own.length >= 40 || own.length >= fromHtml.length ? own || fromHtml : fromHtml;
 }
 
-function hrefs(html: string): string[] {
-  return [...html.matchAll(HREF)].map(hrefValue).filter(href => /^https?:/.test(href));
-}
-
-/** The links a plain-text part spells out ("Reset your password ( https://... )"); plain http too: Insiteful's confirm link is an
- * http:// click-tracking link, and dropping it left a verification mail with no link. */
-function textLinks(plain: string): string[] {
-  return [...plain.matchAll(/https?:\/\/[^\s<>()"']+/g)].map(m => m[0].replace(/[.,;:!?]+$/, ''));
-}
-
-function anchors(html: string): MailAnchor[] {
-  return [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].flatMap(m => {
-    const found = [...m[1]!.matchAll(HREF)][0];
-    const href = found ? hrefValue(found) : undefined;
-    if (!href || !/^https?:/.test(href)) return [];
-    const text = htmlToText(m[2]!.replace(/<img\b[^>]*alt\s*=\s*["']([^"']*)["'][^>]*>/gi, ' $1 '));
-    return [{ href, text, ...(/button|btn|padding\s*:\s*\d|border-radius|background(?:-color)?\s*:/i.test(m[1]!) ? { button: true } : {}), ...(/<img\b/i.test(m[2]!) && !htmlToText(m[2]!.replace(/<img\b[^>]*>/gi, '')) ? { image: true } : {}) }];
-  });
-}
-
 export class EmailAmbiguous extends Error {}
 
 /** Newsletters and promotions: never the wanted message, and not counted as "the email that arrived". */
 /** "sale" only as a word (not wholesale, resale), and no "view in browser": real code and verification mails carry that footer too. */
 export const MARKETING = /newsletter|webinar|new features|what'?s new|\bpromo(?:tion(?:al)?)?s?\b|% off|\bsale\b|digest|unsubscribe from (?:these|all)/i;
 const isMarketing = (mail: Pick<FoundEmail, 'subject' | 'text'>): boolean => MARKETING.test(mail.subject) || MARKETING.test(mail.text.slice(0, 200));
-
-/** The start of the body that names the vendor: 400 characters, or 1500 when `widen` (a lone email after the request, sent by an unrelated mail service). */
-const BODY_START = 400;
-const BODY_START_WIDE = 1500;
-
-/** Does this email belong to `site`? Sender domain or display name, else the subject, else the start of the body. Returns the strongest tier (0 = no). */
-export function senderMatch(mail: Pick<FoundEmail, 'from' | 'subject' | 'text'>, site: string, options: { widen?: boolean; brands?: readonly string[] } = {}): { tier: 0 | 1 | 2 | 3; domain: string } {
-  const forms = [...new Set([vendorOf(site), ...(options.brands ?? [])].flatMap(name => [name, name.replace(/[-\s]+/g, ''), name.replace(/-/g, ' ')]))].filter(form => form.length >= 3 && form !== 'unknown');
-  const from = mail.from.toLowerCase();
-  const domain = /@([^>\s]+)/.exec(from)?.[1] ?? '';
-  const display = from.replace(/<.*$/, '');
-  const flat = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
-  const inDomain = forms.some(form => domain.replace(/[^a-z0-9]/g, '').includes(form.replace(/[^a-z0-9]/g, '')));
-  if (inDomain || forms.some(form => flat(display).includes(flat(form)))) return { tier: 1, domain };
-  if (forms.some(form => flat(mail.subject).includes(flat(form)))) return { tier: 2, domain };
-  if (forms.some(form => flat(mail.text.slice(0, options.widen ? BODY_START_WIDE : BODY_START)).includes(flat(form)))) return { tier: 3, domain };
-  return { tier: 0, domain };
-}
 
 /** The site's brand as its page names it (title, og:site_name), for a vendor whose mail comes from another host than its site:
  * dawnacademy.com is titled "Agilix Dawn" and mails from agilixdawn.com. A name counts only when it shares a word with the
@@ -324,21 +279,6 @@ export function siteBrands(names: readonly string[], site: string): string[] {
   const host = vendorOf(site).replace(/-/g, '');
   return [...new Set(names.flatMap(name => name.split(/\s+[|\u2013\u2014:\u00b7-]\s+/)).map(part => part.trim().toLowerCase())
     .filter(part => part.length <= 40 && part.split(/\s+/).length <= 4 && part.split(/[^a-z0-9]+/).some(word => word.length >= 4 && host.includes(word))))];
-}
-
-const letters = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-/** Does the sender header fit what was asked: a part of the sender's name or address, spaces and punctuation ignored, so "Diginius"
- * fits "Diginius Insight <noreply@diginiusinsight.com>". */
-export function fromMatches(header: string, from: string | undefined): boolean {
-  if (!from) return true;
-  const want = letters(from);
-  return !want || letters(header).includes(want);
-}
-/** Every word asked for is in the subject (any case, any order). */
-export function subjectMatches(subject: string, words: string | undefined): boolean {
-  if (!words) return true;
-  const have = letters(subject);
-  return words.split(/\s+/).map(letters).filter(Boolean).every(word => have.includes(word));
 }
 
 /**
@@ -396,7 +336,7 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
             const header = (name: string): string => message.payload?.headers?.find(h => h.name.toLowerCase() === name)?.value ?? '';
             const html = collect(message.payload, 'text/html').join('\n');
             const plain = collect(message.payload, 'text/plain').join('\n');
-            const mail: FoundEmail = { id, from: header('from'), subject: header('subject'), text: mailText(plain, html), links: [...new Set([...hrefs(html), ...textLinks(plain)])], anchors: anchors(html), receivedAt: Number(message.internalDate ?? 0), mailbox: address };
+            const mail: FoundEmail = { id, from: header('from'), subject: header('subject'), text: mailText(plain, html), links: [...new Set([...hrefsOf(html), ...textLinksOf(plain)])], anchors: anchorsOf(html), receivedAt: Number(message.internalDate ?? 0), mailbox: address };
             found.push(mail);
             remember(claimId, mail);
           }));
@@ -411,7 +351,7 @@ export async function waitForEmail(stateDir: string, query: { address?: string; 
         // A vendor that sends through an unrelated mail service names itself only deeper in the body: look further
         // there when this is the only real (non-marketing) email that arrived since the request.
         const widen = found.filter(mail => !isMarketing(mail)).length === 1;
-        const scored = found.map(mail => ({ mail, ...senderMatch(mail, query.site!, { widen, brands: query.brands }) })).filter(item => item.tier > 0);
+        const scored = found.map(mail => ({ mail, ...senderMatch(mail, [vendorOf(query.site!), ...(query.brands ?? [])], { widen }) })).filter(item => item.tier > 0);
         const best = Math.min(...scored.map(item => item.tier), 9);
         found = scored.filter(item => item.tier === best).map(item => item.mail);
         // Two different senders both fit this site: that is another agent's mail or a lookalike, and a guess here types a wrong code.

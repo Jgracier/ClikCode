@@ -1,3 +1,5 @@
+import { senderMatch } from './mail-extract.js';
+import { vendorOf } from './parking.js';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -9,7 +11,7 @@ vi.mock('./credential-vault.js', async original => {
   const actual = await original<typeof import('./credential-vault.js')>();
   return { ...actual, readNamedSecret: vi.fn(actual.readNamedSecret) };
 });
-import { MARKETING, senderMatch, disconnectEmail, emailHealth, EMAIL_TOKEN_SECRET, EMAIL_CLIENT_SECRET, emailConnected, emailStatus, startConsent, waitForEmail, type GoogleEndpoints } from './email-api.js';
+import { MARKETING, disconnectEmail, emailHealth, EMAIL_TOKEN_SECRET, EMAIL_CLIENT_SECRET, emailConnected, emailStatus, startConsent, waitForEmail, type GoogleEndpoints } from './email-api.js';
 import { saveNamedSecret } from './credential-vault.js';
 import { verificationCode } from './mail-extract.js';
 import { saveProfile } from './profiles.js';
@@ -137,9 +139,9 @@ describe('sender matching for a vendor that mails through an unrelated service',
   const mail = { from: 'Accounts <bounce@mail.sendgrid-esp.net>', subject: 'Your code', text: body };
   it('misses a vendor named only past the first 400 characters, unless widened', () => {
     expect(body.indexOf('Who Hosts This')).toBeGreaterThan(400);
-    expect(senderMatch(mail, 'https://who-hosts-this.com/account').tier).toBe(0);
-    expect(senderMatch(mail, 'https://who-hosts-this.com/account', { widen: true }).tier).toBe(3);
-    expect(senderMatch({ ...mail, text: 'x'.repeat(1600) + ' Who Hosts This' }, 'https://who-hosts-this.com/', { widen: true }).tier).toBe(0);
+    expect(senderMatch(mail, [vendorOf('https://who-hosts-this.com/account')]).tier).toBe(0);
+    expect(senderMatch(mail, [vendorOf('https://who-hosts-this.com/account')], { widen: true }).tier).toBe(3);
+    expect(senderMatch({ ...mail, text: 'x'.repeat(1600) + ' Who Hosts This' }, [vendorOf('https://who-hosts-this.com/')], { widen: true }).tier).toBe(0);
   });
 
   it('widens only when one real email arrived: a lone one is taken, two are not guessed between', async () => {

@@ -3,11 +3,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EMAIL_CLIENT_SECRET, senderMatch, startConsent, type GoogleEndpoints } from './email-api.js';
+import { EMAIL_CLIENT_SECRET, startConsent, type GoogleEndpoints } from './email-api.js';
 import { codeFromMailbox, emailedCode, emailedPassword, passwordFromMailbox, holdForEmail, looksLikeCodeEmail, looksLikeLinkEmail } from './email-code.js';
-import { emailVerificationCode, verificationCode } from './mail-extract.js';
+import { emailVerificationCode, senderMatch, verificationCode } from './mail-extract.js';
 import { saveNamedSecret } from './credential-vault.js';
-import { Parked } from './parking.js';
+import { Parked, vendorOf } from './parking.js';
 import { listTasks } from './work-queue.js';
 
 let dir: string;
@@ -53,16 +53,16 @@ const fast = { passMs: 250, pollMs: 40 };
 
 describe('which email belongs to a site', () => {
   it('matches the sender domain or name first, then the subject, then the start of the body', () => {
-    expect(senderMatch({ from: 'Acme <no-reply@mail.acme.io>', subject: 'x', text: 'x' }, 'https://app.acme.io/signup').tier).toBe(1);
-    expect(senderMatch({ from: 'Acme Team <hello@sendgrid.net>', subject: 'x', text: 'x' }, 'https://acme.io').tier).toBe(1);
-    expect(senderMatch({ from: 'noreply@sendgrid.net', subject: 'Your Acme code', text: 'x' }, 'https://acme.io').tier).toBe(2);
-    expect(senderMatch({ from: 'noreply@sendgrid.net', subject: 'Code', text: 'Welcome to Acme. Your code is 123456' }, 'https://acme.io').tier).toBe(3);
-    expect(senderMatch({ from: 'noreply@other.com', subject: 'Code', text: 'Your code is 123456' }, 'https://acme.io').tier).toBe(0);
-    expect(senderMatch({ from: 'Pipe <a@pipedrive.com>', subject: '', text: '' }, 'https://oauth.pipedrive.com/x').tier).toBe(1);
+    expect(senderMatch({ from: 'Acme <no-reply@mail.acme.io>', subject: 'x', text: 'x' }, [vendorOf('https://app.acme.io/signup')]).tier).toBe(1);
+    expect(senderMatch({ from: 'Acme Team <hello@sendgrid.net>', subject: 'x', text: 'x' }, [vendorOf('https://acme.io')]).tier).toBe(1);
+    expect(senderMatch({ from: 'noreply@sendgrid.net', subject: 'Your Acme code', text: 'x' }, [vendorOf('https://acme.io')]).tier).toBe(2);
+    expect(senderMatch({ from: 'noreply@sendgrid.net', subject: 'Code', text: 'Welcome to Acme. Your code is 123456' }, [vendorOf('https://acme.io')]).tier).toBe(3);
+    expect(senderMatch({ from: 'noreply@other.com', subject: 'Code', text: 'Your code is 123456' }, [vendorOf('https://acme.io')]).tier).toBe(0);
+    expect(senderMatch({ from: 'Pipe <a@pipedrive.com>', subject: '', text: '' }, [vendorOf('https://oauth.pipedrive.com/x')]).tier).toBe(1);
     // A brand the page names: dawnacademy.com's mail comes from agilixdawn.com.
     const dawn = { from: 'Dawn <no-reply@agilixdawn.com>', subject: 'Create Dawn Website', text: 'x' };
-    expect(senderMatch(dawn, 'https://dawnacademy.com/').tier).toBe(0);
-    expect(senderMatch(dawn, 'https://dawnacademy.com/', { brands: ['agilix dawn'] }).tier).toBe(1);
+    expect(senderMatch(dawn, [vendorOf('https://dawnacademy.com/')]).tier).toBe(0);
+    expect(senderMatch(dawn, [vendorOf('https://dawnacademy.com/'), 'agilix dawn']).tier).toBe(1);
   });
 });
 
