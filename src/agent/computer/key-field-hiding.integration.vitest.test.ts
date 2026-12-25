@@ -16,11 +16,11 @@ it.skipIf(SMOKE)('hides a key shown in a plain, read-only or labelled text box o
       <label>Your API key <input type="text" value="${SHORT}"></label>
       <label>Token <input readonly value="${PLAIN}"></label>
       <div>Secret</div><textarea>${PLAIN}2</textarea>
-      <label>Display name <input value="Justin Gracier"></label>`);
+      <label>Display name <input value="Jane Doe"></label>`);
     const result = await observeComputerPage(page, false);
     expect(result.output).not.toContain(SHORT);
     expect(result.output).not.toContain(PLAIN);
-    expect(result.output).toContain('Justin Gracier');
+    expect(result.output).toContain('Jane Doe');
     const found = await observeComputerPage(page, false, false, 'API key');
     expect(found.output).not.toContain(SHORT);
   } finally {

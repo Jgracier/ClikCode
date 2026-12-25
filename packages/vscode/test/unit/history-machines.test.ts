@@ -9,7 +9,7 @@ const chat = (id: string, title = id) => ({ id, title });
 describe('machine hues', () => {
   it('are one of three classes, the same for a machine every time', () => {
     expect(MACHINE_HUE_CLASSES).toHaveLength(3);
-    for (const id of ['a', 'b', 'c', 'cmsno83c9002h1fkobd3qxpo2']) {
+    for (const id of ['a', 'b', 'c', 'machine-id-x']) {
       expect(MACHINE_HUE_CLASSES).toContain(machineHueClass(id));
       expect(machineHueClass(id)).toBe(machineHueClass(id));
     }

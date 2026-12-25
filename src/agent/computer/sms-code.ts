@@ -143,7 +143,7 @@ export function applyTwilioSetting(current: TwilioSms | undefined, setting: stri
   const change = /^(add|remove):(.*)$/i.exec(setting);
   if (change) {
     const number = change[2]!.trim();
-    if (!TWILIO_NUMBER.test(number)) throw new Error('Give the number as +<country><number>: clikcode computer sms twilio:add:+15555550102');
+    if (!TWILIO_NUMBER.test(number)) throw new Error('Give the number as +<country><number>: clikcode computer sms twilio:add:+15555550101');
     if (!current) throw new Error('Set the sign-up number first: clikcode computer sms twilio:+<number>:<account sid>');
     const others = (current.others ?? []).filter(n => n !== number && n !== current.number);
     if (change[1]!.toLowerCase() === 'add' && number !== current.number) others.push(number);

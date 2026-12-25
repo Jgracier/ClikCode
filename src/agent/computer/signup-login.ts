@@ -153,7 +153,7 @@ export async function settleSignup(stateDir: string, page: Page): Promise<string
 /** The address an unattended sign-up uses. With an agent mail domain set (`clikcode computer agent-mail <domain>`, a domain whose every address
  * is the agent's own inbox) it is `<site>-<4 hex>@<domain>`: the site's name and a short code of the site and profile email, so the same vendor
  * always gets the same address, whichever run signs up or recovers the account, and the saved login holds it. With none it is a plus-address
- * of the profile email tagged with the site's name (justin+adyen@clikdeploy.com), read from the same mailbox. An address that already
+ * of the profile email tagged with the site's name (owner+adyen@example.com), read from the same mailbox. An address that already
  * carries a tag is kept as it is. */
 export function plusAddress(email: string, url: string, agentDomain?: string): string {
   const at = email.lastIndexOf('@');

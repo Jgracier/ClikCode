@@ -117,11 +117,11 @@ describe('profiles', () => {
   it('are kept encrypted, merged by label, corrected in place, and removed', async () => {
     stateDir = await mkdtemp(join(tmpdir(), 'clikcode-profiles-'));
     const first = await saveProfile(stateDir, { label: 'Personal', fields: { given_name: 'Ada', phone: '(719) 555-0123' } });
-    await saveProfile(stateDir, { label: 'personal', fields: { city: 'Calhan', state: ' ' } });
+    await saveProfile(stateDir, { label: 'personal', fields: { city: 'Fairview', state: ' ' } });
     await saveProfile(stateDir, { label: 'Company', fields: { organization: 'Lovelace Ltd' } });
     const all = await listProfiles(stateDir);
     expect(all.map(profile => profile.label)).toEqual(['Company', 'Personal']);
-    expect(all.find(profile => profile.id === first.id)!.fields).toEqual({ given_name: 'Ada', phone: '+17195550123', city: 'Calhan' });
+    expect(all.find(profile => profile.id === first.id)!.fields).toEqual({ given_name: 'Ada', phone: '+17195550123', city: 'Fairview' });
     await saveProfile(stateDir, { id: first.id, fields: { phone: '719 555 9999' } });
     expect((await listProfiles(stateDir)).find(profile => profile.id === first.id)!.fields.phone).toBe('+17195559999');
     await expect(saveProfile(stateDir, { fields: { password: 'x' } })).rejects.toThrow('Unknown profile field');
@@ -290,10 +290,10 @@ describe('defaultProfile: no label never means a second profile', () => {
     stateDir = await mkdtemp(join(tmpdir(), 'clikcode-profiles-'));
     await saveProfile(stateDir, { label: 'ClikDeploy admin', fields: { email: 'admin@clikdeploy.test' } });
     await saveProfile(stateDir, { label: 'Personal', fields: { email: 'me@example.test' } });
-    await saveProfile(stateDir, { fields: { city: 'Calhan' } });
+    await saveProfile(stateDir, { fields: { city: 'Fairview' } });
     const all = await listProfiles(stateDir);
     expect(all.map(profile => profile.label)).toEqual(['ClikDeploy admin', 'Personal']);
-    expect(all.find(profile => profile.label === 'Personal')?.fields).toMatchObject({ email: 'me@example.test', city: 'Calhan' });
+    expect(all.find(profile => profile.label === 'Personal')?.fields).toMatchObject({ email: 'me@example.test', city: 'Fairview' });
     expect(all.find(profile => profile.label === 'ClikDeploy admin')?.fields).toEqual({ email: 'admin@clikdeploy.test' });
   });
 });

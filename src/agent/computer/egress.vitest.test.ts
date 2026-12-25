@@ -16,9 +16,9 @@ afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }); });
 describe('egress setting', () => {
   it('is home alone until one is added; home is always first and never stored', async () => {
     expect(await egressList(dir)).toEqual([{ name: 'home' }]);
-    await addEgress(dir, { name: 'prod', ssh: 'prod-host-direct' });
+    await addEgress(dir, { name: 'prod', ssh: 'prod-direct' });
     await addEgress(dir, { name: 'phone', proxy: 'socks5://100.64.0.9:1080/' });
-    expect(await egressList(dir)).toEqual([{ name: 'home' }, { name: 'prod', ssh: 'prod-host-direct' }, { name: 'phone', proxy: 'socks5://100.64.0.9:1080' }]);
+    expect(await egressList(dir)).toEqual([{ name: 'home' }, { name: 'prod', ssh: 'prod-direct' }, { name: 'phone', proxy: 'socks5://100.64.0.9:1080' }]);
     // The same name again replaces it in place.
     await addEgress(dir, { name: 'prod', ssh: 'root@203.0.113.10' });
     expect((await egressSetting(dir)).map(e => e.ssh ?? e.proxy)).toEqual(['root@203.0.113.10', 'socks5://100.64.0.9:1080']);
@@ -90,14 +90,14 @@ describe('ssh tunnel manager', () => {
     const f = tunnelFakes();
     const tunnels = new TunnelManager(f.deps);
     expect(f.spawned).toHaveLength(0);
-    const [a, b] = await Promise.all([tunnels.ensure('prod-host-direct'), tunnels.ensure('prod-host-direct')]);
+    const [a, b] = await Promise.all([tunnels.ensure('prod-direct'), tunnels.ensure('prod-direct')]);
     expect(a).toBe(40_000);
     expect(b).toBe(a);
-    expect(await tunnels.ensure('prod-host-direct')).toBe(a);
+    expect(await tunnels.ensure('prod-direct')).toBe(a);
     expect(f.spawned).toHaveLength(1);
     expect(f.spawned[0]!.command).toBe('ssh');
-    expect(f.spawned[0]!.args).toEqual(sshTunnelArgs(40_000, 'prod-host-direct'));
-    expect(f.spawned[0]!.args).toEqual(['-N', '-D', '127.0.0.1:40000', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-o', 'BatchMode=yes', '--', 'prod-host-direct']);
+    expect(f.spawned[0]!.args).toEqual(sshTunnelArgs(40_000, 'prod-direct'));
+    expect(f.spawned[0]!.args).toEqual(['-N', '-D', '127.0.0.1:40000', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-o', 'BatchMode=yes', '--', 'prod-direct']);
   });
 
   it('starts a new tunnel when the old one died', async () => {
@@ -190,10 +190,10 @@ describe('reading a page through an egress', () => {
     await addEgress(dir, { name: 'broken', ssh: 'nowhere' });
     const tunnels = { ensure: async (target: string) => { if (target === 'nowhere') throw new Error('The ssh tunnel to nowhere ended before it was ready.'); return 41_000; } };
     const seen: Array<string | undefined> = [];
-    const results = await checkEgress(dir, { tunnels, fetch: async server => { seen.push(server); return server ? '203.0.113.10\n' : '203.0.113.11'; } });
+    const results = await checkEgress(dir, { tunnels, fetch: async server => { seen.push(server); return server ? '203.0.113.10\n' : '198.51.100.7'; } });
     expect(seen).toEqual([undefined, 'socks5://127.0.0.1:41000']);
     expect(results.map(({ ms: _ms, ...row }) => row)).toEqual([
-      { name: 'home', via: 'this computer\'s own connection', ok: true, ip: '203.0.113.11' },
+      { name: 'home', via: 'this computer\'s own connection', ok: true, ip: '198.51.100.7' },
       { name: 'prod', via: 'ssh prod-host', ok: true, ip: '203.0.113.10' },
       { name: 'broken', via: 'ssh nowhere', ok: false, error: 'The ssh tunnel to nowhere ended before it was ready.' },
     ]);

@@ -39,7 +39,7 @@ it('recognizes an account ID, email and password form from the fields actually o
 });
 
 it('lists the buttons and links by name so the agent can press one or ask which, without naming any account', async () => {
-  const names = ['Sign in using root user email', 'Sign in as IAM user', 'Justin Gracier justin@example.com', 'Privacy', '', 'Use another account', 'Sign in using root user email', 'x'.repeat(80)];
+  const names = ['Sign in using root user email', 'Sign in as IAM user', 'Jane Doe jane@example.com', 'Privacy', '', 'Use another account', 'Sign in using root user email', 'x'.repeat(80)];
   const page = { locator: () => ({ evaluateAll: async (callback: (nodes: unknown[]) => unknown) => callback(names.map(innerText => ({ innerText, getAttribute: () => null }))) }) } as unknown as Page;
   const controls = await pageControls(page);
   expect(controls).toEqual(['Sign in using root user email', 'Sign in as IAM user', 'Privacy', 'Use another account']);
@@ -47,7 +47,7 @@ it('lists the buttons and links by name so the agent can press one or ask which,
   expect(summary).toContain('Sign in as IAM user');
   expect(summary).toContain('ask_user');
   expect(summary).toContain('picks one');
-  expect(summary).not.toContain('justin@example.com');
+  expect(summary).not.toContain('jane@example.com');
   expect(loginFieldSummary('https://example.com', [])).not.toContain('Buttons and links');
 });
 

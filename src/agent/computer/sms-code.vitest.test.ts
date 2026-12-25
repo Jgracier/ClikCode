@@ -64,8 +64,8 @@ describe('a Twilio number as the sign-up phone', () => {
   it('is kept as number and account, and refuses anything else', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-sms-'));
     await expect(setTwilioSms(dir, { number: '5555550101', account: AC })).rejects.toThrow(/\+<country>/);
-    await setTwilioSms(dir, { number: '+15555550101', account: AC });
-    expect(await twilioSms(dir)).toEqual({ number: '+15555550101', account: AC });
+    await setTwilioSms(dir, { number: '+15555550102', account: AC });
+    expect(await twilioSms(dir)).toEqual({ number: '+15555550102', account: AC });
     await setTwilioSms(dir, undefined);
     expect(await twilioSms(dir)).toBeUndefined();
   });
@@ -74,24 +74,24 @@ describe('a Twilio number as the sign-up phone', () => {
     const now = Math.floor(Date.now() / 1000);
     let asked = '';
     const fetcher = (async (url: string) => { asked = url; return new Response(JSON.stringify({ messages: [
-      { direction: 'outbound-api', from: '+15555550101', body: 'Your code is 999999', date_sent: new Date(now * 1000).toUTCString() },
+      { direction: 'outbound-api', from: '+15555550102', body: 'Your code is 999999', date_sent: new Date(now * 1000).toUTCString() },
       { direction: 'inbound', from: '22395', body: 'Your Twilio code is 305614', date_sent: new Date(now * 1000).toUTCString() },
       { direction: 'inbound', from: '12345', body: 'Old code 111111', date_sent: new Date((now - 3600) * 1000).toUTCString() },
     ] }), { status: 200 }); }) as unknown as typeof fetch;
-    const got = await askTwilio(dir, { number: '+15555550101', account: AC }, now - 60, undefined, fetcher, { sid: 'SKtest', key: 'secret' });
+    const got = await askTwilio(dir, { number: '+15555550102', account: AC }, now - 60, undefined, fetcher, { sid: 'SKtest', key: 'secret' });
     if ('error' in got) throw new Error(got.error);
-    expect(asked).toContain('To=%2B15555550101');
+    expect(asked).toContain('To=%2B15555550102');
     expect(codeFromRows(got.rows)).toMatchObject({ code: '305614', from: '22395' });
     // Every number of the account is read: the sign-up number and the ones in other countries.
     const toNumbers: string[] = [];
-    const both = await askTwilio(dir, { number: '+15555550101', account: AC, others: ['+15555550102'] }, now - 60, undefined, (async (url: string) => { toNumbers.push(new URL(url).searchParams.get('To')!); return new Response(JSON.stringify({ messages: [] }), { status: 200 }); }) as unknown as typeof fetch, { sid: 'SKtest', key: 'secret' });
+    const both = await askTwilio(dir, { number: '+15555550102', account: AC, others: ['+15555550101'] }, now - 60, undefined, (async (url: string) => { toNumbers.push(new URL(url).searchParams.get('To')!); return new Response(JSON.stringify({ messages: [] }), { status: 200 }); }) as unknown as typeof fetch, { sid: 'SKtest', key: 'secret' });
     expect('error' in both).toBe(false);
-    expect(toNumbers).toEqual(['+15555550101', '+15555550102']);
+    expect(toNumbers).toEqual(['+15555550102', '+15555550101']);
   });
   it('waits on the Twilio number and the Mac together: a code on either is found, a Mac that cannot be read does not stop it', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-sms-'));
     await setSmsSource(dir, 'user@imac');
-    await setTwilioSms(dir, { number: '+15555550101', account: AC });
+    await setTwilioSms(dir, { number: '+15555550102', account: AC });
     const at = Math.floor(Date.now() / 1000);
     const viaTwilio = await waitForTextedCode(dir, { since: Date.now(), seconds: 5, sleep: async () => undefined, ask: async () => ({ error: 'The Mac is asleep' }), askTwilio: async () => ({ rows: `${at}\u001f22395\u001fYour code is 482913` }) });
     expect(viaTwilio).toMatchObject({ code: '482913' });
@@ -106,7 +106,7 @@ it('does not wait for a hung Mac when Twilio already has the code', async () => 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-sms-'));
   onTestFinished(() => fs.rm(dir, { recursive: true, force: true }));
   await setSmsSource(dir, 'user@mac');
-  await setTwilioSms(dir, { number: '+15555550101', account: 'AC' + 'a'.repeat(32) });
+  await setTwilioSms(dir, { number: '+15555550102', account: 'AC' + 'a'.repeat(32) });
   let macSignal: AbortSignal | undefined;
   const at = Math.floor(Date.now() / 1000);
   const result = await waitForTextedCode(dir, { since: Date.now(), ask: async (_target, _since, signal) => { macSignal = signal; return new Promise(() => undefined); }, askTwilio: async () => ({ rows: `${at}\u001f22395\u001fYour code is 482913` }) });
@@ -118,7 +118,7 @@ it('keeps polling Twilio while the Mac request remains hung', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clikcode-sms-'));
   onTestFinished(() => fs.rm(dir, { recursive: true, force: true }));
   await setSmsSource(dir, 'user@mac');
-  await setTwilioSms(dir, { number: '+15555550101', account: 'AC' + 'a'.repeat(32) });
+  await setTwilioSms(dir, { number: '+15555550102', account: 'AC' + 'a'.repeat(32) });
   let calls = 0;
   const at = Math.floor(Date.now() / 1000);
   const result = await waitForTextedCode(dir, { since: Date.now(), sleep: async () => undefined, ask: async () => new Promise(() => undefined), askTwilio: async () => ({ rows: ++calls < 3 ? '' : `${at}\u001f22395\u001fYour code is 482913` }) });
@@ -160,7 +160,7 @@ describe('a texted code is handed out once, and only a new one for this site', (
   });
   it('on the sign-up number, takes a text that does not name the site after the ones that do; on the Mac it never does', async () => {
     const dir = await setup();
-    await setTwilioSms(dir, { number: '+15555550101', account: `AC${'0'.repeat(32)}` });
+    await setTwilioSms(dir, { number: '+15555550102', account: `AC${'0'.repeat(32)}` });
     const at = Math.floor(Date.now() / 1000);
     const unnamed = row(at + 1, '22395', 'Your verification code is 818181');
     const twilio = await waitForTextedCode(dir, { since: Date.now(), site: 'https://app.acme.com/signup', sleep: async () => undefined, ask: async () => ({ rows: '' }), askTwilio: async () => ({ rows: unnamed }) });
@@ -181,7 +181,7 @@ describe('a texted code is handed out once, and only a new one for this site', (
   });
   it('reports a source error only when every source failed throughout', async () => {
     const dir = await setup();
-    await setTwilioSms(dir, { number: '+15555550101', account: `AC${'0'.repeat(32)}` });
+    await setTwilioSms(dir, { number: '+15555550102', account: `AC${'0'.repeat(32)}` });
     const allFailed = await waitForTextedCode(dir, { since: Date.now(), seconds: 5, sleep: () => new Promise(r => setTimeout(r, 100)), ask: async () => ({ error: 'The Mac is asleep' }), askTwilio: async () => ({ error: 'Twilio said 401' }) });
     expect(allFailed).toMatchObject({ error: expect.stringMatching(/Twilio said 401.*Mac is asleep|Mac is asleep.*Twilio said 401/) });
     const oneAnswered = await waitForTextedCode(dir, { since: Date.now(), seconds: 5, sleep: () => new Promise(r => setTimeout(r, 100)), ask: async () => ({ error: 'The Mac is asleep' }), askTwilio: async () => ({ rows: '' }) });
@@ -193,11 +193,11 @@ describe('changing the Twilio setting', () => {
   const AC = `AC${'1'.repeat(32)}`;
   it('keeps the other numbers when the sign-up number is set again, and adds and removes them', async () => {
     const { applyTwilioSetting } = await import('./sms-code.js');
-    const withCa = { number: '+15555550101', account: AC, others: ['+15555550102'] };
-    expect(applyTwilioSetting(withCa, `+17192490000:${AC}`)).toEqual({ number: '+17192490000', account: AC, others: ['+15555550102'] });
-    expect(applyTwilioSetting(withCa, `+17192490000:AC${'2'.repeat(32)}`)).toEqual({ number: '+17192490000', account: `AC${'2'.repeat(32)}` });
-    expect(applyTwilioSetting({ number: '+15555550101', account: AC }, 'add:+447700900123')).toEqual({ number: '+15555550101', account: AC, others: ['+447700900123'] });
-    expect(applyTwilioSetting(withCa, 'remove:+15555550102')).toEqual({ number: '+15555550101', account: AC });
+    const withCa = { number: '+15555550102', account: AC, others: ['+15555550101'] };
+    expect(applyTwilioSetting(withCa, `+15555550103:${AC}`)).toEqual({ number: '+15555550103', account: AC, others: ['+15555550101'] });
+    expect(applyTwilioSetting(withCa, `+15555550103:AC${'2'.repeat(32)}`)).toEqual({ number: '+15555550103', account: `AC${'2'.repeat(32)}` });
+    expect(applyTwilioSetting({ number: '+15555550102', account: AC }, 'add:+447700900123')).toEqual({ number: '+15555550102', account: AC, others: ['+447700900123'] });
+    expect(applyTwilioSetting(withCa, 'remove:+15555550101')).toEqual({ number: '+15555550102', account: AC });
     expect(applyTwilioSetting(withCa, 'off')).toBeUndefined();
     expect(() => applyTwilioSetting(undefined, 'add:+447700900123')).toThrow(/sign-up number first/);
   });

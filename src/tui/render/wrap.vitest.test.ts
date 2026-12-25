@@ -47,7 +47,7 @@ describe('a notice above the composer', () => {
 
 describe('hard-wrapped hyperlink targets', () => {
   it('keeps the full file target on every row, including streamed continuation rows', () => {
-    const path = '/home/osuser/projects/demo-artifacts/sftp-previews/clikdeploy-text-preview-demo.mp4';
+    const path = '/home/devuser/projects/demo-artifacts/sftp-previews/clikdeploy-text-preview-demo.mp4';
     const open = `\u001b]8;;file://${path}\u001b\\`;
     const close = '\u001b]8;;\u001b\\';
     const text = `${open}${path}${close} after`;

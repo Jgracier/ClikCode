@@ -414,9 +414,9 @@ describe('installing on a machine', () => {
 
   it('reads a Tailscale SSH policy refusal as a refused login, and names its reason', () => {
     // Exactly what ssh printed against a tailnet whose policy allows only root (2026-10-21).
-    const refused = { code: 255, stdout: '', stderr: 'tailscale: tailnet policy does not permit you to SSH as user "osuser"\nConnection closed by 100.93.159.116 port 22\n' };
+    const refused = { code: 255, stdout: '', stderr: 'tailscale: tailnet policy does not permit you to SSH as user "devuser"\nConnection closed by 100.93.159.116 port 22\n' };
     expect(sshFailure(refused)).toBe('auth');
-    expect(sshFailureMessage('box', refused)).toContain('tailnet policy does not permit you to SSH as user "osuser"');
+    expect(sshFailureMessage('box', refused)).toContain('tailnet policy does not permit you to SSH as user "devuser"');
     expect(sshFailureMessage('box', refused)).not.toContain('Connection closed');
   });
 

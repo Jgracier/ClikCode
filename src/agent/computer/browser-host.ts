@@ -127,7 +127,7 @@ export function profileNetLaunch(net: ProfileNet | undefined): { args: string[];
 
 /** WebRTC's own setting in the profile, written before its Chrome starts: on an egress it may send only what goes through the proxy,
  * so its STUN request cannot go straight out and report the home address. Chrome 149 ignores the --force-webrtc-ip-handling-policy
- * switch (measured 2026-11-24: the switch on the command line, "srflx:98.97.3.234" still reported); the preference is what Chrome's
+ * switch (measured 2026-11-24: the switch on the command line, "srflx:198.51.100.9" still reported); the preference is what Chrome's
  * privacy API and enterprise policy set. Home puts it back to Chrome's default. */
 export async function writeWebRtcPolicy(dir: string, onEgress: boolean): Promise<void> {
   const file = path.join(dir, 'Default', 'Preferences');

@@ -207,7 +207,7 @@ it('with no login saved before, the entry the sign-up made is removed when the a
 });
 
 it('an unattended sign-up address is a plus-address of the profile email tagged with the site, and a tagged address is kept', () => {
-  expect(plusAddress('user@example.com', 'https://authn-test.adyen.com/authn/ui/login')).toBe('justin+adyen@clikdeploy.com');
+  expect(plusAddress('owner@example.com', 'https://authn-test.adyen.com/authn/ui/login')).toBe('owner+adyen@example.com');
   expect(plusAddress('ada@gmail.com', 'https://www.example.co.uk/signup')).toBe('ada+example@gmail.com');
   expect(plusAddress('ada+mapbox@gmail.com', 'https://adyen.com/')).toBe('ada+mapbox@gmail.com');
   expect(plusAddress('ada@example.com', 'https://127.0.0.1:8443/signup')).toBe('ada@example.com');
@@ -216,13 +216,13 @@ it('an unattended sign-up address is a plus-address of the profile email tagged 
 });
 
 it('with an agent mail domain, a sign-up address is the site and a short code at that domain, the same every time, and the plus-address is the fallback', () => {
-  const a = plusAddress('user@example.com', 'https://authn-test.adyen.com/authn/ui/login', 'agents.clikdeploy.com');
-  expect(a).toMatch(/^adyen-[0-9a-f]{4}@agents\.clikdeploy\.com$/);
-  expect(plusAddress('user@example.com', 'https://www.adyen.com/signup', 'agents.clikdeploy.com')).toBe(a);
-  expect(plusAddress('other@clikdeploy.com', 'https://www.adyen.com/signup', 'agents.clikdeploy.com')).not.toBe(a);
-  expect(plusAddress('justin+x@clikdeploy.com', 'https://www.adyen.com/', 'Agents.ClikDeploy.com')).toMatch(/^adyen-[0-9a-f]{4}@agents\.clikdeploy\.com$/);
+  const a = plusAddress('owner@example.com', 'https://authn-test.adyen.com/authn/ui/login', 'agents.example.test');
+  expect(a).toMatch(/^adyen-[0-9a-f]{4}@agents\.example\.test$/);
+  expect(plusAddress('owner@example.com', 'https://www.adyen.com/signup', 'agents.example.test')).toBe(a);
+  expect(plusAddress('other@example.com', 'https://www.adyen.com/signup', 'agents.example.test')).not.toBe(a);
+  expect(plusAddress('owner+x@example.com', 'https://www.adyen.com/', 'Agents.Example.Test')).toMatch(/^adyen-[0-9a-f]{4}@agents\.example\.test$/);
   // An address with no site name (an IP) keeps the profile email; no domain set keeps the plus-address.
-  expect(plusAddress('user@example.com', 'https://127.0.0.1:8443/signup', 'agents.clikdeploy.com')).toBe('user@example.com');
-  expect(plusAddress('user@example.com', 'https://www.adyen.com/')).toBe('justin+adyen@clikdeploy.com');
-  expect(noAccountSignUp('https://login.acme.io/signin', 'user@example.com', 'agents.clikdeploy.com')).toContain(plusAddress('user@example.com', 'https://login.acme.io/', 'agents.clikdeploy.com'));
+  expect(plusAddress('owner@example.com', 'https://127.0.0.1:8443/signup', 'agents.example.test')).toBe('owner@example.com');
+  expect(plusAddress('owner@example.com', 'https://www.adyen.com/')).toBe('owner+adyen@example.com');
+  expect(noAccountSignUp('https://login.acme.io/signin', 'owner@example.com', 'agents.example.test')).toContain(plusAddress('owner@example.com', 'https://login.acme.io/', 'agents.example.test'));
 });

@@ -65,7 +65,7 @@ describe('post-login exploration', () => {
   it('keygrab signs in with Google, explores the account menu and captures a key', async () => {
     const site = fakeSite({
       // observed Snyk login texts
-      'https://vendor.example/': { text: 'Welcome back Log in with your last used login Continue with Google [email] Data hosting: SNYK-US-01 Log in with a different account | Forget this login', controls: ['Continue with Google user@example.com Data hosting: SNYK-US-01', 'Log in with a different account', 'Forget this login'], on: { 'Continue with Google user@example.com Data hosting: SNYK-US-01': 'https://accounts.google.com/chooser' } },
+      'https://vendor.example/': { text: 'Welcome back Log in with your last used login Continue with Google [email] Data hosting: SNYK-US-01 Log in with a different account | Forget this login', controls: ['Continue with Google owner@example.com Data hosting: SNYK-US-01', 'Log in with a different account', 'Forget this login'], on: { 'Continue with Google owner@example.com Data hosting: SNYK-US-01': 'https://accounts.google.com/chooser' } },
       'https://accounts.google.com/chooser': { text: 'Choose an account', controls: ['user@example.com'], on: { 'user@example.com': `${APP}/` } },
       [`${APP}/`]: home(), [`${APP}/#menu`]: menu,
       [`${APP}/settings`]: { text: 'Account settings', controls: [{ name: 'Auth Token', nav: true, href: `${APP}/settings/token` }] },
@@ -167,9 +167,9 @@ describe('post-login exploration', () => {
     const site = fakeSite({
       'https://vendor.example/': { text: 'Scan your web apps Get started for free Log in', controls: ['Get started for free', 'Log in'], on: { 'Log in': `${APP}/wizard`, 'Get started for free': `${APP}/wizard` } },
       // observed: the signed-in wizard of plus.probely.app
-      [`${APP}/wizard`]: { text: 'Snyk API & Web Dashboard Discovery Targets Findings Scans Settings Help Justin Getting started 1 Welcome Skip Next', controls: [{ name: 'Dashboard', nav: true }, { name: 'Settings', nav: true, href: `${APP}/settings` }, { name: 'Justin', leaf: true, menu: true }, 'Getting started', 'Skip', 'Next'], on: { Skip: `${APP}/targets`, Justin: `${APP}/wizard#menu` } },
-      [`${APP}/wizard#menu`]: { text: 'Justin Profile Account Log out', controls: [{ name: 'Justin', leaf: true, menu: true }, 'Profile', 'Account', 'Log out'], keys: { Escape: `${APP}/wizard` } },
-      [`${APP}/targets`]: { text: 'Targets', controls: [{ name: 'Settings', nav: true, href: `${APP}/settings` }, { name: 'Justin', leaf: true, menu: true }], on: { Justin: `${APP}/wizard#menu` } },
+      [`${APP}/wizard`]: { text: 'Snyk API & Web Dashboard Discovery Targets Findings Scans Settings Help Jane Getting started 1 Welcome Skip Next', controls: [{ name: 'Dashboard', nav: true }, { name: 'Settings', nav: true, href: `${APP}/settings` }, { name: 'Jane', leaf: true, menu: true }, 'Getting started', 'Skip', 'Next'], on: { Skip: `${APP}/targets`, Jane: `${APP}/wizard#menu` } },
+      [`${APP}/wizard#menu`]: { text: 'Jane Profile Account Log out', controls: [{ name: 'Jane', leaf: true, menu: true }, 'Profile', 'Account', 'Log out'], keys: { Escape: `${APP}/wizard` } },
+      [`${APP}/targets`]: { text: 'Targets', controls: [{ name: 'Settings', nav: true, href: `${APP}/settings` }, { name: 'Jane', leaf: true, menu: true }], on: { Jane: `${APP}/wizard#menu` } },
       [`${APP}/settings`]: { text: 'Settings Users API Keys', controls: [{ name: 'API Keys', nav: true, href: `${APP}/api-keys` }] },
       [`${APP}/api-keys`]: keyPage, [`${APP}/token/made`]: created,
     }, 'https://vendor.example/');

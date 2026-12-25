@@ -208,54 +208,54 @@ describe('vault writes and reads that survive each other', () => {
 describe('a secret is named by the identity it belongs to', () => {
   it('saves the same identity and kind twice as one entry holding the newer value', async () => {
     dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
-    await saveNamedSecret(dir, 'user@example.com/api-key', 'first-value', { vendor: 'acme', url: 'https://acme.example.com' });
-    await saveNamedSecret(dir, 'user@example.com/API-KEY', 'second-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    await saveNamedSecret(dir, 'owner@example.com/api-key', 'first-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    await saveNamedSecret(dir, 'Owner@Example.com/API-KEY', 'second-value', { vendor: 'acme', url: 'https://acme.example.com' });
     const names = await namedSecretInfo(dir);
-    expect(names.map((entry) => entry.name.toLowerCase()).filter((name) => name === 'user@example.com/api-key')).toEqual(['user@example.com/api-key']);
-    expect(await readNamedSecret(dir, 'user@example.com/api-key')).toBe('second-value');
+    expect(names.map((entry) => entry.name.toLowerCase()).filter((name) => name === 'owner@example.com/api-key')).toEqual(['owner@example.com/api-key']);
+    expect(await readNamedSecret(dir, 'owner@example.com/api-key')).toBe('second-value');
     // One file, not a twin: the name is the identity, so a second save is a rotation.
     expect(await readdir(join(dir, 'computer/vault/secrets'))).toHaveLength(1);
   });
 
   it('saveIdentitySecret twice leaves one entry with the newer value', async () => {
     dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
-    await saveIdentitySecret(dir, 'user@example.com', 'api-key', 'first-value', { vendor: 'acme', url: 'https://acme.example.com' });
-    await saveIdentitySecret(dir, 'user@example.com', 'api-key', 'second-value', { vendor: 'acme', url: 'https://acme.example.com' });
-    expect((await namedSecretInfo(dir)).map((entry) => entry.name)).toEqual(['user@example.com/api-key']);
-    expect(await readIdentitySecret(dir, 'user@example.com', 'api-key')).toBe('second-value');
+    await saveIdentitySecret(dir, 'owner@example.com', 'api-key', 'first-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    await saveIdentitySecret(dir, 'Owner@Example.com', 'api-key', 'second-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    expect((await namedSecretInfo(dir)).map((entry) => entry.name)).toEqual(['owner@example.com/api-key']);
+    expect(await readIdentitySecret(dir, 'owner@example.com', 'api-key')).toBe('second-value');
     expect(await readdir(join(dir, 'computer/vault/secrets'))).toHaveLength(1);
   });
 
   it('takes an email address or a phone number as the identity, and names the kind', async () => {
     dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
-    await saveNamedSecret(dir, '+15555550102/auth-token', 'token-value', { vendor: 'acme', url: 'https://acme.example.com' });
-    await saveNamedSecret(dir, '+15555550102/api-key', 'key-value', { vendor: 'acme', url: 'https://acme.example.com' });
-    expect((await namedSecretInfo(dir)).map((entry) => entry.name).sort()).toEqual(['+15555550102/api-key', '+15555550102/auth-token']);
+    await saveNamedSecret(dir, '+15555550101/auth-token', 'token-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    await saveNamedSecret(dir, '+15555550101/api-key', 'key-value', { vendor: 'acme', url: 'https://acme.example.com' });
+    expect((await namedSecretInfo(dir)).map((entry) => entry.name).sort()).toEqual(['+15555550101/api-key', '+15555550101/auth-token']);
   });
 });
 
 
   it('scopes the same owner per vendor so different vendors do not collide', async () => {
     dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
-    expect(scopedIdentity('user@example.com', { vendor: 'twilio' }, 'twilio/key')).toBe('user@example.com@twilio');
-    await saveNamedSecret(dir, 'user@example.com@twilio/api-key', 'twilio-value', { vendor: 'twilio', url: 'https://twilio.com', owner: 'user@example.com' });
-    await saveNamedSecret(dir, 'user@example.com@groq/api-key', 'groq-value', { vendor: 'groq', url: 'https://groq.com', owner: 'user@example.com' });
-    expect(await readNamedSecret(dir, 'user@example.com@twilio/api-key')).toBe('twilio-value');
-    expect(await readNamedSecret(dir, 'user@example.com@groq/api-key')).toBe('groq-value');
-    expect((await namedSecretInfo(dir)).map((e) => e.name).sort()).toEqual(['user@example.com@groq/api-key', 'user@example.com@twilio/api-key']);
+    expect(scopedIdentity('owner@example.com', { vendor: 'twilio' }, 'twilio/key')).toBe('owner@example.com@twilio');
+    await saveNamedSecret(dir, 'owner@example.com@twilio/api-key', 'twilio-value', { vendor: 'twilio', url: 'https://twilio.com', owner: 'owner@example.com' });
+    await saveNamedSecret(dir, 'owner@example.com@groq/api-key', 'groq-value', { vendor: 'groq', url: 'https://groq.com', owner: 'owner@example.com' });
+    expect(await readNamedSecret(dir, 'owner@example.com@twilio/api-key')).toBe('twilio-value');
+    expect(await readNamedSecret(dir, 'owner@example.com@groq/api-key')).toBe('groq-value');
+    expect((await namedSecretInfo(dir)).map((e) => e.name).sort()).toEqual(['owner@example.com@groq/api-key', 'owner@example.com@twilio/api-key']);
   });
 
   it('default migration keeps different vendors separate and folds only matching copies', async () => {
     dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
-    const twilio = { vendor: 'twilio', url: 'https://twilio.com', owner: 'user@example.com' };
-    const groq = { vendor: 'groq', url: 'https://groq.com', owner: 'user@example.com' };
+    const twilio = { vendor: 'twilio', url: 'https://twilio.com', owner: 'owner@example.com' };
+    const groq = { vendor: 'groq', url: 'https://groq.com', owner: 'owner@example.com' };
     await saveNamedSecret(dir, 'twilio/key', 'twilio-value', twilio);
     await saveNamedSecret(dir, 'twilio-twilio-voice-v1/key', 'twilio-value', twilio);
     await saveNamedSecret(dir, 'groq/key', 'groq-value', groq);
     const result = await migrateVaultToIdentityNames(dir, {});
     expect(result.conflicting).toEqual([]);
-    expect(await readNamedSecret(dir, 'user@example.com@twilio/api-key')).toBe('twilio-value');
-    expect(await readNamedSecret(dir, 'user@example.com@groq/api-key')).toBe('groq-value');
+    expect(await readNamedSecret(dir, 'owner@example.com@twilio/api-key')).toBe('twilio-value');
+    expect(await readNamedSecret(dir, 'owner@example.com@groq/api-key')).toBe('groq-value');
     expect(await readNamedSecret(dir, 'twilio/key')).toBe('twilio-value');
     expect(await readNamedSecret(dir, 'groq/key')).toBe('groq-value');
     expect(JSON.stringify(result)).not.toContain('twilio-value');
@@ -269,7 +269,7 @@ describe('migrating vendor-named copies to identity names', () => {
   };
   it('keeps one entry per identity+kind when the copies agree, retires the aliases, and never reports a value', async () => {
     dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
-    const meta = { vendor: 'twilio', url: 'https://twilio.com', owner: 'user@example.com' };
+    const meta = { vendor: 'twilio', url: 'https://twilio.com', owner: 'owner@example.com' };
     await saveNamedSecret(dir, 'twilio/key', 'same-value-123', meta);
     await saveNamedSecret(dir, 'twilio-twilio-voice-v1/key', 'same-value-123', meta);
     await saveNamedSecret(dir, 'twilio-twilio-messaging-v1/key', 'same-value-123', meta);
@@ -277,31 +277,31 @@ describe('migrating vendor-named copies to identity names', () => {
     // Every vendor copy is merged (the one whose value was kept included: its value now lives under the identity name).
     expect(result.kept.map((entry) => entry.alias).sort()).toEqual(['twilio-twilio-messaging-v1/key', 'twilio-twilio-voice-v1/key', 'twilio/key']);
     expect(result.conflicting).toEqual([]);
-    expect(await readNamedSecret(dir, 'user@example.com/api-key')).toBe('same-value-123');
+    expect(await readNamedSecret(dir, 'owner@example.com/api-key')).toBe('same-value-123');
     // Retired vendor names still resolve through the recorded alias, without recreating copies.
     expect(await readNamedSecret(dir, 'twilio/key')).toBe('same-value-123');
-    expect(await readIdentitySecret(dir, 'user@example.com', 'api-key')).toBe('same-value-123');
+    expect(await readIdentitySecret(dir, 'owner@example.com', 'api-key')).toBe('same-value-123');
     const names = (await namedSecretInfo(dir)).map((entry) => entry.name);
-    expect(names.filter((name) => !name.includes('/api-key') || name.startsWith('gracierdigital'))).toEqual(['user@example.com/api-key']);
+    expect(names.filter((name) => !name.includes('/api-key') || name.startsWith('owner@'))).toEqual(['owner@example.com/api-key']);
     // Nothing it returns carries a value.
     expect(JSON.stringify(result)).not.toContain('same-value-123');
   });
 
   it('keeps the newest and reports a copy that disagrees instead of retiring it', async () => {
     dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
-    const meta = { vendor: 'twilio', url: 'https://twilio.com', owner: 'user@example.com' };
+    const meta = { vendor: 'twilio', url: 'https://twilio.com', owner: 'owner@example.com' };
     await saveNamedSecret(dir, 'twilio/key', 'older-value', meta);
     await saveNamedSecret(dir, 'twilio-voice/key', 'newer-value', meta);
     const result = await migrateIdentitySecrets(dir, say);
     expect(result.conflicting.map((entry) => entry.alias)).toEqual(['twilio/key']);
-    expect(await readNamedSecret(dir, 'user@example.com/api-key')).toBe('newer-value');
+    expect(await readNamedSecret(dir, 'owner@example.com/api-key')).toBe('newer-value');
     // The disagreeing copy is still there: nothing was lost.
     expect(await readNamedSecret(dir, 'twilio/key')).toBe('older-value');
   });
 
   it('changes nothing in a dry run', async () => {
     dir = await mkdtemp(join(tmpdir(), 'clikcode-vault-'));
-    const meta = { vendor: 'twilio', url: 'https://twilio.com', owner: 'user@example.com' };
+    const meta = { vendor: 'twilio', url: 'https://twilio.com', owner: 'owner@example.com' };
     await saveNamedSecret(dir, 'twilio/key', 'same-value', meta);
     const before = (await namedSecretInfo(dir)).map((entry) => entry.name);
     const result = await migrateIdentitySecrets(dir, say, { dryRun: true });

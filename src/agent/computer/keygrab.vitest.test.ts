@@ -335,11 +335,11 @@ describe('keygrab on a retired vendor and a Google chooser', () => {
   it("clicks the address when a Google chooser row's name runs the person and the address together", async () => {
     const site = fakeSite({
       'https://vendor.example/': { text: 'Hi', controls: ['Google'], on: { Google: 'https://accounts.google.com/chooser' } },
-      'https://accounts.google.com/chooser': { text: 'Choose an account', controls: ['Justin Gracieruser@example.com', 'user@example.com'], on: { 'user@example.com': 'https://vendor.example/keys' } },
+      'https://accounts.google.com/chooser': { text: 'Choose an account', controls: ['Jane Doeuser@example.com', 'user@example.com'], on: { 'user@example.com': 'https://vendor.example/keys' } },
       'https://vendor.example/keys': keysPage, 'https://vendor.example/keys/new': newKey, 'https://vendor.example/keys/made': madeKey,
     });
     expect((await run(site)).ok).toBe(true);
-    expect(site.log).not.toContain('click Justin Gracieruser@example.com');
+    expect(site.log).not.toContain('click Jane Doeuser@example.com');
   });
 });
 
@@ -469,7 +469,7 @@ describe('keygrab provider screens', () => {
   it('presses Continue on the consent screen that shows the chosen address again', async () => {
     const site = fakeSite({
       'https://vendor.example/': { text: 'Sign in', controls: ['Continue with Google'], on: { 'Continue with Google': 'https://accounts.google.com/chooser' } },
-      'https://accounts.google.com/chooser': { text: 'Choose an account to continue to Vendor user@example.com', controls: ['Justin Gracieruser@example.com'], on: { 'user@example.com': 'https://accounts.google.com/consent' } },
+      'https://accounts.google.com/chooser': { text: 'Choose an account to continue to Vendor user@example.com', controls: ['Jane Doeuser@example.com'], on: { 'user@example.com': 'https://accounts.google.com/consent' } },
       'https://accounts.google.com/consent': { text: 'Sign in to Vendor user@example.com selected. Continue', controls: [{ name: 'user@example.com', leaf: true }, 'Cancel', 'Continue'], on: { 'user@example.com': 'https://accounts.google.com/consent', Continue: 'https://vendor.example/keys' } },
       ...keyFlow,
     });

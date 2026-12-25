@@ -72,13 +72,13 @@ it('starts a known value in the text box to edit or leave alone, and lets an opt
   let request: HarnessQuestionRequest | undefined;
   const observer = { askQuestions: async (asked: HarnessQuestionRequest) => {
     request = asked;
-    return { kind: 'answered' as const, answers: { phone: ['+17195550123'], city: ['Calhan'] } };
+    return { kind: 'answered' as const, answers: { phone: ['+17195550123'], city: ['Fairview'] } };
   } } as unknown as TurnObserver;
   expect(await askPrivateLogin(observer, 'https://profile.clikcode', [
     { index: 0, key: 'phone', label: 'Phone', kind: 'text', required: true, current: '+17195550123' },
     { index: 1, key: 'city', label: 'City', kind: 'text', required: true },
     { index: 2, key: 'organization', label: 'Company (optional)', kind: 'text', required: false },
-  ])).toEqual({ phone: '+17195550123', city: 'Calhan', organization: '' });
+  ])).toEqual({ phone: '+17195550123', city: 'Fairview', organization: '' });
   expect(request?.title).toBe('Your autofill profile');
   expect(request?.questions[0]).toMatchObject({ options: [], initial: '+17195550123' });
   expect(request?.questions[2]).toMatchObject({ optional: true });

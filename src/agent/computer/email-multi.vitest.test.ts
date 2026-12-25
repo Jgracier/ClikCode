@@ -8,7 +8,7 @@ import { readNamedSecret, saveLoginFields, saveNamedSecret } from './credential-
 import { saveProfile } from './profiles.js';
 
 // Two Google accounts behind one fake endpoint set: the bearer token says which mailbox is asked.
-const ME = 'me@example.com', WORK = 'work@clikdeploy.com';
+const ME = 'me@example.com', WORK = 'work@example.com';
 type Msg = { id: string; internalDate: string; from: string; subject: string; html: string };
 let dir: string, server: http.Server, endpoints: GoogleEndpoints;
 let boxes: Record<string, Msg[]>;
@@ -97,13 +97,13 @@ describe('several mailboxes', () => {
     boxes[ME] = [mail('a', '111111')]; boxes[WORK] = [mail('b', '222222')];
     const got = await findEmail(dir, { ...query, address: WORK, timeoutMs: 2_000 });
     expect(got).toMatchObject({ id: 'b', mailbox: WORK });
-    await expect(pickMailbox(dir, { address: 'nobody@x.io' })).rejects.toThrow(/not a connected mailbox\. Connected: me@example\.com, work@clikdeploy\.com/);
+    await expect(pickMailbox(dir, { address: 'nobody@x.io' })).rejects.toThrow(/not a connected mailbox\. Connected: me@example\.com, work@example\.com/);
   });
 
   it('chooses by hint (typed address or saved login), else the default', async () => {
     await connect('me'); await connect('work');
     expect(await pickMailbox(dir, {})).toBe(ME);
-    expect(await pickMailbox(dir, { hints: ['stranger@x.io', 'WORK@clikdeploy.com'] })).toBe(WORK);
+    expect(await pickMailbox(dir, { hints: ['stranger@x.io', 'WORK@example.com'] })).toBe(WORK);
     await saveLoginFields(dir, 'https://acme.io', { email: WORK, password: 'pw-1' });
     boxes[ME] = [mail('a', '111111')]; boxes[WORK] = [mail('b', '222222')];
     const { loginAddresses } = await import('./email-api.js');
@@ -125,7 +125,7 @@ describe('several mailboxes', () => {
     await connect('me'); await connect('work');
     boxes[WORK] = [mail('b', '222222')];
     await expect(findEmail(dir, { ...query, address: ME, timeoutMs: 600, ownMs: 200 })).rejects.toThrow(/No email matched/);
-    await expect(findEmail(dir, { ...query, timeoutMs: 600, ownMs: 200, site: 'https://nothing-here.io/' })).rejects.toThrow(/No email matched.*me@example\.com, work@clikdeploy\.com/);
+    await expect(findEmail(dir, { ...query, timeoutMs: 600, ownMs: 200, site: 'https://nothing-here.io/' })).rejects.toThrow(/No email matched.*me@example\.com, work@example\.com/);
   });
 
   it('disconnects one mailbox and leaves the other', async () => {

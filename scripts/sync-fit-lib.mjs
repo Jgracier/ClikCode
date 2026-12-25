@@ -2,7 +2,7 @@
 /**
  * Vendors ClikDeploy's shared local-fit library and its signed catalog snapshot.
  *
- *   node scripts/sync-fit-lib.mjs          copy from $CLIKDEPLOY_REPO (default ~/projects/cd-streamline)
+ *   node scripts/sync-fit-lib.mjs          copy from the checkout named by $CLIKDEPLOY_REPO (required)
  *   node scripts/sync-fit-lib.mjs --check  exit 1 if the checked-in copy differs from the source
  *
  * packages/clikmodels/src/local-fit/*.ts  ->  src/local-models/shared/*.ts
@@ -15,7 +15,6 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,7 +24,8 @@ export const SNAPSHOT_FILE = join(ROOT, 'src', 'local-models', 'catalog.snapshot
 const HEADER_MARK = '// content-sha256: ';
 
 export function sourceRepo() {
-  return process.env.CLIKDEPLOY_REPO || join(homedir(), 'projects', 'cd-streamline');
+  // No default location: a checkout path is the operator's own. Unset means "no source here" (tests skip the comparison).
+  return process.env.CLIKDEPLOY_REPO || '/nonexistent/set-CLIKDEPLOY_REPO';
 }
 
 export function sourcePaths(repo = sourceRepo()) {

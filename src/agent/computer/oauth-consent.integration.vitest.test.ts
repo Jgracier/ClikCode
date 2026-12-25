@@ -22,8 +22,8 @@ async function fakeWorld(mode: 'hidden-scopes' | 'disabled-scopes' | 'consent' |
     switch (url.pathname) {
       case '/v3/signin/challenge/pwd': return send('<h1>Welcome</h1><p>To continue, first verify it\'s you</p><input type="password" id="p"><button>Next</button>');
       case '/v3/signin/accountchooser': return send(`<h1>Choose an account</h1><p>to continue to ClikDeploy</p>
-        <div role="link" tabindex="0" onclick="location='/hit-tile?redirect_uri=${encodeURIComponent(redirect)}'">Justin Gracier<div>me@example.com</div></div>
-        <div role="link" tabindex="0" onclick="document.title='wrong'">Justin Gracier<div>other@example.com</div></div><div role="link" tabindex="0">Use another account</div>`);
+        <div role="link" tabindex="0" onclick="location='/hit-tile?redirect_uri=${encodeURIComponent(redirect)}'">Jane Doe<div>me@example.com</div></div>
+        <div role="link" tabindex="0" onclick="document.title='wrong'">Jane Doe<div>other@example.com</div></div><div role="link" tabindex="0">Use another account</div>`);
       case '/hit-tile': tileHits++; return void res.writeHead(302, { location: mode === 'google-chooser-twice' && tileHits === 1 ? `/v3/signin/accountchooser?redirect_uri=${encodeURIComponent(redirect)}` : `/signin/oauth/warning?redirect_uri=${encodeURIComponent(redirect)}` }).end();
       case '/signin/oauth/warning': return send(`<h1>Google hasn't verified this app</h1><span onclick="document.getElementById('more').hidden=false">Advanced</span><div id="more" hidden><a href="/signin/oauth/id?redirect_uri=${encodeURIComponent(redirect)}">Go to ClikDeploy (unsafe)</a></div><button>Back to safety</button>`);
       // The signed-in account is a chip that opens the chooser again (and the chooser would then ask for the password): it must never be pressed here.

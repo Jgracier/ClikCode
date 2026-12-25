@@ -35,7 +35,7 @@ async function withGoogle(context: BrowserContext): Promise<void> {
     if (url.searchParams.get('client_id') === 'password') return html('<h1>Welcome</h1><p>To continue, first verify it\'s you</p><input type="password"><button>Next</button>');
     if (url.pathname === '/o/oauth2/v2/auth') return html(`<h1>Choose an account</h1><p>to continue to Site</p>
       <div role="link" tabindex="0" onclick="location='/signin/oauth/v3/consent'">Someone Else<div>other@example.com</div></div>
-      <div role="link" tabindex="0" onclick="location='/signin/oauth/v3/consent'">Justin Gracier<div>me@example.com</div></div>`);
+      <div role="link" tabindex="0" onclick="location='/signin/oauth/v3/consent'">Jane Doe<div>me@example.com</div></div>`);
     if (url.pathname === '/signin/oauth/v3/consent') return html(`<h1>Site wants additional access to your Google Account</h1>
       <button onclick="window.close()">Cancel</button><button onclick="window.opener.postMessage('signed in','*');window.close()">Continue</button>`);
     return route.fulfill({ status: 404, body: '' });
