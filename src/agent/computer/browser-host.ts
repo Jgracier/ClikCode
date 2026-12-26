@@ -23,6 +23,7 @@ import { scopeLeftovers } from './browser-host-scope.js';
 import { browserLane, laneDir } from './browser-lane.js';
 import { writeTabRecord } from './tab-registry.js';
 import { downloadsInbox } from './downloads.js';
+import { trimBrowserCaches } from './browser-cache-trim.js';
 
 export function computerProfile(stateDir: string, lane?: string): string { return path.join(laneDir(stateDir, lane), 'chrome'); }
 export function computerHostFile(stateDir: string, lane?: string): string { return path.join(laneDir(stateDir, lane), 'host.json'); }
@@ -36,11 +37,20 @@ export async function processRunning(pid: number): Promise<boolean> {
   return stat === undefined || stat.replace(/^.*\)\s+/, '')[0] !== 'Z';
 }
 
-/** The main Chrome process holding ClikCode's profile, from its SingletonLock (`<host>-<pid>`); undefined when there is no lock. */
-export async function profileChromePid(stateDir: string): Promise<number | undefined> {
-  const lock = await fs.readlink(path.join(computerProfile(stateDir), 'SingletonLock')).catch(quiet('agent/computer/browser-host'));
+/** The Chrome process named by the SingletonLock of `profile` (`<host>-<pid>`); undefined when there is no lock. */
+async function profileLockPid(profile: string): Promise<number | undefined> {
+  const lock = await fs.readlink(path.join(profile, 'SingletonLock')).catch(quiet('agent/computer/browser-host'));
   const pid = Number(lock?.match(/-(\d+)$/)?.[1]);
   return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+}
+
+/** The main Chrome process holding ClikCode's profile, from its SingletonLock; undefined when there is no lock. */
+export async function profileChromePid(stateDir: string): Promise<number | undefined> { return profileLockPid(computerProfile(stateDir)); }
+
+/** Whether a Chrome is running on `profile` (a lock left by a dead Chrome is not one). */
+export async function chromeHoldsProfile(profile: string): Promise<boolean> {
+  const pid = await profileLockPid(profile);
+  return pid !== undefined && await processRunning(pid);
 }
 
 /** Ends what Chrome left in the host's own unit (zygotes, renderers whose browser died): while any remain the unit stays, the next
@@ -235,6 +245,8 @@ export async function runComputerHost(stateDir: string): Promise<void> {
   const lane = browserLane();
   const profile = computerProfile(stateDir, lane);
   await fs.mkdir(profile, { recursive: true, mode: 0o700 });
+  // Before the browser opens the profile: its web caches are kept to a bound (browser-cache-trim.ts).
+  await trimBrowserCaches(profile, chromeHoldsProfile).catch(quiet('agent/computer/browser-host'));
   await fs.unlink(hostStatusFile(stateDir)).catch(quiet('agent/computer/browser-host'));
   await writeHostStatus(stateDir, { pid: process.pid, state: 'starting' });
   const { chromium } = await import('playwright-core');
