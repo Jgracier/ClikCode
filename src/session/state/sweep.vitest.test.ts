@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chmod, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -136,5 +136,32 @@ describe('the housekeeping sweep', () => {
     resetHarnessStateCaches();
     const after = await readState();
     expect(after.sessions.find((session) => session.id === 'crashed-or-not')?.pendingTurn?.prompt).toBe('do it');
+  });
+});
+
+describe('the sweep\'s memory', () => {
+  it('opens the transcripts of only the chats it may act on, never every one at once', async () => {
+    root = await mkdtemp(join(tmpdir(), 'clikcode-sweep-memory-'));
+    process.env.CLIKCODE_HOME = root;
+    const state = await readState();
+    const old = new Date(Date.now() - 3 * DAY).toISOString();
+    state.sessions.push(
+      chat('plain-1'), chat('plain-2'), chat('plain-3'),
+      chat('crashed', { pendingTurn: { prompt: 'do it', startedAt: old, updatedAt: old, outputStarted: true, response: 'half done' } }),
+    );
+    await writeState(state);
+    const asked: Array<'all' | readonly string[] | undefined> = [];
+    const real = await import('./read.js');
+    const original = real.readState;
+    const spy = vi.spyOn(real, 'readState').mockImplementation(async (options) => { asked.push(options?.transcripts); return original(options); });
+    try {
+      const report = await sweepState();
+      expect(report.settled).toBe(1);
+    } finally { spy.mockRestore(); }
+    expect(asked.some((transcripts) => transcripts === undefined || transcripts === 'all')).toBe(false);
+    expect(asked.at(-1)).toEqual(['crashed']);
+    const after = await readState();
+    expect(after.sessions.find((item) => item.id === 'crashed')?.pendingTurn).toBeUndefined();
+    expect(after.sessions.map((item) => item.id).sort()).toEqual(['crashed', 'plain-1', 'plain-2', 'plain-3']);
   });
 });

@@ -53,6 +53,22 @@ async function assembleState(index: StateIndex, secrets: HarnessSecrets, transcr
   return attachHidden(state, secrets, index.invocationRollups);
 }
 
+/** `session`, a row read without its transcript, with its transcript opened; undefined when the conversation's log is gone.
+ * For a pass over every chat that decides from each and keeps none (sweep.ts): readState() opens every transcript and holds them
+ * all at once, which was 2.4 GB in the one process a day that ran the sweep (540 chats, 2.9 GB of logs, 2026-12-26). */
+export async function openedSession(session: HarnessSession): Promise<HarnessSession | undefined> {
+  const transcript = await readSessionTranscript(session.id).catch((error: unknown) => {
+    if (error instanceof ConversationLogMissingError) return undefined;
+    throw error;
+  });
+  if (!transcript) return undefined;
+  const opened: HarnessSession = { ...session, ...transcript };
+  // The spread drops what is not enumerable: the marks are put back, as assembleState does.
+  markFromIndex(opened);
+  markTranscriptLoaded(opened);
+  return opened;
+}
+
 function attachHidden(state: HarnessState, secrets: HarnessSecrets, rollups: Record<string, InvocationRollup>): HarnessState {
   // Secrets are reachable as properties for the code that needs them, but are
   // not enumerable: they never appear in a serialized or printed state.

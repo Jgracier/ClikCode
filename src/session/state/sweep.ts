@@ -19,7 +19,7 @@ import { forgetSessionArtifacts, hasTranscript, removeStrandedFiles, sessionIdsW
 import { safeRecordFileName, stateDirectory } from '../store/paths.js';
 import { sessionTranscriptMessages } from '../../turn/checkpoint.js';
 import { loadIndex } from './index-file.js';
-import { readState } from './read.js';
+import { openedSession, readState } from './read.js';
 import { writeState } from './write.js';
 import { deleteConversations } from './deletions.js';
 
@@ -54,20 +54,30 @@ export async function sweepState(now = Date.now()): Promise<SweepReport> {
   const report: SweepReport = { orphans: 0, stranded: 0, blank: 0, settled: 0, rows: 0 };
   report.stranded = await removeStrandedFiles(HOUR_MS, now);
 
-  const state = await readState();
+  // Which chats the passes below may act on, found one transcript at a time: readState() holds every transcript at once (2.4 GB
+  // for 540 chats). Only those chats are then opened together, which are few: an empty chat, a turn with no process behind it.
+  const light = await readState({ transcripts: [] });
+  const first = await liveWorkers();
+  const firstIsLive = liveForDecision(first);
+  const candidates = new Set<string>();
+  for (const meta of light.sessions) {
+    const session = sessionFromIndex(meta) ? await openedSession(meta) ?? meta : meta;
+    if ((sessionFromIndex(session) && blankChatSweepable(session, firstIsLive, now, first.isOpen)) || staleTurn(session, firstIsLive, first.isOpen, now)) candidates.add(meta.id);
+  }
+  const state = candidates.size ? await readState({ transcripts: [...candidates] }) : light;
   // Which workers run could not be read: every chat counts as running, so no blank one is deleted
-  // and no journal settled as a crash on a guess (the next pass knows).
+  // and no journal settled as a crash on a guess (the next pass knows). Read again now: the pass above took a while.
   const workers = await liveWorkers();
   const workerIsLive = liveForDecision(workers);
   const { isOpen } = workers;
   let changed = false;
   // Empty chats left on disk (with or without a transcript file), under the
   // same rule as every other blank sweep: never one something may be using.
-  const blank = state.sessions.filter((session) => sessionFromIndex(session) && blankChatSweepable(session, workerIsLive, now, isOpen)).map((session) => session.id);
+  const blank = state.sessions.filter((session) => candidates.has(session.id) && sessionFromIndex(session) && blankChatSweepable(session, workerIsLive, now, isOpen)).map((session) => session.id);
   report.blank = blank.length;
   if (report.blank) { deleteConversations(state, blank); changed = true; }
   for (const session of state.sessions) {
-    if (!staleTurn(session, workerIsLive, isOpen, now)) continue;
+    if (!candidates.has(session.id) || !staleTurn(session, workerIsLive, isOpen, now)) continue;
     session.messages = sessionTranscriptMessages(session);
     delete session.pendingTurn;
     report.settled += 1;
