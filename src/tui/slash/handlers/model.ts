@@ -23,8 +23,8 @@ import type { AiHarnessAccount, AiLocalHarnessDefinition } from '../../../harnes
 import { applyClikCodeAgentSessionPolicy, assertRealModel, chooseGatewayModel } from '../../../commands/ai/sessions.js';
 import { releaseHeldLocalModel } from '../../../commands/ai/local-model.js';
 import { gatewayModelDetail, gatewayModelForWord, gatewayModelLabel, gatewayModels, gatewayUncensoredConsent, isAutomaticModelWord } from '../../../gateway/models.js';
-import { ownModelStatus } from '../../../gateway/own-models.js';
-import { followOwnModelStart, stopFollowingOwnModelStart } from '../../../gateway/own-model-starts.js';
+import { ownModelStatus } from '../../../platform/gateway.js';
+import { followOwnModelStart, stopFollowingOwnModelStart } from '../../../platform/gateway.js';
 import { GATEWAY_DEFAULT_EFFORT, GATEWAY_EFFORTS } from '../../../gateway/options.js';
 import { type HeadlessSlashHandler, saveSettings } from './shared.js';
 

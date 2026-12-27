@@ -4,7 +4,7 @@ import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../session/state/read.js', () => ({ readState: async () => ({}) }));
-vi.mock('../models/for-session.js', () => ({ gatewayConnection: () => ({ baseUrl: 'http://127.0.0.1:1', apiKey: 'fixture-key-not-real' }) }));
+vi.mock('../../platform/gateway-connection.js', () => ({ gatewayConnection: () => ({ baseUrl: 'http://127.0.0.1:1', apiKey: 'fixture-key-not-real' }) }));
 vi.mock('conf', () => ({ default: class { get() { return undefined; } } }));
 import { runHeadlessAgent } from './run.js';
 

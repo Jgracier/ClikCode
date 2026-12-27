@@ -6,7 +6,7 @@ vi.mock('../../session/state/read.js', () => ({ readState: async () => ({ sessio
 vi.mock('../slash/handlers.js', () => ({ aiSessionCommand: vi.fn() }));
 // What ClikDeploy answers, and whether the user said to always start a GPU, are the test's to set.
 const cloud = vi.hoisted(() => ({ refuse: false, always: true, quoted: [] as string[], signIn: undefined as { sourceId: string; connectorId: string; name: string } | undefined, setAlways: undefined as unknown }));
-vi.mock('../../gateway/own-models.js', () => ({ alwaysStartOwnModels: () => cloud.always, setAlwaysStartOwnModels: () => undefined }));
+vi.mock('../../integrations/clikdeploy/gateway/own-models.js', () => ({ alwaysStartOwnModels: () => cloud.always, setAlwaysStartOwnModels: () => undefined }));
 const placement = vi.hoisted(() => ({
   offers: [] as Array<{ provider: string; name: string; modelQuote: { billing: string; usdPerHour: number; machine: string } }>,
   deploy: vi.fn(async (..._args: unknown[]) => ({ id: 'dep-1', modelId: 'owner/model', status: 'LOADING', gatewayModelId: 'private-deployment:dep-1' })),
@@ -16,8 +16,8 @@ vi.mock('../../local-models/index.js', () => ({ localModelChoices: async () => l
 const route = vi.hoisted(() => ({ selectProviderConversation: vi.fn(async () => 'moved') }));
 vi.mock('./conversation.js', () => ({ selectProviderConversation: route.selectProviderConversation }));
 const signInTo = vi.hoisted(() => vi.fn(async () => { cloud.signIn = undefined; }));
-vi.mock('../../gateway/model-source-sign-in.js', () => ({ signInToModelSource: signInTo }));
-vi.mock('../../gateway/private-models.js', () => ({
+vi.mock('../../integrations/clikdeploy/gateway/model-source-sign-in.js', () => ({ signInToModelSource: signInTo }));
+vi.mock('../../integrations/clikdeploy/gateway/private-models.js', () => ({
   searchDeployableModels: async () => [{ sourceId: 'huggingface', modelId: 'owner/model', displayName: 'model', gated: false }],
   quotePrivateModel: async (modelId: string) => {
     cloud.quoted.push(modelId);

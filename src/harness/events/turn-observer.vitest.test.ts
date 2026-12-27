@@ -14,7 +14,7 @@ import { join } from 'node:path';
 const srcRoot = new URL('../../', import.meta.url).pathname;
 const read = (name: string): string => readFileSync(join(srcRoot, name), 'utf8');
 
-const TRANSPORTS = ['harness/transport/codex-app-server.ts', 'harness/transport/acp-client.ts', 'gateway/harness.ts'];
+const TRANSPORTS = ['harness/transport/codex-app-server.ts', 'harness/transport/acp-client.ts', 'integrations/clikdeploy/gateway/harness.ts'];
 
 describe('the turn observer', () => {
   it('is declared in exactly one place', () => {

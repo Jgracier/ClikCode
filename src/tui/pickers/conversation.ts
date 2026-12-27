@@ -1,8 +1,8 @@
 /** Starting or switching the conversation a session is attached to. */
 
 import type Conf from 'conf';
-import { getApiKeyForUrl, getApiUrl } from '../../gateway/credentials.js';
-import { gatewayLogin } from '../../commands/gateway.js';
+import { getApiKeyForUrl, getApiUrl } from '../../platform/gateway.js';
+import { gatewayLogin } from '../../platform/gateway.js';
 import type { HarnessPrompter } from '../../harness/prompter.js';
 import { readState } from '../../session/state/read.js';
 import { writeState } from '../../session/state/write.js';
@@ -11,7 +11,7 @@ import { moveToProvider, turnIsRunning } from '../../commands/ai/conversations.j
 import type { ProviderSwitch } from '../../commands/ai/provider-switch.js';
 import { leaveProvider, parkNativeThread } from '../../session/native-thread.js';
 import { applyClikCodeAgentSessionPolicy } from '../../commands/ai/sessions.js';
-import { gatewaySignInWhereShown } from '../../gateway/sign-in-for-turn.js';
+import { gatewaySignInWhereShown } from '../../platform/gateway.js';
 import { signInOutcomeSaid } from '../../commands/account.js';
 import { SignInCancelled } from '../../login/vendor-sign-in.js';
 

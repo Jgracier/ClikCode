@@ -8,9 +8,9 @@ import type { AiLocalHarnessDefinition, ModelCatalogResult } from '../../harness
 import type { HarnessPrompter, PickerOption } from '../../harness/prompter.js';
 import { isGatewayService } from '../../session/route.js';
 import { gatewayMakerName, gatewayModelsByMaker, gatewayModelDetail, gatewayModelLabel, gatewayModels, savedGatewayModels } from '../../gateway/models.js';
-import { gatewayAgents, type GatewayAgent } from '../../gateway/agents.js';
-import { gatewaySubscriptionsOn, setGatewaySubscriptions } from '../../gateway/subscriptions.js';
-import { alwaysStartOwnModels, setAlwaysStartOwnModels } from '../../gateway/own-models.js';
+import { gatewayAgents, type GatewayAgent } from '../../platform/gateway.js';
+import { gatewaySubscriptionsOn, setGatewaySubscriptions } from '../../platform/gateway.js';
+import { alwaysStartOwnModels, reviewGatewayModelAgreement, setAlwaysStartOwnModels } from '../../platform/gateway.js';
 import type { GatewayModelList } from '../../gateway/models.js';
 import { modelIdFromDisplay } from '../../runtime/lazy-bridge.js';
 import { sessionOrProviderHarness } from '../slash/context.js';
@@ -25,7 +25,7 @@ import { withSignIn } from '../../commands/account.js';
 import { chooseOption } from './choose.js';
 import { withSlowWait } from '../slow-wait.js';
 import { hostedAdapter, hostedList, hostedPlan, hostedSelectionCommand, type HostedPlan, type HostedRow } from '../../hosted-models/index.js';
-import { signInToModelSource } from '../../gateway/model-source-sign-in.js';
+import { signInToModelSource } from '../../platform/gateway.js';
 import { GATEWAY_ID } from '../../session/picker-rows.js';
 import { providerConversationKey } from './engine.js';
 import { selectProviderConversation } from './conversation.js';
@@ -331,7 +331,7 @@ export async function gatewayModelPicker(rl: HarnessPrompter, id: string, curren
     const selectedModel = list.models.find((model) => model.id === selected.id);
     if (selectedModel?.tags?.includes('uncensored')) {
       try {
-        if (!await (await import('../../gateway/agreement.js')).reviewGatewayModelAgreement(selected.id, rl)) continue;
+        if (!await reviewGatewayModelAgreement(selected.id, rl)) continue;
       } catch (error) {
         emitHarnessOutput({ panel: 'error', message: `Uncensored model agreement: ${error instanceof Error ? error.message : String(error)}` });
         continue;

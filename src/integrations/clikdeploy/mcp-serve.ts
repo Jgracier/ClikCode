@@ -18,7 +18,7 @@ import { openTransport, type McpTransport } from '../../agent/mcp/transport.js';
 import { keyRefusal, toolRefusal } from './refusal.js';
 import { clikDeployConnection, clikDeployConnectionId, CLIKDEPLOY_CHAT_ENV, type ClikDeployConnection } from './session.js';
 import { holdTools, readHeldTools, withUsed } from '../../agent/mcp/held-tools.js';
-import { CLIKDEPLOY_CORE_TOOLS, CLIKDEPLOY_TOOL_PREFIX, PERMISSION_MODE_HEADER } from '../../gateway/mcp.js';
+import { CLIKDEPLOY_CORE_TOOLS, CLIKDEPLOY_TOOL_PREFIX, PERMISSION_MODE_HEADER } from './gateway/mcp.js';
 import { untilInputEnds } from '../../cli/stop-signal.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
 

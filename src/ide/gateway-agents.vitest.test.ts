@@ -11,7 +11,7 @@ const roster = vi.fn(async () => [
   { id: 'silas', name: 'Silas', description: 'Watches the platform' },
   { id: 'vera', name: 'Vera' },
 ]);
-vi.mock('../gateway/agents.js', () => ({ gatewayAgents: roster }));
+vi.mock('../integrations/clikdeploy/gateway/agents.js', () => ({ gatewayAgents: roster }));
 vi.mock('../gateway/models.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../gateway/models.js')>(),
   // Asked afresh on every open: the saved copy must not be what the menu shows.

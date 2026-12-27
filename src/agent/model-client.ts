@@ -7,7 +7,7 @@ import type { HarnessActivityEvent } from '../harness/prompter.js';
 import type { ToolDefinition, ToolRunResult } from './tool-contract.js';
 import type { ContextHints, ContextProfileName } from './context-profile.js';
 import type { PermissionRules } from './permissions.js';
-import type { OwnModelStatus } from '../gateway/own-models.js';
+import type { OwnModelStatus } from '../platform/gateway.js';
 
 export interface TokenUsage {
   input?: number;

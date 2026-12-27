@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const review = vi.hoisted(() => vi.fn());
-vi.mock('../gateway/agreement.js', () => ({ reviewGatewayModelAgreement: review }));
+vi.mock('../integrations/clikdeploy/gateway/agreement.js', () => ({ reviewGatewayModelAgreement: review }));
 import { chooseSetting } from './bridge-choose-settings.js';
 
 beforeEach(() => vi.resetAllMocks());

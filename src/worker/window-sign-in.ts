@@ -13,7 +13,7 @@ import { signInOutcomeSaid, withSignIn } from '../commands/account.js';
 import type { SignInScreen } from '../login/vendor-sign-in.js';
 import type { HarnessPrompter } from '../harness/prompter.js';
 import { loginNativeHarness } from '../harness/transport/native/login.js';
-import { gatewaySignInHere } from '../gateway/sign-in-for-turn.js';
+import { gatewaySignInHere } from '../platform/gateway.js';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import type { ClientCommand, WorkerEvent } from './protocol.js';
 

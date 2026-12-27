@@ -27,7 +27,7 @@ import { claimConversation, leaveConversation, openConversation, resolveSessionM
 import { pinDraft, unpinDraft } from '../session/ephemeral.js';
 import { synchronizeNativeTranscript } from '../turn/handoff.js';
 import { nativeUsageReading, recheckRecoveredAccounts } from '../harness/accounts/account-usage.js';
-import { gatewayCreditLabel } from '../gateway/credit-label.js';
+import { gatewayCreditLabel } from '../platform/gateway.js';
 import type { TurnUsage } from '../harness/protocol/turn-usage.js';
 import { usageInfo, type IdeUsageInfo } from './usage-info.js';
 import { usageNextReset, usageResetLabel, usageWindowsDetail } from '../harness/accounts/usage-reading.js';

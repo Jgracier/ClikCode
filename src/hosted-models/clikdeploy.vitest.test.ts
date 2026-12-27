@@ -2,11 +2,11 @@
  * is waiting for any more is not waited for. ClikDeploy itself is stood in for. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../agent/models/for-session.js', () => ({ gatewayConnection: () => ({ baseUrl: 'https://gateway.test', apiKey: 'key' }) }));
+vi.mock('../platform/gateway-connection.js', () => ({ gatewayConnection: () => ({ baseUrl: 'https://gateway.test', apiKey: 'key' }) }));
 vi.mock('conf', () => ({ default: class { get(): undefined { return undefined; } } }));
 
 const { clikdeploy, perHour } = await import('./clikdeploy.js');
-const { quotePrivateModel } = await import('../gateway/private-models.js');
+const { quotePrivateModel } = await import('../integrations/clikdeploy/gateway/private-models.js');
 
 const QUOTE = {
   manifest: { displayName: 'Qwen3.5 4B', quantizations: [] }, quant: { label: 'BF16' }, runtime: { name: 'vllm' }, vram: { totalGb: 17 },

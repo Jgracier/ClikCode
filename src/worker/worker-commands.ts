@@ -6,7 +6,7 @@ import { lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { persistentWorkRunning } from '../turn/vendor-process.js';
 import { isClikCodeAgent, isGatewayService } from '../session/route.js';
 import { gatewayModels } from '../gateway/models.js';
-import { routeMcpServers } from '../gateway/mcp.js';
+import { routeMcpServers } from '../platform/gateway.js';
 import { prepareMcp, releaseMcp } from '../agent/mcp/manager.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { computerEnabled } from '../agent/computer/settings.js';

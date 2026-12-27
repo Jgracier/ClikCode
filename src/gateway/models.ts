@@ -12,9 +12,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { withoutFreeTag } from '../harness/model-label.js';
 import { stateDirectory } from '../session/store/paths.js';
-import { gatewayConnection } from '../agent/models/for-session.js';
+import { gatewayConnection } from '../platform/gateway-connection.js';
 import { CLIKCODE_USER_AGENT } from '../version.js';
-import { gatewaySubscriptionsOn, subscriptionsHeader } from './subscriptions.js';
+import { gatewaySubscriptionsOn, subscriptionsHeader } from '../platform/gateway.js';
 
 /** One provider that serves a model, as the Gateway tells the super admin: its tier, and what it has and has done for THIS model.
  * Each fact is absent where the Gateway does not know it (never shown as zero). */

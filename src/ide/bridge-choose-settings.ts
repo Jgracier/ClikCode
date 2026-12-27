@@ -1,5 +1,6 @@
 /** Choices that set something on the open conversation: model, agent, effort,
  * permissions, account, fast, plan, roles, send. */
+import { reviewGatewayModelAgreement } from '../platform/gateway.js';
 import { planModeOnChat, setAgentPlanMode } from '../agent/plan-mode-setting.js';
 import { selectGatewayAgent } from '../commands/ai/sessions.js';
 import { aiSettingsSetGlobal } from '../commands/ai/settings.js';
@@ -14,7 +15,7 @@ export async function chooseSetting(cx: ChooseContext, choice: IdeChoice): Promi
   switch (choice.kind) {
     case 'model': {
       const { session } = await host.current();
-      if (session.route === 'gateway' && !await (await import('../gateway/agreement.js')).reviewGatewayModelAgreement(choice.model, host.prompter)) { done(); return true; }
+      if (session.route === 'gateway' && !await reviewGatewayModelAgreement(choice.model, host.prompter)) { done(); return true; }
       const line = session.route === 'clikcode-local' ? `/model --download ${choice.model}` : `/model ${choice.model}`;
       await setting(line);
       done();

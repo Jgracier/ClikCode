@@ -5,7 +5,7 @@ const emitted: { message?: string }[] = [];
 const picks: unknown[] = [];
 const modelsCalls = vi.fn();
 vi.mock('conf', () => ({ default: class { } }));
-vi.mock('../../gateway/subscriptions.js', () => ({ gatewaySubscriptionsOn: () => on, setGatewaySubscriptions: (_c: unknown, v: boolean) => { on = v; } }));
+vi.mock('../../integrations/clikdeploy/gateway/subscriptions.js', () => ({ gatewaySubscriptionsOn: () => on, setGatewaySubscriptions: (_c: unknown, v: boolean) => { on = v; } }));
 vi.mock('../../harness/output.js', () => ({ emitHarnessOutput: (o: never) => { emitted.push(o); } }));
 vi.mock('../slow-wait.js', () => ({ withSlowWait: async (_w: unknown, _l: string, run: () => Promise<unknown>) => run() }));
 vi.mock('./choose.js', () => ({ chooseOption: async () => picks.shift() }));

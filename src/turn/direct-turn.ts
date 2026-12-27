@@ -7,7 +7,7 @@ import { liveCallsForSwitch } from './live-settings.js';
 import { startTurnCheckpoint, completeTurnCheckpoint, discardInterruptedTurn, finishTurnCheckpoint } from './turn-journal.js';
 import type { AccountTurnInput } from './session-turn.js';
 import { streamLocalAiTurn } from '../runtime/lazy-bridge.js';
-import { localApiKey } from '../gateway/credentials.js';
+import { localApiKey } from '../platform/gateway.js';
 import { switchAccountAfterFailure } from './account-switch.js';
 import { unfinishedUsageRecorder } from './turn-steps.js';
 import { isTurnCancelled, turnCancelledError } from '../agent/cancellation.js';

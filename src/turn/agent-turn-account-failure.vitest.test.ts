@@ -17,16 +17,16 @@ vi.mock('../agent/models/for-session.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../agent/models/for-session.js')>();
   return {
     ...actual,
-    gatewayConnection: () => ({ baseUrl: gateway.url, apiKey: gateway.key }),
     modelClientForSession: async (session: HarnessSession) => modelClients.push(`${session.effort}/${session.speed ?? 'default'}`) && actual.gatewayModelClient({ baseUrl: gateway.url, apiKey: gateway.key, sessionId: session.id, contextWindow: 32768 }),
   };
 });
+vi.mock('../platform/gateway-connection.js', () => ({ gatewayConnection: () => ({ baseUrl: gateway.url, apiKey: gateway.key }) }));
 vi.mock('../agent/turn-recovery.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../agent/turn-recovery.js')>(),
   pause: vi.fn(async () => {}),
 }));
-vi.mock('../gateway/mcp.js', () => ({ routeMcpServers: () => [] }));
-vi.mock('../commands/gateway.js', () => ({
+vi.mock('../integrations/clikdeploy/gateway/mcp.js', () => ({ routeMcpServers: () => [] }));
+vi.mock('../integrations/clikdeploy/gateway/login.js', () => ({
   gatewayLogin: async (_config: unknown, _options: unknown, deps: { showLink?: (url: string) => void }) => {
     gateway.logins += 1;
     deps.showLink?.('https://gw.test/device');

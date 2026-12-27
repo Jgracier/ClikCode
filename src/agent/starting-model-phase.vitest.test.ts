@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startingModelPhase, waitForModelStart } from './turn-model-step.js';
+import { startingModelPhase } from './starting-model-phase.js';
+import { waitForModelStart } from './turn-model-step.js';
 
 describe('the status while the user\'s own model starts', () => {
   it('says it is finding a server until a machine is handed over', () => {

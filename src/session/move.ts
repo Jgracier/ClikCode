@@ -39,7 +39,7 @@ import { GATEWAY_LABEL } from './route.js';
 import { messageOrigin, sessionTranscriptMessages } from '../turn/checkpoint.js';
 import { carriedHandoffSettings } from '../turn/handoff.js';
 import { forgetNativeThread } from './native-thread.js';
-import { getApiKeyForUrl, getApiUrl } from '../gateway/credentials.js';
+import { getApiKeyForUrl, getApiUrl } from '../platform/gateway.js';
 
 const MOVED_ALREADY = (session: HarnessSession): string => `This chat moved to ${session.movedTo!.machine}; it goes on there.`;
 

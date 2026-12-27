@@ -8,7 +8,7 @@
  * them itself, and the copies had drifted apart.
  */
 import type Conf from 'conf';
-import { getApiKeyForUrl, getApiUrl } from '../gateway/credentials.js';
+import { getApiKeyForUrl, getApiUrl } from '../platform/gateway.js';
 import { gatewayEffort, GATEWAY_EFFORTS } from '../gateway/options.js';
 import { inspectNativeHarnessForPicker } from '../harness/transport/native/inspect.js';
 import { harnessInstallRoute } from '../harness/transport/native/install-route.js';

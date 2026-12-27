@@ -6,7 +6,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type Conf from 'conf';
-import { getApiKeyForUrl, getApiUrl } from '../../gateway/credentials.js';
+import { getApiKeyForUrl, getApiUrl } from '../../platform/gateway.js';
 import { emitResult } from '../../cli/structured-output.js';
 import { harnessCommand } from '../../session/state/paths.js';
 import { quiet } from '../../runtime/lifecycle-log.js';

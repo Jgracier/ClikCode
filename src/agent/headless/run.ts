@@ -89,7 +89,7 @@ async function runOnRoute(options: HeadlessAgentOptions, trace: { route?: string
     let route;
     if (viaGateway) {
       try {
-        const [{ gatewayConnection }, Conf] = await Promise.all([import('../models/for-session.js'), import('conf').then(m => m.default)]);
+        const [{ gatewayConnection }, Conf] = await Promise.all([import('../../platform/gateway-connection.js'), import('conf').then(m => m.default)]);
         gatewayLink = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
         registerSecret(gatewayLink.apiKey);
       } catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error), ...extra() }; }

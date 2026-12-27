@@ -1,7 +1,7 @@
 /** What the agent loop does about a model step that failed: classify it, wait or retry. */
 import { turnCancelledError } from './cancellation.js';
 import type { HarnessErrorKind } from './model-client.js';
-import type { OwnModelStart } from '../gateway/own-models.js';
+import type { OwnModelStart } from '../platform/gateway.js';
 import { sleep } from '../runtime/sleep.js';
 
 /** A model step that failed before saying anything is retried for as long as this much waiting in

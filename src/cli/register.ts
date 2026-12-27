@@ -20,6 +20,7 @@ const mcpCommands = () => import('../commands/mcp.js');
 const accountCommands = () => import('../commands/account.js');
 const sessionCommands = () => import('../commands/ai/sessions.js');
 const statusCommands = () => import('../commands/ai/status.js');
+const gatewayCommands = () => import('../platform/gateway.js').then((module) => module.gatewayCommands());
 const interactiveCommands = () => import('../commands/ai/interactive.js');
 
 /** `name=value` pairs from a repeatable flag. */
@@ -263,13 +264,13 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
   accounts.command('remove <labelOrId>').alias('rm').description('Remove a local account alias, not the provider credential').action(later(accountCommands, 'aiAccountRemove'));
   program.command('models').description('List the models your local accounts offer (--gateway: the ones ClikDeploy Gateway offers you, cheapest access first)')
     .option('--gateway', 'ClikDeploy Gateway\'s models instead')
-    .action((options: { gateway?: boolean }) => options.gateway ? later(statusCommands, 'aiGatewayModels')(config) : later(statusCommands, 'aiModelsList')());
+    .action((options: { gateway?: boolean }) => options.gateway ? later(gatewayCommands, 'models')(config) : later(statusCommands, 'aiModelsList')());
   program.command('usage').description('Your AI use, per day, provider and model (--gateway: your use and credit as ClikDeploy Gateway records it)')
     .option('--gateway', 'ClikDeploy Gateway\'s record instead')
     .option('--days <days>', 'With --gateway: window in days, 1-90 (default 30)')
     .option('--by <period>', 'Tokens per account by hour, day, week, month or year, beside the same without context auto-tune')
     .option('--last <count>', 'With --by: how many periods (default 14)')
-    .action((options: { gateway?: boolean; days?: string; by?: string; last?: string }) => options.gateway ? later(statusCommands, 'aiGatewayUsage')(config, options) : later(statusCommands, 'aiUsage')(Date.now(), options));
+    .action((options: { gateway?: boolean; days?: string; by?: string; last?: string }) => options.gateway ? later(gatewayCommands, 'usage')(config, options) : later(statusCommands, 'aiUsage')(Date.now(), options));
   // One command for "ask something from a script": a new chat (or --chat to
   // continue one), bound to an account, and the message sent. It took four
   // before -- sessions create, accounts add, sessions set, sessions send.
@@ -334,17 +335,17 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
   const gateway = program.command('gateway').description('Connect ClikDeploy Gateway for models and private agents');
   gateway.command('agreement').description('Read the current uncensored-model agreement; accept only the exact version you reviewed')
     .option('--accept-version <version>', 'Record explicit acceptance of this agreement version')
-    .action(async (options: { acceptVersion?: string }) => (await import('../commands/gateway-agreement.js')).gatewayAgreement(config, options));
+    .action(async (options: { acceptVersion?: string }) => (await gatewayCommands()).agreement(config, options));
   gateway.command('choices [slot] [model]').description('What your account speaks and hears with, and what the Gateway offers now with prices; give a slot and a model (or "default") to change it. The web bar and the phone use the same setting')
-    .action(async (slot: string | undefined, model: string | undefined) => (await import('../commands/gateway-choices.js')).gatewayChoices(config, slot, model));
-  gateway.command('status').description('Show the gateway connection state').action(() => later(statusCommands, 'aiGatewayStatus')(config));
+    .action(async (slot: string | undefined, model: string | undefined) => (await gatewayCommands()).choices(config, slot, model));
+  gateway.command('status').description('Show the gateway connection state').action(() => later(gatewayCommands, 'status')(config));
   gateway.command('credit').description('Add AI credit to your ClikDeploy Gateway account (opens a Stripe checkout)')
     .option('--amount <usd>', 'Whole dollars, 5-500 (default: your account\'s top-up amount)')
     .option('--auto-topup <on|off>', 'Turn automatic top-up of your saved card on or off, instead of buying')
-    .action((options: { amount?: string; autoTopup?: string }) => later(statusCommands, 'aiGatewayCredit')(config, options));
+    .action((options: { amount?: string; autoTopup?: string }) => later(gatewayCommands, 'credit')(config, options));
   gateway.command('login').description('Sign in to ClikDeploy Gateway')
     .option('--github', 'Use GitHub OAuth instead of Google OAuth')
-    .action(async (options) => { await later(() => import('../commands/gateway.js'), 'gatewayLogin')(config, { google: !options.github, github: Boolean(options.github) }); });
+    .action(async (options) => { await (await import('../platform/gateway.js')).gatewayLogin(config, { google: !options.github, github: Boolean(options.github) }); });
   // One command, two places to train: this computer (the default), or ClikDeploy with --cloud.
   const CLOUD_ONLY = ['hardware', 'yes'] as const;
   const LOCAL_ONLY = ['rank', 'license'] as const;

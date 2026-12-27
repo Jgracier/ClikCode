@@ -9,6 +9,7 @@ import type { ConsentPlatform } from '../../agent/computer/oauth-platform.js';
 import { clikDeploySessionServer, clikDeployToolsAtOpen, SERVE_COMMAND } from './session.js';
 import { holdChatTurnKey } from './turn-key.js';
 import { readChatClikDeployKey, saveChatClikDeployKey, validChatClikDeployKey } from './chat-key.js';
+import { clikDeployGateway } from './gateway/service.js';
 import { DESTINATIONS, VENDOR_MFA_DESTINATION, adopt, owns, reshape, vendorMfaAccountFor } from './secrets-shape.js';
 
 /** `import()` once, on first use. */
@@ -71,6 +72,7 @@ export const clikDeployPlatform: Platform = {
     // Nothing is held in memory until the vault has been used.
     forget: () => { loadedVault?.forgetHeldAccountSecrets(); },
   },
+  gateway: clikDeployGateway,
   secrets: secretRoutes,
   authenticator,
   chat: {

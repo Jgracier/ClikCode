@@ -8,7 +8,7 @@ import { readState } from '../../session/state/read.js';
 import { writeState } from '../../session/state/write.js';
 import type { HarnessSession } from '../../session/model.js';
 
-vi.mock('../../gateway/agents.js', () => ({ gatewayAgents: async () => [{ id: 'silas', name: 'Silas' }] }));
+vi.mock('../../integrations/clikdeploy/gateway/agents.js', () => ({ gatewayAgents: async () => [{ id: 'silas', name: 'Silas' }] }));
 // Only the network reads are replaced; the module's pure helpers (labels, model-word matching) are
 // its own, so a helper the code starts using is never missing from the mock.
 vi.mock('../../gateway/models.js', async (importOriginal) => ({

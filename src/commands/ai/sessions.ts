@@ -5,7 +5,7 @@ import { releaseHeldLocalModel } from './local-model.js';
 import { catalogModel, resolveLocalModelId } from '../../local-models/catalog.js';
 import { isBlankConversation } from '../../session/options.js';
 import { gatewayModelForWord, gatewayModels, isAutomaticModelWord } from '../../gateway/models.js';
-import { gatewayAgents } from '../../gateway/agents.js';
+import { gatewayAgents } from '../../platform/gateway.js';
 import { harnessCommand } from '../../session/state/paths.js';
 import { effortChoicesFor } from '../../harness/accounts/effort-choices.js';
 import { GATEWAY_DEFAULT_EFFORT, GATEWAY_EFFORTS, gatewayEffort } from '../../gateway/options.js';

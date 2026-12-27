@@ -12,7 +12,7 @@
 import Conf from 'conf';
 import { dirname } from 'node:path';
 import type { McpServerSpec } from '../../agent/mcp/config.js';
-import { getApiKeyForUrl, getApiUrl } from '../../gateway/credentials.js';
+import { getApiKeyForUrl, getApiUrl } from './gateway/credentials.js';
 import { stateDirectory } from '../../session/store/paths.js';
 import { readChatClikDeployKey } from './chat-key.js';
 

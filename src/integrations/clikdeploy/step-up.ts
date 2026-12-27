@@ -17,7 +17,7 @@ import { openTransport } from '../../agent/mcp/transport.js';
 import { chatClikDeployConnection, clikDeployConnectionId, type ClikDeployConnection } from './session.js';
 import { registerSecret, scrubSecrets } from '../../agent/computer/secret-scrubber.js';
 import { keyRefusal, toolRefusal } from './refusal.js';
-import { PERMISSION_MODE_HEADER } from '../../gateway/mcp.js';
+import { PERMISSION_MODE_HEADER } from './gateway/mcp.js';
 
 type Args = { action: 'unlock' | 'call'; tool?: string; arguments?: Record<string, unknown>; password?: boolean };
 type Json = Record<string, unknown>;

@@ -11,6 +11,7 @@ import type { McpServerSpec } from '../agent/mcp/config.js';
 import type { ToolDefinition } from '../agent/tool-contract.js';
 import type { LineProvider } from '../agent/computer/line-provider.js';
 import type { ConsentPlatform } from '../agent/computer/oauth-platform.js';
+import type { GatewayService } from './gateway.js';
 import type { Delivery } from '../agent/computer/delivery-support.js';
 import type { Destination, Template } from '../agent/computer/secret-destinations.js';
 
@@ -60,6 +61,8 @@ export interface Platform {
   consent?: ConsentPlatform;
   vault?: AccountVault;
   chat?: ChatLease;
+  /** A hosted model service (an OpenAI-compatible gateway) with its account, sign-in and the features that need the account. */
+  gateway?: GatewayService;
   /** Destinations for a captured key that the platform delivers and confirms. */
   secrets?: SecretRoutes;
   authenticator?: Authenticator;

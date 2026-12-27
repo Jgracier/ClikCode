@@ -1,4 +1,5 @@
 import { hostname } from 'node:os';
+import { idleWords, ownModelIdleMinutes, setOwnModelIdleMinutes } from '../../../platform/gateway.js';
 import { aiSessionCommand } from '../handlers.js';
 /** /permissions, /sandbox, /send and /settings. */
 import { isAiHarnessRoute, isClikCodeAgent, ROUTE_CHOICES_TEXT } from '../../../session/route.js';
@@ -133,7 +134,6 @@ export const settingsHandlers = {
     // How long the user's own models (ClikDeploy compute) may sit idle before their GPU is released: the
     // account's setting, on the Gateway (the same one the canvas's Preferences change), for all their models.
     if (setting === 'idle') {
-      const { idleWords, ownModelIdleMinutes, setOwnModelIdleMinutes } = await import('../../../gateway/own-models.js');
       if (!value) {
         const minutes = await ownModelIdleMinutes();
         return emitHarnessOutput({ panel: 'settings-updated', text: `Your models turn off after: ${idleWords(minutes)} idle (/settings idle <minutes|never>)` });

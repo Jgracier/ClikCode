@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bindGlobalFlags } from '../../cli/output-mode.js';
 
-vi.mock('../../gateway/credentials.js', () => ({ getApiUrl: () => 'https://clikdeploy.com', getApiKeyForUrl: () => 'cd_live_key' }));
+vi.mock('../../integrations/clikdeploy/gateway/credentials.js', () => ({ getApiUrl: () => 'https://clikdeploy.com', getApiKeyForUrl: () => 'cd_live_key' }));
 
 const { aiGatewayFineTune } = await import('./finetune.js');
 const config = {} as never;

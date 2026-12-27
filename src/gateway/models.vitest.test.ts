@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const account = vi.hoisted(() => ({ key: 'cd_live_key' }));
-vi.mock('../agent/models/for-session.js', () => ({
+vi.mock('../platform/gateway-connection.js', () => ({
   gatewayConnection: () => ({ baseUrl: 'https://clikdeploy.com', apiKey: account.key }),
 }));
 

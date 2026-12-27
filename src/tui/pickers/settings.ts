@@ -10,6 +10,7 @@
  * harness. That was only reachable before by typing
  * `/settings provider <id> <key> <value>`. */
 
+import { OWN_MODEL_IDLE_CHOICES, alwaysStartOwnModels, idleWords, ownModelIdleMinutes, setAlwaysStartOwnModels, setOwnModelIdleMinutes } from '../../platform/gateway.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
 import { GATEWAY_LABEL, isClikCodeAgent } from '../../session/route.js';
 import type Conf from 'conf';
@@ -73,7 +74,7 @@ export async function interactiveSettingsPicker(config: Conf, rl: HarnessPrompte
     // The Gateway's chats: how long the user's own models may sit idle before their GPU is released (the account's
     // setting, on the Gateway). Unread (offline, an older Gateway): the row is left out.
     const idle = isGatewayService(session)
-      ? await import('../../gateway/own-models.js').then(async (own) => ({ own, minutes: await own.ownModelIdleMinutes({ config, timeoutMs: 5_000 }) })).catch(quiet('tui/pickers/settings'))
+      ? await ownModelIdleMinutes({ config, timeoutMs: 5_000 }).then((minutes) => ({ minutes })).catch(quiet('tui/pickers/settings'))
       : undefined;
     const optionCount = harness ? vendorFacingOptions(localHarnessCapabilityManifest(harness).options, harness).length : 0;
     const setOptions = Object.keys(session.harnessOptions ?? {}).length;
@@ -138,21 +139,21 @@ export async function interactiveSettingsPicker(config: Conf, rl: HarnessPrompte
         },
       }] : []),
       ...(idle ? [{
-        label: 'Your models turn off after', detail: `${idle.own.idleWords(idle.minutes)} idle · GPU released, wakes on the next message`, value: 'model-idle',
+        label: 'Your models turn off after', detail: `${idleWords(idle.minutes)} idle · GPU released, wakes on the next message`, value: 'model-idle',
         inline: {
-          choices: idle.own.OWN_MODEL_IDLE_CHOICES.map((minutes) => ({ label: minutes ? idle.own.idleWords(minutes) : 'Never', value: String(minutes) })),
+          choices: OWN_MODEL_IDLE_CHOICES.map((minutes) => ({ label: minutes ? idleWords(minutes) : 'Never', value: String(minutes) })),
           current: String(idle.minutes),
-          apply: (value: string) => idle.own.setOwnModelIdleMinutes(Number(value), { config }).then(() => undefined),
+          apply: (value: string) => setOwnModelIdleMinutes(Number(value), { config }).then(() => undefined),
         },
       }] : []),
       ...(idle ? [{
         label: 'Start hosted AI models without asking',
-        detail: idle.own.alwaysStartOwnModels(config) ? 'On · saved on this machine' : 'Off · ask before waking a sleeping model',
+        detail: alwaysStartOwnModels(config) ? 'On · saved on this machine' : 'Off · ask before waking a sleeping model',
         value: 'own-model-start-confirmation',
         inline: {
           choices: [{ label: 'Off', value: 'off' }, { label: 'On', value: 'on' }],
-          current: idle.own.alwaysStartOwnModels(config) ? 'on' : 'off',
-          apply: (value: string) => Promise.resolve(idle.own.setAlwaysStartOwnModels(value === 'on', config)),
+          current: alwaysStartOwnModels(config) ? 'on' : 'off',
+          apply: (value: string) => Promise.resolve(setAlwaysStartOwnModels(value === 'on', config)),
         },
       }] : []),
       ...(harness && optionCount ? [{ label: `${harness.displayName} options`, detail: setOptions ? `${setOptions} set` : `${optionCount} available`, value: 'options' }] : []),

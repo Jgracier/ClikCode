@@ -191,7 +191,7 @@ export async function gatewayVoters(roster: Roster, measuredOrder: readonly stri
     let client = gatewayClients.get(key);
     if (!client) {
       client = (async () => {
-        const [{ gatewayConnection, gatewayModelClient }, Conf] = await Promise.all([import('../models/for-session.js'), import('conf').then(m => m.default)]);
+        const [{ gatewayModelClient }, { gatewayConnection }, Conf] = await Promise.all([import('../models/for-session.js'), import('../../platform/gateway-connection.js'), import('conf').then(m => m.default)]);
         const { baseUrl, apiKey } = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
         // Tagged so the solver's calls are counted apart from agent turns, and served subsidized-only (CAPTCHA_SUBSIDIZED_ONLY).
         return gatewayModelClient({ baseUrl, apiKey, vision: true, model, internal: { feature: 'captcha-vote', subsidizedOnly: CAPTCHA_SUBSIDIZED_ONLY }, options: { provider: { ignore: [...IGNORED_PROVIDERS] }, ...(quick ? { reasoning_effort: 'none' } : {}) } });
@@ -715,7 +715,7 @@ export async function askTranscript(audio: Buffer, mimeType: string, options: Tr
   let connection = options.connection;
   try {
     if (!connection) {
-      const { gatewayConnection } = await import('../models/for-session.js');
+      const { gatewayConnection } = await import('../../platform/gateway-connection.js');
       const Conf = (await import('conf')).default;
       connection = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
     }

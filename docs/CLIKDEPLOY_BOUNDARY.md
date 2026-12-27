@@ -18,7 +18,7 @@ ClikCode asks for capabilities; it never asks for ClikDeploy.
 - `src/integrations/clikdeploy/` is ClikDeploy's implementation, and the only code that names it: its sign-in, its CLI and MCP proxy, its connector and authenticator logic, its tests.
 - `src/platform/boundary.vitest.test.ts` fails when any other file imports from `integrations/clikdeploy/`, and `no-platform.vitest.test.ts` runs the core with no platform at all. There is no mode to switch on: sign in and the capabilities appear, do not and they are absent.
 
-The Gateway model route (`src/gateway/`) is still part of the core. It needs its own provider contract before it can move; until then it is the one place ClikCode is tied to a platform's model service.
+The hosted model service ("the Gateway") is a platform capability like the others: `platform/gateway.ts` defines `GatewayService` and the core calls it through the delegating exports there, never naming the platform. Its account, sign-in, agents, private models and credit live in `src/integrations/clikdeploy/gateway/`; `src/gateway/` keeps only the generic parts (model names, options, feature tags). With no platform signed in the service answers as one that is not there.
 
 ## How they talk
 

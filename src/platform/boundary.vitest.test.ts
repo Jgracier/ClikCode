@@ -37,10 +37,19 @@ describe('ClikCode does not depend on a platform', () => {
 describe('with no platform signed in or installed', () => {
   const none = new Platforms(() => []);
   it('offers no capability, and asks for nothing', async () => {
-    for (const key of ['mcpServer', 'tools', 'lines', 'consent', 'vault', 'chat', 'secrets', 'authenticator', 'serve'] as const) {
+    for (const key of ['mcpServer', 'tools', 'lines', 'consent', 'vault', 'chat', 'secrets', 'authenticator', 'serve', 'gateway'] as const) {
       expect(none.first(key)).toBeUndefined();
       expect(none.with(key)).toEqual([]);
     }
     expect(await none.tools()).toEqual([]);
+  });
+
+  it('answers the hosted model service as one that is not there', async () => {
+    const { Platforms: Registry } = await import('./index.js');
+    expect(new Registry(() => []).first('gateway')).toBeUndefined();
+    const { unavailable } = await import('./gateway.js');
+    expect(unavailable.gatewaySubscriptionsOn({} as never)).toBe(false);
+    expect(await unavailable.gatewayAgents()).toEqual([]);
+    await expect(unavailable.gatewayLogin({} as never)).rejects.toThrow(/No platform is signed in/);
   });
 });

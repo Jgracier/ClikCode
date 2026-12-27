@@ -11,8 +11,8 @@ const mocks = vi.hoisted(() => ({
   move: vi.fn(async (..._args: unknown[]) => ({ provider: 'codex', outcome: 'switched' })),
 }));
 
-vi.mock('../../gateway/credentials.js', () => ({ getApiKeyForUrl: () => mocks.apiKey, getApiUrl: () => 'https://gateway.test' }));
-vi.mock('../../commands/gateway.js', () => ({ gatewayLogin: mocks.login }));
+vi.mock('../../integrations/clikdeploy/gateway/credentials.js', () => ({ getApiKeyForUrl: () => mocks.apiKey, getApiUrl: () => 'https://gateway.test' }));
+vi.mock('../../integrations/clikdeploy/gateway/login.js', () => ({ gatewayLogin: mocks.login }));
 /** The window's sign-in screen: its choice is the one the Gateway's sign-in asks (sign-in-for-turn.ts gatewaySignIn). */
 const screen = () => ({
   signal: new AbortController().signal, show: () => undefined, hide: () => undefined, ask: async () => '', stop: () => undefined,

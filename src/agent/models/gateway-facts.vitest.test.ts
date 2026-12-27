@@ -5,7 +5,7 @@ const catalog = vi.hoisted(() => ({
   saved: vi.fn(),
   fresh: vi.fn(),
 }));
-vi.mock('../../gateway/credentials.js', () => ({
+vi.mock('../../integrations/clikdeploy/gateway/credentials.js', () => ({
   getApiUrl: () => 'https://gateway.test',
   getApiKeyForUrl: () => 'test-key',
 }));

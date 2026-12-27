@@ -1,5 +1,5 @@
 /** Hosted AI on ClikDeploy: its planner picks the runtime and GPU for a Hugging Face model and bills per hour. */
-import { deployPrivateModel, offeredModelSourceSignIn, privateModelProviderOffers, quotePrivateModel, quoteSummary, searchDeployableModels, type DeployableModel, type PrivateModelQuote } from '../gateway/private-models.js';
+import { deployPrivateModel, offeredModelSourceSignIn, privateModelProviderOffers, quotePrivateModel, quoteSummary, searchDeployableModels, type DeployableModel, type PrivateModelQuote } from '../platform/gateway.js';
 import type { HostedAdapter, HostedPlan, HostedRow, HostedSelection } from './types.js';
 
 function parameters(count: number | undefined): string {

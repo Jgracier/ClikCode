@@ -13,12 +13,12 @@ import { OpenAIModelClient } from './openai-client.js';
 import { DecisionModelClient } from './decisions-model-client.js';
 import { chatFinisher, chatWriter, writableTools } from './decisions-writer.js';
 import { defaultTools } from '../tools/registry.js';
-import { gatewaySubscriptionsOn, subscriptionsHeader } from '../../gateway/subscriptions.js';
+import { gatewaySubscriptionsOn, ownModelStatus, subscriptionsHeader } from '../../platform/gateway.js';
 import { STREAM_IDLE_TIMEOUT_MS } from './gateway-client.js';
 import { gatewayStepOptions } from '../../gateway/options.js';
 import { gatewayFeatureHeaders, sessionGatewayFeature } from '../../gateway/feature-tag.js';
 import { ensureLocalModel, releaseLocalModelsOnExit, type LocalModelProgress } from '../../local-models/index.js';
-import { getApiKeyForUrl, getApiUrl } from '../../gateway/credentials.js';
+import { gatewayConnection } from '../../platform/gateway-connection.js';
 import { harnessCommand } from '../../session/state/paths.js';
 import { CLIKCODE_VERSION } from '../../version.js';
 import type { HarnessSession } from '../../session/model.js';
@@ -29,16 +29,6 @@ export interface LocalModelHooks {
   progress?: (update: LocalModelProgress) => void;
   /** The caller runs a turn on the model: it holds the server for that turn (ensureLocalModel `forTurn`). */
   forTurn?: boolean;
-}
-
-/** The Gateway's base URL and the credential for it, or the error that says
- * how to connect. Exported so everything else that talks to the same service
- * (its model list, its usage) resolves them identically. */
-export function gatewayConnection(config: Conf): { baseUrl: string; apiKey: string } {
-  const baseUrl = getApiUrl(config).replace(/\/$/, '');
-  const apiKey = getApiKeyForUrl(config, baseUrl);
-  if (!apiKey) throw new Error(`ClikDeploy Gateway is not connected; run \`${harnessCommand()} gateway login\` first`);
-  return { baseUrl, apiKey };
 }
 
 /** The Gateway's own error codes (its OpenAI-compatible API) as the codes
@@ -126,7 +116,7 @@ export function gatewayModelClient(input: {
   // A step waiting on the user's own model asks the Gateway how its start is going. Only for a model the list marks as
   // the user's own: any other (Auto, a shared model) has no start, and the wake answered every turn with a 404.
   const model = input.model;
-  if (model && input.own) client.startStatus = async () => (await import('../../gateway/own-models.js')).ownModelStatus(model, { timeoutMs: 4000 });
+  if (model && input.own) client.startStatus = async () => ownModelStatus(model, { timeoutMs: 4000 });
   // The same client for other work (a sub-agent): only what its calls are tagged for differs.
   client.forFeature = (feature) => gatewayModelClient({ ...input, internal: { ...input.internal, feature } });
   return client;

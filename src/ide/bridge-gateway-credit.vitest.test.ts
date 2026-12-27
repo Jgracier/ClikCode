@@ -14,7 +14,7 @@ vi.mock('../session/route.js', async (original) => ({
   isGatewayService: (session: { service?: string }) => session.service === 'gateway',
 }));
 vi.mock('../harness/accounts/account-usage.js', () => ({ nativeUsageReading: hoisted.native, recheckRecoveredAccounts: async () => undefined }));
-vi.mock('../gateway/credit-label.js', () => ({ gatewayCreditLabel: async () => hoisted.label }));
+vi.mock('../integrations/clikdeploy/gateway/credit-label.js', () => ({ gatewayCreditLabel: async () => hoisted.label }));
 
 const { IdeBridge } = await import('./bridge.js');
 

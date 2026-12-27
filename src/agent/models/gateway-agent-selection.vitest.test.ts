@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { HarnessSession } from '../../session/model.js';
 
-vi.mock('../../gateway/credentials.js', () => ({
+vi.mock('../../integrations/clikdeploy/gateway/credentials.js', () => ({
   getApiUrl: () => 'https://gateway.example',
   getApiKeyForUrl: () => 'test-key',
 }));

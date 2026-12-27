@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { HarnessState } from '../../session/model.js';
 import { conversationCost, conversationCostBreakdown, usageReport } from './usage-report.js';
 import { chatCostLabel, costSplitParts } from '../render/usage-words.js';
-import { gatewayConversationUsageLabel } from '../../gateway/credit-label.js';
-import { agentTurnUsage } from '../../gateway/harness.js';
+import { gatewayConversationUsageLabel } from '../../platform/gateway.js';
+import { agentTurnUsage } from '../../platform/gateway.js';
 import { recordInvocation } from '../../turn/turn-output.js';
 import { addTurnUsage } from '../../harness/protocol/turn-usage.js';
 
