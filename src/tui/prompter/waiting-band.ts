@@ -1,7 +1,7 @@
 /** The status and waiting rows, and when a frame is painted: coalesced repaints, the waiting-band repaint and the resting repaint. */
 import { sessionDisplayModel } from '../../session/reported-model.js';
 import chalk from 'chalk';
-import { isKeyShaped } from '../../gateway/login/vendor-sign-in.js';
+import { isKeyShaped } from '../../login/vendor-sign-in.js';
 import { commandPaletteMatches } from '../command-palette.js';
 import { terminalCellWidth, visiblePathTail, visibleSlice } from '../render/width.js';
 import { compactPath, sessionProviderLabel } from '../../harness/protocol/labels.js';

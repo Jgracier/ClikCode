@@ -1,4 +1,4 @@
-/** A vendor's sign-in, run on ClikCode's own screen (gateway/login/
+/** A vendor's sign-in, run on ClikCode's own screen (login/
  * vendor-sign-in.ts): whichever screen the caller set up with
  * withSignInScreen -- the CLI's, the VS Code panel's -- or, with none, plain
  * stdin/stdout (`clikcode accounts login` from a shell). */
@@ -7,11 +7,11 @@ import { singleFlightSignIn } from './sign-in-single-flight.js';
 import { lifecycle, quiet } from '../../../runtime/lifecycle-log.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createInterface } from 'node:readline/promises';
-import { runVendorSignIn, SEARCH_CHOICE, type SignInScreen, type SignInUi } from '../../../gateway/login/vendor-sign-in.js';
+import { runVendorSignIn, SEARCH_CHOICE, type SignInScreen, type SignInUi } from '../../../login/vendor-sign-in.js';
 import { keyProviders, localHarnessForCommand } from '../../../runtime/lazy-bridge.js';
 import type { AiHarnessKeyRoute, AiKeyProvider, AiKeyProviderId, AiLocalHarnessDefinition } from '../../definition.js';
-import { pickSignInMethod } from '../../../gateway/login/method.js';
-import { signInReach, printLoginLink } from '../../../gateway/login/url.js';
+import { pickSignInMethod } from '../../../login/method.js';
+import { signInReach, printLoginLink } from '../../../login/url.js';
 import { NativeHarnessSpec } from './binary.js';
 import { captureNativeHarnessOutput } from './command.js';
 import { ensureNativeHarness } from './inspect.js';

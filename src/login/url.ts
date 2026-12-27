@@ -21,13 +21,13 @@
  * The full URL is shown and linked locally. Sending it to a third-party
  * shortener would hand it a working sign-in link for the user's account.
  */
-import { osc52Sequence } from '../../session/attachments.js';
+import { osc52Sequence } from '../session/attachments.js';
 import { loginPortForwardHint } from './link-info.js';
 export { shortenLoginUrl } from './link-info.js';
-import { HYPERLINK_CLOSE, hyperlinkOpen, linksOn } from '../../tui/render/hyperlinks.js';
-import { stripAnsi } from '../../tui/render/width.js';
-import { desktopSession, remoteSession } from '../../agent/computer/browser-launch.js';
-import { openOnDesktop } from '../../agent/computer/desktop-open.js';
+import { HYPERLINK_CLOSE, hyperlinkOpen, linksOn } from '../tui/render/hyperlinks.js';
+import { stripAnsi } from '../tui/render/width.js';
+import { desktopSession, remoteSession } from '../agent/computer/browser-launch.js';
+import { openOnDesktop } from '../agent/computer/desktop-open.js';
 import type { LoginLink } from './vendor-sign-in.js';
 
 /** Show the exact authorization URL as both visible text and link target, where the terminal draws links (linksOn). */

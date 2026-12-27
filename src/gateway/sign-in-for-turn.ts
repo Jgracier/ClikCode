@@ -10,7 +10,7 @@ import Conf from 'conf';
 import { gatewayLogin } from '../commands/gateway.js';
 import { withSignIn } from '../commands/account.js';
 import { turnCancelledError } from '../agent/cancellation.js';
-import { SignInCancelled, type SignInScreen } from './login/vendor-sign-in.js';
+import { SignInCancelled, type SignInScreen } from '../login/vendor-sign-in.js';
 import { SignInEnded, type TurnObserver } from '../turn/observer.js';
 import { GATEWAY_LABEL } from '../session/route.js';
 import { sleep as sleepFor } from '../runtime/sleep.js';

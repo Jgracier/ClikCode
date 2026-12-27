@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KEY_PROVIDERS } from '@clikcode/router/ai-local-harness';
-import type { SignInUi } from '../../../gateway/login/vendor-sign-in.js';
+import type { SignInUi } from '../../../login/vendor-sign-in.js';
 import { accountFirst, keyVariableFor, type KeyOffer } from './login.js';
 
 /** A screen answering each ask from `answers` (by prompt start; never

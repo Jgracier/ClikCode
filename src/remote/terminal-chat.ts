@@ -33,7 +33,7 @@ import { autoUpdates, localBuildCommit, pinnedUpdateLine } from './updates.js';
 import { BACKOFF_MS, reachWindowMachine, RemoteLink, reconnectWindowMachine, REQUEST_TIMEOUT_MS, tapWindowMachine, type LinkTap, type LinkTapHandlers } from './connection.js';
 import { sshArgv } from './ssh.js';
 import type { LiveTurnInputResult, TakeBackOutcome } from '../turn/live-input.js';
-import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import type { SignInScreen } from '../login/vendor-sign-in.js';
 import { parseSlashInput, resolveSlashCommand, TERMINAL_ONLY_COMMANDS } from '../tui/slash/registry.js';
 import { chatHasContent } from '../session/move-chat.js';
 import { liveChat, moveTerminalChat, remoteMoveEnd, type Here } from './move-terminal.js';

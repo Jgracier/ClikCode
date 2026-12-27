@@ -18,7 +18,7 @@ import { isJsonDefaultMode } from '../cli/output-mode.js';
 import { CLIKCODE_USER_AGENT } from '../version.js';
 import { getApiUrl, saveGatewayAuth } from '../gateway/credentials.js';
 import { GATEWAY_LABEL } from '../session/route.js';
-import { printLoginLink } from '../gateway/login/url.js';
+import { printLoginLink } from '../login/url.js';
 import { sleep as sleepFor } from '../runtime/sleep.js';
 
 type GatewayLoginProvider = 'google' | 'github';

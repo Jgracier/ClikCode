@@ -1,7 +1,7 @@
 /** A window running a sign-in for its worker: once per request, answered
  * with how it ended, and never answered once taken down. */
 import { describe, expect, it, vi } from 'vitest';
-import { SignInCancelled, type SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import { SignInCancelled, type SignInScreen } from '../login/vendor-sign-in.js';
 import { WindowSignIns } from './window-sign-in.js';
 import type { ClientCommand, WorkerEvent } from './protocol.js';
 

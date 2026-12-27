@@ -3,7 +3,7 @@
  * (commands/account.ts aiAccountSignIn -> native/login.ts), on a sign-in
  * screen of the service's own instead of a terminal's.
  *
- * That screen (SignInScreen, gateway/login/vendor-sign-in.ts) is the seam
+ * That screen (SignInScreen, login/vendor-sign-in.ts) is the seam
  * every surface already uses -- the CLI's band, the VS Code panel's card.
  * Here it is a state an HTTP caller polls: a link the vendor printed is
  * `awaiting-user` (open it, approve it), a question the vendor asks is
@@ -13,10 +13,10 @@
  * What is typed back is never kept beyond handing it to the vendor, never
  * logged, and scrubbed out of any error the vendor printed afterwards. */
 import { randomUUID } from 'node:crypto';
-import type { LoginLink, SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import type { LoginLink, SignInScreen } from '../login/vendor-sign-in.js';
 import { redactForLog } from '../runtime/redact.js';
 import { swallowed } from '../runtime/lifecycle-log.js';
-import { pickSignInMethod } from '../gateway/login/method.js';
+import { pickSignInMethod } from '../login/method.js';
 
 export type LoginState = 'starting' | 'installing' | 'awaiting-user' | 'awaiting-input' | 'connected' | 'failed' | 'timeout';
 

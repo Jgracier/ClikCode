@@ -12,7 +12,7 @@
  * The typescript file is always /dev/null: the live stream is the point, and
  * BSD script does not flush that file until exit anyway.
  */
-import { killProcessTreePortable, spawnPortable as spawn } from '../../harness/transport/spawn.js';
+import { killProcessTreePortable, spawnPortable as spawn } from '../harness/transport/spawn.js';
 
 /** Single-quote for `sh -c`, the only form util-linux script accepts. */
 export function shellQuote(parts: readonly string[]): string {

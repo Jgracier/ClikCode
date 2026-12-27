@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import {
   deliverLoginLink, extractLoginUrl, hasLocalDisplay, loginLinkLine, printLoginLink, shortenLoginUrl,
 } from './url.js';
-import { stripAnsi } from '../../tui/render/width.js';
+import { stripAnsi } from '../tui/render/width.js';
 import { loginCallbackPort, loginPortForwardHint } from './link-info.js';
 import { scriptArgv, shellQuote } from './pty.js';
 

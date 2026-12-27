@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import type { SignInScreen } from '../login/vendor-sign-in.js';
 import { createServiceServer, tokenMatches, type ServiceBackend } from './server.js';
 import { LoginRegistry, type LoginDriver, type LoginView } from './logins.js';
 import type { ServiceAccount } from './accounts.js';

@@ -184,7 +184,7 @@ describe('the editor bridge and a pending sign-in', () => {
 describe('the editor bridge reporting a sign-in the user cancelled', () => {
   it('says nothing: cancelling was the user\'s own choice', async () => {
     const { withSignIn } = await import('../commands/account.js');
-    const { SignInCancelled } = await import('../gateway/login/vendor-sign-in.js');
+    const { SignInCancelled } = await import('../login/vendor-sign-in.js');
     const events: Array<{ type: string; message?: string; level?: string }> = [];
     const bridge = new IdeBridge({} as Conf, { send: (event) => events.push(event as never) });
     const controller = new AbortController();

@@ -152,7 +152,7 @@ export async function aiGatewayCredit(
   if (!response.ok || !url) {
     throw Object.assign(new Error(`ClikDeploy Gateway credit: ${gatewayErrorReason(body, response.status, 'this Gateway does not sell credit yet')}`), { statusCode: response.status });
   }
-  const { signInReach, openLoginUrl } = await import('../../gateway/login/url.js');
+  const { signInReach, openLoginUrl } = await import('../../login/url.js');
   const environment = deps.environment ?? process.env;
   // What really happened: a browser opener that failed is not reported as opened.
   const opened = signInReach(environment).opensBrowserHere && await (deps.open ?? openLoginUrl)(url, environment);

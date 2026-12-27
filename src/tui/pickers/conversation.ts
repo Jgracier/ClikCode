@@ -13,7 +13,7 @@ import { leaveProvider, parkNativeThread } from '../../session/native-thread.js'
 import { applyClikCodeAgentSessionPolicy } from '../../commands/ai/sessions.js';
 import { gatewaySignInWhereShown } from '../../gateway/sign-in-for-turn.js';
 import { signInOutcomeSaid } from '../../commands/account.js';
-import { SignInCancelled } from '../../gateway/login/vendor-sign-in.js';
+import { SignInCancelled } from '../../login/vendor-sign-in.js';
 
 /** `cancelled`: the user closed the sign-in choice, or the sign-in did not finish (said where it ran); nothing moves. `local`: they
  * chose a model on this computer, which needs no sign-in; the caller opens the hosted AI list. Only offered where the user picked the

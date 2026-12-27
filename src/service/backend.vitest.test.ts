@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type Conf from 'conf';
-import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import type { SignInScreen } from '../login/vendor-sign-in.js';
 import type { TurnRunOptions } from '../turn/session-turn.js';
 import type { TurnEvent } from './turns.js';
 import type { LoginView } from './logins.js';

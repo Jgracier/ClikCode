@@ -15,7 +15,7 @@ import { INERT_DEADLINE_MS, PROBE_DEADLINE_MS, vendorCommandText } from '../harn
 import { inspectNativeHarness } from '../harness/transport/native/inspect.js';
 import { harnessInstallRoute, manualInstallCommand } from '../harness/transport/native/install-route.js';
 import { loginNativeHarness, withSignInScreen } from '../harness/transport/native/login.js';
-import { SignInCancelled } from '../gateway/login/vendor-sign-in.js';
+import { SignInCancelled } from '../login/vendor-sign-in.js';
 import { builtInHarnesses, harnessAdapterVersion, harnessIntegrationLevel, harnessSupportsEffort, harnessSupportsModelSelection, localHarnessForCommand, localHarnessForProvider } from '../runtime/lazy-bridge.js';
 import { nativeTranscriptReader, FS_SESSION_DISCOVERY } from '../session/discovery/registry.js';
 import { stateDirectory } from '../session/store/paths.js';
@@ -448,7 +448,7 @@ async function signInAccount(harnessCommandName: string, label: string | undefin
 
 /** Runs `work` -- a vendor's sign-in -- on the prompter's own sign-in
  * screen: the CLI's band, the VS Code panel's card. Every vendor, the same
- * way (gateway/login/vendor-sign-in.ts). Without one (a shell, a worker) the
+ * way (login/vendor-sign-in.ts). Without one (a shell, a worker) the
  * sign-in falls back to plain stdin/stdout. One line in the conversation,
  * written when it failed, says why; a sign-in that worked or was cancelled says nothing. */
 export async function withSignIn<T>(prompter: Pick<HarnessPrompter, 'signInScreen' | 'activity'> | undefined, name: string, work: () => Promise<T>): Promise<T> {

@@ -18,8 +18,8 @@ import { forgetMcpOAuth, mcpOAuthState, signInMcpServer, type McpSignInUi } from
 import { mcpServerNeedsSignIn } from '../harness/mcp-sign-in.js';
 import { userMcpServers } from '../agent/mcp/manager.js';
 import { stateDirectory } from '../session/store/paths.js';
-import { printLoginLink } from '../gateway/login/url.js';
-import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import { printLoginLink } from '../login/url.js';
+import type { SignInScreen } from '../login/vendor-sign-in.js';
 import type { TurnObserver } from '../turn/observer.js';
 import { withSignIn } from './account.js';
 import { fallback } from '../runtime/lifecycle-log.js';

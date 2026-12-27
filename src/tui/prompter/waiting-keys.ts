@@ -1,5 +1,5 @@
 /** Keys typed while a turn runs: scroll, approval and question answers, stop and take-back, sign-in answers and the waiting composer. */
-import { isKeyShaped } from '../../gateway/login/vendor-sign-in.js';
+import { isKeyShaped } from '../../login/vendor-sign-in.js';
 import { completedCommandLine } from '../command-palette.js';
 import { backslashNewline } from '../composer-edit.js';
 import { approvalKey } from './approvals.js';

@@ -18,7 +18,7 @@ import type { HarnessSession } from '../../session/model.js';
 import { accountRow, harnessCanAddAccount } from '../../session/picker-rows.js';
 import chalk from 'chalk';
 import { aiSessionCommand } from '../slash/handlers.js';
-import { openLoginUrl } from '../../gateway/login/url.js';
+import { openLoginUrl } from '../../login/url.js';
 import { verificationNotice } from '../../turn/failover.js';
 import { chooseOption } from './choose.js';
 

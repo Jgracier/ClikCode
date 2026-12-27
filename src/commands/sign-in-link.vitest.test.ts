@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { signInOutcomeSaid, withSignIn } from './account.js';
-import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import type { SignInScreen } from '../login/vendor-sign-in.js';
 import { loginNativeHarness } from '../harness/transport/native/login.js';
 
 describe.skipIf(process.platform === 'win32')('a sign-in on the prompter\'s own screen', () => {

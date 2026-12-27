@@ -10,7 +10,7 @@
  * the worker still waits, for a window showing the conversation. */
 import { withLoginArgv } from '../harness/login-argv.js';
 import { signInOutcomeSaid, withSignIn } from '../commands/account.js';
-import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import type { SignInScreen } from '../login/vendor-sign-in.js';
 import type { HarnessPrompter } from '../harness/prompter.js';
 import { loginNativeHarness } from '../harness/transport/native/login.js';
 import { gatewaySignInHere } from '../gateway/sign-in-for-turn.js';

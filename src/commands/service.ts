@@ -64,7 +64,7 @@ export async function runService(config: Conf, signal: AbortSignal): Promise<voi
     return;
   }
   // Nobody sits at this machine's display: a sign-in's link goes to the caller,
-  // and every vendor takes its device or pasted-code sign-in (gateway/login/url.ts).
+  // and every vendor takes its device or pasted-code sign-in (login/url.ts).
   // A ClikDeploy remote terminal forwards a browser callback's port; nothing forwards one to this service.
   for (const name of ['DISPLAY', 'WAYLAND_DISPLAY', 'CLIKDEPLOY_REMOTE_TERMINAL']) delete process.env[name];
   // A service turn's computer has no display anywhere: headed is impossible, so the browser runs

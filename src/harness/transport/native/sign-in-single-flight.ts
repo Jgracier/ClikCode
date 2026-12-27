@@ -8,7 +8,7 @@
  * is lost when it dies (session/store/locks.ts tryLease), so a login that was killed never blocks the account. */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { SignInCancelled } from '../../../gateway/login/vendor-sign-in.js';
+import { SignInCancelled } from '../../../login/vendor-sign-in.js';
 import { lifecycle } from '../../../runtime/lifecycle-log.js';
 import { sleep } from '../../../runtime/sleep.js';
 import { stateDirectory } from '../../../session/store/paths.js';

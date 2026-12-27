@@ -22,18 +22,18 @@
  * it prefers (its localhost callback finishes without a pasted code); where
  * none is (SSH from a phone), the printed one is.
  */
-import { quiet } from '../../runtime/lifecycle-log.js';
+import { quiet } from '../runtime/lifecycle-log.js';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { spawnPortable as spawn, terminatePortable } from '../../harness/transport/spawn.js';
+import { spawnPortable as spawn, terminatePortable } from '../harness/transport/spawn.js';
 import { BROWSER_OPENERS } from './link-info.js';
 import { runInPty, SIGN_IN_COLUMNS, SIGN_IN_ROWS, STOP_KILL_MS } from './pty.js';
-import { forwardParentSignals } from '../../harness/transport/parent-signals.js';
+import { forwardParentSignals } from '../harness/transport/parent-signals.js';
 import { Screen, type ScreenState } from './screen.js';
 import { completeLoginUrl, extractLoginUrl } from './url.js';
-import { stripAnsi } from '../../tui/render/width.js';
-import { sleep } from '../../runtime/sleep.js';
+import { stripAnsi } from '../tui/render/width.js';
+import { sleep } from '../runtime/sleep.js';
 
 export interface LoginLink { url: string; code?: string }
 
@@ -685,7 +685,7 @@ export async function runVendorSignIn(input: {
     void readFile(standIns.log, 'utf8').then((text) => {
       const last = text.trim().split('\n').pop();
       if (last && last !== opened) { opened = last; publishLink(); }
-    }, quiet('gateway/login/vendor-sign-in'));
+    }, quiet('login/vendor-sign-in'));
   }, 200) : undefined;
 
   let exitCode: number | null;
@@ -704,7 +704,7 @@ export async function runVendorSignIn(input: {
     if (watch) clearInterval(watch);
     if (settle) clearTimeout(settle);
     if (deadline) clearTimeout(deadline);
-    if (standIns) await rm(standIns.dir, { recursive: true, force: true }).catch(quiet('gateway/login/vendor-sign-in'));
+    if (standIns) await rm(standIns.dir, { recursive: true, force: true }).catch(quiet('login/vendor-sign-in'));
   }
   if (stopped) throw cancelled();
   if (succeeded) return;

@@ -27,7 +27,7 @@ import { killProcessTreePortable, spawnPortable } from '../transport/spawn.js';
 import { JsonRpcPeer, type JsonRpcPeerOptions } from '../transport/jsonrpc-peer.js';
 import { failureText } from '../protocol/stderr-line.js';
 import { authEvidencePresent, hasAuthEvidence } from './auth-files.js';
-import { BROWSER_OPENERS } from '../../gateway/login/link-info.js';
+import { BROWSER_OPENERS } from '../../login/link-info.js';
 
 type Environment = Readonly<Record<string, string>>;
 

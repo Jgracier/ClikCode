@@ -1,9 +1,9 @@
 /** The sign-in screen a vendor login draws into the waiting band: link, code and key prompts. */
 import chalk from 'chalk';
 import { lifecycle } from '../../runtime/lifecycle-log.js';
-import type { LoginLink, SignInScreen } from '../../gateway/login/vendor-sign-in.js';
-import { deliverLoginLink, loginDeliveryLine, type LoginLinkDelivery } from '../../gateway/login/url.js';
-import { loginPortForwardHint } from '../../gateway/login/link-info.js';
+import type { LoginLink, SignInScreen } from '../../login/vendor-sign-in.js';
+import { deliverLoginLink, loginDeliveryLine, type LoginLinkDelivery } from '../../login/url.js';
+import { loginPortForwardHint } from '../../login/link-info.js';
 import { stdout as output } from 'node:process';
 import type { TerminalHarnessPrompter } from '../prompter.js';
 import type { DraftWithPastes } from '../render/held-pastes.js';

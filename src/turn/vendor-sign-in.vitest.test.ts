@@ -11,7 +11,7 @@ vi.mock('../harness/transport/native/login.js', async (original) => ({
 import { signInForTurn } from './vendor-sign-in.js';
 import { SignInEnded, type TurnObserver } from './observer.js';
 import type { VendorTurnContext } from './vendor-turn-context.js';
-import type { SignInScreen } from '../gateway/login/vendor-sign-in.js';
+import type { SignInScreen } from '../login/vendor-sign-in.js';
 
 const harness = { command: 'claude', displayName: 'Claude Code', loginArgv: ['auth', 'login'] };
 

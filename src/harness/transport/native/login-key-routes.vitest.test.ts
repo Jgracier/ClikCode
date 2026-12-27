@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KEY_PROVIDERS } from '@clikcode/router/ai-local-harness';
-import { SEARCH_CHOICE } from '../../../gateway/login/vendor-sign-in.js';
+import { SEARCH_CHOICE } from '../../../login/vendor-sign-in.js';
 import { keyCandidates, keyRoutedScreen, optionFor } from './login.js';
 
 const routes = [

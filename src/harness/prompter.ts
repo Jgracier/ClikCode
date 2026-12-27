@@ -136,7 +136,7 @@ export interface HarnessPrompter {
   phase?(message: string): void;
   /** Where a vendor sign-in shows its link, code and questions
    * (commands/account.ts withSignIn): the CLI's band, the VS Code card. */
-  signInScreen?(name: string): import('../gateway/login/vendor-sign-in.js').SignInScreen;
+  signInScreen?(name: string): import('../login/vendor-sign-in.js').SignInScreen;
   close(): void;
 }
 

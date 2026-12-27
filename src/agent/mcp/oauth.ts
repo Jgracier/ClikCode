@@ -39,7 +39,7 @@ import { join } from 'node:path';
 import { atomicWriteFile } from '../../session/store/files.js';
 import type { McpServerSpec } from './config.js';
 import { mcpChallenge } from '../../harness/mcp-sign-in.js';
-import { signInReach } from '../../gateway/login/url.js';
+import { signInReach } from '../../login/url.js';
 import { sleep } from '../../runtime/sleep.js';
 
 type Fetch = typeof fetch;

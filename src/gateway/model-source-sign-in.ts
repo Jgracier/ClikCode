@@ -4,7 +4,7 @@ import { withSignIn } from '../commands/account.js';
 import type { HarnessPrompter } from '../harness/prompter.js';
 import type { HostedSignIn } from '../hosted-models/types.js';
 import { sleep } from '../runtime/sleep.js';
-import { SignInCancelled, type SignInScreen } from './login/vendor-sign-in.js';
+import { SignInCancelled, type SignInScreen } from '../login/vendor-sign-in.js';
 import { modelSources, request } from './private-models.js';
 
 const POLL_MS = 2_000;

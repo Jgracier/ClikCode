@@ -1,6 +1,6 @@
 /** `clikcode ide-terminal <spec>`: one of a vendor's own interactive
  * commands, run in the editor's terminal. (Sign-ins never come here: they
- * run in the panel, gateway/login/vendor-sign-in.ts.) The editor opens a
+ * run in the panel, login/vendor-sign-in.ts.) The editor opens a
  * terminal running this and answers the bridge when it exits; the exit code
  * is the answer. */
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
