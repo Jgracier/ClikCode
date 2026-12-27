@@ -1,6 +1,5 @@
 /** Page-level browser actions in ClikCode's own Chrome profile. */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { handBrowserSession } from '../computer/browser-session.js';
 import { approach, holdMs } from '../computer/human-input.js';
 import { pickLink, describeLink, type LinkPick } from '../computer/email-links.js';
 import { check, checkFailed, fallback, knownAs, lifecycle, quiet, type Check } from '../../runtime/lifecycle-log.js';
@@ -49,7 +48,8 @@ import { applyHttpAuth, clearHttpAuth, denyPermissionsFor, runCookies, runPdf, r
 import { approvedUploadPath, isUploadPath } from '../computer/upload-files.js';
 import { bindDownloads, describeDownloads, downloadNotes } from '../computer/downloads.js';
 import { SEND_TO_HELP, SEND_TO_SCHEMA } from './store-secret.js';
-import { declaredAuthKind, declaredConnectionValues, destinationProblem, normalizeSendTo, type Destination } from '../computer/secret-destinations.js';
+import { destinationProblem, liveLookups, normalizeSendTo, type Destination } from '../computer/secret-destinations.js';
+import { platforms } from '../../platform/index.js';
 import { ACTIONABLE, AGENT_VIEW_CAP, agentView, collapseRepeats, condenseSnapshot, unwrapLayout } from './snapshot-condense.js';
 import { REF, rememberRefs, resolveRef } from '../computer/page-refs.js';
 import { chooseOption } from '../computer/page-choose.js';
@@ -65,7 +65,6 @@ import { beginJournal, noteStep, recordVerified } from '../computer/recipe-recor
 import { chooseValue, labelledCandidates } from '../computer/read-value.js';
 import { whyBlank } from '../computer/why-blank.js';
 import { identitySecretName, scopedIdentity, secretKindOfName, deleteNamedSecret, saveNamedSecret, type SecretKind } from '../computer/credential-vault.js';
-import { VENDOR_MFA_DESTINATION } from '../computer/secret-destinations.js';
 import { lintRecipe } from '../computer/recipe-tools.js';
 import { oauthConnect } from '../computer/oauth-consent.js';
 import type { Frame, Locator, Page } from 'playwright-core';
@@ -701,10 +700,11 @@ async function runBody(args: WebArgs, hostCtx: ToolContext, hold: Parameters<Par
         // rolling code, never the seed. The code is typed straight into the field, never shown here.
         if (!args.mfa_account?.trim()) throw new Error('auth_code needs mfa_account: the vendor account the seed is stored under in ClikDeploy (e.g. "aws/root"). Store it first by capturing the key with capture_secret to the clikdeploy-vendor-mfa destination.');
         if (!args.target?.trim()) throw new Error('auth_code needs target: the field the code goes in.');
-        const { vendorMfaCode } = await import('../computer/secret-destinations.js');
+        const authenticator = platforms.first('authenticator');
+        if (!authenticator) throw new Error('auth_code needs a platform that keeps authenticator seeds: sign in to one.');
         const page = await computerPage(ctx.stateDir, args.tab);
         const field = await locate(page, args.target);
-        const res = await vendorMfaCode(args.mfa_account.trim(), ctx.signal);
+        const res = await authenticator.code(args.mfa_account.trim(), ctx.signal);
         if ('error' in res) throw new Error(`Could not get an authenticator code for "${args.mfa_account.trim()}" from ClikDeploy: ${res.error}`);
         await field.fill(res.code, { timeout: 10_000 });
         return { output: `Typed the current authenticator code for ${args.mfa_account.trim()} into ${args.target} (${res.secondsRemaining}s left on it). It was not shown to you, and ClikDeploy keeps the seed, not this machine. Call auth_code again for the next code if the site asks for two in a row.` };
@@ -2020,10 +2020,10 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
         ...(unattended ? { unattended: true } : {}), ...(preferAccounts?.length ? { preferAccounts } : {}),
         mailCode: since => codeFromMailbox(ctx.stateDir, page.url(), since, ctx.signal),
         authenticatorCode: async () => {
-          const { vendorMfaAccounts, vendorMfaAccountFor, vendorMfaCode } = await import('../computer/secret-destinations.js');
-          const account = vendorMfaAccountFor(page.url(), await vendorMfaAccounts(ctx.signal));
-          if (!account) return undefined;
-          const code = await vendorMfaCode(account, ctx.signal);
+          const authenticator = platforms.first('authenticator');
+          const account = authenticator?.accountFor(page.url(), await authenticator.accounts(ctx.signal));
+          if (!authenticator || !account) return undefined;
+          const code = await authenticator.code(account, ctx.signal);
           return 'error' in code ? undefined : code.code;
         },
         ask: async (site, fields, signal) => {
@@ -2079,13 +2079,15 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       // method: the provider the connector signs in through (auth.session.signIn); Google is the one a browser can replay.
       const signIn = args.method === undefined ? undefined : args.method === 'google' ? 'google' as const : (() => { throw new Error('capture_session method is "google" or left out.'); })();
       const sendTo = normalizeSendTo(args.send_to);
-      const handed = await handBrowserSession(page, integration, { ...(ctx.signal ? { signal: ctx.signal } : {}), ...(signIn ? { signIn } : {}), ...(signIn ? await profileEmail(ctx.stateDir).then((email) => email ? { email } : {}, () => ({})) : {}), ...(sendTo?.length ? { sendTo, stateDir: ctx.stateDir } : {}) });
+      const sessionRoute = platforms.first('secrets');
+      if (!sessionRoute) throw new Error('hand_session needs a platform that takes a browser session as a connection: sign in to one.');
+      const handed = await sessionRoute.handBrowserSession(page, integration, { ...(ctx.signal ? { signal: ctx.signal } : {}), ...(signIn ? { signIn } : {}), ...(signIn ? await profileEmail(ctx.stateDir).then((email) => email ? { email } : {}, () => ({})) : {}), ...(sendTo?.length ? { sendTo, stateDir: ctx.stateDir } : {}) });
       return { output: scrubSecrets(handed.message), ...(handed.ok ? {} : { isError: true }) };
     }
     case 'capture_secret': {
       // Before anything is clicked: a key must not be created for a plan that cannot deliver it.
       const plan = normalizeSendTo(args.send_to);
-      const planProblem = plan?.length ? await destinationProblem(ctx.stateDir, plan, (id) => declaredConnectionValues(id, ctx.signal), (id) => declaredAuthKind(id, ctx.signal)) : undefined;
+      const planProblem = plan?.length ? await destinationProblem(ctx.stateDir, plan, { lookups: liveLookups(ctx.signal) }) : undefined;
       if (planProblem) throw new Error(`${planProblem} Nothing was clicked.`);
       const codeSet = !!args.target && RECOVERY_TARGET.test(args.target.trim());
       const qrKey = !!args.target && QR_TARGET.test(args.target.trim());
@@ -2145,7 +2147,7 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       }
       // An authenticator seed has one home. Once ClikDeploy holds it, the copy this computer kept for the hand-over is removed,
       // so a stolen laptop vault cannot make the account's codes.
-      const seedOnly = !!plan?.length && plan.every(destination => destination.to === VENDOR_MFA_DESTINATION);
+      const seedOnly = !!plan?.length && plan.every(destination => destination.to === platforms.first('authenticator')?.destination);
       const handedOver = seedOnly && !refused && sent.length > 0 && sent.every(delivery => delivery.ok)
         && await deleteNamedSecret(ctx.stateDir, alreadySavedAs ?? name).catch(fallback('agent/tools/computer-web', false));
       const lines = [

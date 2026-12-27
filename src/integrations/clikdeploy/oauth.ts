@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import type { ConnectStart, ConsentPlatform } from '../../agent/computer/oauth-platform.js';
 import { authorizationUrl, startFailure } from '../../agent/computer/oauth-authorization.js';
 import { scrubSecrets } from '../../agent/computer/secret-scrubber.js';
-import { connectionState } from '../../agent/computer/secret-destinations.js';
+import { connectionState } from './connection-state.js';
 
 /** ClikDeploy's own callback: an https origin on clikdeploy.com. */
 export const ownsClikDeployCallback = (url: URL): boolean => url.protocol === 'https:' && /(^|\.)clikdeploy\.com$/i.test(url.hostname);

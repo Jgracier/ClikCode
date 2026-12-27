@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { runCli, cookiesWithValues, sendToDestinations, destinationProblem, connectionState, followPopup } = vi.hoisted(() => ({
   runCli: vi.fn(), cookiesWithValues: vi.fn(), sendToDestinations: vi.fn(), destinationProblem: vi.fn(), connectionState: vi.fn(), followPopup: vi.fn(),
 }));
-vi.mock('./run-cli.js', () => ({ runCli }));
-vi.mock('./page-environment.js', () => ({ cookiesWithValues }));
-vi.mock('./secret-destinations.js', () => ({ sendToDestinations, destinationProblem, connectionState }));
-vi.mock('./google-popup.js', () => ({ followPopup }));
+vi.mock('../../agent/computer/run-cli.js', () => ({ runCli }));
+vi.mock('../../agent/computer/page-environment.js', () => ({ cookiesWithValues }));
+vi.mock('../../agent/computer/secret-destinations.js', () => ({ sendToDestinations, destinationProblem }));
+vi.mock('./connection-state.js', () => ({ connectionState }));
+vi.mock('../../agent/computer/google-popup.js', () => ({ followPopup }));
 
 import type { Page } from 'playwright-core';
 import { handBrowserSession } from './browser-session.js';

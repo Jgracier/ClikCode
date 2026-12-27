@@ -4,12 +4,13 @@
 // API host, leave the browser; they go on stdin, never argv, and the agent sees only the connection's state.
 
 import type { Page } from 'playwright-core';
-import { runCli } from './run-cli.js';
+import { runCli } from '../../agent/computer/run-cli.js';
 import { swallowed } from '../../runtime/lifecycle-log.js';
-import { connectionState, destinationProblem, sendToDestinations, type Destination } from './secret-destinations.js';
-import { cookiesWithValues } from './page-environment.js';
-import { followPopup } from './google-popup.js';
-import { GOOGLE_BUTTON } from './keygrab.js';
+import { destinationProblem, sendToDestinations, type Destination } from '../../agent/computer/secret-destinations.js';
+import { connectionState } from './connection-state.js';
+import { cookiesWithValues } from '../../agent/computer/page-environment.js';
+import { followPopup } from '../../agent/computer/google-popup.js';
+import { GOOGLE_BUTTON } from '../../agent/computer/keygrab.js';
 
 type BrowserSpec = { auth?: { session?: { browser?: boolean; loginUrl?: string; answer?: { cookies?: string[] } } }; http?: { baseUrl?: string; allowedOrigins?: string[] } };
 

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 const runCli = vi.fn();
-vi.mock('./run-cli.js', () => ({ runCli: (...args: unknown[]) => runCli(...args) }));
+vi.mock('../../agent/computer/run-cli.js', () => ({ runCli: (...args: unknown[]) => runCli(...args) }));
 
-import { wantsAuthenticatorCode } from './login-page.js';
-import { vendorMfaAccountFor, vendorMfaAccounts } from './secret-destinations.js';
+import { wantsAuthenticatorCode } from '../../agent/computer/login-page.js';
+import { vendorMfaAccountFor, vendorMfaAccounts } from './secrets.js';
 
 describe('which kept authenticator belongs to a site', () => {
   const accounts = ['bamboohr/developer-portal', 'aws/root', 'acme/console', 'acme/billing'];

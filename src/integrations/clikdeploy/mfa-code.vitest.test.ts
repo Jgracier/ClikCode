@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const runCli = vi.fn();
-vi.mock('./run-cli.js', () => ({ runCli: (...args: unknown[]) => runCli(...args) }));
+vi.mock('../../agent/computer/run-cli.js', () => ({ runCli: (...args: unknown[]) => runCli(...args) }));
 
-import { vendorMfaCode } from './secret-destinations.js';
+import { vendorMfaCode } from './secrets.js';
 
 const ok = (code: string, secondsRemaining?: number): { code: number; text: string; missing: false } => ({
   code: 0,

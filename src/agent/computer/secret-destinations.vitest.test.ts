@@ -2,7 +2,9 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addDestination, declaredCustomProps, declaredAuthKind, declaredConnectionValues, destinationProblem, loadDestinations, normalizeSendTo, removeDestination, sendToDestinations, slotsOf, type DeclaredValues } from './secret-destinations.js';
+import { addDestination, destinationProblem, loadDestinations, normalizeSendTo, removeDestination, sendToDestinations, slotsOf } from './secret-destinations.js';
+import { declaredCustomProps, declaredAuthKind, declaredConnectionValues } from '../../integrations/clikdeploy/secrets.js';
+import type { DeclaredValues } from '../../platform/platform.js';
 import { forgetSecrets, registerSecret } from './secret-scrubber.js';
 import { forgetCliStdinSupport, versionAtLeast } from './cli-stdin-support.js';
 import { lockCredentialVault, saveNamedSecret } from './credential-vault.js';
@@ -320,15 +322,15 @@ it('connectionValues keeps the read-back: NOT connected when nothing is stored, 
   expect(await problem({ app_id: 'a b/c' })).toContain('connectionValues.app_id');
   expect(await problem({ 'x y': 'a' })).toContain('not a plain identifier');
   expect(await problem([1])).toContain('must be a map');
-  expect(await problem({ a: 'b' }, 'clikdeploy-secret')).toContain('only goes with clikdeploy-connection');
+  expect(await problem({ a: 'b' }, 'clikdeploy-secret')).toContain('only goes with a destination that connects a key to a service');
 });
 
 it('a connection value may be an account email or carry a plus sign, but never a web address or text with spaces', async () => {
   const declared = async (): Promise<DeclaredValues | undefined> => ({ email: { label: 'Account email' } });
   const plan = (value: string) => normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'zoomconnect' }, values: { email: value } })!;
-  expect(await destinationProblem(dir, plan('ops+connectors@example.com'), declared)).toBeUndefined();
-  expect(await destinationProblem(dir, plan('https://api.example.com'), declared)).toContain('not a web address');
-  expect(await destinationProblem(dir, plan('two words'), declared)).toContain('no spaces');
+  expect(await destinationProblem(dir, plan('ops+connectors@example.com'), { lookups: { declared } })).toBeUndefined();
+  expect(await destinationProblem(dir, plan('https://api.example.com'), { lookups: { declared } })).toContain('not a web address');
+  expect(await destinationProblem(dir, plan('two words'), { lookups: { declared } })).toContain('no spaces');
 });
 
 it('values is the plain name for connectionValues, checked against the connector\'s declared values, with the allowed names and format in the error', async () => {
@@ -336,20 +338,20 @@ it('values is the plain name for connectionValues, checked against the connector
   const plan = normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'knack' }, values: { app_id: ' 5f1c2d3e4a ' } })!;
   expect(plan[0]).toMatchObject({ connectionValues: { app_id: ' 5f1c2d3e4a ' } });
   expect(plan[0]).not.toHaveProperty('values');
-  expect(await destinationProblem(dir, plan, declared)).toBeUndefined();
+  expect(await destinationProblem(dir, plan, { lookups: { declared } })).toBeUndefined();
   await fakeConnect(pretty({ status: 'success', data: { success: true } }), shown({ id: 'c1', status: 'active' }));
   await sendToDestinations(dir, plan, VALUE);
   expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8')).baseUrlVariables).toEqual({ app_id: '5f1c2d3e4a' });
-  const missing = await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'knack' } })!, declared);
+  const missing = await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'knack' } })!, { lookups: { declared } });
   expect(missing).toContain('needs a value for app_id');
   expect(missing).toContain('Application ID');
   expect(missing).toContain('short plain text with no spaces');
-  const wrong = await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'knack' }, values: { subdomain: 'x' } })!, declared);
+  const wrong = await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'knack' }, values: { subdomain: 'x' } })!, { lookups: { declared } });
   expect(wrong).toContain('does not take');
   expect(wrong).toContain('app_id');
-  expect(await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'plain' }, values: { a: 'b' } })!, declared)).toContain('takes no values');
+  expect(await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'plain' }, values: { a: 'b' } })!, { lookups: { declared } })).toContain('takes no values');
   // A connector that cannot be looked up is not blocked.
-  expect(await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'other' } })!, declared)).toBeUndefined();
+  expect(await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'other' } })!, { lookups: { declared } })).toBeUndefined();
 });
 
 it('declaredConnectionValues reads the proxy variables of integrations show', async () => {
@@ -425,7 +427,7 @@ it('basic auth with the key as the username and a blank password, and one error 
   expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8')).password).toBe('x');
   // Basic.keyAs belongs to the connect route, so a coarse auth-kind lookup
   // must not reject one-key auth before that route validates the credential.
-  expect(await destinationProblem(dir, [{ to: 'clikdeploy-connection', with: { integration: 'bugherd' } }], undefined, async () => 'basic')).toBeUndefined();
+  expect(await destinationProblem(dir, [{ to: 'clikdeploy-connection', with: { integration: 'bugherd' } }], { lookups: { authKind: async () => 'basic' } })).toBeUndefined();
   // The server's own vague answer is replaced by the same list.
   await fakeConnect(pretty({ status: 'error', message: 'Provide { username, password }' }), shown(null));
   await fake('clikdeploy', `case "$1" in tools) cat "${dir}/connect.out"; exit 1;; integrations) printf '%s' '{"status":"success","data":{"auth":{"kind":"basic"}}}';; esac`);
@@ -517,11 +519,11 @@ it('a connection value the connect route does not demand (not in the base URL, o
   const withShow = async (proxy: unknown) => { await fake('clikdeploy', `cat <<'EOF2'\n${show(proxy)}\nEOF2`); return declaredConnectionValues('x'); };
   const onesignal = await withShow({ base_url: 'https://api.onesignal.com', variables: { org_api_key: { label: 'Organization API key' } } });
   expect(onesignal!.org_api_key!.required).toBe(false);
-  expect(await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'onesignal' } })!, async () => onesignal)).toBeUndefined();
-  expect(await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'onesignal' }, values: { org_api_key: 'abc' } })!, async () => onesignal)).toBeUndefined();
+  expect(await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'onesignal' } })!, { lookups: { declared: async () => onesignal } })).toBeUndefined();
+  expect(await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'onesignal' }, values: { org_api_key: 'abc' } })!, { lookups: { declared: async () => onesignal } })).toBeUndefined();
   const knack = await withShow({ base_url: 'https://api.knack.com/{app_id}', variables: { app_id: { label: 'App' }, region: { default: 'us' }, opt: { optional: true } } });
   expect(Object.fromEntries(Object.entries(knack!).map(([k, v]) => [k, v.required]))).toEqual({ app_id: true, region: false, opt: false });
-  expect(await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'knack' } })!, async () => knack)).toContain('needs a value for app_id');
+  expect(await destinationProblem(dir, normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'knack' } })!, { lookups: { declared: async () => knack } })).toContain('needs a value for app_id');
 });
 
 it('keeps a damaged destinations file aside instead of overwriting every saved destination with the new one', async () => {
@@ -544,7 +546,7 @@ it('says an optional value is malformed instead of claiming it is needed', async
 
 describe('a custom-auth connector (named props)', () => {
   it('puts the captured key in its secret prop and the declared values beside it; says exactly what is missing', async () => {
-    const { customAuthBody } = await import('./secret-destinations.js');
+    const { customAuthBody } = await import('../../integrations/clikdeploy/secrets.js');
     const lark = { kind: 'custom', props: { app_id: { type: 'string', required: true }, app_secret: { type: 'string', required: true, secret: true } } };
     expect(customAuthBody(lark, 'S3CR3T', { app_id: 'cli_a1' })).toEqual({ props: { app_secret: 'S3CR3T', app_id: 'cli_a1' }, rest: {} });
     expect(customAuthBody(lark, 'S3CR3T', {})).toEqual({ problem: expect.stringContaining('app_id is still needed') });
@@ -564,7 +566,7 @@ it.each([0, 1, 2])('reads named credential fields through %i tool-result envelop
   await fake('clikdeploy', `printf '%s' '${JSON.stringify(reply)}'`);
   const fields = await declaredCustomProps('acme');
   expect(fields).toMatchObject({ kind: 'custom', props: { app_secret: { type: 'secret_text' } } });
-  const { customAuthBody } = await import('./secret-destinations.js');
+  const { customAuthBody } = await import('../../integrations/clikdeploy/secrets.js');
   expect(customAuthBody(fields!, VALUE, { app_id: 'client1' })).toEqual({ props: { app_secret: VALUE, app_id: 'client1' }, rest: {} });
 });
 
@@ -598,9 +600,9 @@ it('clikdeploy-connection says a held connect was held, in fixed words, even whe
 
 it('a custom-auth connector is sent through clikdeploy-connection (its key becomes the declared props), not refused as a misfit', async () => {
   const plan = [{ to: 'clikdeploy-connection', with: { integration: 'smsglobal' } }];
-  expect(await destinationProblem(dir, plan, undefined, async () => 'custom')).toBeUndefined();
-  expect(await destinationProblem(dir, plan, undefined, async () => 'jwt')).toBeUndefined();
-  expect(await destinationProblem(dir, [{ to: 'clikdeploy-connection-basic', with: { integration: 'smsglobal', username: 'me' } }], undefined, async () => 'custom')).toContain('does not fit');
+  expect(await destinationProblem(dir, plan, { lookups: { authKind: async () => 'custom' } })).toBeUndefined();
+  expect(await destinationProblem(dir, plan, { lookups: { authKind: async () => 'jwt' } })).toBeUndefined();
+  expect(await destinationProblem(dir, [{ to: 'clikdeploy-connection-basic', with: { integration: 'smsglobal', username: 'me' } }], { lookups: { authKind: async () => 'custom' } })).toContain('does not fit');
 });
 
 it('preserves the platform error code independently of delivery text', async () => {
@@ -625,8 +627,8 @@ it('clikdeploy-ai-account carries the owner saved with the key, and a saved copy
 it('an AI Gateway provider key sent to clikdeploy-connection is refused and pointed at clikdeploy-ai-account', async () => {
   await fake('clikdeploy', `printf '%s' '{"status":"success","data":{"auth":{"kind":"api-key"},"wiring":{"ai":{"options":{"envKey":"NEBIUS_API_KEY"}}}}}'`);
   expect(await declaredAuthKind('nebius')).toBe('ai-gateway');
-  const problem = await destinationProblem(dir, [{ to: 'clikdeploy-connection', with: { integration: 'nebius' } }], undefined, (id) => declaredAuthKind(id));
+  const problem = await destinationProblem(dir, [{ to: 'clikdeploy-connection', with: { integration: 'nebius' } }], { lookups: { authKind: (id) => declaredAuthKind(id) } });
   expect(problem).toContain('AI Gateway provider');
   expect(problem).toContain('{"to":"clikdeploy-ai-account","with":{"provider":"nebius"}}');
-  expect(await destinationProblem(dir, [{ to: 'clikdeploy-ai-account', with: { provider: 'nebius' } }], undefined, (id) => declaredAuthKind(id))).toBeUndefined();
+  expect(await destinationProblem(dir, [{ to: 'clikdeploy-ai-account', with: { provider: 'nebius' } }], { lookups: { authKind: (id) => declaredAuthKind(id) } })).toBeUndefined();
 });

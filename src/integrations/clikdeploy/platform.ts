@@ -5,6 +5,7 @@ import { clikDeploySessionServer, clikDeployToolsAtOpen } from './session.js';
 import { clikDeployLineProvider } from './lines.js';
 import { CLIKDEPLOY_PLATFORM } from './oauth.js';
 import { forgetHeldAccountSecrets, listAccountSecrets, pullVault, pushVault, readAccountSecret, removeAccountSecret } from './vault.js';
+import { clikDeployAuthenticator, clikDeploySecrets } from './secrets.js';
 import { holdChatTurnKey } from './turn-key.js';
 import { readChatClikDeployKey, saveChatClikDeployKey, validChatClikDeployKey } from './chat-key.js';
 
@@ -19,6 +20,8 @@ export const clikDeployPlatform: Platform = {
   lines: clikDeployLineProvider(),
   consent: CLIKDEPLOY_PLATFORM,
   vault: { read: readAccountSecret, push: pushVault, pull: pullVault, list: listAccountSecrets, remove: removeAccountSecret, forget: forgetHeldAccountSecrets },
+  secrets: clikDeploySecrets,
+  authenticator: clikDeployAuthenticator,
   chat: {
     hold: holdChatTurnKey,
     accept(sessionId, handed) {

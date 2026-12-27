@@ -157,10 +157,11 @@ export async function liveKeygrabPort(options: LiveKeygrabOptions): Promise<Keyg
     fill: async (name, text) => failed(await run({ action: 'fill', target: name, ...(text !== undefined ? { text } : {}) })),
     login: async () => { const r = await run({ action: 'login' }); return { ok: !r.isError, message: clean(r.output.split('\n')[0] ?? '') }; },
     authenticatorCode: async () => {
-      const { vendorMfaAccounts, vendorMfaAccountFor, vendorMfaCode } = await import('./secret-destinations.js');
-      const account = vendorMfaAccountFor((await page()).url(), await vendorMfaAccounts());
-      if (!account) return undefined;
-      const code = await vendorMfaCode(account);
+      const { platforms } = await import('../../platform/index.js');
+      const authenticator = platforms.first('authenticator');
+      const account = authenticator?.accountFor((await page()).url(), await authenticator.accounts());
+      if (!authenticator || !account) return undefined;
+      const code = await authenticator.code(account);
       return 'error' in code ? undefined : code.code;
     },
     emailCode: async () => {

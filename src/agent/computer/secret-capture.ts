@@ -13,7 +13,8 @@ import { secretParts, watchDownload } from './download-capture.js';
 import { LoginError } from './login-error.js';
 import { checkKey, type KeyCheck } from './key-check.js';
 import { armFinder, compactToken, keyShaped, maskedSecret } from './secret-finder.js';
-import { sendToDestinations, type Delivery, type Destination } from './secret-destinations.js';
+import { sendToDestinations, type Destination } from './secret-destinations.js';
+import type { Delivery } from './delivery-support.js';
 import { registerSecret } from './secret-scrubber.js';
 
 const LOOK_POLLS = 20;

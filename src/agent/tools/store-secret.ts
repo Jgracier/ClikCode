@@ -4,7 +4,8 @@
  * runs the command, so the value is in nothing the model writes or reads. */
 import { defineTool } from '../tool-contract.js';
 import { canonicalSecretName, deleteNamedSecret, namedSecretInfo, readNamedSecret } from '../computer/credential-vault.js';
-import { declaredAuthKind, declaredConnectionValues, destinationProblem, normalizeSendTo, sendToDestinations, VENDOR_MFA_DESTINATION, type Destination } from '../computer/secret-destinations.js';
+import { destinationProblem, liveLookups, normalizeSendTo, sendToDestinations, type Destination } from '../computer/secret-destinations.js';
+import { platforms } from '../../platform/index.js';
 import { registerSecret, scrubSecrets } from '../computer/secret-scrubber.js';
 import { maskedSecret } from '../computer/secret-finder.js';
 import { fallback } from '../../runtime/lifecycle-log.js';
@@ -34,7 +35,7 @@ export const storeSecretTool = defineTool<Args>({
       const withSlots = typeof args.with === 'string' ? (() => { try { return JSON.parse(args.with) as Record<string, string>; } catch { return undefined; } })() : args.with;
       const plan = normalizeSendTo(args.send_to ?? (args.to ? { to: args.to, ...(withSlots ? { with: withSlots } : {}), ...(args.values ?? args.connectionValues ? { values: args.values ?? args.connectionValues } : {}) } : undefined));
       if (!plan?.length) throw new Error('Say where it goes: to and with, e.g. {"to":"clikdeploy-secret","with":{"key":"SALAD_API_KEY"}}.');
-      const problem = await destinationProblem(ctx.stateDir, plan, (id) => declaredConnectionValues(id, ctx.signal), (id) => declaredAuthKind(id, ctx.signal));
+      const problem = await destinationProblem(ctx.stateDir, plan, { lookups: liveLookups(ctx.signal) });
       if (problem) throw new Error(problem);
       const value = await readNamedSecret(ctx.stateDir, args.secret);
       if (maskedSecret(value)) return {
@@ -47,7 +48,7 @@ export const storeSecretTool = defineTool<Args>({
       const owner = (await namedSecretInfo(ctx.stateDir).catch(fallback('agent/tools/store-secret', []))).find(info => canonicalSecretName(info.name) === canonicalSecretName(args.secret))?.meta?.owner;
       const sent = await sendToDestinations(ctx.stateDir, plan, value, ctx.signal, owner ? { owner } : {});
       // An authenticator seed has one home: once ClikDeploy holds it, the copy kept here for the hand-over is removed.
-      const handedOver = plan.every(destination => destination.to === VENDOR_MFA_DESTINATION) && sent.length > 0 && sent.every(delivery => delivery.ok)
+      const handedOver = plan.every(destination => destination.to === platforms.first('authenticator')?.destination) && sent.length > 0 && sent.every(delivery => delivery.ok)
         && await deleteNamedSecret(ctx.stateDir, args.secret).catch(() => false); // fallback-ok: probe: not removed is said as not handed over, and the copy stays
       const output = [...sent.map(delivery => `${delivery.ok ? 'SENT' : 'NOT SENT'} - ${delivery.label}: ${delivery.message}`),
         ...(handedOver ? ['ClikDeploy now keeps this setup key; the copy in ClikCode Secrets Manager was removed.'] : [])].join('\n');

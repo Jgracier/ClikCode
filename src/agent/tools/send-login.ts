@@ -2,7 +2,8 @@
  * `capture_secret` and `send_secret` send keys to. The worker reads the login and runs the destination's command: the password is the
  * destination's {{secret}} and the username fills its `username` slot, so neither passes through anything the model writes or reads. */
 import { identitySecretName, savedLoginFields, savedLoginsForSite, saveNamedSecret, UNKNOWN_ACCOUNT } from '../computer/credential-vault.js';
-import { declaredAuthKind, declaredConnectionValues, destinationProblem, loadDestinations, normalizeSendTo, SAFE_VALUE, sendToDestinations, slotsOf, type Destination } from '../computer/secret-destinations.js';
+import { SAFE_VALUE } from '../computer/delivery-support.js';
+import { destinationProblem, liveLookups, loadDestinations, normalizeSendTo, sendToDestinations, slotsOf, type Destination } from '../computer/secret-destinations.js';
 import { registerSecret, scrubSecrets } from '../computer/secret-scrubber.js';
 import type { ToolContext, ToolRunResult } from '../tool-contract.js';
 
@@ -64,7 +65,7 @@ export async function sendLogin(args: SendLoginArgs, ctx: Pick<ToolContext, 'sta
     if (fills.length && !username) { cause = 'username-missing'; throw new Error(`The saved login for ${site} has no username or email yet (the sign-up never showed it), so ${fills[0]!.to} cannot be filled. Give with.username yourself, or finish the sign-up first.`); }
     if (fills.length && !SAFE_VALUE.test(username!)) throw new Error(`The saved username for ${site} has characters a destination slot does not take (only letters, digits and . @ : / - _ and spaces).`);
     const checked = plan.map(item => fills.includes(item) ? { ...item, with: { ...item.with, username: PLACEHOLDER } } : item);
-    const problem = await destinationProblem(ctx.stateDir, checked, (id) => declaredConnectionValues(id, ctx.signal), (id) => declaredAuthKind(id, ctx.signal));
+    const problem = await destinationProblem(ctx.stateDir, checked, { lookups: liveLookups(ctx.signal) });
     if (problem) throw new Error(problem);
 
     const sent = await sendToDestinations(ctx.stateDir, plan, password, ctx.signal, username ? { hidden: { username } } : {});

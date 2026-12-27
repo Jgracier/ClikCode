@@ -6,10 +6,14 @@
  * offering, nothing is missing but what only a platform can give. `test/boundary` keeps it so.
  *
  * Every capability is optional and answers for THIS machine now, without a network call: a platform that is not signed in offers none. */
+import type { Page } from 'playwright-core';
+import type { HandOptions } from '../integrations/clikdeploy/browser-session.js';
 import type { McpServerSpec } from '../agent/mcp/config.js';
 import type { ToolDefinition } from '../agent/tool-contract.js';
 import type { LineProvider } from '../agent/computer/line-provider.js';
 import type { ConsentPlatform } from '../agent/computer/oauth-platform.js';
+import type { Delivery } from '../agent/computer/delivery-support.js';
+import type { Destination, Template } from '../agent/computer/secret-destinations.js';
 
 export type AccountEntryType = 'secret' | 'login' | 'record';
 export interface AccountEntry {
@@ -55,6 +59,64 @@ export interface Platform {
   consent?: ConsentPlatform;
   vault?: AccountVault;
   chat?: ChatLease;
+  /** Destinations for a captured key that the platform delivers and confirms. */
+  secrets?: SecretRoutes;
+  authenticator?: Authenticator;
 }
 
 export type Capability = Exclude<keyof Platform, 'id'>;
+
+/** The per-account values a connector declares for its address (a Knack app_id, a Kommo subdomain). `required`: false for one the
+ * connection does not need. */
+export type DeclaredValues = Record<string, { label?: string; description?: string; required?: boolean; optional?: boolean; default?: string }>;
+
+/** What a plan may check against the platform before anything is sent. Left out, nothing is asked of the platform. */
+export interface ConnectorLookups {
+  declared?: (integration: string) => Promise<DeclaredValues | undefined>;
+  authKind?: (integration: string) => Promise<string | undefined>;
+}
+
+/** One delivery handed to the platform that owns the destination: the command already filled, the key apart, never on a command line. */
+export interface SecretSend {
+  stateDir: string; destination: Destination; template: Template; label: string;
+  program: string; args: string[]; stdin?: string;
+  /** The slots as filled (vault references already read). */
+  params: Record<string, string>; given: Record<string, string>;
+  /** The captured key. */
+  secret: string;
+  /** The per-account values that go with the key, vault references already read. */
+  connectionValues?: Record<string, string>;
+  /** The login saved with the key, which names the account it belongs to. */
+  owner?: string; retryDelayMs?: number; signal?: AbortSignal;
+}
+
+/** Destinations a platform delivers: its own commands, and the proof, asked of the platform, that a key arrived. */
+export interface SecretRoutes {
+  /** Destinations it adds beside the built-in ones (the user's own win by name). */
+  readonly destinations: Readonly<Record<string, Template>>;
+  /** A saved destination of this kind, completed (read back to prove it arrived). */
+  adopt(template: Template, slots: readonly string[]): Template;
+  /** A plan item with its own parts moved out of `with` into `connectionValues`. */
+  reshape(item: Destination): Destination;
+  /** Whether this platform delivers the destination. */
+  owns(template: Template): boolean;
+  /** The first problem with one plan item that only this platform can see; undefined when sound. */
+  problem(item: Destination, template: Template, at: string, lookups?: ConnectorLookups): Promise<string | undefined>;
+  send(request: SecretSend): Promise<Delivery>;
+  /** Whether a connection to the service now exists, asked of the platform and not read from what a command printed. */
+  state(id: string, signal?: AbortSignal): Promise<{ connected: boolean; reason?: string }>;
+  /** Hands a browser's signed-in session (the cookies a connector's spec names) to the platform as the connection. */
+  handBrowserSession(page: Page, integration: string, options?: HandOptions): Promise<{ ok: boolean; message: string }>;
+  declaredValues(id: string, signal?: AbortSignal): Promise<DeclaredValues | undefined>;
+  authKind(id: string, signal?: AbortSignal): Promise<string | undefined>;
+}
+
+/** Authenticator seeds a platform keeps for this person: it hands out the rolling code and never the seed. */
+export interface Authenticator {
+  /** The destination that hands a seed to it. */
+  readonly destination: string;
+  code(account: string, signal?: AbortSignal): Promise<{ code: string; secondsRemaining: number } | { error: string }>;
+  accounts(signal?: AbortSignal): Promise<string[]>;
+  /** The stored account that belongs to a site, when exactly one does. */
+  accountFor(siteUrl: string, accounts: readonly string[]): string | undefined;
+}
