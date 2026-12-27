@@ -12,14 +12,13 @@ import { validateAgainstSchema } from '../agent/schema-validate.js';
 import { computerDesktopTool } from '../agent/tools/computer.js';
 import { accountUseTool, browserUseTool } from '../agent/tools/computer-web.js';
 import { clikDeployStepUpTool } from '../agent/tools/clikdeploy-step-up.js';
-import { standalone } from '../agent/mcp/clikdeploy-session.js';
 import type { ToolContext, ToolDefinition } from '../agent/tool-contract.js';
 import type { TurnObserver } from '../turn/observer.js';
 import { toolForCall } from '../agent/computer/tool-names.js';
 
 export const SHARED_COMPUTER_TOOLS: readonly ToolDefinition[] = ([browserUseTool, accountUseTool, computerDesktopTool] as unknown as ToolDefinition[]).map(hotTool);
 /** Run here for the private prompt too, but whether computer use is on or not: the ClikDeploy step-up is not a computer tool. */
-export const SHARED_ALWAYS_TOOLS: readonly ToolDefinition[] = standalone() ? [] : [clikDeployStepUpTool as unknown as ToolDefinition];
+export const SHARED_ALWAYS_TOOLS: readonly ToolDefinition[] = [clikDeployStepUpTool as unknown as ToolDefinition];
 
 /** A private prompt needs a window that can show it; the caller is not one. */
 const NO_WINDOW = 'No chat window is open to show the prompt. Open this chat in the terminal or VS Code.';

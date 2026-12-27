@@ -62,7 +62,6 @@ const ALWAYS_LOAD = 'anthropic/alwaysLoad';
  * a chat a ClikDeploy admin call refused for its code can always ask for it privately (it ran with the computer tools and went with
  * them: off, deferred, or a restarted server that had not loaded them). It still runs in the chat's worker, for the private prompt. */
 async function alwaysTools(): Promise<readonly ToolDefinition[]> {
-  if ((await import('../agent/mcp/clikdeploy-session.js')).standalone()) return [];
   // Its own module, not the worker's: listing must not load the computer implementation.
   return [(await import('../agent/tools/clikdeploy-step-up.js')).clikDeployStepUpTool as unknown as ToolDefinition];
 }
