@@ -287,7 +287,7 @@ export function fitContext(input: {
     const referenced = new Set(items.flatMap((item) => item.type === 'tool_call' ? [item.name] : []));
     // Retain every declared tool used by the kept history. Unused, previously
     // loaded specialists can be rediscovered through their loader.
-    const essential = new Set([...CORE_TOOLS, 'load_tools', 'load_mcp_tools', ...(input.requiredTools ?? [])]);
+    const essential = new Set([...CORE_TOOLS, ...input.tools.filter((tool) => tool.always).map((tool) => tool.name), 'load_tools', 'load_mcp_tools', ...(input.requiredTools ?? [])]);
     // A just-requested specialist must be offered on the next step even
     // when its loader pushed the request over budget.
     for (const item of last?.items ?? []) {

@@ -11,14 +11,14 @@ import { hotTool, latestTool } from '../agent/computer/hot-tools.js';
 import { validateAgainstSchema } from '../agent/schema-validate.js';
 import { computerDesktopTool } from '../agent/tools/computer.js';
 import { accountUseTool, browserUseTool } from '../agent/tools/computer-web.js';
-import { clikDeployStepUpTool } from '../integrations/clikdeploy/step-up.js';
+import { platforms } from '../platform/index.js';
 import type { ToolContext, ToolDefinition } from '../agent/tool-contract.js';
 import type { TurnObserver } from '../turn/observer.js';
 import { toolForCall } from '../agent/computer/tool-names.js';
 
 export const SHARED_COMPUTER_TOOLS: readonly ToolDefinition[] = ([browserUseTool, accountUseTool, computerDesktopTool] as unknown as ToolDefinition[]).map(hotTool);
-/** Run here for the private prompt too, but whether computer use is on or not: the ClikDeploy step-up is not a computer tool. */
-export const SHARED_ALWAYS_TOOLS: readonly ToolDefinition[] = [clikDeployStepUpTool as unknown as ToolDefinition];
+/** Run here for the private prompt too, but whether computer use is on or not: a platform's always-on tools are not computer tools. */
+export const sharedAlwaysTools = (): Promise<readonly ToolDefinition[]> => platforms.tools();
 
 /** A private prompt needs a window that can show it; the caller is not one. */
 const NO_WINDOW = 'No chat window is open to show the prompt. Open this chat in the terminal or VS Code.';
@@ -31,9 +31,10 @@ export async function runSharedComputerTool(input: {
   windows: () => number;
 }): Promise<{ ok: boolean; output: string }> {
   const name = toolForCall(input.tool, input.args);
-  const always = SHARED_ALWAYS_TOOLS.find(candidate => candidate.name === name);
+  const alwaysTools = await sharedAlwaysTools();
+  const always = alwaysTools.find(candidate => candidate.name === name);
   const tool = always ?? SHARED_COMPUTER_TOOLS.find(candidate => candidate.name === name);
-  if (!tool) return { ok: false, output: `Unknown tool "${input.tool}". Available: ${[...SHARED_COMPUTER_TOOLS, ...SHARED_ALWAYS_TOOLS].map(entry => entry.name).join(', ')}.` };
+  if (!tool) return { ok: false, output: `Unknown tool "${input.tool}". Available: ${[...SHARED_COMPUTER_TOOLS, ...alwaysTools].map(entry => entry.name).join(', ')}.` };
   try {
     if (!always && !await computerEnabled(input.stateDir)) return { ok: false, output: COMPUTER_OFF };
     // The schema of the installed build, not the one this long-running worker started with: a newer build may accept more arguments.

@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const h = vi.hoisted(() => ({ connections: [] as Array<{ url: string; key: string }>, envSeen: [] as Array<NodeJS.ProcessEnv> }));
-vi.mock('./session.js', () => ({
+vi.mock('./session.js', async (original) => ({
+  ...await original<typeof import('./session.js')>(),
   CLIKDEPLOY_CHAT_ENV: 'CLIKCODE_CLIKDEPLOY_CHAT',
   clikDeployConnectionCandidates: (env: NodeJS.ProcessEnv) => { h.envSeen.push(env); return h.connections; },
 }));

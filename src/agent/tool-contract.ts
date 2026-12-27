@@ -97,6 +97,8 @@ export interface ToolDefinition<A = Record<string, unknown>> {
   description: string;
   parameters: Record<string, unknown>;
   class: ToolClass;
+  /** Listed in every session with its full schema, never deferred behind the loader (a platform's tool a chat must always be able to reach). */
+  always?: true;
   /** Set on tools an MCP server provides: which server, and its own name for
    * the tool. Lets their schemas be deferred until loaded (mcp/deferred.ts). */
   mcp?: { server: string; tool: string; core?: true };

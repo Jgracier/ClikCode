@@ -71,6 +71,8 @@ export interface ToolSpec {
   parameters: Record<string, unknown>;
   /** A loader's loadable names (ToolDefinition.loadable): read by decision models only. */
   loadable?: readonly string[];
+  /** Kept in every request with its schema (ToolDefinition.always). */
+  always?: true;
 }
 
 export interface ModelStepRequest {

@@ -1,5 +1,5 @@
 /** Reusable vendor processes. */
-import { clikDeployToolsAtOpen } from '../integrations/clikdeploy/session.js';
+import { platformsAtOpen } from '../platform/leases.js';
 import { check, lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { createCodexSession } from '../harness/transport/codex-app-server.js';
 import { createAcpSession } from '../harness/transport/acp-client.js';
@@ -153,7 +153,7 @@ export function vendorBackgroundTurnHandlerFor(sessionId: string): VendorBackgro
 export function vendorChildKey(
   harness: AiLocalHarnessDefinition, account: AiHarnessAccount, environment: Readonly<Record<string, string>>, workspace: string | undefined,
 ): string {
-  return JSON.stringify([harness.command, account.id, account.signedInAt, environment, workspace, clikDeployToolsAtOpen()]);
+  return JSON.stringify([harness.command, account.id, account.signedInAt, environment, workspace, platformsAtOpen()]);
 }
 
 /** One live child per open ClikCode session, keyed by everything that makes a

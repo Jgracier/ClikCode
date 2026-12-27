@@ -58,12 +58,11 @@ const firstSentence = (text: string): string => text.split(/\n|\. /)[0]!.slice(0
 
 /** Claude Code's per-tool `_meta` key: a tool carrying it is in the first request, not behind its tool search. */
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
-/** The ClikDeploy step-up: listed in every session whatever computer use is, never behind the computer loader or a tool search, so
- * a chat a ClikDeploy admin call refused for its code can always ask for it privately (it ran with the computer tools and went with
- * them: off, deferred, or a restarted server that had not loaded them). It still runs in the chat's worker, for the private prompt. */
+/** A platform's always-on tools (a ClikDeploy admin call refused for its code can always be answered privately): listed in every session
+ * whatever computer use is, never behind the computer loader or a tool search. They still run in the chat's worker, for the private prompt. */
 async function alwaysTools(): Promise<readonly ToolDefinition[]> {
   // Its own module, not the worker's: listing must not load the computer implementation.
-  return [(await import('../integrations/clikdeploy/step-up.js')).clikDeployStepUpTool as unknown as ToolDefinition];
+  return (await import('../platform/index.js')).platforms.tools();
 }
 
 /** Whether the Orchestrator's tools were in the list last given out: a chat that took or let go of the role since is told to ask again. */

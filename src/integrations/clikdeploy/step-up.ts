@@ -78,6 +78,7 @@ async function adminCall({ url, key, chat }: ClikDeployConnection, password: str
 }
 
 export const clikDeployStepUpTool = defineTool<Args>({
+  always: true,
   name: CLIKDEPLOY_STEP_UP_TOOL, class: 'exec',
   description: 'Privately ask the user for a ClikDeploy authenticator code and unlock admin changes for one hour for the ClikDeploy key this chat uses (action: unlock). For a specific protected admin tool, action: call executes that tool with a private super admin password if required. Never ask the user to paste either credential into chat or a shell command. The password applies only to this one tool call. Use the ordinary ClikDeploy tool first: where it can, it asks for the authenticator code itself and runs again. Use unlock only when it still answers ADMIN_MFA_REQUIRED, and call only when it requires the super admin password.',
   parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {

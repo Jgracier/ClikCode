@@ -7,6 +7,8 @@ import { isJsonDefaultMode } from '../cli/output-mode.js';
 import { closeComputerBrowser, closeComputerPage, frontComputerPage, releaseComputerBrowser, stopCloudBrowser } from '../agent/computer/browser.js';
 import { loginFields, loginFieldSummary, pageControls } from '../agent/computer/login-fields.js';
 import { lockCredentialVault } from '../agent/computer/credential-vault.js';
+import { platforms } from '../platform/index.js';
+import type { AccountVault } from '../platform/platform.js';
 import { randomUUID } from 'node:crypto';
 import { WorkerClient } from '../worker/client.js';
 import { listWorkerRecords } from '../worker/registry.js';
@@ -327,10 +329,16 @@ export async function computerSecrets(remove?: string, backfill?: { owner?: stri
   process.stdout.write(info.length ? `${info.map(({ name, meta }) => `  ${name}${meta ? `  (${[meta.vendor, meta.owner, meta.env, `saved ${meta.createdAt.slice(0, 10)}`, meta.rotatedAt ? `rotated ${meta.rotatedAt.slice(0, 10)}` : ''].filter(Boolean).join(', ')})` : ''}`).join('\n')}\n` : 'No secrets are saved.\n');
 }
 
+/** The account vault a platform offers; none signed in is said in words, not a crash. */
+function accountVault(): AccountVault {
+  const vault = platforms.first('vault');
+  if (!vault) throw new Error('No account vault: sign in to a platform that keeps one (for ClikDeploy, `clikdeploy login`).');
+  return vault;
+}
+
 /** `--push`: this computer's vault (secrets, saved logins, profiles) to the account vault. Counts only: no value, and no name unless it was left as the account had it. */
 export async function computerSecretsPush(options: { only?: string[]; force?: boolean } = {}): Promise<void> {
-  const { pushVault } = await import('../integrations/clikdeploy/vault.js');
-  const result = await pushVault(stateDirectory(), options);
+  const result = await accountVault().push(stateDirectory(), options);
   if (isJsonDefaultMode()) return emitResult({ computer: { pushed: result } });
   const secrets = result.sent - result.logins - result.records;
   process.stdout.write(`Sent ${secrets} secret${secrets === 1 ? '' : 's'}, ${result.logins} login${result.logins === 1 ? '' : 's'} and ${result.records} record${result.records === 1 ? '' : 's'} to your account on ${result.account}: ${result.added} new, ${result.updated} updated, ${result.same} already there.\n`);
@@ -339,22 +347,21 @@ export async function computerSecretsPush(options: { only?: string[]; force?: bo
 
 /** `--pull`: the account vault into this computer's (secrets: the newer wins; logins and profiles: added when missing). Counts only. */
 export async function computerSecretsPull(): Promise<void> {
-  const { pullVault } = await import('../integrations/clikdeploy/vault.js');
-  const result = await pullVault(stateDirectory());
+  const result = await accountVault().pull(stateDirectory());
   if (isJsonDefaultMode()) return emitResult({ computer: { pulled: result } });
   process.stdout.write(`Brought your account vault from ${result.account} into this computer: ${result.added} new, ${result.updated} updated, ${result.same} already here.\n`);
 }
 
 /** `--account`: the account vault's names (never values); with a name to delete, removes that entry from the account only. */
 export async function computerAccountSecrets(remove?: string): Promise<void> {
-  const account = await import('../integrations/clikdeploy/vault.js');
+  const account = accountVault();
   if (remove) {
-    const removed = await account.removeAccountSecret(remove);
+    const removed = await account.remove(remove);
     if (isJsonDefaultMode()) return emitResult({ computer: { accountRemoved: removed, name: remove } });
     process.stdout.write(removed ? `Removed "${remove}" from your account vault (this computer's copy is untouched).\n` : `No secret named "${remove}" in your account vault.\n`);
     return;
   }
-  const entries = await account.listAccountSecrets();
+  const entries = await account.list();
   if (isJsonDefaultMode()) return emitResult({ computer: { accountSecrets: entries.filter(entry => (entry.type ?? 'secret') === 'secret').map(entry => entry.name), details: entries } });
   const secrets = entries.filter(entry => (entry.type ?? 'secret') === 'secret');
   const [logins, records] = [entries.filter(entry => entry.type === 'login').length, entries.filter(entry => entry.type === 'record').length];

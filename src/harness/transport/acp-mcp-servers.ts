@@ -19,7 +19,7 @@ import { DEFER_COMPUTER_TOOLS_ENV, loadMcpServers, type McpServerSpec } from '..
 import { vendorMcpServerNames } from '../../agent/mcp/import.js';
 import { mcpOAuthProvider, mcpOAuthState } from '../../agent/mcp/oauth.js';
 import { stateDirectory } from '../../session/store/paths.js';
-import { clikDeploySessionServer } from '../../integrations/clikdeploy/session.js';
+import { platforms } from '../../platform/index.js';
 
 type Json = Record<string, any>;
 type HttpSpec = Extract<McpServerSpec, { transport: 'http' | 'sse' }>;
@@ -136,9 +136,8 @@ export async function globalMcpServers(
   try {
     const stateDir = stateDirectory();
     const { servers: recorded } = await loadMcpServers(stateDir);
-    // A server the user recorded under its name wins; a built-in one steps aside. ClikDeploy's
-    // tools come while this machine is signed in to ClikDeploy (agent/mcp/clikdeploy-session.ts).
-    const builtIns = [builtInMcpServer(command), clikDeploySessionServer()].filter((server): server is McpServerSpec => server !== undefined);
+    // A server the user recorded under its name wins; a built-in one steps aside. A platform's tools come while this machine is signed in to it.
+    const builtIns = [builtInMcpServer(command), ...platforms.with('mcpServer').map(platform => platform.mcpServer())].filter((server): server is McpServerSpec => server !== undefined);
     const servers = [...builtIns.filter((builtIn) => !recorded.some((server) => server.name === builtIn.name)), ...recorded];
     if (!servers.length) return [];
     const { names } = await vendorMcpServerNames(command, home, profile, workspace);

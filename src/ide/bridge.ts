@@ -58,7 +58,7 @@ import { messageOf, TurnFailed } from './bridge-support.js';
 import { WorkerLink } from './bridge-worker.js';
 import { warmSessionWorker } from '../worker/client.js';
 import { shouldWarmVendorChat } from '../worker/warm-policy.js';
-import { saveChatClikDeployKey, validChatClikDeployKey } from '../integrations/clikdeploy/chat-key.js';
+import { handChatLease } from '../platform/leases.js';
 import type { BridgeHost } from './bridge-host.js';
 import type { InteractiveSlashOutcome } from '../tui/slash/interactive-keys.js';
 
@@ -520,9 +520,7 @@ export class IdeBridge {
     const id = await timed('openMs', () => openConversation(workspace, mode, ref, { sameWorkspace: true, pin: true, notice: (message) => notices.push(message) }));
     // Before the chat's worker starts: its ClikDeploy tools are set up with the key it was handed.
     if (clikdeploy !== undefined) {
-      const handed = validChatClikDeployKey(clikdeploy);
-      if (!handed) throw new Error('The ClikDeploy key for this chat is not valid.');
-      saveChatClikDeployKey(id, handed);
+      handChatLease(id, 'clikdeploy', clikdeploy);
     }
     const { session } = await timed('currentMs', () => this.current(id, false));
     // As a terminal does on open: a conversation with no provider gets the one

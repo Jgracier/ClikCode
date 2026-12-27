@@ -97,8 +97,8 @@ export const codeOf = (message: { subject: string; text: string; code?: string }
 /** Nothing wanted arrived in time. Its message is the consumer's wording; any other error is a provider that failed. */
 export class NoLineMessage extends Error {}
 
-/** The order tried when nothing is configured: this machine's own sources, then the lines ClikDeploy attached. */
-export const DEFAULT_LINE_ORDER: readonly string[] = ['local', 'clikdeploy'];
+/** The order tried when nothing is configured: this machine's own sources first, then every other provider in the order it was added. */
+export const DEFAULT_LINE_ORDER: readonly string[] = ['local'];
 /** Where the order is configured: computer settings, `lineProviders`. */
 export const LINE_ORDER_SETTING = 'lineProviders';
 
@@ -115,6 +115,9 @@ const DEFAULT_WAIT_MS = 90_000;
 
 export class LineRegistry {
   private readonly providers = new Map<string, LineProvider>();
+  /** Providers that come from elsewhere (the platforms), asked each time so a sign-in made later is seen. */
+  constructor(private readonly external: () => readonly LineProvider[] = () => []) {}
+  private known(): Map<string, LineProvider> { return new Map([...this.providers, ...this.external().map((provider): [string, LineProvider] => [provider.id, provider])]); }
 
   register(provider: LineProvider): this {
     this.providers.set(provider.id, provider);
@@ -125,12 +128,13 @@ export class LineRegistry {
 
   /** The configured providers, in order. Unknown names are ignored; unset, the default order and then any other registered. */
   async order(env: LineEnv): Promise<LineProvider[]> {
+    const known = this.known();
     const settings = await readComputerSettings(env.stateDir);
     const configured = settings.known ? settings.value[LINE_ORDER_SETTING] : undefined;
     const names = Array.isArray(configured) && configured.every(name => typeof name === 'string')
       ? configured as string[]
-      : [...DEFAULT_LINE_ORDER, ...this.providers.keys()];
-    return [...new Set(names)].flatMap(name => this.providers.get(name) ?? []);
+      : [...DEFAULT_LINE_ORDER, ...known.keys()];
+    return [...new Set(names)].flatMap(name => known.get(name) ?? []);
   }
 
   /** Every line of every provider (one that fails is left out, logged). */
@@ -153,7 +157,7 @@ export class LineRegistry {
       try { if ((await provider.lines(env)).some(line => line.kind === query.kind)) ready.push(provider); } catch (error) { swallowed(AREA, error); }
     }
     if (!ready.length) throw new NoLineMessage(query.kind === 'email'
-      ? 'No mailbox is set up to read email: connect one (email_connect), or sign in to ClikDeploy with a mailbox attached to the agent.'
+      ? 'No mailbox is set up to read email: connect one (email_connect), or sign in to a platform that attaches one to this agent.'
       : 'No phone is set up to read text messages: run clikcode computer sms twilio:+<number>:<account sid> (a Twilio number) or clikcode computer sms <user@host> (a Mac with Text Message Forwarding), or sign in to ClikDeploy with a number attached to the agent.');
     const total = query.waitMs ?? DEFAULT_WAIT_MS;
     const deadline = Date.now() + total;

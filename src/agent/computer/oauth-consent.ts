@@ -15,10 +15,9 @@ export type { ConsentPlatform } from './oauth-platform.js';
 import { authorizationUrl as parseAuthorizationUrl } from './oauth-authorization.js';
 export { authorizationProblem, startFailure } from './oauth-authorization.js';
 import { authorizationProblem } from './oauth-authorization.js';
-import { CLIKDEPLOY_PLATFORM, ownsClikDeployCallback } from '../../integrations/clikdeploy/oauth.js';
-export { CLIKDEPLOY_PLATFORM, ownsClikDeployCallback } from '../../integrations/clikdeploy/oauth.js';
+import { platforms } from '../../platform/index.js';
 /** Compatibility entry point; callers can supply their own callback owner. */
-export const authorizationUrl = (text: string, ownsCallback = ownsClikDeployCallback): string | undefined => parseAuthorizationUrl(text, ownsCallback);
+export const authorizationUrl = (text: string, ownsCallback: (url: URL) => boolean): string | undefined => parseAuthorizationUrl(text, ownsCallback);
 import { OPENS_ANOTHER_APP, PRESSABLE, readPageControls } from './page-controls.js';
 import { saveTask, type TaskReason } from './work-queue.js';
 
@@ -227,7 +226,7 @@ const CONNECTOR_ID = /^[A-Za-z0-9][\w.-]{0,60}$/;
 interface OAuthConsentOptions {
   /** The state directory: where a payment-class stop is recorded in the human work queue (absent: not recorded). */ stateDir?: string;
   email?: string; /** Closes the given (stale) tab and opens a fresh one the caller owns and closes later; with it, a Google re-verify or error page is retried once from the authorization URL in the fresh tab. */ reopen?: (old: Page) => Promise<Page>; /** Treat every page as this provider's host (a test stands a fake vendor in for accounts.google.com). */ providerHost?: string; timeoutMs?: number; signal?: AbortSignal; progress?: (line: string) => void;
-  /** The platform being connected; each part left out is ClikDeploy's (CLIKDEPLOY_PLATFORM). */
+  /** The platform being connected; each part left out is the first platform's that offers a consent flow (platform/platform.ts). */
   platform?: Partial<ConsentPlatform>;
   /** Shorthand for platform.start / platform.status. */
   start?: ConsentPlatform['start'];
@@ -476,7 +475,9 @@ const MAX_ACCOUNT_PRESSES = 2;
 
 async function driveConsent(connector: string, firstPage: Page, options: OAuthConsentOptions): Promise<{ connector: string; steps: string[] }> {
   if (!CONNECTOR_ID.test(connector)) throw new Error('oauth_connect needs target: a connector id such as slack or github.');
-  const platform: ConsentPlatform = { ...CLIKDEPLOY_PLATFORM, ...options.platform, ...(options.start ? { start: options.start } : {}), ...(options.status ? { status: options.status } : {}) };
+  const offered = platforms.first('consent');
+  const platform = { ...offered, ...options.platform, ...(options.start ? { start: options.start } : {}), ...(options.status ? { status: options.status } : {}) } as Partial<ConsentPlatform>;
+  if (!platform.start || !platform.status || !platform.ownsCallback || !platform.appNames) throw new Error('oauth_connect needs a platform to connect through: sign in to one that offers OAuth connections.');
   const started = await platform.start(connector, options.signal, options.values);
   const status = platform.status;
   const appNames = platform.appNames.filter(Boolean);

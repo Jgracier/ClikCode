@@ -19,13 +19,7 @@ const READ_MS = 4_000;
 /** A value read from the account is kept this long in memory only. */
 const HELD_MS = 60_000;
 
-export type AccountEntryType = 'secret' | 'login' | 'record';
-export interface AccountEntry {
-  /** Absent means a secret. */
-  type?: AccountEntryType;
-  name: string; owner?: string; vendor?: string; env?: string; url?: string; page?: string; aliases?: string[]; createdAt: string; rotatedAt?: string; pushedAt: string;
-}
-export interface PushResult { sent: number; logins: number; records: number; added: number; updated: number; same: number; older: string[]; account: string }
+import type { AccountEntry, AccountEntryType, PushResult } from '../../platform/platform.js';
 
 /** Why the account could not be used, in words for the person (never a key or a value). */
 export class AccountVaultError extends Error {

@@ -3,9 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { listTasks } from './work-queue.js';
-import { OPENS_ANOTHER_APP, authorizationUrl, classifyStuck, oauthConnect, type ConsentStop, startFailure, callbackState, GENERIC_ACTIONS, nextPress, readConsent, decideSelectors, providerFor, scopeTicks, scopesTicked, googleStep, type ScopeBox, stopReason, type Control, type PressOptions } from './oauth-consent.js';
+import { OPENS_ANOTHER_APP, authorizationUrl as parseUrl, classifyStuck, oauthConnect, type ConsentStop, startFailure, callbackState, GENERIC_ACTIONS, nextPress, readConsent, decideSelectors, providerFor, scopeTicks, scopesTicked, googleStep, type ScopeBox, stopReason, type Control, type PressOptions } from './oauth-consent.js';
 
-/** The client being granted in these pages: ClikDeploy, as the default platform names it. */
+import { ownsClikDeployCallback } from '../../integrations/clikdeploy/oauth.js';
+const authorizationUrl = (text: string): string | undefined => parseUrl(text, ownsClikDeployCallback);
+
+/** The client being granted in these pages: ClikDeploy, the platform these pages were made for. */
 const CD = { appNames: ['ClikDeploy'] } as const;
 const press = (...names: string[]): Control[] => names.map(name => ({ name, leaf: false }));
 const pick = (host: string, controls: Control[], text = '', options: PressOptions = {}): string | undefined => {

@@ -15,7 +15,7 @@ import { defaultTools, mergeTools } from './tools/registry.js';
 import { computerEnabled } from './computer/settings.js';
 import { computerTools } from './tools/computer.js';
 import { accountUseTool, browserUseTool } from './tools/computer-web.js';
-import { clikDeployStepUpTool } from '../integrations/clikdeploy/step-up.js';
+import { platforms } from '../platform/index.js';
 import { hotTool } from './computer/hot-tools.js';
 import { exposeTools } from './mcp/deferred.js';
 import { exposeSpecialists } from './on-demand-tools.js';
@@ -162,8 +162,8 @@ export async function openTurn(input: AgentTurnInput): Promise<{ rt: TurnRuntime
     hints: { ...input.modelClient.contextHints, contextWindow: input.modelClient.contextHints?.contextWindow ?? input.contextWindow },
     session: input.contextProfile,
   });
-  // The ClikDeploy step-up is ClikDeploy's, not the computer's: it is there whether computer use is on or not.
-  const ownTools = input.tools ?? [...defaultTools(input.orchestrator === true), clikDeployStepUpTool, ...(await computerEnabled(input.stateDir) ? [...computerTools, browserUseTool, accountUseTool].map(hotTool) : [])];
+  // A platform's always-on tools are not the computer's: they are there whether computer use is on or not.
+  const ownTools = input.tools ?? [...defaultTools(input.orchestrator === true), ...await platforms.tools(), ...(await computerEnabled(input.stateDir) ? [...computerTools, browserUseTool, accountUseTool].map(hotTool) : [])];
   const contextReader = readContextTool(() => rt.items, !input.subagent);
   const exposure = exposeTools(mergeTools([contextReader, ...ownTools], input.extraTools), profile.mcpEagerSchemaTokens);
   const specialists = exposeSpecialists(exposure.all);

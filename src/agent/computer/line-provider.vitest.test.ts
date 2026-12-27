@@ -67,7 +67,8 @@ describe('the line registry', () => {
       .register(fake('clikdeploy', message('clikdeploy')));
     expect((await registry.read({ stateDir: dir }, { kind: 'email' })).provider).toBe('clikdeploy');
     expect(await registry.has({ stateDir: dir }, 'text')).toBe(true);
-    expect((await registry.lines({ stateDir: dir })).map(l => l.provider)).toEqual(['clikdeploy', 'texts']);
+    // `local` first, then the others as they were added: no provider's name is built into the order.
+    expect((await registry.lines({ stateDir: dir })).map(l => l.provider)).toEqual(['texts', 'clikdeploy']);
   });
 
   it('applies the caller\'s accept to every provider, and names a missing setup', async () => {

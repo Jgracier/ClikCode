@@ -484,7 +484,7 @@ export async function namedSecretRecord(stateDir: string, name: string): Promise
     return saved === name ? { name: saved, ...(meta ? { meta } : {}) } : undefined;
   } catch (error) { swallowed('agent/computer/credential-vault', error); return undefined; }
 }
-/** The value saved under a name, here first and, when it is not saved on this computer, in the person's account vault (account-vault.ts: this
+/** The value saved under a name, here first and, when it is not saved on this computer, in the person's account vault when a platform offers one (this
  * computer asks, the platform never reads a computer). `local: true` reads this computer's file only (what a push sends up). */
 export async function readNamedSecret(stateDir: string, name: string, options: { local?: boolean } = {}): Promise<string> {
   // Only a file that is not there means 'not under that spelling'; one there that cannot be read or opened is never 'not saved'.
@@ -504,8 +504,8 @@ export async function readNamedSecret(stateDir: string, name: string, options: {
   const saved = await savedNameFor(stateDir, name);
   if (saved) { const again = await read(saved); if (again !== undefined) return again; }
   if (!options.local) {
-    const { readAccountSecret } = await import('../../integrations/clikdeploy/vault.js');
-    const remote = await readAccountSecret(name);
+    const { platforms } = await import('../../platform/index.js');
+    const remote = await platforms.first('vault')?.read(name);
     if (remote !== undefined) return remote;
   }
   const near = await nearNames(stateDir, name);

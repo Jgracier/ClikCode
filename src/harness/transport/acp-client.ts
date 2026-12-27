@@ -27,7 +27,7 @@ import { BackgroundTurnChannel, type BackgroundTurnEnd } from './background-turn
 import { PersistentSession, runOneTurn, turnFailure, type CommandEnd, type PersistentSessionOptions, type VendorWorkSession } from './persistent-session.js';
 import { diagnostic, lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { globalMcpServersForAcp } from './acp-mcp-servers.js';
-import { readChatClikDeployKey } from '../../integrations/clikdeploy/chat-key.js';
+import { leanChat } from '../../platform/leases.js';
 import { BackgroundAgentRows } from '../events/background-agent-rows.js';
 import { endedAgentWork, VendorTasks, type RunningWork } from './handoff-work.js';
 import { BackgroundWorkTracker } from './background-work.js';
@@ -103,10 +103,10 @@ const ACP_SESSION_META = {
   options: { settings: claudeSettings() } },
 } as const;
 
-/** The same for a lean chat (agent/mcp/chat-clikdeploy-key.ts: the canvas bar's own conversation). Claude Code's built-in tools and
+/** The same for a lean chat (platform/platform.ts ChatLease.lean: a platform's chat bar, not a coding session). Claude Code's built-in tools and
  * its skill list are a coding agent's, and were about 18,000 of the 22,000 tokens of a first request (MEASURED 2026-12-10, 2.1.322:
  * 21,830 with them, 3,653 with ToolSearch alone). ToolSearch stays, so every MCP tool is still found by search. */
-const sessionMeta = (command: string): Json => command === 'claude' && readChatClikDeployKey(process.env.CLIKCODE_SESSION_ID)?.lean
+const sessionMeta = (command: string): Json => command === 'claude' && leanChat(process.env.CLIKCODE_SESSION_ID)
   ? { claudeCode: { ...ACP_SESSION_META.claudeCode, options: { ...ACP_SESSION_META.claudeCode.options, tools: ['ToolSearch'] } } }
   : ACP_SESSION_META;
 

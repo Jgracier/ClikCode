@@ -97,6 +97,7 @@ function minimalSpecs(specs: readonly ToolSpec[]): ToolSpec[] {
     description: TERSE_DESCRIPTIONS[spec.name] ?? spec.description,
     parameters: withoutClosedObjects(spec.parameters) as Record<string, unknown>,
     ...(spec.loadable ? { loadable: spec.loadable } : {}),
+    ...(spec.always ? { always: true as const } : {}),
   }));
 }
 

@@ -4,18 +4,18 @@ import { defineTool, type ToolDefinition } from './tool-contract.js';
 import type { ConversationItem } from './model-client.js';
 
 export const LOAD_TOOLS = 'load_tools';
-/** Always in the prompt. The ClikDeploy step-up among them: a chat refused for its code must always be able to ask for it (a small
- * window starts from read_context alone, and the loader names the step-up among what it loads).
+/** Always in the prompt, besides any tool marked `always` (a platform's: a chat refused for a code must always be able to ask for it; a
+ * small window starts from read_context alone, and the loader names such a tool among what it loads).
  * The sub-agent tools (`task`, `agent`) are core too: an agent normally delegates work, and a model that never
  * loads them by name reports that no sub-agent tool is offered (2026-12-21, a session through the ClikDeploy gateway).
  * In a sub-agent's own turn, the loop still refuses a nested `task`/`agent`: this set only decides what is advertised. */
-export const CORE_TOOLS = new Set(['clikdeploy_step_up', 'read_file', 'grep', 'glob', 'bash', 'apply_patch', 'edit_file', 'write_file', 'ask_user', 'skill', 'read_context', 'list_dir', 'multi_edit', 'todo_write', 'enter_plan_mode', 'exit_plan_mode', 'notebook_edit', 'task', 'agent']);
+export const CORE_TOOLS = new Set(['read_file', 'grep', 'glob', 'bash', 'apply_patch', 'edit_file', 'write_file', 'ask_user', 'skill', 'read_context', 'list_dir', 'multi_edit', 'todo_write', 'enter_plan_mode', 'exit_plan_mode', 'notebook_edit', 'task', 'agent']);
 
 export function exposeSpecialists(tools: readonly ToolDefinition[], smallWindow = false) {
   // Small windows start with retrieval and discovery; actual schemas are
   // loaded as needed, still validated and executed through the normal registry.
   const core = smallWindow ? new Set(['read_context']) : CORE_TOOLS;
-  const deferred = tools.filter((tool) => !tool.mcp && !core.has(tool.name) && tool.name !== 'load_mcp_tools' && tool.name !== LOAD_TOOLS);
+  const deferred = tools.filter((tool) => !tool.mcp && !core.has(tool.name) && !(tool.always && !smallWindow) && tool.name !== 'load_mcp_tools' && tool.name !== LOAD_TOOLS);
   if (!deferred.length) return { all: [...tools], advertised: (_items: readonly ConversationItem[]) => [...tools] };
   const names = new Set(deferred.map((tool) => tool.name));
   const loader = defineTool<{ tools: string[] }>({

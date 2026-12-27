@@ -17,7 +17,7 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { consumeSessionTurn } from '../turn/checkpoint.js';
 import { releaseMcp } from '../agent/mcp/manager.js';
-import { holdChatTurnKey } from '../integrations/clikdeploy/turn-key.js';
+import { holdChatLeases } from '../platform/leases.js';
 import { consumeQueuedTurn } from './consume-queued.js';
 import type { ClientCommand } from './protocol.js';
 import type { WorkerContext } from './worker-context.js';
@@ -314,8 +314,8 @@ export function createTurnRunner(ctx: WorkerContext) {
     const compacting = isCompactRequest(command.text);
     // A compaction (`/compact`, sent by a window or by compactIfDue) is not echoed as the user's words.
     observer.startTurn(compacting ? COMPACTING : 'working', compacting ? undefined : command.text, false, { turnId, ...(command.sendId ? { sendId: command.sendId } : {}), ...(command.queuedTurnId ? { queuedTurnId: command.queuedTurnId } : {}) });
-    // The ClikDeploy key a canvas turn handed this chat is this turn's: renewed while it runs, ended with it (chat-turn-key.ts).
-    const turnKey = holdChatTurnKey(sessionId);
+    // What a platform handed this chat for the turn (a key, say) is this turn's: kept while it runs, ended with it.
+    const turnKey = holdChatLeases(sessionId);
     try {
       // A background turn's record still being saved: this turn's checkpoint
       // would read the conversation without it and then write it back whole.
