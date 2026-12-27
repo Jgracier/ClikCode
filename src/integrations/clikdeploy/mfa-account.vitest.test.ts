@@ -4,7 +4,8 @@ const runCli = vi.fn();
 vi.mock('../../agent/computer/run-cli.js', () => ({ runCli: (...args: unknown[]) => runCli(...args) }));
 
 import { wantsAuthenticatorCode } from '../../agent/computer/login-page.js';
-import { vendorMfaAccountFor, vendorMfaAccounts } from './secrets.js';
+import { vendorMfaAccounts } from './secrets.js';
+import { vendorMfaAccountFor } from './secrets-shape.js';
 
 describe('which kept authenticator belongs to a site', () => {
   const accounts = ['bamboohr/developer-portal', 'aws/root', 'acme/console', 'acme/billing'];

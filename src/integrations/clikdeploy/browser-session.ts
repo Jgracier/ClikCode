@@ -6,7 +6,8 @@
 import type { Page } from 'playwright-core';
 import { runCli } from '../../agent/computer/run-cli.js';
 import { swallowed } from '../../runtime/lifecycle-log.js';
-import { destinationProblem, sendToDestinations, type Destination } from '../../agent/computer/secret-destinations.js';
+import type { HandOptions } from '../../platform/platform.js';
+import { destinationProblem, sendToDestinations } from '../../agent/computer/secret-destinations.js';
 import { connectionState } from './connection-state.js';
 import { cookiesWithValues } from '../../agent/computer/page-environment.js';
 import { followPopup } from '../../agent/computer/google-popup.js';
@@ -17,7 +18,7 @@ type BrowserSpec = { auth?: { session?: { browser?: boolean; loginUrl?: string; 
 function firstJson(text: string): unknown {
   const at = text.indexOf('{');
   if (at < 0) return undefined;
-  try { return JSON.parse(text.slice(at)) as unknown; } catch (error) { swallowed('agent/computer/browser-session', error); return undefined; }
+  try { return JSON.parse(text.slice(at)) as unknown; } catch (error) { swallowed('integrations/clikdeploy/browser-session', error); return undefined; }
 }
 
 /** The stored spec of a connector (connector_spec_get), read through any `data` wrapping. */
@@ -47,19 +48,6 @@ export function sessionCookiesOf<T extends { name: string; domain: string }>(coo
   return [...kept.values()];
 }
 
-export interface HandOptions {
-  signal?: AbortSignal;
-  /** The connector signs in with Google (auth.session.signIn): when the browser holds no session, its login page's "Sign in with
-   * Google" button is pressed and Google's account chooser followed (the browser's own Google sign-in), never anything typed. */
-  signIn?: 'google';
-  /** Where the session goes instead of the person's own connection (connect_connector): capture_secret's destinations. */
-  sendTo?: readonly Destination[];
-  stateDir?: string;
-  /** The Google account to choose in the chooser (the profile email). */
-  email?: string;
-  /** How long to wait for the session cookies after Google hands back (default 20 s). */
-  waitMs?: number;
-}
 
 const tick = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 

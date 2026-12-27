@@ -1,5 +1,5 @@
 /** One ClikDeploy platform tool, called from inside ClikCode by its name: through the same proxy the harness's ClikDeploy tools use
- * (commands/clikdeploy-mcp-serve.ts), so the sign-in, the key that was handed to the chat, a refused key set aside and the chat's
+ * (integrations/clikdeploy/mcp-serve.ts), so the sign-in, the key that was handed to the chat, a refused key set aside and the chat's
  * permission mode are decided in that one place. `call_tool` is the platform's door to every tool; nothing here names a tool. */
 import { clikDeployConnectionCandidates } from './session.js';
 

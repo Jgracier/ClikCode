@@ -1,5 +1,5 @@
 /** ClikDeploy's tools for a harness session, over stdio (`clikcode clikdeploy-mcp-serve`;
- * handed out by agent/mcp/clikdeploy-session.ts while this machine is signed in).
+ * handed out by integrations/clikdeploy/session.ts while this machine is signed in).
  *
  * A proxy of the platform's search-mode MCP server (`/mcp?toolmode=search`): the
  * everyday core (gateway/mcp.ts; the Gateway agent is handed this proxy too) plus
@@ -25,7 +25,7 @@ import { quiet } from '../../runtime/lifecycle-log.js';
 type Json = Record<string, any>;
 type Rpc = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Json };
 
-const AREA = 'commands/clikdeploy-mcp-serve';
+const AREA = 'integrations/clikdeploy/mcp-serve';
 /** Claude Code's per-tool `_meta` key: a tool carrying it is in the first request, not behind ToolSearch. */
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
 export { CLIKDEPLOY_TOOL_PREFIX };
@@ -261,7 +261,7 @@ export async function clikDeployMcpServe(signal?: AbortSignal): Promise<void> {
     if (!line.trim()) return;
     let message: Rpc;
     try { message = JSON.parse(line) as Rpc; } catch { return; }
-    const work = handle(message).then((response) => { if (response) process.stdout.write(`${JSON.stringify(response)}\n`); }, quiet('commands/clikdeploy-mcp-serve'));
+    const work = handle(message).then((response) => { if (response) process.stdout.write(`${JSON.stringify(response)}\n`); }, quiet('integrations/clikdeploy/mcp-serve'));
     pending.add(work);
     void work.finally(() => pending.delete(work));
   });

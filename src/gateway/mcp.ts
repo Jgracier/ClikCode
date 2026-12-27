@@ -10,13 +10,13 @@
  * reads run freely, writes follow the conversation's approval setting.
  *
  * The Gateway agent reaches it through the same proxy every harness session
- * does (`clikcode clikdeploy-mcp-serve`, agent/mcp/clikdeploy-session.ts):
+ * does (`clikcode clikdeploy-mcp-serve`, the platform's session module):
  * one key choice shared with the step-up, and an admin change refused
  * ADMIN_MFA_REQUIRED asks for the authenticator code privately and runs again. */
 
 import type { McpServerSpec } from '../agent/mcp/config.js';
 import type { AiHarnessPermissionMode } from '../harness/definition.js';
-import { clikDeploySessionServer } from '../integrations/clikdeploy/session.js';
+import { platforms } from '../platform/index.js';
 import { isGatewayService } from '../session/route.js';
 import type { HarnessSession } from '../session/model.js';
 
@@ -43,11 +43,10 @@ export const PERMISSION_MODE_HEADER = 'x-clikdeploy-permission-mode';
  * (as a vendor turn's CLIKDEPLOY_PERMISSION_MODE, turn-environment.ts). */
 export function routeMcpServers(session: HarnessSession, permissionMode: AiHarnessPermissionMode | undefined = session.permissionMode): McpServerSpec[] {
   if (!isGatewayService(session)) return [];
-  const proxy = clikDeploySessionServer();
+  const proxy = platforms.first('mcpServer')?.({ ...(permissionMode ? { permissionMode } : {}) });
   if (!proxy) return [];
   return [{
     ...proxy,
-    ...(permissionMode ? { env: { ...proxy.env, CLIKDEPLOY_PERMISSION_MODE: permissionMode } } : {}),
     core: CLIKDEPLOY_CORE_TOOLS.map((tool) => `${CLIKDEPLOY_TOOL_PREFIX}${tool}`),
     // Its tools/list took the whole 30 s connect timeout in a harness
     // benchmark run (bench/harness), and every Gateway turn waited for it

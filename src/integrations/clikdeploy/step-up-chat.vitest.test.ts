@@ -3,7 +3,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ToolContext } from '../../agent/tool-contract.js';
 
-vi.mock('./session.js', () => ({
+vi.mock('./session.js', async (original) => ({
+  ...await original<typeof import('./session.js')>(),
   chatClikDeployConnection: () => ({ url: 'https://clikdeploy.test', key: 'turn-key', chat: true, config: {}, codeConfig: {} }),
   clikDeployConnectionId: (connection: { url: string; key: string }) => `${connection.url}\0${connection.key}`,
 }));

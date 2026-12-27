@@ -2,7 +2,7 @@
  * to ClikDeploy (`clikdeploy login` or `clikcode gateway login`).
  *
  * The harness is handed a stdio server, `clikcode clikdeploy-mcp-serve`
- * (commands/clikdeploy-mcp-serve.ts), which proxies the platform's search-mode
+ * (integrations/clikdeploy/mcp-serve.ts), which proxies the platform's search-mode
  * MCP server (`/mcp?toolmode=search`). The key never goes in the spec: the
  * proxy reads it from the sign-in config itself on every call. A spec is copied
  * into places a key must not be -- Amp's --mcp-config file, Codex's launch
@@ -16,6 +16,8 @@ import { getApiKeyForUrl, getApiUrl } from '../../gateway/credentials.js';
 import { stateDirectory } from '../../session/store/paths.js';
 import { readChatClikDeployKey } from './chat-key.js';
 
+/** The hidden `clikcode` command that runs the platform's tool server for a harness session. */
+export const SERVE_COMMAND = 'clikdeploy-mcp-serve';
 export const CLIKDEPLOY_SESSION_MCP_NAME = 'clikdeploy';
 /** Where the sign-in configs are, for a proxy started under a vendor's redirected HOME or XDG directories. */
 export const CLIKDEPLOY_CONFIG_DIR_ENV = 'CLIKCODE_CLIKDEPLOY_CONFIG_DIR';
@@ -90,7 +92,7 @@ export function clikDeploySessionServer(entry: string | undefined = process.env.
   let connection: ClikDeployConnection;
   try { connection = clikDeployConnection(chat ? { ...process.env, [CLIKDEPLOY_CHAT_ENV]: chat } : process.env); } catch { /* fallback-ok: no connection: the server is not offered */ return undefined; }
   return {
-    name: CLIKDEPLOY_SESSION_MCP_NAME, transport: 'stdio', command: process.execPath, args: [entry, 'clikdeploy-mcp-serve'],
+    name: CLIKDEPLOY_SESSION_MCP_NAME, transport: 'stdio', command: process.execPath, args: [entry, SERVE_COMMAND],
     env: {
       CLIKCODE_WORKER_PID: String(process.pid),
       CLIKCODE_HOME: stateDirectory(),

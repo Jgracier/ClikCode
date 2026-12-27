@@ -61,7 +61,7 @@ function sweep(sessionId: string): void {
       const path = join(directory(), name);
       if (name === `${sessionId}.json` || Date.now() - statSync(path).mtimeMs > KEPT_MS) rmSync(path, { force: true });
     }
-  } catch (error) { swallowed('agent/mcp/chat-clikdeploy-key', error); }
+  } catch (error) { swallowed('integrations/clikdeploy/chat-key', error); }
 }
 
 /** Only an https URL (or loopback http, for a local platform) and a non-empty key are kept. */

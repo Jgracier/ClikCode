@@ -4,6 +4,7 @@
  * The `gateway` group is the only part that talks to a remote platform.
  */
 import { serveThenExit, untilStopped } from './stop-signal.js';
+import { platforms } from '../platform/index.js';
 import { registerOperatorCommands } from './register-ops.js';
 import { registerComputerAbilities } from './register-computer-ops.js';
 import { Option, type Command } from 'commander';
@@ -36,9 +37,10 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
   // ClikCode's computer tools over MCP (stdio), started for every harness session: a spawn target, not a command to type.
   program.command('mcp-serve', { hidden: true })
     .action(async () => { const { mcpServe } = await import('../commands/mcp-serve.js'); await serveThenExit(mcpServe); });
-  // ClikDeploy's tools over MCP (stdio), started for every harness session while signed in to ClikDeploy: also a spawn target.
-  program.command('clikdeploy-mcp-serve', { hidden: true })
-    .action(async () => { const { clikDeployMcpServe } = await import('../integrations/clikdeploy/mcp-serve.js'); await serveThenExit(clikDeployMcpServe); });
+  // A platform's tools over MCP (stdio), started for every harness session while signed in to it: also a spawn target.
+  for (const platform of platforms.with('serve')) {
+    program.command(platform.serve.command, { hidden: true }).action(async () => { await serveThenExit(platform.serve.run); });
+  }
   // The accounts service (docs/SERVICE.md): ClikCode's sign-ins and turns over HTTP, for a platform's own agents
   // in a container. Hidden: it is a server a deployment starts, configured by its environment.
   program.command('service', { hidden: true })

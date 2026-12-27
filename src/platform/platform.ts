@@ -7,7 +7,6 @@
  *
  * Every capability is optional and answers for THIS machine now, without a network call: a platform that is not signed in offers none. */
 import type { Page } from 'playwright-core';
-import type { HandOptions } from '../integrations/clikdeploy/browser-session.js';
 import type { McpServerSpec } from '../agent/mcp/config.js';
 import type { ToolDefinition } from '../agent/tool-contract.js';
 import type { LineProvider } from '../agent/computer/line-provider.js';
@@ -51,6 +50,8 @@ export interface Platform {
   /** Its tools as one MCP server for every harness session, or undefined when this computer cannot use the platform. `permissionMode`:
    * the conversation's mode now, for a server that cannot read it from the worker. */
   mcpServer?(options?: { permissionMode?: string }): McpServerSpec | undefined;
+  /** The hidden command that starts its tool server (the one `mcpServer` names), and what it runs. */
+  serve?: { command: string; run(signal: AbortSignal): Promise<void> };
   /** Tools in every session, whatever else is on or deferred. */
   tools?(): Promise<readonly ToolDefinition[]>;
   /** Mailboxes and numbers the platform holds for this machine's agents. */
@@ -88,6 +89,21 @@ export interface SecretSend {
   connectionValues?: Record<string, string>;
   /** The login saved with the key, which names the account it belongs to. */
   owner?: string; retryDelayMs?: number; signal?: AbortSignal;
+}
+
+/** What handing a browser's session to a platform may be told. */
+export interface HandOptions {
+  signal?: AbortSignal;
+  /** The connector signs in with Google (auth.session.signIn): when the browser holds no session, its login page's "Sign in with
+   * Google" button is pressed and Google's account chooser followed (the browser's own Google sign-in), never anything typed. */
+  signIn?: 'google';
+  /** Where the session goes instead of the person's own connection (connect_connector): capture_secret's destinations. */
+  sendTo?: readonly Destination[];
+  stateDir?: string;
+  /** The Google account to choose in the chooser (the profile email). */
+  email?: string;
+  /** How long to wait for the session cookies after Google hands back (default 20 s). */
+  waitMs?: number;
 }
 
 /** Destinations a platform delivers: its own commands, and the proof, asked of the platform, that a key arrived. */

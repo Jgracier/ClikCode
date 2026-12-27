@@ -157,7 +157,7 @@ export async function readAccountSecret(name: string): Promise<string | undefine
     if (answer.status === 404) return remember(undefined);
     return remember(dataOf<{ value: string }>(answer).value);
   } catch (error) {
-    swallowed('agent/computer/account-vault', error);
+    swallowed('integrations/clikdeploy/vault', error);
     return remember(undefined);
   }
 }

@@ -77,7 +77,7 @@ export type IdeRequest =
      * For a viewer that shows a chat's end; an older bridge ignores it and sends the whole chat. */
     tail?: number;
     /** Revision 13: the ClikDeploy key this chat's ClikDeploy tools run as, instead of the machine's sign-in
-     * (agent/mcp/chat-clikdeploy-key.ts): the ClikDeploy canvas running its agent on this machine's
+     * (platform/platform.ts ChatLease): the ClikDeploy canvas running its agent on this machine's
      * subscription hands in its turn's key. An older bridge ignores it.
      * `lean`: the chat works through those tools, so it starts with them loaded and the harness's own behind its tool search. */
     clikdeploy?: { url: string; key: string; lean?: true } }
