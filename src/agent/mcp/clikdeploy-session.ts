@@ -36,7 +36,13 @@ const configAt = (projectName: string, cwd: string | undefined): Conf =>
  * one that still works: a caller that is refused moves to the next (clikDeployConnection) instead of stopping at the first.
  * Each key appears once, however many places hold it. Empty when nothing is signed in.
  */
+/** CLIKCODE_STANDALONE=1: ClikCode runs on its own. No ClikDeploy sign-in is read, its tools and step-up are not offered, and its
+ * line provider and vault stay empty. Other MCP servers, local tools and local models are unaffected. */
+export const STANDALONE_ENV = 'CLIKCODE_STANDALONE';
+export const standalone = (env: NodeJS.ProcessEnv = process.env): boolean => /^(1|true|yes|on)$/i.test(env[STANDALONE_ENV] ?? '');
+
 export function clikDeployConnectionCandidates(env: NodeJS.ProcessEnv = process.env): ClikDeployConnection[] {
+  if (standalone(env)) return [];
   const cli = configAt('clikdeploy', env[CLIKDEPLOY_CONFIG_DIR_ENV]);
   const code = configAt('clikcode', env[CLIKCODE_CONFIG_DIR_ENV]);
   const out: ClikDeployConnection[] = [];
