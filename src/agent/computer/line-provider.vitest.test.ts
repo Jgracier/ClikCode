@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { clikDeployLineProvider } from './line-provider-clikdeploy.js';
+import { clikDeployLineProvider } from '../../integrations/clikdeploy/lines.js';
 import { codeOf, LineRegistry, NoLineMessage, setLineOrder, type LineMessage, type LineProvider, type LineQuery } from './line-provider.js';
 import { emailedCode, looksLikeCodeEmail } from './email-code.js';
 

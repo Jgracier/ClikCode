@@ -58,7 +58,7 @@ import { messageOf, TurnFailed } from './bridge-support.js';
 import { WorkerLink } from './bridge-worker.js';
 import { warmSessionWorker } from '../worker/client.js';
 import { shouldWarmVendorChat } from '../worker/warm-policy.js';
-import { saveChatClikDeployKey, validChatClikDeployKey } from '../agent/mcp/chat-clikdeploy-key.js';
+import { saveChatClikDeployKey, validChatClikDeployKey } from '../integrations/clikdeploy/chat-key.js';
 import type { BridgeHost } from './bridge-host.js';
 import type { InteractiveSlashOutcome } from '../tui/slash/interactive-keys.js';
 

@@ -27,7 +27,7 @@ import { BackgroundTurnChannel, type BackgroundTurnEnd } from './background-turn
 import { PersistentSession, runOneTurn, turnFailure, type CommandEnd, type PersistentSessionOptions, type VendorWorkSession } from './persistent-session.js';
 import { diagnostic, lifecycle, quiet } from '../../runtime/lifecycle-log.js';
 import { globalMcpServersForAcp } from './acp-mcp-servers.js';
-import { readChatClikDeployKey } from '../../agent/mcp/chat-clikdeploy-key.js';
+import { readChatClikDeployKey } from '../../integrations/clikdeploy/chat-key.js';
 import { BackgroundAgentRows } from '../events/background-agent-rows.js';
 import { endedAgentWork, VendorTasks, type RunningWork } from './handoff-work.js';
 import { BackgroundWorkTracker } from './background-work.js';

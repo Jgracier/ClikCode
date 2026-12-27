@@ -17,7 +17,7 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { consumeSessionTurn } from '../turn/checkpoint.js';
 import { releaseMcp } from '../agent/mcp/manager.js';
-import { holdChatTurnKey } from '../agent/mcp/chat-turn-key.js';
+import { holdChatTurnKey } from '../integrations/clikdeploy/turn-key.js';
 import { consumeQueuedTurn } from './consume-queued.js';
 import type { ClientCommand } from './protocol.js';
 import type { WorkerContext } from './worker-context.js';

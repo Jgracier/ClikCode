@@ -63,7 +63,7 @@ const ALWAYS_LOAD = 'anthropic/alwaysLoad';
  * them: off, deferred, or a restarted server that had not loaded them). It still runs in the chat's worker, for the private prompt. */
 async function alwaysTools(): Promise<readonly ToolDefinition[]> {
   // Its own module, not the worker's: listing must not load the computer implementation.
-  return [(await import('../agent/tools/clikdeploy-step-up.js')).clikDeployStepUpTool as unknown as ToolDefinition];
+  return [(await import('../integrations/clikdeploy/step-up.js')).clikDeployStepUpTool as unknown as ToolDefinition];
 }
 
 /** Whether the Orchestrator's tools were in the list last given out: a chat that took or let go of the role since is told to ask again. */

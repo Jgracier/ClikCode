@@ -3,14 +3,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Conf from 'conf';
-import type { ToolContext } from '../tool-contract.js';
+import type { ToolContext } from '../../agent/tool-contract.js';
 
 const calls = vi.hoisted(() => ({ specs: [] as Array<{ headers: Record<string, string> }>, requests: [] as Array<{ method: string; params: Record<string, unknown>; headers: Record<string, string> }>, respond: undefined as undefined | ((method: string) => unknown) }));
 /** The Gateway sign-in's key, when it differs from the clikdeploy CLI's (a second candidate). */
 const keys = vi.hoisted(() => ({ gateway: 'account-key' }));
 vi.mock('../../gateway/credentials.js', () => ({ getApiUrl: () => 'https://clikdeploy.test', getApiKeyForUrl: (config: { path: string }) => (/clikcode/.test(config.path) ? keys.gateway : 'account-key') }));
-vi.mock('../../commands/clikdeploy-mcp-serve.js', () => ({ chatPermissionMode: async () => 'ask' }));
-vi.mock('../mcp/transport.js', () => ({ openTransport: (spec: { headers: Record<string, string> }) => {
+vi.mock('./mcp-serve.js', () => ({ chatPermissionMode: async () => 'ask' }));
+vi.mock('../../agent/mcp/transport.js', () => ({ openTransport: (spec: { headers: Record<string, string> }) => {
   calls.specs.push(spec);
   return {
     request: async (method: string, params: Record<string, unknown>) => {
@@ -21,7 +21,7 @@ vi.mock('../mcp/transport.js', () => ({ openTransport: (spec: { headers: Record<
   };
 } }));
 
-import { clikDeployStepUpTool } from './clikdeploy-step-up.js';
+import { clikDeployStepUpTool } from './step-up.js';
 
 let configHome: string;
 let originalHome: string | undefined;

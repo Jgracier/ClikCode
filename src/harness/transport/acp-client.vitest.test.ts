@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { acpActivityEvent, acpApprovalDetail, acpMessageChange, acpModelChoice, acpResponseDelta, acpSpawnArgv, acpVibeResponseChange, createAcpSession, runAcpTurn } from './acp-client.js';
-import { forgetChatClikDeployKey, saveChatClikDeployKey } from '../../agent/mcp/chat-clikdeploy-key.js';
+import { forgetChatClikDeployKey, saveChatClikDeployKey } from '../../integrations/clikdeploy/chat-key.js';
 import { classifyAccountFailure } from '../../turn/failover.js';
 import { createSignalTracker } from '../../turn/context-signals.js';
 import { localHarnessForCommand } from '../../runtime/lazy-bridge.js';

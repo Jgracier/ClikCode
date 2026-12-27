@@ -12,11 +12,11 @@
  * to do with computer use, and a chat must not lose it when computer use is
  * off or its tools are deferred (mcp-serve.ts, turn-runtime.ts). */
 import { fallback } from '../../runtime/lifecycle-log.js';
-import { defineTool } from '../tool-contract.js';
-import { openTransport } from '../mcp/transport.js';
-import { chatClikDeployConnection, clikDeployConnectionId, type ClikDeployConnection } from '../mcp/clikdeploy-session.js';
-import { registerSecret, scrubSecrets } from '../computer/secret-scrubber.js';
-import { keyRefusal, toolRefusal } from '../mcp/clikdeploy-refusal.js';
+import { defineTool } from '../../agent/tool-contract.js';
+import { openTransport } from '../../agent/mcp/transport.js';
+import { chatClikDeployConnection, clikDeployConnectionId, type ClikDeployConnection } from './session.js';
+import { registerSecret, scrubSecrets } from '../../agent/computer/secret-scrubber.js';
+import { keyRefusal, toolRefusal } from './refusal.js';
 import { PERMISSION_MODE_HEADER } from '../../gateway/mcp.js';
 
 type Args = { action: 'unlock' | 'call'; tool?: string; arguments?: Record<string, unknown>; password?: boolean };
@@ -64,7 +64,7 @@ async function unlock({ url, key, chat }: ClikDeployConnection, code: string, si
  * an explicit confirm). A key the chat was handed carries no mode: its canvas turn runs under its own. */
 async function adminCall({ url, key, chat }: ClikDeployConnection, password: string | undefined, name: string, args: Json, signal?: AbortSignal): Promise<unknown> {
   const headers: Record<string, string> = { authorization: `Bearer ${key}` };
-  const mode = chat ? undefined : await (await import('../../commands/clikdeploy-mcp-serve.js')).chatPermissionMode({ ...process.env, CLIKCODE_WORKER_PID: String(process.pid) });
+  const mode = chat ? undefined : await (await import('./mcp-serve.js')).chatPermissionMode({ ...process.env, CLIKCODE_WORKER_PID: String(process.pid) });
   if (mode) headers[PERMISSION_MODE_HEADER] = mode;
   const transport = openTransport({ name: 'clikdeploy', transport: 'http', url: `${url}/mcp?toolmode=search`, headers }, {});
   try {

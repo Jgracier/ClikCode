@@ -504,7 +504,7 @@ export async function readNamedSecret(stateDir: string, name: string, options: {
   const saved = await savedNameFor(stateDir, name);
   if (saved) { const again = await read(saved); if (again !== undefined) return again; }
   if (!options.local) {
-    const { readAccountSecret } = await import('./account-vault.js');
+    const { readAccountSecret } = await import('../../integrations/clikdeploy/vault.js');
     const remote = await readAccountSecret(name);
     if (remote !== undefined) return remote;
   }

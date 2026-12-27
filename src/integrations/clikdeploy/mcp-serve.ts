@@ -14,13 +14,13 @@
  * tells the platform the chat's permission mode as it is now, so a bypass chat
  * is not asked a second time by the account's assistant mode. */
 import { createInterface } from 'node:readline';
-import { openTransport, type McpTransport } from '../agent/mcp/transport.js';
-import { keyRefusal, toolRefusal } from '../agent/mcp/clikdeploy-refusal.js';
-import { clikDeployConnection, clikDeployConnectionId, CLIKDEPLOY_CHAT_ENV, type ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
-import { holdTools, readHeldTools, withUsed } from '../agent/mcp/held-tools.js';
-import { CLIKDEPLOY_CORE_TOOLS, CLIKDEPLOY_TOOL_PREFIX, PERMISSION_MODE_HEADER } from '../gateway/mcp.js';
-import { untilInputEnds } from '../cli/stop-signal.js';
-import { quiet } from '../runtime/lifecycle-log.js';
+import { openTransport, type McpTransport } from '../../agent/mcp/transport.js';
+import { keyRefusal, toolRefusal } from './refusal.js';
+import { clikDeployConnection, clikDeployConnectionId, CLIKDEPLOY_CHAT_ENV, type ClikDeployConnection } from './session.js';
+import { holdTools, readHeldTools, withUsed } from '../../agent/mcp/held-tools.js';
+import { CLIKDEPLOY_CORE_TOOLS, CLIKDEPLOY_TOOL_PREFIX, PERMISSION_MODE_HEADER } from '../../gateway/mcp.js';
+import { untilInputEnds } from '../../cli/stop-signal.js';
+import { quiet } from '../../runtime/lifecycle-log.js';
 
 type Json = Record<string, any>;
 type Rpc = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Json };
@@ -38,7 +38,7 @@ const LIST_WAIT_MS = 8_000;
 /** A deploy through call_tool can run for minutes. */
 const CALL_WAIT_MS = 10 * 60_000;
 
-export { SIGN_IN_AGAIN } from '../agent/mcp/clikdeploy-refusal.js';
+export { SIGN_IN_AGAIN } from './refusal.js';
 
 /** Listed when the platform cannot be reached at session start: the two that reach everything, under stable names. */
 const FALLBACK_TOOLS: readonly Json[] = [
@@ -66,7 +66,7 @@ function unlockInWorker(): Promise<{ ok: boolean; output: string }> | undefined 
   const workerPid = Number(process.env.CLIKCODE_WORKER_PID);
   if (!Number.isSafeInteger(workerPid) || workerPid <= 0) return undefined;
   return (async () => {
-    const [{ callWorkerTool }, { CLIKDEPLOY_STEP_UP_TOOL }] = await Promise.all([import('./computer-tool-client.js'), import('../agent/tools/clikdeploy-step-up.js')]);
+    const [{ callWorkerTool }, { CLIKDEPLOY_STEP_UP_TOOL }] = await Promise.all([import('../../commands/computer-tool-client.js'), import('./step-up.js')]);
     return callWorkerTool({ tool: CLIKDEPLOY_STEP_UP_TOOL, args: { action: 'unlock' } });
   })();
 }
@@ -77,10 +77,10 @@ export async function chatPermissionMode(env: NodeJS.ProcessEnv = process.env): 
   const workerPid = Number(env.CLIKCODE_WORKER_PID);
   if (Number.isSafeInteger(workerPid) && workerPid > 0) {
     try {
-      const { listWorkerRecords } = await import('../worker/registry.js');
+      const { listWorkerRecords } = await import('../../worker/registry.js');
       const sessionId = (await listWorkerRecords()).find((record) => record.pid === workerPid)?.sessionId;
       if (sessionId) {
-        const { readState } = await import('../session/state/read.js');
+        const { readState } = await import('../../session/state/read.js');
         const mode = (await readState({ transcripts: [] })).sessions.find((session) => session.id === sessionId)?.permissionMode;
         if (mode && MODES.has(mode)) return mode;
       }

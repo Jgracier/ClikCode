@@ -19,7 +19,7 @@ import { DEFER_COMPUTER_TOOLS_ENV, loadMcpServers, type McpServerSpec } from '..
 import { vendorMcpServerNames } from '../../agent/mcp/import.js';
 import { mcpOAuthProvider, mcpOAuthState } from '../../agent/mcp/oauth.js';
 import { stateDirectory } from '../../session/store/paths.js';
-import { clikDeploySessionServer } from '../../agent/mcp/clikdeploy-session.js';
+import { clikDeploySessionServer } from '../../integrations/clikdeploy/session.js';
 
 type Json = Record<string, any>;
 type HttpSpec = Extract<McpServerSpec, { transport: 'http' | 'sse' }>;

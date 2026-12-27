@@ -38,7 +38,7 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
     .action(async () => { const { mcpServe } = await import('../commands/mcp-serve.js'); await serveThenExit(mcpServe); });
   // ClikDeploy's tools over MCP (stdio), started for every harness session while signed in to ClikDeploy: also a spawn target.
   program.command('clikdeploy-mcp-serve', { hidden: true })
-    .action(async () => { const { clikDeployMcpServe } = await import('../commands/clikdeploy-mcp-serve.js'); await serveThenExit(clikDeployMcpServe); });
+    .action(async () => { const { clikDeployMcpServe } = await import('../integrations/clikdeploy/mcp-serve.js'); await serveThenExit(clikDeployMcpServe); });
   // The accounts service (docs/SERVICE.md): ClikCode's sign-ins and turns over HTTP, for a platform's own agents
   // in a container. Hidden: it is a server a deployment starts, configured by its environment.
   program.command('service', { hidden: true })

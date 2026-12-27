@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const h = vi.hoisted(() => ({ connections: [] as Array<{ url: string; key: string }>, envSeen: [] as Array<NodeJS.ProcessEnv> }));
-vi.mock('../mcp/clikdeploy-session.js', () => ({
+vi.mock('./session.js', () => ({
   CLIKDEPLOY_CHAT_ENV: 'CLIKCODE_CLIKDEPLOY_CHAT',
   clikDeployConnectionCandidates: (env: NodeJS.ProcessEnv) => { h.envSeen.push(env); return h.connections; },
 }));
 
-import { forgetHeldAccountSecrets, listAccountSecrets, pullVault, pushVault, readAccountSecret, removeAccountSecret } from './account-vault.js';
-import { CredentialError, allSavedLogins, lockCredentialVault, readNamedSecret, readVaultRecords, saveLoginFields, saveNamedSecret, writeVaultRecord } from './credential-vault.js';
+import { forgetHeldAccountSecrets, listAccountSecrets, pullVault, pushVault, readAccountSecret, removeAccountSecret } from './vault.js';
+import { CredentialError, allSavedLogins, lockCredentialVault, readNamedSecret, readVaultRecords, saveLoginFields, saveNamedSecret, writeVaultRecord } from '../../agent/computer/credential-vault.js';
 
 const calls: Array<{ url: string; method: string; auth: string; body: any }> = [];
 const answer = (status: number, data?: unknown) => new Response(JSON.stringify(status < 300 ? { data } : { error: { message: 'no' } }), { status, headers: { 'content-type': 'application/json' } });

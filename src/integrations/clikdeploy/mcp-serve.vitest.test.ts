@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chatPermissionMode, createClikDeployProxy, SIGN_IN_AGAIN } from './clikdeploy-mcp-serve.js';
-import type { ClikDeployConnection } from '../agent/mcp/clikdeploy-session.js';
+import { chatPermissionMode, createClikDeployProxy, SIGN_IN_AGAIN } from './mcp-serve.js';
+import type { ClikDeployConnection } from './session.js';
 
 type Json = Record<string, any>;
 

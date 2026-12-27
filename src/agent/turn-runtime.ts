@@ -15,7 +15,7 @@ import { defaultTools, mergeTools } from './tools/registry.js';
 import { computerEnabled } from './computer/settings.js';
 import { computerTools } from './tools/computer.js';
 import { accountUseTool, browserUseTool } from './tools/computer-web.js';
-import { clikDeployStepUpTool } from './tools/clikdeploy-step-up.js';
+import { clikDeployStepUpTool } from '../integrations/clikdeploy/step-up.js';
 import { hotTool } from './computer/hot-tools.js';
 import { exposeTools } from './mcp/deferred.js';
 import { exposeSpecialists } from './on-demand-tools.js';

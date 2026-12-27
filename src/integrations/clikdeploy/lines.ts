@@ -3,11 +3,11 @@
  * platform tools `list_lines` and `read_line_inbox` (their names and answers: ClikDeploy docs/agent-lines.md) and nothing else.
  * Whether a message is taken for one waiter is the platform's claim; the stable message id comes through for it.
  */
-import { clikDeploySignedIn, callPlatformTool } from '../mcp/clikdeploy-call.js';
-import type { LineInfo, LineMessage, LineProvider, LineQuery } from './line-provider.js';
-import { NoLineMessage } from './line-provider.js';
-import { senderMatch, subjectMatches } from './mail-extract.js';
-import { vendorOf } from './parking.js';
+import { clikDeploySignedIn, callPlatformTool } from './call.js';
+import type { LineInfo, LineMessage, LineProvider, LineQuery } from '../../agent/computer/line-provider.js';
+import { NoLineMessage } from '../../agent/computer/line-provider.js';
+import { senderMatch, subjectMatches } from '../../agent/computer/mail-extract.js';
+import { vendorOf } from '../../agent/computer/parking.js';
 import { sleep } from '../../runtime/sleep.js';
 
 export const CLIKDEPLOY_LINES = 'clikdeploy';

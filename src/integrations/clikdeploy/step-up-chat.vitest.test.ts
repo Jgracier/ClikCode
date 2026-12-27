@@ -1,14 +1,14 @@
 // A chat handed a ClikDeploy key (a canvas turn's) unlocks THAT key: the code goes out with the key the chat's tools call with, and no
 // permission mode is sent for it (its canvas turn runs under its own).
 import { describe, expect, it, vi } from 'vitest';
-import type { ToolContext } from '../tool-contract.js';
+import type { ToolContext } from '../../agent/tool-contract.js';
 
-vi.mock('../mcp/clikdeploy-session.js', () => ({
+vi.mock('./session.js', () => ({
   chatClikDeployConnection: () => ({ url: 'https://clikdeploy.test', key: 'turn-key', chat: true, config: {}, codeConfig: {} }),
   clikDeployConnectionId: (connection: { url: string; key: string }) => `${connection.url}\0${connection.key}`,
 }));
 
-import { clikDeployStepUpTool } from './clikdeploy-step-up.js';
+import { clikDeployStepUpTool } from './step-up.js';
 
 describe('step-up in a chat handed a key', () => {
   it("sends the code with the chat's key", async () => {

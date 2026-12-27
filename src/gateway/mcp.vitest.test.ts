@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { clikDeploySessionServer } from '../agent/mcp/clikdeploy-session.js';
+import { clikDeploySessionServer } from '../integrations/clikdeploy/session.js';
 import { CLIKDEPLOY_CORE_TOOLS, CLIKDEPLOY_MCP_TURN_WAIT_MS, routeMcpServers } from './mcp.js';
 
 const KEY = 'cdk_gateway_route_key';

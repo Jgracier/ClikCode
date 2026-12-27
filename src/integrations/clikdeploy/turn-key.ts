@@ -8,7 +8,7 @@
  * Read the key once, at the start: the turn holds THAT key. A newer one written meanwhile (the canvas opening the chat for its next
  * message) is the next turn's, and is left alone. */
 import { lifecycle } from '../../runtime/lifecycle-log.js';
-import { chatClikDeployKeyAgeMs, forgetChatClikDeployKey, readChatClikDeployKey } from './chat-clikdeploy-key.js';
+import { chatClikDeployKeyAgeMs, forgetChatClikDeployKey, readChatClikDeployKey } from './chat-key.js';
 
 /** Three renewals fit in the platform's 15-minute lease: one missed renewal never ends a live turn's key. */
 export const TURN_KEY_RENEW_EVERY_MS = 5 * 60_000;

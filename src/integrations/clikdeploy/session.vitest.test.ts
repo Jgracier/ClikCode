@@ -2,10 +2,10 @@ import { mkdtemp, readFile, rm, writeFile, mkdir, readdir, utimes } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CLIKDEPLOY_CHAT_ENV, CLIKDEPLOY_CONFIG_DIR_ENV, clikDeployConnection, clikDeployConnectionCandidates, clikDeploySessionServer, clikDeployToolsAtOpen } from './clikdeploy-session.js';
-import { holdChatTurnKey } from './chat-turn-key.js';
+import { CLIKDEPLOY_CHAT_ENV, CLIKDEPLOY_CONFIG_DIR_ENV, clikDeployConnection, clikDeployConnectionCandidates, clikDeploySessionServer, clikDeployToolsAtOpen } from './session.js';
+import { holdChatTurnKey } from './turn-key.js';
 import { stateDirectory } from '../../session/store/paths.js';
-import { forgetChatClikDeployKey, readChatClikDeployKey, saveChatClikDeployKey, validChatClikDeployKey } from './chat-clikdeploy-key.js';
+import { forgetChatClikDeployKey, readChatClikDeployKey, saveChatClikDeployKey, validChatClikDeployKey } from './chat-key.js';
 import { ampMcpConfig, BUILT_IN_MCP_NAME, codexMcpLaunch, globalMcpServers } from '../../harness/transport/acp-mcp-servers.js';
 import { nativeMcpConfig } from '../../harness/transport/native/mcp-config.js';
 

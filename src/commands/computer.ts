@@ -329,7 +329,7 @@ export async function computerSecrets(remove?: string, backfill?: { owner?: stri
 
 /** `--push`: this computer's vault (secrets, saved logins, profiles) to the account vault. Counts only: no value, and no name unless it was left as the account had it. */
 export async function computerSecretsPush(options: { only?: string[]; force?: boolean } = {}): Promise<void> {
-  const { pushVault } = await import('../agent/computer/account-vault.js');
+  const { pushVault } = await import('../integrations/clikdeploy/vault.js');
   const result = await pushVault(stateDirectory(), options);
   if (isJsonDefaultMode()) return emitResult({ computer: { pushed: result } });
   const secrets = result.sent - result.logins - result.records;
@@ -339,7 +339,7 @@ export async function computerSecretsPush(options: { only?: string[]; force?: bo
 
 /** `--pull`: the account vault into this computer's (secrets: the newer wins; logins and profiles: added when missing). Counts only. */
 export async function computerSecretsPull(): Promise<void> {
-  const { pullVault } = await import('../agent/computer/account-vault.js');
+  const { pullVault } = await import('../integrations/clikdeploy/vault.js');
   const result = await pullVault(stateDirectory());
   if (isJsonDefaultMode()) return emitResult({ computer: { pulled: result } });
   process.stdout.write(`Brought your account vault from ${result.account} into this computer: ${result.added} new, ${result.updated} updated, ${result.same} already here.\n`);
@@ -347,7 +347,7 @@ export async function computerSecretsPull(): Promise<void> {
 
 /** `--account`: the account vault's names (never values); with a name to delete, removes that entry from the account only. */
 export async function computerAccountSecrets(remove?: string): Promise<void> {
-  const account = await import('../agent/computer/account-vault.js');
+  const account = await import('../integrations/clikdeploy/vault.js');
   if (remove) {
     const removed = await account.removeAccountSecret(remove);
     if (isJsonDefaultMode()) return emitResult({ computer: { accountRemoved: removed, name: remove } });

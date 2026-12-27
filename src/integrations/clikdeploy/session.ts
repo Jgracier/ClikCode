@@ -11,10 +11,10 @@
  * all. The spec carries only where the sign-in config is and which chat it is. */
 import Conf from 'conf';
 import { dirname } from 'node:path';
-import type { McpServerSpec } from './config.js';
+import type { McpServerSpec } from '../../agent/mcp/config.js';
 import { getApiKeyForUrl, getApiUrl } from '../../gateway/credentials.js';
 import { stateDirectory } from '../../session/store/paths.js';
-import { readChatClikDeployKey } from './chat-clikdeploy-key.js';
+import { readChatClikDeployKey } from './chat-key.js';
 
 export const CLIKDEPLOY_SESSION_MCP_NAME = 'clikdeploy';
 /** Where the sign-in configs are, for a proxy started under a vendor's redirected HOME or XDG directories. */

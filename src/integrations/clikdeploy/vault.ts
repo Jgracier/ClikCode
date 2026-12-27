@@ -7,8 +7,8 @@
  *
  * Whose sign-in: this MACHINE's (`clikdeploy login`, whose key reaches the person's own vault; else ClikCode's Gateway sign-in if the platform
  * lets it), never the key a canvas turn handed a chat: that one belongs to a model's turn, and the platform refuses it the vault anyway. */
-import { CLIKDEPLOY_CHAT_ENV, clikDeployConnectionCandidates, type ClikDeployConnection } from '../mcp/clikdeploy-session.js';
-import { mergeVault, namedSecretInfo, readNamedSecret, snapshotVault, type VaultSnapshot } from './credential-vault.js';
+import { CLIKDEPLOY_CHAT_ENV, clikDeployConnectionCandidates, type ClikDeployConnection } from './session.js';
+import { mergeVault, namedSecretInfo, readNamedSecret, snapshotVault, type VaultSnapshot } from '../../agent/computer/credential-vault.js';
 import { swallowed } from '../../runtime/lifecycle-log.js';
 
 /** Entries sent per request: the platform takes 500, and a few hundred keep one request small. */

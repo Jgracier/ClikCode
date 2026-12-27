@@ -1,5 +1,5 @@
 /** Reusable vendor processes. */
-import { clikDeployToolsAtOpen } from '../agent/mcp/clikdeploy-session.js';
+import { clikDeployToolsAtOpen } from '../integrations/clikdeploy/session.js';
 import { check, lifecycle, quiet, fallback } from '../runtime/lifecycle-log.js';
 import { createCodexSession } from '../harness/transport/codex-app-server.js';
 import { createAcpSession } from '../harness/transport/acp-client.js';

@@ -16,7 +16,7 @@
 
 import type { McpServerSpec } from '../agent/mcp/config.js';
 import type { AiHarnessPermissionMode } from '../harness/definition.js';
-import { clikDeploySessionServer } from '../agent/mcp/clikdeploy-session.js';
+import { clikDeploySessionServer } from '../integrations/clikdeploy/session.js';
 import { isGatewayService } from '../session/route.js';
 import type { HarnessSession } from '../session/model.js';
 
