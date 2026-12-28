@@ -126,10 +126,7 @@ describe('transferPrompt', () => {
     expect(transferPrompt(canonicalRecord(session([])), 'start here')).toBe('start here');
   });
 
-  it('keeps the omitted-history note when no whole prior turn fits', () => {
-    const record = canonicalRecord(session([{ role: 'user', content: 'an earlier request' }]));
-    const prompt = transferPrompt({ ...record, turns: [] }, 'continue', { historyNote: '[ClikCode: the earlier turn is not in this thread.]' });
-    expect(prompt).toContain('[ClikCode: the earlier turn is not in this thread.]');
-    expect(prompt).toContain('<current_request>\ncontinue\n</current_request>');
+  it('adds no explanatory text when there is no history to carry', () => {
+    expect(transferPrompt(canonicalRecord(session([])), 'continue')).toBe('continue');
   });
 });
