@@ -6,7 +6,7 @@ import type { HarnessSession, HarnessState } from '../session/model.js';
 vi.mock('../session/state/read.js', () => ({ readState: async () => ({ sessions: [], accounts: [] }) }));
 
 describe('account switch recording', () => {
-  it('saves the new account and the switch notice in one state write', async () => {
+  it('saves the new account without adding switch metadata to the conversation', async () => {
     const first = { id: 'first', provider: 'anthropic', label: 'First' } as AiHarnessAccount;
     const second = { id: 'second', provider: 'anthropic', label: 'Second' } as AiHarnessAccount;
     const session = { id: 'chat', accountId: first.id, pendingTurn: {} } as HarnessSession;
@@ -19,6 +19,6 @@ describe('account switch recording', () => {
 
     expect(persist).toHaveBeenCalledTimes(1);
     expect(session.accountId).toBe(second.id);
-    expect(session.pendingTurn?.accountSwitch).toMatchObject({ from: 'First', to: 'Second' });
+    expect(session.pendingTurn).not.toHaveProperty('accountSwitch');
   });
 });

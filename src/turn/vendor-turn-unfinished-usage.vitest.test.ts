@@ -15,6 +15,7 @@ import { writeState } from '../session/state/write.js';
 
 const attempt = vi.hoisted(() => ({ run: vi.fn() }));
 const harness = vi.hoisted(() => ({ command: 'fakecli', provider: 'fake', displayName: 'Fake' }));
+const continuity = vi.hoisted(() => ({ coverage: vi.fn<() => { kind: 'unknown' } | { kind: 'behind'; missed: number }>(() => ({ kind: 'unknown' })) }));
 vi.mock('../runtime/lazy-bridge.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../runtime/lazy-bridge.js')>(),
   localHarnessForProvider: () => harness,
@@ -38,6 +39,11 @@ vi.mock('./turn-environment.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('./turn-environment.js')>(), turnEnvironment: () => ({}),
 }));
 vi.mock('./vendor-session-attempt.js', () => ({ runVendorSessionAttempt: attempt.run }));
+vi.mock('./native-thread-continuity.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./native-thread-continuity.js')>(),
+  nativeThreadHoldsConversation: async () => true,
+  nativeThreadCoverage: () => continuity.coverage(),
+}));
 
 const { sendVendorTurn } = await import('./vendor-turn.js');
 
@@ -47,6 +53,7 @@ describe('a vendor turn that does not complete', () => {
   const previousHome = process.env.CLIKCODE_HOME;
   let home: string;
   beforeEach(async () => {
+    continuity.coverage.mockReturnValue({ kind: 'unknown' });
     home = mkdtempSync(join(tmpdir(), 'cc-vendor-unfinished-'));
     process.env.CLIKCODE_HOME = home;
     const state = await readState();
@@ -121,7 +128,7 @@ describe('a vendor turn that does not complete', () => {
     expect(session.messages?.some(message => message.role === 'assistant' && message.content === 'The model has finished speaking.')).toBe(true);
   });
 
-  it('takes up a parked thread through the bounded history path instead of appending every missed turn', async () => {
+  it('resumes the parked thread and appends every missed turn without replaying its existing prefix', async () => {
     const state = await readState({ transcripts: ['s1'] });
     const session = state.sessions.find((item) => item.id === 's1')!;
     session.nativeHarness = 'fakecli';
@@ -135,11 +142,14 @@ describe('a vendor turn that does not complete', () => {
     parkNativeThread(session);
     session.messages!.push(
       { role: 'user', content: 'the other provider request' },
-      { role: 'assistant', content: 'large answer '.repeat(100_000) },
+      { role: 'assistant', content: 'large answer '.repeat(100) },
     );
+    continuity.coverage.mockReturnValue({ kind: 'behind', missed: 2 });
     let prompt = '';
-    attempt.run.mockImplementation(async (input: { turnText: string }) => {
+    let resumedThread: string | undefined;
+    attempt.run.mockImplementation(async (input: { turnText: string; session: HarnessSession }) => {
       prompt = input.turnText;
+      resumedThread = input.session.nativeSessionId;
       return { isError: false, text: 'continued' };
     });
 
@@ -148,9 +158,11 @@ describe('a vendor turn that does not complete', () => {
       prepared: { images: [], textContext: '' } as never, turnText: 'continue the work', startedAt: Date.now(), run: {},
     });
 
+    expect(resumedThread).toBe('parked-thread');
     expect(prompt).toContain('continue the work');
-    expect(prompt).toContain('earlier turn');
-    expect(Buffer.byteLength(prompt, 'utf8')).toBeLessThan(450 * 1024);
+    expect(prompt).toContain('the other provider request');
+    expect(prompt).toContain('large answer '.repeat(100));
+    expect(prompt).not.toContain('before the move');
   });
 
 });

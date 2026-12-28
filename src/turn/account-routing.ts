@@ -333,20 +333,16 @@ export function turnAccounts(input: {
   /** Why the turn left that account: the failure it met there. */
   let switchReason: AccountMoveReason = 'quota-exhausted';
   const switchTo = async (to: AiHarnessAccount, why: AccountMoveReason): Promise<void> => {
-    // The status line says it while it happens, and names the account the
-    // turn is on after; the turn's answer keeps it as a line in the
-    // conversation (TranscriptMessage.accountSwitch), drawn at its end.
+    // Account selection is execution state; keep only the transient status,
+    // not a switch annotation in the conversation history.
     prompter?.phase(accountSwitchNotice(why, to.label));
     // Closing the old account's process and recording the new choice are
     // independent after its thread has been carried. Overlap them: waiting
     // for shutdown before touching the index added its full latency to each
     // account switch.
     const closing = input.beforeSwitch?.();
-    switchedFrom = input.current().label;
+    switchedFrom ??= input.current().label;
     switchReason = why;
-    // From the account the turn first ran on: two switches are one move.
-    const first = session.pendingTurn?.accountSwitch?.from ?? switchedFrom;
-    if (session.pendingTurn) session.pendingTurn.accountSwitch = { from: first, to: to.label, reason: why };
     input.adopt(to);
     // Record the account and the pending turn's switch together. A separate
     // save here used to write the same state twice on every failover.

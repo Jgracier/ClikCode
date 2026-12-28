@@ -1,5 +1,4 @@
 import { MONTHS, zonedResetTime } from '../harness/accounts/usage-reading.js';
-import type { AccountSwitch } from '../session/model.js';
 
 /** `request-invalid` is the odd one out and the reason it exists: every other
  *  kind describes something about the ACCOUNT, so trying the next account is a
@@ -279,12 +278,6 @@ export function verificationNotice(verification: { url?: string }): string {
  * of usage", "ran out of usage"). */
 export function accountMoveReasonText(reason: AccountMoveReason): string {
   return reason === 'low-room' ? 'usage nearly exhausted' : accountFailureReason(reason);
-}
-
-/** The line a turn that moved accounts keeps: `Switched to work (personal:
- * usage exhausted)`. `from` is a label, never an account id. */
-export function accountSwitchLine(change: AccountSwitch): string {
-  return `Switched to ${change.to} (${change.from}: ${accountMoveReasonText(change.reason)})`;
 }
 
 /** The live phase while the move happens. A switch, never a "retry": a spent

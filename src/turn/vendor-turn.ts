@@ -20,10 +20,11 @@ import { createVendorTurnContext, type VendorTurnContext } from './vendor-turn-c
 import { withMoveNote, withRoleNote } from './resource-notes.js';
 import { withCompactionNote } from './compaction-run.js';
 import { overWindow, recallBoundary } from './compaction.js';
-import { noteAccountSwitch } from './account-switch-note.js';
+import { canonicalRecord } from '../session/canonical.js';
+import { transferPrompt } from './transfer.js';
 
 /** The thread under the account this turn runs on (session/carry.ts). */
-async function settleThread(ctx: VendorTurnContext): Promise<void> {
+async function settleThread(ctx: VendorTurnContext, returnedThrough?: number): Promise<void> {
   const { session, harness } = ctx;
   const held = session.nativeThreadAccountId;
   // A vendor process from the account being left may still have it open.
@@ -46,10 +47,20 @@ async function settleThread(ctx: VendorTurnContext): Promise<void> {
       throw new StoreBehindError(session.id, `its ${harness.displayName} thread was asked "${coverage.request.slice(0, 80)}" after the conversation was last written, and the stored conversation does not hold that request`);
     }
     if (coverage.kind === 'behind') {
-      lifecycle('thread.behind-record', { harness: harness.command, missed: coverage.missed, thread: session.nativeSessionId });
-      await closePersistentTransport(session.id);
-      forgetNativeThread(session);
-      broken = true;
+      const expectedMissed = returnedThrough === undefined ? undefined : ctx.baseMessages
+        .slice(returnedThrough).filter((message) => message.role === 'user' && !message.automatic).length;
+      // A parked native thread is supposed to predate the turns written while
+      // this conversation ran on another provider. Keep it only when the
+      // independent vendor transcript is behind by exactly those user turns;
+      // all other gaps keep the existing store-behind recovery behavior.
+      if (expectedMissed !== undefined && coverage.missed === expectedMissed) {
+        lifecycle('thread.parked-behind-record', { harness: harness.command, missed: coverage.missed, thread: session.nativeSessionId });
+      } else {
+        lifecycle('thread.behind-record', { harness: harness.command, missed: coverage.missed, thread: session.nativeSessionId });
+        await closePersistentTransport(session.id);
+        forgetNativeThread(session);
+        broken = true;
+      }
     }
   }
   // A thread that last measured more than the model's whole window cannot go on: every turn is
@@ -67,7 +78,6 @@ async function settleThread(ctx: VendorTurnContext): Promise<void> {
 /** Everything before the first attempt: the thread and account the turn starts on. */
 async function startVendorTurn(ctx: VendorTurnContext): Promise<void> {
   const { session, harness, prompter, signal, checkpoint } = ctx;
-  let returnedThreadTakenUp = false;
   // A background command a previous reply left runs on beside this turn; a process the conversation
   // leaves keeps its work, the end told to the account the conversation is on by then (handoff-work.ts).
   // The thread goes with the conversation, as on a switch mid-turn; only
@@ -93,16 +103,24 @@ async function startVendorTurn(ctx: VendorTurnContext): Promise<void> {
   // Whoever chose this account and whenever, the thread has to be in its
   // profile before anything resumes it. One that cannot be carried is
   // forgotten here, so the line below takes the conversation up afresh.
-  await settleThread(ctx);
+  await settleThread(ctx, returningThrough);
   if (returningThrough !== undefined && session.nativeSessionId) {
     if (ctx.baseMessages.length > returningThrough) {
       const parkedId = session.nativeSessionId;
-      lifecycle('thread.return-take-up', { harness: harness.command, missedMessages: ctx.baseMessages.length - returningThrough, thread: parkedId });
-      await closePersistentTransport(session.id);
-      forgetNativeThread(session);
+      lifecycle('thread.return-take-up', { harness: harness.command, missedMessages: ctx.baseMessages.length - returningThrough - 1, thread: parkedId });
+      const missed = canonicalRecord({
+        ...session,
+        // The checkpoint already put the request for this turn at the end;
+        // it is sent separately below, after the missed turns.
+        messages: ctx.baseMessages.slice(returningThrough, -1),
+        pendingTurn: undefined,
+      });
+      // The parked thread already contains its prefix. Append only the exact
+      // turns that happened on other providers, then the current request, on
+      // that same native thread. Recreating it here caused provider switch-back
+      // to look like a new conversation and made the replay path lose context.
+      ctx.turnText = transferPrompt(missed, ctx.turnText);
       await checkpoint.persistNow();
-      ctx.turnText = await takeUp(ctx, ctx.turnText, { interrupted: false, withJournal: false });
-      returnedThreadTakenUp = true;
     }
   }
   // A fresh native thread (no nativeSessionId yet) with prior ClikCode
@@ -112,7 +130,7 @@ async function startVendorTurn(ctx: VendorTurnContext): Promise<void> {
   // process about to start has no memory of any of it unless it is given
   // it: takeUp writes it as the vendor's own thread, or transfers it. The
   // failover retries take the same path mid-turn.
-  if (!returnedThreadTakenUp && (!session.nativeSessionId || session.nativeSessionPreallocated) && ctx.baseMessages.length > 0) {
+  if ((!session.nativeSessionId || session.nativeSessionPreallocated) && ctx.baseMessages.length > 0) {
     ctx.turnText = await takeUp(ctx, ctx.turnText, { interrupted: false, withJournal: false });
   }
 }
@@ -194,18 +212,14 @@ export async function sendVendorTurn(input: AccountTurnInput): Promise<'switch' 
         const text = await (await import('../search/recall.js')).withRecall({ sessionId: ctx.session.id, query: ctx.text, boundary: recallBoundary(ctx.session), hasHindsight }, base);
         // A recovery that retold the request meanwhile owns the text now.
         if (ctx.turnText === base) ctx.turnText = text;
-        // Moved off a spent account before the first attempt: the agent is told which, and how much the new one has.
-        if (ctx.turnText === text) noteAccountSwitch(ctx);
       })().catch(quiet('turn/recall'));
-    } else noteAccountSwitch(ctx);
+    }
     const observer = createVendorObserver(ctx);
     for (;;) {
       if (await followLiveSettings(ctx, seen) === 'switch') return 'switch';
       const attempt = await runAttempt(ctx, observer);
       if (await settleAttempt(ctx, observer, attempt)) {
         await recoverFromFailure(ctx, observer, attempt);
-        // A switch rebuilds the retry's text from the user's request: the note goes in again, after it (once per account).
-        noteAccountSwitch(ctx);
         continue;
       }
       await completeVendorTurn(ctx, observer, attempt);

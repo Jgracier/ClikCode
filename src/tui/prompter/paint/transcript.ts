@@ -7,7 +7,6 @@ import { TurnTranscript } from '../../../turn/transcript.js';
 import type { MessageBlock } from '../../../harness/prompter.js';
 import { transientAssistantRequired } from '../../render/activity-log.js';
 import { turnEndLine } from '../../render/turn-end-line.js';
-import { accountSwitchLine } from '../../../turn/failover.js';
 import { reseedRowsFor, reseedStartIndex } from '../../render/reseed-window.js';
 import { liveTurnSpan } from '../../render/steer-rows.js';
 import { pendingPromptText } from '../../render/pending-prompt.js';
@@ -108,7 +107,6 @@ export function savedMessageRows(
   }
   const closing = options.closedBy ?? index;
   const last = messages[closing]!;
-  if (last.role === 'assistant' && last.accountSwitch) rows.push('', `  ${chalk.yellow(accountSwitchLine(last.accountSwitch))}`);
   const ended = last.role === 'assistant' ? turnEndLine(messages, closing) : undefined;
   if (ended) rows.push('', `  ${chalk.dim(`─ ${ended} ─`)}`);
   rows.push('', ...builders.standaloneActivity(closing + 1, claim));

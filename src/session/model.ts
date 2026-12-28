@@ -7,7 +7,6 @@ import type { ShellNote } from '../commands/ai/shell-run.js';
 import type { ConversationSummary, PreviousNativeThread } from './conversation-summary.js';
 import type { TurnUsage } from '../harness/protocol/turn-usage.js';
 import type { HarnessActivityEvent } from '../harness/prompter.js';
-import type { AccountMoveReason } from '../turn/failover.js';
 
 /** One tool call of a turn: the harness's own event, merged frame by frame
  * into one record per call (activity-view.ts mergeActivity), and how much of
@@ -82,13 +81,7 @@ export type TranscriptMessage = {
    * `background` is the same by kind (agents and workflows; a background
    * terminal is never part of the end line). */
   turnEnd?: { ms: number; stopped?: true; usage?: TurnUsage; pendingBackground?: number; background?: BackgroundWork };
-  /** On the answer a turn ended on: the account it moved to on the way,
-   * from which, and why (turn/failover.ts accountSwitchLine). */
-  accountSwitch?: AccountSwitch;
 };
-
-/** A turn moved to another account of the same provider (turn/account-routing.ts). */
-export type AccountSwitch = { from: string; to: string; reason: AccountMoveReason };
 
 /** The harness (or, for ClikCode's own agent, the route) and model that
  * produced a message. */
@@ -273,8 +266,6 @@ export interface HarnessSession {
     /** Sub-agents this turn has running, so another terminal's conversation
      * list can show them. Part of the journal, so it ends with the turn. */
     subagents?: Array<{ id: string; label: string; startedAt: string; step?: string; stepAt?: string }>;
-    /** The account this turn moved to, carried onto its answer at the end. */
-    accountSwitch?: AccountSwitch;
     /** Background agents the vendor says are still running: carried onto
      * the answer's `turnEnd` when the turn ends (`background`: the same,
      * with workflows). */

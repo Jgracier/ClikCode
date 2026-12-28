@@ -121,8 +121,9 @@ describe('codexThreadWriter', () => {
     expect(nativeSessionStore({ command: 'codex' } as NativeThreadWriteContext['harness'])?.writer).toBe(codexThreadWriter);
   });
 
-  it('accepts only the verified build', () => {
+  it('accepts only builds whose rollout layout has been verified', () => {
     expect(codexThreadWriter.versionOk(context({}, 'codex-cli 0.155.1'))).toBe(true);
+    expect(codexThreadWriter.versionOk(context({}, 'codex-cli 0.177.4'))).toBe(true);
     expect(codexThreadWriter.versionOk(context({}, 'codex-cli 0.156.0'))).toBe(false);
     expect(codexThreadWriter.versionOk({ ...context({}), version: undefined })).toBe(false);
   });
@@ -160,12 +161,14 @@ describe('uuidv7', () => {
 });
 
 describe('which Codex builds the writer is trusted on', () => {
-  it('carries a conversation natively on the builds it was proven on, and retells on others', async () => {
+  it('carries a conversation natively only on builds it was proven on', async () => {
     const { codexThreadWriter } = await import('./codex-writer.js');
     const ok = (version: string) => codexThreadWriter.versionOk({ version } as never);
     expect(await ok('codex-cli 0.155.1')).toBe(true);
     // Proven live (a sandboxed thread resumed and recalled its codeword), 2026-10-21.
     expect(await ok('codex-cli 0.162.1')).toBe(true);
+    // Proven against the installed app-server by writing a temporary ClikCode rollout and resuming it.
+    expect(await ok('codex-cli 0.177.4')).toBe(true);
     expect(await ok('codex-cli 0.170.0')).toBe(false);
   });
 });

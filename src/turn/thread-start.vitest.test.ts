@@ -194,18 +194,13 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(newestTurnsThatFit(long, 1)).toMatchObject({ record: { turns: [] }, omitted: long.turns.length, note: expect.stringContaining('not in this thread') });
   });
 
-  it('writes only the newest whole turns that fit the receiving model, never summarised', async () => {
+  it('writes every turn to the native thread even when the record exceeds the context estimate', async () => {
     let carried: typeof long | undefined;
     const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (written) => { carried = written; return { nativeId: 'n' }; } };
     const start = await startConversationThread(input({ record: long, writer, contextWindow: 2_000, recordReach: { tool: 'hindsight' } }));
     expect(start.kind).toBe('native');
-    expect(start.omitted).toBeGreaterThan(0);
-    expect(start.omitted + carried!.turns.length).toBe(long.turns.length);
-    // Each kept turn is exactly as it happened; only the first carries the one line saying where the rest is.
-    expect(carried!.turns.slice(1)).toEqual(long.turns.slice(start.omitted + 1));
-    expect(carried!.turns[0]!.parts).toEqual(long.turns[start.omitted]!.parts);
-    expect(carried!.turns[0]!.user).toMatch(new RegExp(`^\\[ClikCode: the ${start.omitted} earlier turns are not in this thread\\. .*hindsight tool`));
-    expect(carried!.turns[0]!.user).not.toContain('What was asked');
+    expect(start.omitted).toBe(0);
+    expect(carried).toEqual(long);
   });
 
   it('writes the whole conversation, untouched, when it fits', async () => {
@@ -216,24 +211,22 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(carried).toBe(long);
   });
 
-  it('never carries a transfer past its budget', async () => {
+  it('refuses an oversized transfer instead of silently dropping earlier turns', async () => {
     const huge = { ...long, turns: long.turns.map((turn) => ({ ...turn, parts: [{ type: 'text' as const, text: 'y'.repeat(8_000) }] })) };
-    const start = await startConversationThread(input({ record: huge, contextWindow: 1_000_000, capTokens: 2_000 }));
-    expect(start.kind).toBe('transfer');
-    expect(start.omitted).toBeGreaterThan(0);
-    expect(start.prompt).toContain('request 19');
-    expect(start.prompt).not.toContain('request 0\n');
-    expect(start.kind === 'transfer' && Buffer.byteLength(start.prompt, 'utf8')).toBeLessThanOrEqual(48 * 1024 + 4_096);
+    await expect(startConversationThread(input({ record: huge, contextWindow: 1_000_000, capTokens: 2_000 })))
+      .rejects.toThrow('cannot accept the full conversation');
   });
 
-  it('keeps the finished prompt within Codex’s hard text-input limit', async () => {
+  it('writes oversized conversation history natively when only the current request must fit Codex input', async () => {
     const last = { ...long.turns.at(-1)!, parts: [{ type: 'text' as const, text: 'large prior answer '.repeat(60_000) }], assistant: 'large prior answer '.repeat(60_000) };
     const recordWithLargeLastTurn = { ...long, turns: [...long.turns.slice(0, -1), last] };
-    const start = await startConversationThread(input({ record: recordWithLargeLastTurn, contextWindow: 1_000_000, promptLimitBytes: 1_048_576, promptHeadroomBytes: 16 * 1024 }));
-    expect(start.kind).toBe('transfer');
-    expect(start.omitted).toBe(recordWithLargeLastTurn.turns.length);
-    expect(start.prompt).toContain('earlier turns are not in this thread');
-    expect(Buffer.byteLength(start.prompt, 'utf8')).toBeLessThanOrEqual(1_048_576 - 16 * 1024);
+    let carried: typeof long | undefined;
+    const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (written) => { carried = written; return { nativeId: 'n' }; } };
+    const start = await startConversationThread(input({ record: recordWithLargeLastTurn, writer, contextWindow: 1_000_000, promptLimitBytes: 1_048_576, promptHeadroomBytes: 16 * 1024 }));
+    expect(start.kind).toBe('native');
+    expect(start.omitted).toBe(0);
+    expect(carried).toEqual(recordWithLargeLastTurn);
+    expect(start.prompt).toBe('now run the tests');
   });
 
   it('rejects a request that cannot fit beside later Codex context', async () => {

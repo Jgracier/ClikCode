@@ -184,9 +184,11 @@ export async function startConversationThread(input: ThreadStartInput): Promise<
   if (promptLimit !== undefined && (promptLimit <= 0 || Buffer.byteLength(input.request, 'utf8') > promptLimit)) {
     throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
   }
-  const native = newestTurnsThatFit(input.record, nativeThreadBudget(input.contextWindow, input.capTokens), input.recordReach);
-  const wrote = await written(input, native.record);
-  if (wrote) return { kind: 'native', ...wrote, prompt: input.request, omitted: native.omitted };
+  // A provider-native thread is the conversation, not a context-sized excerpt
+  // of it. Import the complete canonical record and let that provider apply
+  // its own normal context management after the user's next turn.
+  const wrote = await written(input, input.record);
+  if (wrote) return { kind: 'native', ...wrote, prompt: input.request, omitted: 0 };
   const totalBudget = transferBudget({
     ...(input.contextWindow ? { contextWindow: input.contextWindow } : {}),
     ...(input.argvLimit ? { argvLimit: input.argvLimit } : {}),
@@ -196,14 +198,15 @@ export async function startConversationThread(input: ThreadStartInput): Promise<
   if (budget <= 0 || Buffer.byteLength(input.request, 'utf8') > budget) {
     throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
   }
-  // The request travels with the turns, so it comes out of the same budget.
-  const carried = newestTurnsThatFit(input.record, Math.max(0, budget - Buffer.byteLength(input.request, 'utf8')), input.recordReach);
-  const prompt = transferPrompt(carried.record, input.request, { interrupted: input.interrupted, ...(carried.note ? { historyNote: carried.note } : {}) });
+  // If the target cannot import native history, never silently remove old
+  // turns to make a transfer appear successful. The user can explicitly
+  // compact the conversation or select a provider that accepts a native thread.
+  const prompt = transferPrompt(input.record, input.request, { interrupted: input.interrupted });
   if (Buffer.byteLength(prompt, 'utf8') > budget) {
-    throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
+    throw new Error('This provider cannot accept the full conversation in one turn. Compact the conversation explicitly or choose a provider that can resume its full history.');
   }
   return {
-    kind: 'transfer', budget, omitted: carried.omitted,
+    kind: 'transfer', budget, omitted: 0,
     prompt,
   };
 }

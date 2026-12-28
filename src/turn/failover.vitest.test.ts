@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountSwitchNoteText } from './account-switch-note.js';
-import { accountFailureReason, accountMoveReasonText, accountVerification, isModelRefusal, verificationNotice, accountSwitchLine, accountSwitchNotice, classifyAccountFailure, quotaRetryHint } from './failover.js';
+import { accountFailureReason, accountMoveReasonText, accountVerification, isModelRefusal, verificationNotice, accountSwitchNotice, classifyAccountFailure, quotaRetryHint } from './failover.js';
 import { transferPrompt } from './transfer.js';
 import { canonicalRecord } from '../session/canonical.js';
 import type { HarnessSession } from '../session/model.js';
@@ -195,19 +194,12 @@ describe('one wording for an account switch, wherever it happens', () => {
       .toBe('usage exhausted, switching to work@example.com');
   });
 
-  it('keeps the switch as one line: where it went, and why it left', () => {
-    expect(accountSwitchLine({ from: 'personal', to: 'work', reason: 'quota-exhausted' })).toBe('Switched to work (personal: usage exhausted)');
-    expect(accountSwitchLine({ from: 'personal', to: 'work', reason: 'temporarily-throttled' })).toBe('Switched to work (personal: rate limited)');
-  });
-
-  it('words a move the same way under the answer, in the live phase and in the agent\'s note', () => {
+  it('uses the same wording in the transient switch status', () => {
     const reasons = ['quota-exhausted', 'low-room', 'temporarily-throttled', 'authentication-required',
       'account-ineligible', 'native-thread-invalid', 'other'] as const;
     for (const reason of reasons) {
       const why = accountMoveReasonText(reason);
-      expect(accountSwitchLine({ from: 'a', to: 'b', reason }), reason).toContain(`(a: ${why})`);
       expect(accountSwitchNotice(reason, 'b'), reason).toBe(`${why}, switching to b`);
-      expect(accountSwitchNoteText({ from: 'a', to: 'b', reason }), reason).toContain(`(a: ${why})`);
     }
     expect(accountMoveReasonText('low-room')).toBe('usage nearly exhausted');
   });

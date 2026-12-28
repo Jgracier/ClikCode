@@ -15,8 +15,6 @@ import { matchesDirectTurnModel, turnAccounts } from './account-routing.js';
 import { turnSink } from './turn-output.js';
 import { emitHarnessOutput } from '../harness/output.js';
 import { withMoveNote, withRoleNote } from './resource-notes.js';
-import { withAccountSwitchNote } from './account-switch-note.js';
-import { cachedAccountUsageLabel } from '../harness/accounts/account-usage.js';
 
 export async function sendDirectApiTurn(input: AccountTurnInput): Promise<'switch' | void> {
   const { state, session, text, prepared, startedAt, signal, run } = input;
@@ -56,8 +54,10 @@ export async function sendDirectApiTurn(input: AccountTurnInput): Promise<'switc
     // Each provider delta then goes straight to the checkpoint and the screen.
     checkpoint.response('', 'replace');
     prompter?.response('', 'replace');
-    // After a switch the model is told (account-switch-note.ts); the first attempt on the first account has nothing to add.
-    const messages = [...baseMessages, { role: 'user', content: withAccountSwitchNote(turnText, session.pendingTurn?.accountSwitch, cachedAccountUsageLabel(active, state)) }];
+    // Account selection is execution state, not conversation content. Retry
+    // the user's exact turn on the newly selected account without injecting a
+    // switch notice or usage summary into the provider's transcript.
+    const messages = [...baseMessages, { role: 'user', content: turnText }];
     promptChars = messages.reduce((sum, message) => sum + message.content.length, 0);
     return streamLocalAiTurn({
       provider: session.provider ?? active.provider, model, apiKey: localApiKey(active),
