@@ -27,6 +27,7 @@ export function registerComputerAbilities(program: Command, computer: Command): 
     .option('--model <name>', 'Use this model from the initiating account catalog instead of the budget selection')
     .option('--effort <level>', 'Reasoning level, passed to the vendor CLI as it names it (Claude Code --effort: low, medium, high, xhigh, max; Codex model_reasoning_effort)')
     .option('--record-file <file>', 'Write every step of the run to this file as JSON lines, secrets hidden: what the agent said, each tool call with its input, each answer (Claude Code)')
+    .option('--step-pictures <dir>', 'With --tab: after each browser step that acts on the page, save a picture of it to this directory with every secret covered, and a line in its index.jsonl {at, action, page, file|withheld}')
     .action(async (flags: import('../commands/computer-ops.js').AgentRunFlags) => (await import('../commands/computer-ops.js')).agentRun(flags));
 
   agent.command('mcp-filter <spec>', { hidden: true }).description('Run an MCP server with its tools held to allow/deny rules (used by agent run)')
@@ -46,6 +47,7 @@ export function registerComputerAbilities(program: Command, computer: Command): 
     .option('--allow-tool <name>', 'Serve only the tools matching one of these (repeatable; tool, clikcode__tool, or a prefix ending in *); computer_use only when named', many)
     .option('--deny-tool <name>', 'Never serve the tools matching this (repeatable); deny wins', many)
     .option('--captcha-voters <models>', 'Gateway models that vote on picture captchas (comma list, or none); wins over CLIKCODE_CAPTCHA_GATEWAY_VOTERS and the captchaVoters setting')
+    .option('--step-pictures <dir>', 'After each browser step that acts on the page, save a picture of it to this directory with every secret covered, and a line in its index.jsonl {at, action, page, file|withheld}')
     .action(async (flags: import('../commands/computer-ops.js').ComputerMcpFlags) => {
       const { computerMcp } = await import('../commands/computer-ops.js');
       await serveThenExit(signal => computerMcp(flags, signal));

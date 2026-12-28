@@ -25,7 +25,7 @@ export interface HeadlessAgentOptions {
   /** Instructions apart from the task: Claude Code's system prompt, Codex's developer instructions; set ahead of the prompt elsewhere. */ systemPrompt?: string;
   /** Tool rules (tool-fittings.ts): with an allow list only matching tools are served; deny wins. */ allowTools?: string[]; denyTools?: string[];
   /** Gateway captcha voters for the computer tools (`none`: []); absent: the env, the setting or the built-in roster. */ captchaVoters?: string[];
-  /** ClikCode's computer tools in this tab; absent: no computer tools. */ computer?: { tab: string; egress?: string; blockUrls?: string[]; blockMessage?: string };
+  /** ClikCode's computer tools in this tab; absent: no computer tools. */ computer?: { tab: string; egress?: string; blockUrls?: string[]; blockMessage?: string; /** --step-pictures: a covered picture after each acting browser step (step-pictures.ts). */ stepPictures?: string };
   /** Other MCP servers, by name; all their tools are allowed. */ servers?: Record<string, McpServerEntry>;
   maxCalls: number; maxMs: number; stallMs: number;
   /** Bind the route to this chat (else the most recent local chat). */ sessionId?: string;
@@ -65,7 +65,7 @@ export async function runHeadlessAgent(options: HeadlessAgentOptions): Promise<H
 }
 
 async function runOnRoute(options: HeadlessAgentOptions, trace: { route?: string }): Promise<HeadlessAgentResult> {
-  const [{ mkdtemp, writeFile, readFile, rm }, { tmpdir }, { join }, { spawn }] = await Promise.all([import('node:fs/promises'), import('node:os'), import('node:path'), import('node:child_process')]);
+  const [{ mkdtemp, writeFile, readFile, rm }, { tmpdir }, { join, resolve }, { spawn }] = await Promise.all([import('node:fs/promises'), import('node:os'), import('node:path'), import('node:child_process')]);
   const { readState } = await import('../../session/state/read.js');
   const { subscriptionCliEnvironment } = await import('../../harness/transport/profile-environment.js');
   const { classifyAccountFailure } = await import('../../turn/failover.js');
@@ -115,6 +115,7 @@ async function runOnRoute(options: HeadlessAgentOptions, trace: { route?: string
       if (options.computer) {
         const c = options.computer;
         servers[COMPUTER_SERVER] = { command: process.execPath, args: [clikcodeEntry(), 'computer', 'mcp', '--tab', c.tab, '--max-calls', String(options.maxCalls), ...(c.egress ? ['--egress', c.egress] : []), ...(c.blockUrls ?? []).flatMap(p => ['--block-url', p]), ...(c.blockMessage ? ['--block-message', c.blockMessage] : []),
+          ...(c.stepPictures ? ['--step-pictures', resolve(c.stepPictures)] : []),
           ...rules.allow.flatMap(r => ['--allow-tool', r]), ...rules.deny.flatMap(r => ['--deny-tool', r]),
           // The voters already checked: only those the Gateway lists are seated (none: `none`). Unchecked ones keep their own source.
           ...(voters && (options.captchaVoters || voters.unavailable.length) ? ['--captcha-voters', voters.seated.join(',') || 'none'] : [])], env: shared };

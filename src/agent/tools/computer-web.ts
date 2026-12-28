@@ -564,6 +564,10 @@ function runWebCall(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult>
 }
 
 /** What still makes sense when a new tab has just taken the front: looking at it, going somewhere, or picking another tab. */
+/** The steps --step-pictures pictures the page after: the ones that act on it or arrive somewhere, not the ones that only read it. */
+const PICTURED: ReadonlySet<string> = new Set(['open', 'click', 'fill', 'choose', 'press', 'steps', 'upload', 'back', 'forward', 'reload', 'switch', 'dialog',
+  'login', 'signup', 'human_check', 'auth_code', 'open_email_link', 'read_email_code', 'read_sms_code', 'capture_secret', 'read_value', 'send_secret',
+  'send_login', 'oauth_connect', 'email_connect', 'capture_session', 'card']);
 const AFTER_NEW_TAB = new Set(['open', 'observe', 'screenshot', 'console', 'cookies', 'switch']);
 
 function runInOrder(args: WebArgs, hostCtx: ToolContext): Promise<ToolRunResult> {
@@ -819,6 +823,9 @@ async function runBody(args: WebArgs, hostCtx: ToolContext, hold: Parameters<Par
         return lead ? { ...noted, output: `${lead}\n\n${noted.output}` } : noted;
       } finally {
         ctx.signal?.removeEventListener('abort', onAbort);
+        // --step-pictures: the page as this step left it, secrets covered (step-pictures.ts).
+        const pictures = PICTURED.has(args.action) && !ctx.signal?.aborted ? await import('../computer/step-pictures.js').then(m => ({ m, dir: m.stepPicturesDir() })) : undefined;
+        if (pictures?.dir) await pictures.m.recordStepPicture(pictures.dir, args.action, await computerPage(ctx.stateDir, args.tab).catch(fallback('agent/tools/computer-web', page)));
         stopActivity();
         if (work && ctx.signal?.aborted) hold(work, STOP_GRACE_MS, () => quarantineComputerPages(ctx.stateDir, args.tab));
         bindDialogs(page, true);

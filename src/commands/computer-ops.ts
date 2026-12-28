@@ -3,6 +3,7 @@
  * being shown. Every answer is one JSON object on stdout. */
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { fallback, quiet } from '../runtime/lifecycle-log.js';
 import { stateDirectory } from '../session/store/paths.js';
 import type { DriveOutcome, KeygrabDelivery, StopInfo } from '../agent/computer/keygrab-types.js';
@@ -32,7 +33,7 @@ async function toolRules(flags: { allowTool?: string[]; denyTool?: string[] }): 
   return { allow: (flags.allowTool ?? []).map(rule => checkToolRule(rule, 'allow-tool')), deny: (flags.denyTool ?? []).map(rule => checkToolRule(rule, 'deny-tool')) };
 }
 
-export interface AgentRunFlags { promptFile: string; systemPromptFile?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string; tab?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; mcpConfig?: string; maxCalls?: string; maxMinutes?: string; stallMinutes?: string; session?: string; account?: string; gatewayModel?: string; model?: string; effort?: string; recordFile?: string }
+export interface AgentRunFlags { promptFile: string; systemPromptFile?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string; tab?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; mcpConfig?: string; maxCalls?: string; maxMinutes?: string; stallMinutes?: string; session?: string; account?: string; gatewayModel?: string; model?: string; effort?: string; recordFile?: string; stepPictures?: string }
 export async function agentRun(flags: AgentRunFlags): Promise<void> {
   const { runHeadlessAgent } = await import('../agent/headless/run.js');
   const prompt = (await readText(flags.promptFile)).trim();
@@ -56,7 +57,7 @@ export async function agentRun(flags: AgentRunFlags): Promise<void> {
     prompt, stateDir: stateDirectory(), signal,
     ...(systemPrompt ? { systemPrompt } : {}), ...(rules.allow.length ? { allowTools: rules.allow } : {}), ...(rules.deny.length ? { denyTools: rules.deny } : {}),
     ...(captchaVoters ? { captchaVoters } : {}),
-    ...(flags.tab ? { computer: { tab: tabOf(flags.tab, ''), ...(flags.egress ? { egress: flags.egress } : {}), ...(flags.blockUrl?.length ? { blockUrls: flags.blockUrl } : {}), ...(flags.blockMessage ? { blockMessage: flags.blockMessage } : {}) } } : {}),
+    ...(flags.tab ? { computer: { tab: tabOf(flags.tab, ''), ...(flags.egress ? { egress: flags.egress } : {}), ...(flags.blockUrl?.length ? { blockUrls: flags.blockUrl } : {}), ...(flags.blockMessage ? { blockMessage: flags.blockMessage } : {}), ...(flags.stepPictures ? { stepPictures: flags.stepPictures } : {}) } } : {}),
     ...(servers ? { servers } : {}),
     maxCalls: whole(flags.maxCalls, 'max-calls', 1, 1000) ?? 60,
     maxMs: (whole(flags.maxMinutes, 'max-minutes', 1, 240) ?? 20) * 60_000,
@@ -74,11 +75,12 @@ export async function agentRun(flags: AgentRunFlags): Promise<void> {
 
 // ── clikcode computer mcp ──
 
-export interface ComputerMcpFlags { tab: string; maxCalls?: string; activity?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string }
+export interface ComputerMcpFlags { tab: string; maxCalls?: string; activity?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string; stepPictures?: string }
 export async function computerMcp(flags: ComputerMcpFlags, signal: AbortSignal): Promise<void> {
   const { serveComputerMcp, maxCallsFromEnv } = await import('../agent/headless/computer-mcp.js');
   // The captcha log names the tab of each run (captcha-log.ts `tab`): a connector loop's tab is `loop-<vendor id>`.
   if (flags.tab) process.env.CLIKCODE_COMPUTER_TAB = flags.tab;
+  if (flags.stepPictures) { const { STEP_PICTURES_ENV } = await import('../agent/computer/step-pictures.js'); process.env[STEP_PICTURES_ENV] = path.resolve(flags.stepPictures); }
   const rules = await toolRules(flags);
   if (flags.captchaVoters !== undefined) {
     // The option wins over the env and the setting: it goes where the solver reads (gatewayVoterNames). A name the Gateway does not list is said, then left out.
