@@ -14,6 +14,7 @@
  * The transport owner (codex-app-server.ts) wires these in; this file takes only a peer, so it
  * needs nothing from the transport and the transport can import it without a cycle. */
 import type { AiHarnessPermissionMode } from '../definition.js';
+import { assertCodexPromptWithinLimit } from './codex-input-budget.js';
 
 /** What the helpers need of a JsonRpcPeer (jsonrpc-peer.ts satisfies it as is). */
 export interface CodexRpcPeer {
@@ -40,6 +41,7 @@ export function codexTurnStartParams(input: {
   threadId: string; prompt: string; images?: readonly string[]; cwd: string; model?: string | null; effort?: string | null;
   permissionMode: AiHarnessPermissionMode; summary?: 'auto' | 'concise' | 'detailed' | 'none';
 }): JsonObject {
+  assertCodexPromptWithinLimit(input.prompt);
   return {
     threadId: input.threadId,
     input: [

@@ -14,6 +14,7 @@ import { maxPromptArgvBytes } from '../runtime/lazy-bridge.js';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { sessionTurnTransport } from '../harness/transport/select.js';
 import { turnEnvironment } from './turn-environment.js';
+import { CODEX_APP_SERVER_INPUT_LIMIT_BYTES, CODEX_PROMPT_HEADROOM_BYTES } from '../harness/transport/codex-input-budget.js';
 import type { VendorTurnContext } from './vendor-turn-context.js';
 
 const RETRY_EDITS = { clear: ['', 'replace'], 'new-paragraph': ['\n\n', 'append'] } as const;
@@ -69,6 +70,8 @@ export async function takeUp(
     session,
     workspace: session.workspace ?? process.cwd(), environment: turnEnvironment(harness, ctx.account),
     ...(contextWindow ? { contextWindow } : {}), ...(argvBound ? { argvLimit: maxPromptArgvBytes() } : {}), capTokens,
+    ...(transport === 'codex-app-server' ? { promptHeadroomBytes: CODEX_PROMPT_HEADROOM_BYTES } : {}),
+    ...(transport === 'codex-app-server' ? { promptLimitBytes: CODEX_APP_SERVER_INPUT_LIMIT_BYTES } : {}),
     ...(writer ? { writer } : {}),
     ...(reach ? { recordReach: reach } : {}),
     version: async () => (await inspectNativeHarness(harness)).version,

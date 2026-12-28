@@ -189,9 +189,9 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     }
   });
 
-  it('carries the whole record when it fits, and the newest turn even when it alone does not', () => {
+  it('carries the whole record when it fits and omits an oversized newest turn instead of breaking the byte limit', () => {
     expect(newestTurnsThatFit(long, 10_000_000)).toEqual({ record: long, omitted: 0 });
-    expect(newestTurnsThatFit(long, 1).record.turns).toHaveLength(1);
+    expect(newestTurnsThatFit(long, 1)).toMatchObject({ record: { turns: [] }, omitted: long.turns.length, note: expect.stringContaining('not in this thread') });
   });
 
   it('writes only the newest whole turns that fit the receiving model, never summarised', async () => {
@@ -224,6 +224,28 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(start.prompt).toContain('request 19');
     expect(start.prompt).not.toContain('request 0\n');
     expect(start.kind === 'transfer' && Buffer.byteLength(start.prompt, 'utf8')).toBeLessThanOrEqual(48 * 1024 + 4_096);
+  });
+
+  it('keeps the finished prompt within Codex’s hard text-input limit', async () => {
+    const last = { ...long.turns.at(-1)!, parts: [{ type: 'text' as const, text: 'large prior answer '.repeat(60_000) }], assistant: 'large prior answer '.repeat(60_000) };
+    const recordWithLargeLastTurn = { ...long, turns: [...long.turns.slice(0, -1), last] };
+    const start = await startConversationThread(input({ record: recordWithLargeLastTurn, contextWindow: 1_000_000, promptLimitBytes: 1_048_576, promptHeadroomBytes: 16 * 1024 }));
+    expect(start.kind).toBe('transfer');
+    expect(start.omitted).toBe(recordWithLargeLastTurn.turns.length);
+    expect(start.prompt).toContain('earlier turns are not in this thread');
+    expect(Buffer.byteLength(start.prompt, 'utf8')).toBeLessThanOrEqual(1_048_576 - 16 * 1024);
+  });
+
+  it('rejects a request that cannot fit beside later Codex context', async () => {
+    await expect(startConversationThread(input({ request: 'x'.repeat(1_040 * 1024), contextWindow: 1_000_000, promptLimitBytes: 1_048_576, promptHeadroomBytes: 16 * 1024 })))
+      .rejects.toThrow('exceed Codex’s input limit');
+  });
+
+  it('checks the hard transport limit before writing a native thread', async () => {
+    const { writer, seen } = fakeWriter();
+    await expect(startConversationThread(input({ request: 'x'.repeat(1_040 * 1024), writer, promptLimitBytes: 1_048_576, promptHeadroomBytes: 16 * 1024 })))
+      .rejects.toThrow('exceed Codex’s input limit');
+    expect(seen).toEqual([]);
   });
 });
 

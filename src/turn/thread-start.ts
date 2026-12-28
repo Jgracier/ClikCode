@@ -80,6 +80,10 @@ export interface ThreadStartInput {
   contextWindow?: number;
   /** The most it may carry, in tokens (nativeThreadBudget). */
   capTokens?: number;
+  /** Text appended after thread take-up that is part of the same model input. */
+  promptHeadroomBytes?: number;
+  /** A transport's hard serialized input ceiling, independent of the model window. */
+  promptLimitBytes?: number;
   /** Bytes a prompt may take when it travels in argv; absent when the turn's
    * transport passes it another way (stdin, ACP, app-server). */
   argvLimit?: number;
@@ -131,18 +135,19 @@ function writtenRecordBytes(turns: readonly CanonicalTurn[]): number {
  * Written whole regardless, a long chat outran the model before it began: 1,496 turns went
  * into a 1M-token Claude thread as 15.6M tokens, and Claude Code compacted it on every turn,
  * shedding a few hundred thousand tokens each time. */
-export function newestTurnsThatFit(record: CanonicalRecord, maxBytes: number, recordReach?: RecordReach): { record: CanonicalRecord; omitted: number } {
+export function newestTurnsThatFit(record: CanonicalRecord, maxBytes: number, recordReach?: RecordReach): { record: CanonicalRecord; omitted: number; note?: string } {
   if (writtenRecordBytes(record.turns) <= maxBytes) return { record, omitted: 0 };
   const note = (omitted: number): string =>
     `[ClikCode: the ${omitted} earlier turn${omitted === 1 ? ' is' : 's are'} not in this thread.${recordReach ? ` ${fullRecordNote(recordReach)}` : ''}]\n\n`;
   const room = maxBytes - Buffer.byteLength(note(record.turns.length), 'utf8');
-  let first = record.turns.length - 1;
-  let used = writtenBytes(record.turns[first]!);
+  let first = record.turns.length;
+  let used = 0;
   while (first > 0 && used + writtenBytes(record.turns[first - 1]!) <= room) {
     first -= 1;
     used += writtenBytes(record.turns[first]!);
   }
   if (first === 0) return { record, omitted: 0 };
+  if (first === record.turns.length) return { record: { ...record, turns: [] }, omitted: first, note: note(first) };
   const kept = record.turns.slice(first);
   return { record: { ...record, turns: [{ ...kept[0]!, user: `${note(first)}${kept[0]!.user}` }, ...kept.slice(1)] }, omitted: first };
 }
@@ -174,18 +179,31 @@ async function written(input: ThreadStartInput, record: CanonicalRecord): Promis
 }
 
 export async function startConversationThread(input: ThreadStartInput): Promise<ThreadStart> {
+  const headroom = input.promptHeadroomBytes ?? 0;
+  const promptLimit = input.promptLimitBytes === undefined ? undefined : input.promptLimitBytes - headroom;
+  if (promptLimit !== undefined && (promptLimit <= 0 || Buffer.byteLength(input.request, 'utf8') > promptLimit)) {
+    throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
+  }
   const native = newestTurnsThatFit(input.record, nativeThreadBudget(input.contextWindow, input.capTokens), input.recordReach);
   const wrote = await written(input, native.record);
   if (wrote) return { kind: 'native', ...wrote, prompt: input.request, omitted: native.omitted };
-  const budget = transferBudget({
+  const totalBudget = transferBudget({
     ...(input.contextWindow ? { contextWindow: input.contextWindow } : {}),
     ...(input.argvLimit ? { argvLimit: input.argvLimit } : {}),
     ...(input.capTokens ? { capTokens: input.capTokens } : {}),
   });
+  const budget = Math.min(totalBudget - headroom, promptLimit ?? totalBudget);
+  if (budget <= 0 || Buffer.byteLength(input.request, 'utf8') > budget) {
+    throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
+  }
   // The request travels with the turns, so it comes out of the same budget.
   const carried = newestTurnsThatFit(input.record, Math.max(0, budget - Buffer.byteLength(input.request, 'utf8')), input.recordReach);
+  const prompt = transferPrompt(carried.record, input.request, { interrupted: input.interrupted, ...(carried.note ? { historyNote: carried.note } : {}) });
+  if (Buffer.byteLength(prompt, 'utf8') > budget) {
+    throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
+  }
   return {
     kind: 'transfer', budget, omitted: carried.omitted,
-    prompt: transferPrompt(carried.record, input.request, { interrupted: input.interrupted }),
+    prompt,
   };
 }

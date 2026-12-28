@@ -14,7 +14,6 @@ import { takeUp } from './vendor-thread-takeup.js';
 import { forgetNativeThread, restoreNativeThread } from '../session/native-thread.js';
 import { nativeThreadCoverage, nativeThreadHoldsConversation } from './native-thread-continuity.js';
 import { StoreBehindError } from '../session/store-evidence.js';
-import { returnPrompt } from './thread-return.js';
 import { sessionTurnTransport } from '../harness/transport/select.js';
 import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
 import { createVendorTurnContext, type VendorTurnContext } from './vendor-turn-context.js';
@@ -68,6 +67,7 @@ async function settleThread(ctx: VendorTurnContext): Promise<void> {
 /** Everything before the first attempt: the thread and account the turn starts on. */
 async function startVendorTurn(ctx: VendorTurnContext): Promise<void> {
   const { session, harness, prompter, signal, checkpoint } = ctx;
+  let returnedThreadTakenUp = false;
   // A background command a previous reply left runs on beside this turn; a process the conversation
   // leaves keeps its work, the end told to the account the conversation is on by then (handoff-work.ts).
   // The thread goes with the conversation, as on a switch mid-turn; only
@@ -96,7 +96,13 @@ async function startVendorTurn(ctx: VendorTurnContext): Promise<void> {
   await settleThread(ctx);
   if (returningThrough !== undefined && session.nativeSessionId) {
     if (ctx.baseMessages.length > returningThrough) {
-      ctx.turnText = returnPrompt(session, ctx.baseMessages, returningThrough, ctx.turnText);
+      const parkedId = session.nativeSessionId;
+      lifecycle('thread.return-take-up', { harness: harness.command, missedMessages: ctx.baseMessages.length - returningThrough, thread: parkedId });
+      await closePersistentTransport(session.id);
+      forgetNativeThread(session);
+      await checkpoint.persistNow();
+      ctx.turnText = await takeUp(ctx, ctx.turnText, { interrupted: false, withJournal: false });
+      returnedThreadTakenUp = true;
     }
   }
   // A fresh native thread (no nativeSessionId yet) with prior ClikCode
@@ -106,7 +112,7 @@ async function startVendorTurn(ctx: VendorTurnContext): Promise<void> {
   // process about to start has no memory of any of it unless it is given
   // it: takeUp writes it as the vendor's own thread, or transfers it. The
   // failover retries take the same path mid-turn.
-  if ((!session.nativeSessionId || session.nativeSessionPreallocated) && ctx.baseMessages.length > 0) {
+  if (!returnedThreadTakenUp && (!session.nativeSessionId || session.nativeSessionPreallocated) && ctx.baseMessages.length > 0) {
     ctx.turnText = await takeUp(ctx, ctx.turnText, { interrupted: false, withJournal: false });
   }
 }

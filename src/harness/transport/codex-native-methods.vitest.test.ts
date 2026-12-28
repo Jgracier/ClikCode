@@ -17,6 +17,16 @@ describe('Codex native app-server methods', () => {
     expect(params).toMatchObject({ threadId: 't1', effort: 'high', model: 'gpt-x', summary: 'auto', approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite' } });
   });
 
+  it('keeps image paths separate and rejects an over-limit text input before RPC', () => {
+    const params = codexTurnStartParams({ threadId: 't1', prompt: 'look at this', images: ['/tmp/screen.png'], cwd: '/w', permissionMode: 'ask' });
+    expect(params.input).toEqual([
+      { type: 'text', text: 'look at this', text_elements: [] },
+      { type: 'localImage', path: '/tmp/screen.png' },
+    ]);
+    expect(() => codexTurnStartParams({ threadId: 't1', prompt: 'x'.repeat(1_048_577), images: ['/tmp/screen.png'], cwd: '/w', permissionMode: 'ask' }))
+      .toThrow('exceed Codex’s input limit');
+  });
+
   it('compacts the thread natively', async () => {
     const { peer, calls } = scripted({});
     await compactCodexThread(peer, 't1');

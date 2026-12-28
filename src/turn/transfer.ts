@@ -106,18 +106,19 @@ function verbatimTurn(turn: CanonicalTurn): string {
   return blocks.join('\n');
 }
 
-/** Append only missed turns to a parked native thread, preserving each turn
- * in order and in full. It does not include or summarize the thread prefix. */
-export function appendedTurnsPrompt(record: CanonicalRecord, request: string): string {
+/** Frame an exact conversation transfer, preserving each carried turn in
+ * order and in full. A note can account for history too large to fit. */
+export function appendedTurnsPrompt(record: CanonicalRecord, request: string, historyNote?: string): string {
   const history = record.turns.map(verbatimTurn).filter(Boolean).join('\n\n');
-  if (!history) return request;
-  return `${FAILOVER_PREAMBLE}\n\n${history}\n\n<current_request>\n${escapeFailoverContent(request)}\n</current_request>`;
+  if (!history && !historyNote) return request;
+  const context = [historyNote, history].filter(Boolean).join('\n\n');
+  return `${FAILOVER_PREAMBLE}\n\n${context}\n\n<current_request>\n${escapeFailoverContent(request)}\n</current_request>`;
 }
 
-/** Provider/account transfer uses the same exact transcript format as return
- * to a parked native thread. Compaction is an explicit, separate operation. */
-export function transferPrompt(record: CanonicalRecord, request: string, options: { interrupted?: boolean } = {}): string {
+/** A fresh thread receives the same exact transcript format after provider
+ * changes and parked-thread returns. Compaction remains a separate operation. */
+export function transferPrompt(record: CanonicalRecord, request: string, options: { interrupted?: boolean; historyNote?: string } = {}): string {
   const turns = record.turns.map((turn, index) => options.interrupted && index === record.turns.length - 1
     ? { ...turn, interrupted: true } : turn);
-  return appendedTurnsPrompt({ ...record, turns }, request);
+  return appendedTurnsPrompt({ ...record, turns }, request, options.historyNote);
 }

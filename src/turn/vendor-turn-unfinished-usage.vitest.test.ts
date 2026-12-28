@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiHarnessAccount } from '../harness/definition.js';
 import type { HarnessSession } from '../session/model.js';
 import { turnCancelledError } from '../agent/cancellation.js';
+import { parkNativeThread } from '../session/native-thread.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 
@@ -118,6 +119,38 @@ describe('a vendor turn that does not complete', () => {
     expect(ended).toBe(true);
     expect(session.pendingTurn).toBeUndefined();
     expect(session.messages?.some(message => message.role === 'assistant' && message.content === 'The model has finished speaking.')).toBe(true);
+  });
+
+  it('takes up a parked thread through the bounded history path instead of appending every missed turn', async () => {
+    const state = await readState({ transcripts: ['s1'] });
+    const session = state.sessions.find((item) => item.id === 's1')!;
+    session.nativeHarness = 'fakecli';
+    session.nativeSessionId = 'parked-thread';
+    session.nativeThreadAccountId = 'acct-1';
+    session.nativeTransport = 'acp';
+    session.messages = [
+      { role: 'user', content: 'before the move' },
+      { role: 'assistant', content: 'short answer before the move' },
+    ];
+    parkNativeThread(session);
+    session.messages!.push(
+      { role: 'user', content: 'the other provider request' },
+      { role: 'assistant', content: 'large answer '.repeat(100_000) },
+    );
+    let prompt = '';
+    attempt.run.mockImplementation(async (input: { turnText: string }) => {
+      prompt = input.turnText;
+      return { isError: false, text: 'continued' };
+    });
+
+    await sendVendorTurn({
+      state, session, account: state.accounts.find((item) => item.id === 'acct-1')!, model: 'm1', text: 'continue the work',
+      prepared: { images: [], textContext: '' } as never, turnText: 'continue the work', startedAt: Date.now(), run: {},
+    });
+
+    expect(prompt).toContain('continue the work');
+    expect(prompt).toContain('earlier turn');
+    expect(Buffer.byteLength(prompt, 'utf8')).toBeLessThan(450 * 1024);
   });
 
 });
