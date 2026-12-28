@@ -6,7 +6,9 @@ import { scrubSecrets } from './secret-scrubber.js';
 
 /** A slot value goes into a command line: no quotes, no leading dash that a program could read as a flag. */
 export const SAFE_VALUE = /^[A-Za-z0-9_][\w.@:/ -]{0,119}$/;
-export const VAULT_REF = /^secret:([A-Za-z0-9][\w./-]{0,80})$/;
+/** `secret:<saved name>`, for every name the vault saves (credential-vault.ts SECRET_NAME): a name led by its owner's address, such as
+ * person+tag@example.com@acme/key, was not read as a reference and went out as the literal text. */
+export const VAULT_REF = /^secret:([A-Za-z0-9+][\w./@+-]{0,127})$/;
 const VALUE_NAME = /^[A-Za-z_][\w-]{0,40}$/;
 /** A connection value as ClikDeploy's connect route takes it (short plain text: an id, a region, an account email for a header), and never
  * a web address pasted where an id belongs. The narrower old rule (letters, digits, dot, dash, underscore) refused account emails, which
@@ -24,6 +26,8 @@ export function readConnectionValues(raw: unknown): { values?: Record<string, st
   for (const [name, value] of Object.entries(map as Record<string, unknown>)) {
     if (!VALUE_NAME.test(name)) return { problem: `connectionValues has a name "${name.slice(0, 41)}" that is not a plain identifier.` };
     if (typeof value === 'string' && VAULT_REF.test(value.trim())) { values[name] = value.trim(); continue; } // read from the vault when sent
+    // Never sent as the text "secret:...": a reference that cannot be read is a mistake to say, not a value.
+    if (typeof value === 'string' && /^secret:/i.test(value.trim())) return { problem: `connectionValues.${name} names a saved secret, but "${value.trim().slice(7, 80)}" is not a saved-secret name.` };
     if (typeof value !== 'string' || !VALUE_TEXT.test(value.trim())) return { problem: `connectionValues.${name} must be ${VALUE_FORMAT}, or secret:<saved name> for a value saved earlier (read_value, capture_secret).` };
     values[name] = value.trim();
   }

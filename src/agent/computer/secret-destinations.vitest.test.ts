@@ -416,6 +416,29 @@ it('a value may be secret:<saved name>, read from the vault when sent; a missing
   expect(await destinationProblem(dir, missing)).toContain('not in the Secrets Manager');
 });
 
+it('reads a reference to a secret saved under its owner\'s address, and never sends an unreadable reference as text', async () => {
+  await fakeConnect(pretty({ status: 'success', data: { success: true } }), shown({ id: 'c1', status: 'active' }));
+  await saveNamedSecret(dir, 'person+tag@example.com@acme/app-id', '5f1c2d3e4a', { url: 'https://example.com' });
+  const plan = normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'acme' }, values: { app_id: 'secret:person+tag@example.com@acme/app-id' } })!;
+  expect(await destinationProblem(dir, plan)).toBeUndefined();
+  const [result] = await sendToDestinations(dir, plan, VALUE);
+  expect(result).toMatchObject({ ok: true });
+  expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8')).baseUrlVariables).toEqual({ app_id: '5f1c2d3e4a' });
+  const bad = normalizeSendTo({ to: 'clikdeploy-connection', with: { integration: 'acme' }, values: { app_id: 'secret:has space' } })!;
+  expect(await destinationProblem(dir, bad)).toContain('is not a saved-secret name');
+  const [refused] = await sendToDestinations(dir, bad, VALUE);
+  expect(refused).toMatchObject({ ok: false });
+});
+
+it('a vault slot may name a secret saved under its owner\'s address', async () => {
+  await saveNamedSecret(dir, 'person+tag@example.com@acme/token-id', '3f2a9c1e-token-id', { url: 'https://example.com' });
+  await fake('clikdeploy', `case "$1" in integrations) echo '{"status":"success","data":{"connection":{"status":"active"}}}';; *) printf '%s\\n' "$@" > "${dir}/argv"; ${recordArgsJson()}; echo '{}';; esac`);
+  const plan = [{ to: 'clikdeploy-connection-basic', with: { integration: 'acme', username: 'secret:person+tag@example.com@acme/token-id' } }];
+  expect(await destinationProblem(dir, plan)).toBeUndefined();
+  await sendToDestinations(dir, plan, 'the-token-secret-0123456789');
+  expect(JSON.parse(await readFile(join(dir, 'stdin'), 'utf8'))).toMatchObject({ username: '3f2a9c1e-token-id' });
+});
+
 it('basic auth with the key as the username and a blank password, and one error listing the shapes of the declared auth', async () => {
   await fakeConnect(pretty({ status: 'success', data: { success: true } }), shown({ id: 'c1', status: 'active' }));
   const plan = [{ to: 'clikdeploy-connection-basic-key', with: { integration: 'bugherd' } }];
