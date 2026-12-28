@@ -45,6 +45,10 @@ function hookCopy(): void {
   }, true);
 }
 
+/** The driver (patchright) evaluates in an isolated world unless told otherwise, and a hook there patches a navigator the site never
+ * calls: every Copy-button capture read nothing from 2026-12-19, when this argument was dropped as leftover, until it was restored. */
+const MAIN_WORLD = false;
+
 /** A single line a person could have copied as a key: no spaces inside, bounded. */
 export function plausibleCopy(value: string | null | undefined): string | undefined {
   const text = compactToken(value ?? '');
@@ -109,14 +113,14 @@ async function bestCopy(buttons: import('playwright-core').Locator): Promise<{ b
 export async function listenForCopies(page: Page): Promise<void> {
   try {
     await page.addInitScript(hookCopy);
-    await page.evaluate(hookCopy);
-    await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; });
+    await page.evaluate(hookCopy, undefined, undefined, MAIN_WORLD);
+    await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; }, undefined, undefined, MAIN_WORLD);
   } catch { /* fail-open-ok: a page that is navigating cannot be hooked; the other ways still work */ }
 }
 
 /** What the page copied since `listenForCopies`, if it looks like a key. */
 export async function copiedSince(page: Page): Promise<string | undefined> {
-  return plausibleCopy(await page.evaluate(() => (globalThis as unknown as Hooked).__clikcodeCopied).catch(quiet('agent/computer/clipboard-watch')));
+  return plausibleCopy(await page.evaluate(() => (globalThis as unknown as Hooked).__clikcodeCopied, undefined, undefined, MAIN_WORLD).catch(quiet('agent/computer/clipboard-watch')));
 }
 
 /** Press that button and take what the page copies. What the site itself puts on
@@ -129,15 +133,15 @@ export async function copyWithSiteButton(page: Page, waitMs = 3_000): Promise<{ 
     const chosen = await bestCopy(buttons);
     label = chosen.label;
     await page.addInitScript(hookCopy);
-    await page.evaluate(hookCopy);
-    await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; });
+    await page.evaluate(hookCopy, undefined, undefined, MAIN_WORLD);
+    await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; }, undefined, undefined, MAIN_WORLD);
     await chosen.button.click({ timeout: 3_000 });
   } catch (error) { return swallowed('agent/computer/clipboard-watch', error); }
   for (let waited = 0; waited < waitMs; waited += 250) {
     await sleep(250);
-    const found = plausibleCopy(await page.evaluate(() => (globalThis as unknown as Hooked).__clikcodeCopied).catch(quiet('agent/computer/clipboard-watch')));
+    const found = plausibleCopy(await page.evaluate(() => (globalThis as unknown as Hooked).__clikcodeCopied, undefined, undefined, MAIN_WORLD).catch(quiet('agent/computer/clipboard-watch')));
     if (found) {
-      await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; }).catch(quiet('agent/computer/clipboard-watch'));
+      await page.evaluate(() => { (globalThis as unknown as Hooked).__clikcodeCopied = null; }, undefined, undefined, MAIN_WORLD).catch(quiet('agent/computer/clipboard-watch'));
       return { value: found, label };
     }
   }
