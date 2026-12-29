@@ -31,6 +31,7 @@ it('shows the Antigravity methods before launching the chosen native login', asy
     await withSignInScreen(screen, () => loginNativeHarness(harness, { HOME: home }));
     expect(vendor.run).toHaveBeenCalledOnce();
     expect(vendor.run.mock.calls[0]?.[0]?.args[0]).toBe('login');
+    expect(vendor.run.mock.calls[0]?.[0]?.signedIn).toBeUndefined();
     expect(screen.ask).not.toHaveBeenCalled();
   } finally {
     await rm(home, { recursive: true, force: true });

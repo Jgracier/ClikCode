@@ -131,8 +131,10 @@ async function loginNativeHarnessInner(spec: NativeHarnessSpec, envOverrides: Re
     }
     // Over once the vendor writes its credential: several go on into their
     // own app afterwards (Droid, Vibe), and only the file says it worked.
+    // Antigravity's dedicated login exits on its own and may still ask which
+    // subscription to use after Google authentication.
     await prepareAuthFilesForLogin(spec, envOverrides);
-    const before = spec.authFiles?.length ? await authFilesStamp(spec, envOverrides) : undefined;
+    const before = spec.command !== 'antigravity' && spec.authFiles?.length ? await authFilesStamp(spec, envOverrides) : undefined;
     const run = (ui: SignInUi) => runVendorSignIn({
       ...(before !== undefined ? { signedIn: async () => (await authFilesStamp(spec, envOverrides)) !== before && authFilePresent(spec, envOverrides) } : {}),
       binary: spec.binary,

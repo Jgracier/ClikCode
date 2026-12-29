@@ -244,6 +244,16 @@ describe.skipIf(process.platform === 'win32')('running a sign-in', () => {
     expect(screen.seen).toEqual(['choose Login to OpenRouter or create a free account?: Yes | No']);
   });
 
+  it('an Antigravity subscription menu after the Google authorization code', async () => {
+    const vendor = await script('printf "Paste the authorization code: "\nread code\n[ "$code" = "good-code" ] || exit 4\nprintf "Select a plan for your account:\\n  1. Personal\\n  2. Workspace\\n> "\nread plan\n[ "$plan" = "2" ] || exit 5\necho signed in\n');
+    const screen = ui({ ask: ['good-code'], choose: [1] });
+    await runVendorSignIn({ binary: vendor, args: [], env: {}, displayName: 'Antigravity CLI', local: false, ui: screen.value });
+    expect(screen.seen).toEqual(['ask Paste the authorization code', 'choose Select a plan for your account: Personal | Workspace']);
+    expect(readScreenPrompt('  1. Personal\n  2. Workspace\nSelect subscription: ')).toMatchObject({
+      kind: 'choice', title: 'Select subscription', choices: ['Personal', 'Workspace'], style: 'number',
+    });
+  });
+
   it('a screen no reader knows, answered by the catalog\'s steps', async () => {
     const vendor = await script('echo "Welcome. How do you want to authenticate"\nread choice\n[ "$choice" = "2" ] || exit 6\necho "Enter key"\nread key\n[ "$key" = "k-1" ] || exit 7\n');
     const screen = ui({ ask: ['k-1'] });

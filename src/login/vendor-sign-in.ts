@@ -158,6 +158,17 @@ export function readScreenPrompt(shown: string | ScreenState): ScreenPrompt | un
   const before = (lines[state.row] ?? '').slice(0, state.column);
   const after = (lines[state.row] ?? '').slice(state.column);
   const last = !after.trim() ? before.trim() : '';
+  const planTitle = /^select (?:a plan(?: for .+)?|subscription):?$/i;
+  // Antigravity prints a numbered menu, not an arrow-key picker. Depending on
+  // the screen the heading is above the plans or is itself the input prompt.
+  const planPrompt = last.replace(/\s*[:>]$/, '').trim();
+  if (planTitle.test(planPrompt) || /^(?:>|(?:choice|number|selection|select an option)\s*[:>])$/i.test(last)) {
+    const list = numberedList(lines.slice(0, state.row), true)?.prompt;
+    if (list?.kind === 'choice') {
+      const title = planTitle.test(planPrompt) ? planPrompt : list.title;
+      if (planTitle.test(title)) return { ...list, title: title.replace(/:$/, ''), style: 'number' };
+    }
+  }
   if (last) {
     // aider: `Login to OpenRouter or create a free account? (Y)es/(N)o [Yes]:`
     const yesNo = /^(.*?)\s*(?:\(Y\)es\/\(N\)o|\[(?:Y\/n|y\/N|y\/n|Y\/N)\])\s*(?:\[(Yes|No)\])?\s*:?$/i.exec(last);
