@@ -18,6 +18,8 @@ import { signInForTurn } from './vendor-sign-in.js';
 import type { AttemptRecord } from './vendor-attempt.js';
 import type { VendorObserver } from './vendor-observer.js';
 import type { VendorTurnContext } from './vendor-turn-context.js';
+import { isCodexContextOverflow } from '../harness/transport/codex-app-server.js';
+import { markThreadForRewrite } from './compaction-run.js';
 
 /** Whether an attempt's streamed text is only the account refusal it then
  * failed with ("You've hit your session limit · resets 3:50pm" streamed as
@@ -169,6 +171,17 @@ export async function recoverFromFailure(ctx: VendorTurnContext, observer: Vendo
     message: (failure instanceof Error ? failure.message : String(failure)).slice(0, 8000),
   });
   const failed: Failed = { ...record, failure, failureKind };
+  if (transport === 'codex-app-server' && isCodexContextOverflow(failure)) {
+    if (ctx.run.compaction || ctx.attempt.contextRetried || !ctx.session.messages?.length || ctx.signal?.aborted) throw failure;
+    ctx.attempt.contextRetried = true;
+    diagnostic('vendor.context-overflow', 'Codex ran out of context; continuing on a new thread with recent turns. The full conversation is saved.');
+    await leavePersistentTransport(ctx.session.id);
+    markThreadForRewrite(ctx.session);
+    await ctx.checkpoint.persistNow();
+    const wrote = Boolean(ctx.session.pendingTurn?.outputStarted);
+    ctx.turnText = await retell(ctx, ctx.askedText, wrote ? 'new-paragraph' : 'clear', wrote);
+    return;
+  }
   // signInForTurn marks the attempt's one sign-in (attempt.authRetried). A
   // sign-in is a wait on a person, so it is asked for only when no other
   // account of this provider can take the turn: with one that is signed in,

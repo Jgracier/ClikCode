@@ -24,6 +24,7 @@ import { fullRecordNote, type RecordReach } from '../session/full-record.js';
 import type { NativeSessionEnvironment, NativeThreadWriter, NativeThreadWritten } from '../session/discovery/stores.js';
 import { modelProvider } from '../runtime/lazy-bridge.js';
 import { transferBudget, transferPrompt } from './transfer.js';
+import { wrapResourceNote } from './resource-note-text.js';
 import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 
 /** The model runs behind a provider that keeps no history between one-shot
@@ -80,6 +81,8 @@ export interface ThreadStartInput {
   contextWindow?: number;
   /** The most it may carry, in tokens (nativeThreadBudget). */
   capTokens?: number;
+  /** Explicit compaction or recovery from a thread the provider cannot compact. */
+  rewrite?: boolean;
   /** Text appended after thread take-up that is part of the same model input. */
   promptHeadroomBytes?: number;
   /** A transport's hard serialized input ceiling, independent of the model window. */
@@ -128,9 +131,8 @@ function writtenRecordBytes(turns: readonly CanonicalTurn[]): number {
 }
 
 /** The newest turns that fit `maxBytes`, each exactly as it happened -- never shortened,
- * summarised or outlined -- and the newest always. A provider switch is a clean continuation:
- * the receiving provider holds the conversation's latest turns as its own. What does not fit
- * stays in ClikCode's record, and one line on the first kept turn says where (`recordReach`).
+ * summarised or outlined. What does not fit stays in ClikCode's record, and
+ * one line on the first kept turn says where (`recordReach`).
  *
  * Written whole regardless, a long chat outran the model before it began: 1,496 turns went
  * into a 1M-token Claude thread as 15.6M tokens, and Claude Code compacted it on every turn,
@@ -184,23 +186,39 @@ export async function startConversationThread(input: ThreadStartInput): Promise<
   if (promptLimit !== undefined && (promptLimit <= 0 || Buffer.byteLength(input.request, 'utf8') > promptLimit)) {
     throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
   }
+  const fit = (bytes: number) => newestTurnsThatFit(input.record, bytes, input.recordReach);
+  const withNote = (note?: string) => note ? `${wrapResourceNote(note)}\n\n${input.request}` : input.request;
   // A provider-native thread is the conversation, not a context-sized excerpt
   // of it. Import the complete canonical record and let that provider apply
   // its own normal context management after the user's next turn.
-  const wrote = await written(input, input.record);
-  if (wrote) return { kind: 'native', ...wrote, prompt: input.request, omitted: 0 };
+  const native = input.rewrite ? fit(nativeThreadBudget(input.contextWindow, input.capTokens) - Buffer.byteLength(input.request, 'utf8')) : { record: input.record, omitted: 0 };
+  const wrote = await written(input, native.record);
+  if (wrote) return { kind: 'native', ...wrote, prompt: input.request, omitted: native.omitted };
   const totalBudget = transferBudget({
     ...(input.contextWindow ? { contextWindow: input.contextWindow } : {}),
     ...(input.argvLimit ? { argvLimit: input.argvLimit } : {}),
     ...(input.capTokens ? { capTokens: input.capTokens } : {}),
   });
   const budget = Math.min(totalBudget - headroom, promptLimit ?? totalBudget);
-  if (budget <= 0 || Buffer.byteLength(input.request, 'utf8') > budget) {
+  const requestBytes = Buffer.byteLength(input.request, 'utf8');
+  if (budget <= 0 || requestBytes > budget) {
     throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
   }
   // If the target cannot import native history, never silently remove old
   // turns to make a transfer appear successful. The user can explicitly
   // compact the conversation or select a provider that accepts a native thread.
+  if (input.rewrite) {
+    const rewriteBudget = Math.min(budget, nativeThreadBudget(input.contextWindow, input.capTokens));
+    let room = rewriteBudget - requestBytes;
+    for (;;) {
+      const fitted = fit(room);
+      const prompt = fitted.note ? withNote(fitted.note) : transferPrompt(fitted.record, input.request, { interrupted: input.interrupted });
+      const excess = Buffer.byteLength(prompt, 'utf8') - (fitted.record.turns.length ? rewriteBudget : budget);
+      if (excess <= 0) return { kind: 'transfer', budget, omitted: fitted.omitted, prompt };
+      if (!fitted.record.turns.length) throw new Error('This request leaves no room for the conversation record note. Shorten the request and try again.');
+      room = Math.min(room - excess, writtenRecordBytes(fitted.record.turns) - 1);
+    }
+  }
   const prompt = transferPrompt(input.record, input.request, { interrupted: input.interrupted });
   if (Buffer.byteLength(prompt, 'utf8') > budget) {
     throw new Error('This provider cannot accept the full conversation in one turn. Compact the conversation explicitly or choose a provider that can resume its full history.');

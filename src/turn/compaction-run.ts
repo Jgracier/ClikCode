@@ -19,7 +19,8 @@ import { topicContents } from '../search/topic-contents.js';
 import { modelsDevFiles } from '../harness/accounts/goose-discovery.js';
 import { knownVendorMeasures } from './vendor-floors.js';
 import { modelThreshold } from './context-tune.js';
-import { compactionMechanism, effectiveThreshold, nextCompactionRecord, vendorThresholdPlan, vendorTrigger, type CompactionMechanism, type CompactionRecord } from './compaction.js';
+import { COMPACTED, compactionMechanism, effectiveThreshold, nextCompactionRecord, vendorThresholdPlan, vendorTrigger, type CompactionMechanism, type CompactionRecord } from './compaction.js';
+import { finishPendingTurn } from './checkpoint.js';
 import { targetContextWindow } from './transfer.js';
 import { knownVendorCommands } from './vendor-commands.js';
 import { leavePersistentTransport, nativeAvailableCommands } from './vendor-process.js';
@@ -58,10 +59,15 @@ export async function compactByRewrite(id: string): Promise<void> {
   await leavePersistentTransport(id);
   await new ConversationStore(stateDirectory(), id).archive();
   await updateSession(id, (session) => {
-    forgetNativeThread(session);
+    if (session.pendingTurn?.automatic === COMPACTED) finishPendingTurn(session, '', new Date().toISOString());
+    markThreadForRewrite(session);
     delete session.agentThreadTurns;
-    session.compaction = nextCompactionRecord(session.compaction, session.messages?.length ?? 0, { rewrite: true });
   });
+}
+
+export function markThreadForRewrite(session: HarnessSession): void {
+  forgetNativeThread(session);
+  session.compaction = nextCompactionRecord(session.compaction, session.messages?.length ?? 0, { rewrite: true });
 }
 
 /** What a launch carries so the vendor compacts at ClikCode's threshold itself (compaction.ts

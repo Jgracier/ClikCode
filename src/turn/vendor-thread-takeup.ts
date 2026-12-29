@@ -67,7 +67,7 @@ export async function takeUp(
   const capTokens = rewrite ? Math.floor(threshold / 2) : threshold;
   const start = await startConversationThread({
     record, request, interrupted: options.interrupted, harness, model: ctx.model,
-    session,
+    session, rewrite,
     workspace: session.workspace ?? process.cwd(), environment: turnEnvironment(harness, ctx.account),
     ...(contextWindow ? { contextWindow } : {}), ...(argvBound ? { argvLimit: maxPromptArgvBytes() } : {}), capTokens,
     ...(transport === 'codex-app-server' ? { promptHeadroomBytes: CODEX_PROMPT_HEADROOM_BYTES } : {}),

@@ -34,6 +34,7 @@ import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import { turnPermissionMode } from './turn-permission.js';
 import { folderExists, missingFolderMessage } from '../runtime/machine-folder.js';
 import { movedChatMessage } from '../session/move-chat.js';
+import { isCodexContextOverflow } from '../harness/transport/codex-app-server.js';
 
 /** Options supplied by any caller of a turn. */
 export interface TurnRunOptions {
@@ -199,7 +200,15 @@ async function compactSession(state: HarnessState, session: HarnessSession, sign
     run.prompter?.activity(COMPACTED);
     return;
   }
-  const handed = await runAccountTurn(state, session, mechanism.prompt, signal, { ...run, compaction: true, automatic: COMPACTED });
+  let handed: Awaited<ReturnType<typeof runAccountTurn>>;
+  try {
+    handed = await runAccountTurn(state, session, mechanism.prompt, signal, { ...run, compaction: true, automatic: COMPACTED });
+  } catch (error) {
+    if (harness?.command !== 'codex' || signal?.aborted || !isCodexContextOverflow(error)) throw error;
+    await compactByRewrite(session.id);
+    run.prompter?.activity(COMPACTED);
+    return;
+  }
   if (handed !== 'switch') await recordCompaction(session.id);
 }
 

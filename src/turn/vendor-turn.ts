@@ -18,7 +18,7 @@ import { sessionTurnTransport } from '../harness/transport/select.js';
 import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
 import { createVendorTurnContext, type VendorTurnContext } from './vendor-turn-context.js';
 import { withMoveNote, withRoleNote } from './resource-notes.js';
-import { withCompactionNote } from './compaction-run.js';
+import { markThreadForRewrite, withCompactionNote } from './compaction-run.js';
 import { overWindow, recallBoundary } from './compaction.js';
 import { canonicalRecord } from '../session/canonical.js';
 import { transferPrompt } from './transfer.js';
@@ -66,10 +66,11 @@ async function settleThread(ctx: VendorTurnContext, returnedThrough?: number): P
   // A thread that last measured more than the model's whole window cannot go on: every turn is
   // over the limit before it starts, and the vendor compacts it again and again a little at a
   // time. It is let go, and the conversation is taken up again, fitted to the model.
-  if (session.nativeSessionId && !broken && overWindow(session.lastUsage)) {
+  if (session.nativeSessionId && !broken && !ctx.run.compaction && overWindow(session.lastUsage)) {
     lifecycle('thread.over-window', { harness: harness.command, context: session.lastUsage!.contextUsed, window: session.lastUsage!.contextWindow, thread: session.nativeSessionId });
     await closePersistentTransport(session.id);
-    forgetNativeThread(session);
+    if (harness.command === 'codex') markThreadForRewrite(session);
+    else forgetNativeThread(session);
     broken = true;
   }
   if (outcome === 'carried' || outcome === 'forgotten' || session.nativeThreadAccountId !== held || broken) await ctx.checkpoint.persistNow();

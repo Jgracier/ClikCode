@@ -6,6 +6,10 @@ describe('Codex app-server protocol mapping', () => {
     expect(codexErrorKind({ message: 'Rate limited: subscription:free-usage-exhausted', http_status_code: 429 }).errorKind).toBe('quota');
     expect(codexErrorKind({ message: 'HTTP 429 Too Many Requests', http_status_code: 429 }).errorKind).toBe('other');
   });
+  it('recognizes context overflow on a normal turn or during remote compaction', () => {
+    expect(codexErrorKind({ codexErrorInfo: 'contextWindowExceeded' }).errorKind).toBe('context-overflow');
+    expect(codexErrorKind({ message: "Error running remote compact task: Codex ran out of room in the model's context window." }).errorKind).toBe('context-overflow');
+  });
   it('preserves native ids so tool completion updates the start row', () => {
     const item = { type: 'commandExecution', id: 'tool-1', command: 'git status' };
     const call = { name: 'shell', input: { command: 'git status' } };

@@ -26,6 +26,7 @@ interface AttemptState {
   standbyOpened: boolean;
   /** A fresh native thread gets one recovery attempt per account. */
   nativeThreadRetried: boolean;
+  contextRetried?: boolean;
   /** Models this turn moved off on its account because the vendor refused them (vendor-recovery.ts). */
   modelsRefused?: number;
 }

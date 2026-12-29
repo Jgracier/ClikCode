@@ -211,6 +211,31 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(carried).toBe(long);
   });
 
+  it('bounds a compaction rewrite without changing the saved record', async () => {
+    let carried: typeof long | undefined;
+    const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (written) => { carried = written; return { nativeId: 'n' }; } };
+    const start = await startConversationThread(input({ record: long, writer, rewrite: true, contextWindow: 2_000, recordReach: { tool: 'hindsight' } }));
+    expect(start.kind).toBe('native');
+    expect(start.omitted).toBeGreaterThan(0);
+    expect(carried!.turns.length + start.omitted).toBe(long.turns.length);
+    expect(carried!.turns[0]!.user).toContain('hindsight');
+    expect(carried!.turns.at(-1)).toEqual(long.turns.at(-1));
+    expect(long.turns[0]!.user).toBe('request 0');
+  });
+
+  it('can recover with no native writer or when not even the last turn fits', async () => {
+    const fields = { record: long, rewrite: true, contextWindow: 2_000, recordReach: { tool: 'hindsight' } } as const;
+    const transfer = await startConversationThread(input(fields));
+    expect(transfer).toMatchObject({ kind: 'transfer', omitted: expect.any(Number) });
+    expect(transfer.prompt).toContain('request 19');
+    expect(transfer.prompt).not.toContain('request 0');
+    expect(failoverPromptRequest(transfer.prompt)).toBe('now run the tests');
+    const bare = await startConversationThread(input({ ...fields, capTokens: 25 }));
+    expect(bare.omitted).toBe(long.turns.length);
+    expect(bare.prompt).toContain('hindsight');
+    expect(bare.prompt).toContain('now run the tests');
+  });
+
   it('refuses an oversized transfer instead of silently dropping earlier turns', async () => {
     const huge = { ...long, turns: long.turns.map((turn) => ({ ...turn, parts: [{ type: 'text' as const, text: 'y'.repeat(8_000) }] })) };
     await expect(startConversationThread(input({ record: huge, contextWindow: 1_000_000, capTokens: 2_000 })))

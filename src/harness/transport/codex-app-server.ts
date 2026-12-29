@@ -56,7 +56,11 @@ export interface CodexAppServerTurnInput extends HarnessTurnObserver {
   extraThreadParams?: Record<string, unknown>;
 }
 
-type CodexErrorKind = 'quota' | 'auth' | 'other';
+type CodexErrorKind = 'quota' | 'auth' | 'context-overflow' | 'other';
+
+export function isCodexContextOverflow(error: unknown): boolean {
+  return asRecord(error)?.errorKind === 'context-overflow' || codexErrorKind(error).errorKind === 'context-overflow';
+}
 
 export interface CodexSession extends VendorWorkSession {
   readSubagentThread(threadId: string): Promise<import('../subagent-read.js').SubAgentRow[]>;
@@ -213,6 +217,9 @@ export function codexErrorKind(error: unknown): { errorKind: CodexErrorKind; sta
   const text = `${typeof info === 'string' ? info : JSON.stringify(info ?? '')} ${String(source.message ?? '')} ${typeof source.stderrTail === 'string' ? source.stderrTail : ''}`;
   const status = /"?http_?status_?code"?\s*[:=]\s*(\d{3})/i.exec(text)?.[1];
   const statusCode = status ? Number(status) : undefined;
+  if (/\b(?:contextWindowExceeded|context_length_exceeded|context window exceeded|ran out of room in the model's context window|exceeds? (?:the )?(?:model's )?maximum context length)\b/i.test(text)) {
+    return { errorKind: 'context-overflow', ...(statusCode ? { statusCode } : {}) };
+  }
   // HTTP 429 covers both a spent subscription and short-lived throttling.
   // Only the vendor's explicit quota wording may mark an account spent.
   if (/subscription:[\w-]*usage-exhausted|usage.?limit|quota (?:exceeded|exhausted|reached)|insufficient.?quota/i.test(text)) {
