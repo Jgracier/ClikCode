@@ -56,9 +56,16 @@ export function acpFrame(method: string, params: object): void {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
 }
 
-export function promptText(value: unknown, allowEmptyText = false): string {
+export function promptBlocks(value: unknown): Array<{ type: string; [key: string]: unknown }> {
   if (!Array.isArray(value) || !value.length) throw new AcpError(-32602, 'A prompt is required');
-  const text = value.map((block) => {
+  if (!value.every((block) => block && typeof block === 'object' && typeof block.type === 'string')) {
+    throw new AcpError(-32602, 'Invalid prompt content block');
+  }
+  return value;
+}
+
+export function promptText(value: unknown, allowEmptyText = false): string {
+  const text = promptBlocks(value).map((block) => {
     if (block?.type === 'text' && typeof block.text === 'string') return block.text;
     if (block?.type === 'resource_link' && typeof block.uri === 'string') return block.uri;
     throw new AcpError(-32602, 'This endpoint accepts text and resource links only');

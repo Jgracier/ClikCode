@@ -10,6 +10,7 @@ import { turnEnvironment } from './turn-environment.js';
 import { withWorkspaceNote } from './workspace-note.js';
 import { gooseDrivenEnvironment } from './goose-driven-account.js';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
+import { requestAcpPrompt } from '../acp/prompt.js';
 import { createCliAcpPrompt } from '../acp/cli-prompt.js';
 import { runVendorSessionAttempt } from './vendor-session-attempt.js';
 import { signInForTurn } from './vendor-sign-in.js';
@@ -90,8 +91,8 @@ export async function runAttempt(ctx: VendorTurnContext, observer: VendorObserve
       effort: turnEffort(ctx), sharedObserver: observer.sharedObserver,
       onOutputStart: () => { cliOutputStarted = true; },
       onStreamError: (error) => { streamError = error; },
-    });
-    const reply = await adapter.prompt([{ type: 'text', text: turnText }], ctx.signal);
+    }, ctx.signal);
+    const reply = await requestAcpPrompt(adapter.request, session.id, [{ type: 'text', text: turnText }]);
     if (reply.stopReason === 'cancelled') throw turnCancelledError();
     return reply.result;
   };

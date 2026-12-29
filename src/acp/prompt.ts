@@ -1,17 +1,35 @@
 import { isTurnCancelled } from '../agent/cancellation.js';
 import { AcpError, promptText } from './stdio.js';
 
-type PromptResult<T> = { stopReason: 'cancelled' } | { stopReason: 'end_turn'; result: T };
+export type PromptResult<T> = { stopReason: 'cancelled' } | { stopReason: 'end_turn'; result: T };
 
-/** A prompt lifecycle shared by local ACP adapters. In-process callers can
- * keep native callbacks for features such as compaction and steering. */
-export function createAcpPrompt<T>(execute: (text: string, signal: AbortSignal) => Promise<T>) {
+export type AcpPromptParams = {
+  sessionId: string;
+  prompt: readonly { type: string; [key: string]: unknown }[];
+};
+
+/** Send one ACP prompt. The request function is a JSON-RPC peer for native
+ * agents and the local endpoint for adapters running in the worker. */
+export function requestAcpPrompt<T>(
+  request: (method: 'session/prompt', params: AcpPromptParams) => Promise<T>,
+  sessionId: string,
+  prompt: AcpPromptParams['prompt'],
+): Promise<T> {
+  return request('session/prompt', { sessionId, prompt });
+}
+
+export function createAcpPrompt<T>(
+  sessionId: string,
+  execute: (text: string, signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
+) {
   let active: AbortController | undefined;
   return {
-    cancel(): void { active?.abort(); },
-    async prompt(content: unknown, signal?: AbortSignal): Promise<PromptResult<T>> {
+    async request(method: string, params: AcpPromptParams): Promise<PromptResult<T>> {
+      if (method !== 'session/prompt') throw new AcpError(-32601, 'Method not supported');
+      if (params.sessionId !== sessionId) throw new AcpError(-32002, 'Unknown session');
       if (active) throw new AcpError(-32600, 'Session already has an active prompt');
-      const text = promptText(content, true);
+      const text = promptText(params.prompt, true);
       active = new AbortController();
       const cancellation = signal ? AbortSignal.any([active.signal, signal]) : active.signal;
       try {

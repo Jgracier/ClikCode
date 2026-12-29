@@ -1,3 +1,4 @@
+import { requestAcpPrompt, type AcpPromptParams } from '../../acp/prompt.js';
 /** Shared Agent Client Protocol transport. Providers that publish ACP use
  * this lifecycle, stream and approval implementation instead of accumulating
  * another vendor-shaped JSON parser. */
@@ -554,7 +555,7 @@ const IMAGE_MIME: Readonly<Record<string, string>> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
 };
 
-async function acpImageBlock(path: string): Promise<Json> {
+async function acpImageBlock(path: string): Promise<{ type: 'image'; mimeType: string; data: string }> {
   const data = await readFile(path);
   return { type: 'image', mimeType: IMAGE_MIME[extname(path).toLowerCase()] ?? 'image/png', data: data.toString('base64') };
 }
@@ -1191,7 +1192,7 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
     }
     // Handshake, session, model and mode are all in place.
     markTurn('ready', { cold });
-    const blocks: Json[] = [{ type: 'text', text: input.prompt }, ...await Promise.all(images.map(acpImageBlock))];
+    const blocks: AcpPromptParams['prompt'] = [{ type: 'text', text: input.prompt }, ...await Promise.all(images.map(acpImageBlock))];
     stillRunning();
     // Taken now, not when the turn was created: a session/load above may have
     // reported the totals this turn is measured from.
@@ -1212,7 +1213,7 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
       promise.catch(quiet('harness/transport/acp-client'));
       turn.compactionSettled = { promise, done, fail };
     }
-    turn.prompt = call('session/prompt', { sessionId: turn.sessionId, prompt: blocks }, {});
+    turn.prompt = requestAcpPrompt((method, params) => call(method, params, {}), turn.sessionId!, blocks);
     let changing = Promise.resolve();
     const apply = (changes: LiveSettingsFields): void => {
       changing = changing.then(async () => {

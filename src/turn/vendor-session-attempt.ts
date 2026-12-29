@@ -23,7 +23,7 @@ import { closePersistentTransport, openStandby, persistentTransportFor, transpor
 import { isTurnCancelled, turnCancelledError } from '../agent/cancellation.js';
 import { recordLiveModelCatalog } from '../harness/accounts/model-catalog.js';
 import { turnPermissionMode } from './turn-permission.js';
-import { createAcpPrompt } from '../acp/prompt.js';
+import { createAcpPrompt, requestAcpPrompt } from '../acp/prompt.js';
 
 const ignoredOptionsSaid = new Map<string, string>();
 
@@ -86,7 +86,7 @@ export async function runVendorSessionAttempt(input: {
         ignoredOptionsSaid.set(session.id, ignored);
         diagnostic('vendor.app-server-ignores', `${harness.displayName}: ${ignored}`);
       }
-      const adapter = createAcpPrompt(async (prompt, signal) => {
+      const adapter = createAcpPrompt(session.id, async (prompt, signal) => {
         const codexInput: CodexAppServerTurnInput = {
           ...launch.input, prompt, images, signal, onSessionId,
           ...(run.compaction ? { compact: true } : {}),
@@ -94,8 +94,8 @@ export async function runVendorSessionAttempt(input: {
           onSteerReady,
         };
         return persistent ? (persistent.session as CodexSession).runTurn(codexInput) : runCodexAppServerTurn(codexInput);
-      });
-      const reply = await adapter.prompt([{ type: 'text', text: turnText }], signal);
+      }, signal);
+      const reply = await requestAcpPrompt(adapter.request, session.id, [{ type: 'text', text: turnText }]);
       if (reply.stopReason === 'cancelled') throw turnCancelledError();
       result = reply.result;
     } else {

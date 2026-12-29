@@ -7,7 +7,8 @@ import { harnessTurnTransport } from '../harness/transport/select.js';
 import type { HarnessSession } from '../session/model.js';
 import { acpActivityUpdate } from './activity.js';
 import { createCliAcpPrompt } from './cli-prompt.js';
-import { acpFrame, AcpError, promptText, serveAcp } from './stdio.js';
+import { requestAcpPrompt } from './prompt.js';
+import { acpFrame, AcpError, promptBlocks, promptText, serveAcp } from './stdio.js';
 
 /** Expose the worker's CLI adapter to ACP clients over stdin/stdout. */
 export async function runCliAcpAdapter(command: string): Promise<void> {
@@ -68,7 +69,8 @@ export async function runCliAcpAdapter(command: string): Promise<void> {
       return {};
     }
     if (session.active) throw new AcpError(-32600, 'Session already has an active prompt');
-    promptText(params.prompt);
+    const prompt = promptBlocks(params.prompt);
+    promptText(prompt);
     const active = new AbortController();
     let finish!: () => void;
     session.active = { controller: active, done: new Promise((resolve) => { finish = resolve; }) };
@@ -101,8 +103,8 @@ export async function runCliAcpAdapter(command: string): Promise<void> {
           },
           onOutputStart: () => {},
           onStreamError: (error) => { streamError = error.message; },
-        });
-        const reply = await adapter.prompt(params.prompt, active.signal);
+        }, active.signal);
+        const reply = await requestAcpPrompt(adapter.request, sessionId, prompt);
         if (reply.stopReason === 'cancelled') {
           if (native.nativeSessionId && !native.nativeSessionPreallocated) {
             await records.save(sessionId, { ...saved, used: true, nativeId: native.nativeSessionId });
