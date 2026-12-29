@@ -83,7 +83,7 @@ function unmark(args: { mark: string; cover: string }): void {
 
 /** The page's origin and path, never its query or fragment (a token rides there). Pure. */
 export function pageOf(url: string): string {
-  try { const u = new URL(url); return u.protocol === 'http:' || u.protocol === 'https:' ? `${u.origin}${u.pathname}` : u.protocol; } catch { return ''; }
+  try { const u = new URL(url); return u.protocol === 'http:' || u.protocol === 'https:' ? `${u.origin}${u.pathname}` : u.protocol; } catch { /* fallback-ok: return no address rather than expose an unparseable URL */ return ''; }
 }
 
 /** A picture of the page with every secret covered, or why there is none. */

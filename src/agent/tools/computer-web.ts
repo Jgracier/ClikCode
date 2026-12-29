@@ -2088,7 +2088,8 @@ async function act(page: Page, args: WebArgs, ctx: ToolContext, clock?: FillCloc
       const sendTo = normalizeSendTo(args.send_to);
       const sessionRoute = platforms.first('secrets');
       if (!sessionRoute) throw new Error('hand_session needs a platform that takes a browser session as a connection: sign in to one.');
-      const handed = await sessionRoute.handBrowserSession(page, integration, { ...(ctx.signal ? { signal: ctx.signal } : {}), ...(signIn ? { signIn } : {}), ...(signIn ? await profileEmail(ctx.stateDir).then((email) => email ? { email } : {}, () => ({})) : {}), ...(sendTo?.length ? { sendTo, stateDir: ctx.stateDir } : {}) });
+      const email = signIn ? await profileEmail(ctx.stateDir).catch(fallback('agent/tools/computer-web', undefined)) : undefined;
+      const handed = await sessionRoute.handBrowserSession(page, integration, { ...(ctx.signal ? { signal: ctx.signal } : {}), ...(signIn ? { signIn } : {}), ...(email ? { email } : {}), ...(sendTo?.length ? { sendTo, stateDir: ctx.stateDir } : {}) });
       return { output: scrubSecrets(handed.message), ...(handed.ok ? {} : { isError: true }) };
     }
     case 'capture_secret': {

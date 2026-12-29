@@ -18,7 +18,7 @@ export interface ChatBrowserPage {
 /** One tab as the chat lists it. The title is the page's, else the name the agent gave it, else the host. */
 export function pageCard(tab: { n: number; id: string; title?: string; name?: string; url: string }): ChatBrowserPage {
   let host = tab.url.slice(0, 80);
-  try { host = new URL(tab.url).host || host; } catch { /* an address that does not parse is shown as it is */ }
+  try { host = new URL(tab.url).host || host; } catch { /* fail-open-ok: a non-URL address is shown as it is */ }
   return { n: tab.n, id: tab.id, title: (tab.title || tab.name || host).slice(0, 80), url: tab.url, host };
 }
 

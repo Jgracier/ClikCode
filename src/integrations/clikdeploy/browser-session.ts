@@ -5,7 +5,7 @@
 
 import type { Page } from 'playwright-core';
 import { runCli } from '../../agent/computer/run-cli.js';
-import { swallowed } from '../../runtime/lifecycle-log.js';
+import { fallback, swallowed } from '../../runtime/lifecycle-log.js';
 import type { HandOptions } from '../../platform/platform.js';
 import { destinationProblem, sendToDestinations } from '../../agent/computer/secret-destinations.js';
 import { connectionState } from './connection-state.js';
@@ -58,11 +58,11 @@ export async function signInWithGoogle(page: Page, loginUrl: string | undefined,
     await page.goto(loginUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   }
   const button = page.getByRole('button', { name: GOOGLE_BUTTON }).or(page.getByRole('link', { name: GOOGLE_BUTTON })).first();
-  if (!(await button.isVisible({ timeout: 5_000 }).catch(() => false))) return `the page at ${new URL(page.url()).origin} shows no Sign in with Google button`;
+  if (!(await button.isVisible({ timeout: 5_000 }).catch(fallback('integrations/clikdeploy/browser-session', false)))) return `the page at ${new URL(page.url()).origin} shows no Sign in with Google button`;
   const before = page.url();
-  const popup = page.context().waitForEvent('page', { timeout: 8_000 }).catch(() => undefined);
+  const popup = page.context().waitForEvent('page', { timeout: 8_000 }).catch(() => undefined); // fail-open-ok: an in-place sign-in has no popup
   await button.click({ timeout: 10_000 });
-  const opened = await Promise.race([popup, page.waitForURL((url) => url.href !== before, { timeout: 8_000 }).then(() => undefined, () => undefined)]);
+  const opened = await Promise.race([popup, page.waitForURL((url) => url.href !== before, { timeout: 8_000 }).then(() => undefined, () => undefined)]); // fallback-ok: a popup sign-in need not navigate the original page
   const followed = await followPopup(page, opened ?? page, { ...(options.email ? { email: options.email } : {}), ...(options.signal ? { signal: options.signal } : {}) });
   return followed.note && /stopped at|did not finish|not recognize|could not be read|keeps coming back/.test(followed.note) ? followed.note : undefined;
 }

@@ -24,7 +24,6 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'src/tui/render/waiting.ts': 'the usage rule in the composer frame',
   'src/tui/render/status-line.ts': 'the status line\'s truecolor/ansi painter, driven by look.ts accent and stopped',
   'src/tui/prompter/paint/footer.ts': 'notices and the footer meta, not activity rows',
-  'src/tui/prompter/paint/transcript.ts': 'the account-switch notice',
 };
 
 const COLOUR = /chalk\.(?:red|green|yellow|blue|cyan|magenta|white|black|gray|grey|redBright|greenBright|yellowBright|blueBright|cyanBright|magentaBright|whiteBright|bgRed|bgGreen|bgYellow|bgBlue|bgCyan|bgMagenta|rgb|hex|bgRgb|bgHex)\b|\.ansi256\(|\.bgAnsi256\(|\.rgb\(\s*\d|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b(?![\w-])/;
