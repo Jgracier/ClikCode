@@ -44,7 +44,7 @@ describe('harness turn transports', () => {
   it('keeps native conversations on the transport that created their vendor session', () => {
     const openCode = catalog('opencode');
     expect(sessionTurnTransport(openCode, {})).toBe('acp');
-    for (const command of ['gemini', 'kiro', 'qwen', 'auggie', 'cursor']) {
+    for (const command of ['gemini', 'kiro', 'auggie', 'cursor']) {
       expect(sessionTurnTransport(catalog(command), { nativeSessionId: 'cli-thread', nativeTransport: 'structured-cli' }), command).toBe('structured-cli');
     }
     expect(sessionTurnTransport(openCode, { nativeSessionId: 'new-acp-thread', nativeTransport: 'acp' })).toBe('acp');

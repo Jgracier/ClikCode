@@ -43,7 +43,7 @@ describe('every harness that speaks claude-stream-json', () => {
 
   it('is more than just Claude, which is why the family must be mapped', () => {
     expect(family.map((harness) => harness.command).sort())
-      .toEqual(['amp', 'claude', 'gemini', 'grok', 'qwen']);
+      .toEqual(['amp', 'claude', 'gemini', 'grok']);
   });
 
   it.each(family.map((harness) => harness.command))('prints each block exactly once on %s', (command) => {

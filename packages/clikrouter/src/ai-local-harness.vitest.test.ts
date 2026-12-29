@@ -34,7 +34,7 @@ describe('local harness catalog', () => {
       'aider', 'amp', 'antigravity', 'auggie', 'claude', 'cline', 'codex',
       'command', 'copilot', 'cursor', 'dcode', 'devin', 'droid', 'gemini', 'goose',
       'grok', 'hermes', 'junie', 'kilo', 'kimi', 'kiro', 'mcode', 'openclaw',
-      'opencode', 'openhands', 'pi', 'qwen', 'vibe',
+      'opencode', 'openhands', 'pi', 'qoder', 'vibe',
     ]);
     for (const harness of AI_LOCAL_HARNESSES) {
       expect(localHarnessForCommand(harness.command)).toEqual(harness);
@@ -213,7 +213,7 @@ describe('local harness catalog', () => {
     // the test agree with whatever the catalog says, which is not a test.
     // grok, kimi, vibe and openhands were added after the previous lists
     // were written.
-    const fullThreeTier = new Set(['codex', 'claude', 'grok', 'gemini', 'cursor', 'qwen', 'droid', 'command', 'kimi', 'vibe', 'goose']);
+    const fullThreeTier = new Set(['codex', 'claude', 'grok', 'gemini', 'cursor', 'droid', 'command', 'kimi', 'vibe', 'goose']);
     const askAndAuto = new Set(['kilo', 'dcode']);
     const bypassAndAuto = new Set(['openhands']);
     // Aider has no ask (it applies edits unprompted); only --yes-always.
@@ -315,8 +315,6 @@ describe('local harness catalog', () => {
     const antigravityBypass = nativeHarnessTurnArgv(antigravity, { prompt: 'hi', permissionMode: 'bypass' });
     expect(antigravityBypass).toContain('--dangerously-skip-permissions');
 
-    expect(nativeHarnessTurnArgv(localHarnessForCommand('qwen')!, { prompt: 'hi', permissionMode: 'auto' }))
-      .toEqual(expect.arrayContaining(['--approval-mode', 'auto']));
     expect(nativeHarnessTurnArgv(localHarnessForCommand('droid')!, { prompt: 'hi', permissionMode: 'auto' }))
       .toEqual(expect.arrayContaining(['--auto', 'low']));
     expect(nativeHarnessTurnArgv(localHarnessForCommand('droid')!, { prompt: 'hi', permissionMode: 'bypass' }))
@@ -324,7 +322,6 @@ describe('local harness catalog', () => {
 
     const cases: Array<[string, string[], string[]]> = [
       ['gemini', ['--approval-mode', 'default'], ['--approval-mode', 'yolo']],
-      ['qwen', ['--approval-mode', 'default'], ['--approval-mode', 'yolo']],
       ['copilot', [], ['--allow-all']],
       ['aider', [], ['--yes-always']],
       ['kiro', [], ['--trust-all-tools']],
@@ -356,7 +353,7 @@ describe('local harness catalog', () => {
   it('hides native aliases that could contradict the normalized permission setting', () => {
     const aliases: Record<string, string[]> = {
       gemini: ['approval-mode'], opencode: ['auto-approve'],
-      qwen: ['approval-mode'], cline: ['auto-approve'], cursor: ['auto-review', 'force'], hermes: ['yolo'],
+      cline: ['auto-approve'], cursor: ['auto-review', 'force'], hermes: ['yolo'],
     };
     for (const [command, ids] of Object.entries(aliases)) {
       const harness = localHarnessForCommand(command)!;
@@ -431,7 +428,7 @@ describe('local harness catalog', () => {
     // Every catalog ACP entry uses the protocol by default; the CLI adapter
     // is retained only for a turn with unsupported input capabilities.
     expect(acp.gemini).toMatchObject({ argv: ['--acp'] });
-    for (const [command, argv] of Object.entries({ opencode: ['acp'], goose: ['acp'], qwen: ['--acp'], kiro: ['acp'], kilo: ['acp'], auggie: ['--acp'] })) {
+    for (const [command, argv] of Object.entries({ opencode: ['acp'], goose: ['acp'], qoder: ['acp'], kiro: ['acp'], kilo: ['acp'], auggie: ['--acp'] })) {
       expect(acp[command], command).toMatchObject({ argv });
       expect(localHarnessForCommand(command)!.transport, command).toBe('acp');
     }
@@ -490,7 +487,6 @@ describe('local harness catalog', () => {
   });
 
   it('declares parser borrowing instead of name-mapping it', () => {
-    expect(localHarnessForCommand('qwen')!.parser).toBe(localHarnessForCommand('claude')!.parser);
     expect(localHarnessForCommand('amp')!.parser).toBe('claude-stream-json');
     expect(localHarnessForCommand('kilo')!.parser).toBe(localHarnessForCommand('opencode')!.parser);
   });
@@ -674,7 +670,6 @@ describe('harness modes read from the installed vendors (2026-10-10)', () => {
 
   it('Command Code, Qwen, Cline and Droid carry their permission and plan modes over ACP', () => {
     expect(byCommand('command').acp).toMatchObject({ planModeId: 'plan', effortConfigId: 'effort', permissionModeIds: { ask: 'default', auto: 'auto-accept', bypass: 'bypass' } });
-    expect(byCommand('qwen').acp).toMatchObject({ planModeId: 'plan', effortConfigId: 'reasoning_effort', permissionModeIds: { ask: 'default', auto: 'auto', bypass: 'yolo' } });
     expect(byCommand('cline').acp).toMatchObject({ planModeId: 'plan', permissionModeIds: { ask: 'act', bypass: 'act' } });
     expect(byCommand('droid').acp).toMatchObject({ planModeId: 'spec', effortConfigId: 'reasoning_effort', permissionModeIds: { ask: 'normal', auto: 'auto-low', bypass: 'auto-high' } });
   });
@@ -788,7 +783,7 @@ describe('one permission declaration per harness', () => {
   });
 
   it('derives both launch paths from `permissions` and keeps the Hermes exception explicit', () => {
-    for (const command of ['claude', 'droid', 'qwen', 'cline', 'command', 'kimi']) {
+    for (const command of ['claude', 'droid', 'cline', 'command', 'kimi']) {
       const harness = localHarnessForCommand(command)!;
       expect(harness.permissions, command).toBeTruthy();
       for (const [mode, declared] of Object.entries(harness.permissions!)) {

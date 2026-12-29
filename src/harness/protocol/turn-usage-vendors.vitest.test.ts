@@ -34,15 +34,6 @@ describe('per-turn usage each vendor actually writes', () => {
     expect(streamUsage('amp', [AMP[0]!, second, AMP[1]!])).toMatchObject({ input: 10, output: 8, cacheRead: 38033, cacheWrite: 38033 });
   });
 
-  // qwen 0.24.3 against a local OpenAI-compatible stub (no model turn). The
-  // result's totals win; the assistant record gives a figure before it.
-  it('qwen: the assistant record reports live, the result has the last word', () => {
-    const assistant = '{"type":"assistant","uuid":"u1","session_id":"s1","parent_tool_use_id":null,"message":{"id":"u1","type":"message","role":"assistant","model":"stub-model","content":[{"type":"text","text":"OK"}],"stop_reason":null,"usage":{"input_tokens":1234,"output_tokens":56,"cache_read_input_tokens":1000,"total_tokens":1290}}}';
-    const result = '{"type":"result","subtype":"success","uuid":"u2","session_id":"s1","is_error":false,"duration_ms":318,"duration_api_ms":123,"num_turns":1,"result":"OK","usage":{"input_tokens":2468,"output_tokens":112,"cache_read_input_tokens":2000,"total_tokens":2580},"permission_denials":[]}';
-    expect(streamUsage('qwen', [assistant])).toMatchObject({ input: 1234, output: 56, cacheRead: 1000, totalTokens: 1290 });
-    expect(streamUsage('qwen', [assistant, result])).toMatchObject({ input: 2468, output: 112, cacheRead: 2000, totalTokens: 2580 });
-  });
-
   // goose 1.51.0, `goose run --output-format stream-json` against the stub.
   it('goose: the complete record carries its counts at the top level', () => {
     const complete = '{"type":"complete","total_tokens":1290,"input_tokens":1234,"output_tokens":56,"cache_read_input_tokens":1000,"cache_write_input_tokens":0}';

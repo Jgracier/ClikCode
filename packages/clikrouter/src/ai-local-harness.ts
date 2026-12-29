@@ -1119,27 +1119,27 @@ const CATALOG_HARNESSES: readonly AiLocalHarnessDefinition[] = [
   // --no-interactive). Everything here was already right except --model,
   // which the CLI has and this entry did not.
   { command: 'kiro', quotaProbe: true, subagents: { read: 'none', steer: 'none' }, capabilities: { childActivity: false, thinking: false, plan: false, usage: true, toolOutput: true, backgroundAgents: false, backgroundTerminals: false, workflows: false }, freePlan: { listed: true }, provider: 'kiro', displayName: 'Kiro CLI', tier: 'more', transport: 'acp', integration: 'structured', parser: 'generic-json', memoryFile: 'AGENTS.md', nativeSlashPassthrough: false, acp: { argv: ['acp'], optionPlacement: 'after', compactCommand: { prompt: '/compact', settledBy: '_kiro.dev/compaction/status' } }, modelWindowArgv: ['chat', '--list-models', '--format', 'json'], effortValues: ['low', 'medium', 'high', 'xhigh', 'max'], localAuth: ['oauth', 'vendor-cli'], loginRemoteArgv: ['login', '--license', 'free', '--use-device-flow'], loginArgv: ['login'], logoutArgv: ['logout'], statusArgv: ['whoami'], binary: 'kiro-cli', updateArgv: ['update'], authFiles: [{ path: '~/.local/share/kiro-cli/data.sqlite3', sqliteQuery: "select value from auth_kv where key in ('kirocli:social:token', 'kirocli:odic:token') order by key", sqliteCarry: "delete from auth_kv where key like 'kirocli:%'; insert into auth_kv select * from source.auth_kv where key like 'kirocli:%'" }], installer: HARNESS_INSTALLERS.kiro, modelArgvPrefix: ['--model'], effortArgvPrefix: ['--effort'], permissionModes: ['ask', 'bypass'], permissionArgv: { ask: { argv: [] }, bypass: { argv: ['--trust-all-tools'] } }, turn: { promptGuard: 'double-dash', startArgv: ['chat', '--no-interactive', '--agent-engine', 'v3', '--output-format', 'stream-json'], resumeIdPrefix: ['--resume-id'], output: 'json-lines', responseFields: ['text', 'content', 'result'] }, session: { resumeIdPrefix: ['chat', '--resume-id'], discoverArgv: ['chat', '--list-sessions', '--format', 'json'], discoverFormat: 'json' } },
-  // Sign-in (2026-10-03, real qwen 0.24 signed out): its provider menus and
-  // key/model boxes are read on ClikCode's screen; once configured it sits in
-  // its chat, which the step quits.
-  // Qwen signs in only through its own /auth screen (0.25: Qwen OAuth is
-  // discontinued, `qwen auth` removed). /auth asks plan, region -- US
-  // (Virginia) included -- key and models, and saves them in settings.json
-  // with security.auth.selectedType, so that is the one sign-in file. A bare
-  // DASHSCOPE_API_KEY is not a sign-in to Qwen: it needs the region and
-  // method from settings too, so there is no ClikCode API-key path here.
-  // Its menus are answered from the key: every endpoint /auth offers, in its
-  // own words, and the first that accepts the key picks plan and region. A
-  // QwenCloud key (sk-ws-, home.qwencloud.com) lands on Singapore; US
-  // (Virginia) refuses it, which is how a hand-picked region failed.
-  // /auth's last step, Model IDs, is answered here, never asked: Enter applies
-  // the models it pre-checks -- the plan's own list, which Coding Plan and
-  // Token Plan read from the endpoint -- and the session lists what it saved.
-  // Qwen 0.25.0 ACP, read from chunks/acpAgent (buildModesData/buildConfigOptions) and run signed in under vendor-sandbox 2026-10-10: session/new
-  // config options are mode (plan|default|auto-edit|auto|yolo = --approval-mode), model, and reasoning_effort (category thought_level; per-model: this
-  // account's model offered only none/default). ClikCode's ask/auto/bypass are default/auto/yolo; plan is the session mode `plan`.
-  // context.autoCompactThreshold (a share of the window, 0.24.3); the system-defaults file is below the user's own settings.
-  { command: 'qwen', compactThreshold: { env: 'QWEN_CODE_SYSTEM_DEFAULTS_PATH', settingsKey: 'context.autoCompactThreshold', unit: 'share' }, quotaProbe: { none: '`qwen --help` has no usage or quota command (Qwen OAuth is discontinued)' }, subagents: { read: 'frames', steer: 'none' }, capabilities: { childActivity: true, thinking: true, plan: true, usage: true, toolOutput: true, backgroundAgents: false, backgroundTerminals: false, workflows: false }, provider: 'qwen', displayName: 'Qwen Code', tier: 'more', npmPackage: '@qwen-code/qwen-code', transport: 'acp', integration: 'structured', parser: 'claude-stream-json', memoryFile: 'QWEN.md', nativeSlashPassthrough: false, customCommandDirs: ['.qwen/commands', '~/.qwen/commands'], acp: { argv: ['--acp'], probeArgv: ['--allowed-mcp-server-names', 'clikcode-probe-none'], effortConfigId: 'reasoning_effort', planModeId: 'plan' }, effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], normalizedPermissionOptionIds: ['approval-mode'], localAuth: ['vendor-cli'], binary: 'qwen', loginArgv: [], loginKeyRoutes: [{ url: 'https://dashscope-us.aliyuncs.com/compatible-mode/v1/chat/completions', choose: ['Alibaba ModelStudio', 'Standard API Key', 'US (Virginia)'] }, { url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions', choose: ['Alibaba ModelStudio', 'Standard API Key', 'Singapore'] }, { url: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', choose: ['Alibaba ModelStudio', 'Standard API Key', 'China (Beijing)'] }, { url: 'https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', choose: ['Alibaba ModelStudio', 'Standard API Key', 'China (Hong Kong)'] }, { url: 'https://coding-intl.dashscope.aliyuncs.com/v1/chat/completions', choose: ['Alibaba ModelStudio', 'Coding Plan', 'Singapore'] }, { url: 'https://coding.dashscope.aliyuncs.com/v1/chat/completions', choose: ['Alibaba ModelStudio', 'Coding Plan', 'China (Beijing)'] }, { url: 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions', choose: ['Alibaba ModelStudio', 'Token Plan', 'Singapore'] }, { url: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions', choose: ['Alibaba ModelStudio', 'Token Plan', 'China (Beijing)'] }], loginSteps: [{ when: 'Enter model IDs directly', send: '{enter}' }, { when: 'Type your message', send: '/quit{enter}' }], authFiles: [{ path: '${QWEN_HOME:-~/.qwen}/settings.json', contains: '"selectedType"' }], modelArgvPrefix: ['--model'], permissionModes: ['ask', 'bypass', 'auto'], permissions: { ask: { argv: ['--approval-mode', 'default'], acpModeId: 'default' }, bypass: { argv: ['--approval-mode', 'yolo'], acpModeId: 'yolo' }, auto: { argv: ['--approval-mode', 'auto'], acpModeId: 'auto' } }, profileEnv: 'QWEN_HOME', turn: { startArgv: ['-p', '--output-format', 'stream-json', '--include-partial-messages'], createIdPrefix: ['--session-id'], resumeIdPrefix: ['--resume'], output: 'json-lines', responseFields: ['result', 'response', 'text'] }, session: { idKind: 'uuid', createIdPrefix: ['--session-id'], resumeIdPrefix: ['--resume'], discoverArgv: ['sessions', 'list', '--json'], discoverFormat: 'json-lines' } },
+  {
+    command: 'qoder',
+    provider: 'qoder',
+    displayName: 'Qoder CLI',
+    subagents: { read: 'none', steer: 'none' },
+    capabilities: { childActivity: false, thinking: false, plan: false, usage: false, toolOutput: true, backgroundAgents: false, backgroundTerminals: false, workflows: false },
+    tier: 'more',
+    transport: 'acp',
+    integration: 'structured',
+    parser: 'text',
+    memoryFile: 'AGENTS.md',
+    nativeSlashPassthrough: false,
+    acp: { argv: ['acp'] },
+    localAuth: ['vendor-cli'],
+    binary: 'qoder',
+    npmPackage: '@qoder-ai/qodercli',
+    quotaProbe: { none: 'Qoder shows quota in its interactive status view' },
+    loginArgv: ['login'],
+    statusArgv: ['status', '--output', 'json'],
+    signInOptional: true,
+  },
   // CLINE_SESSION_BACKEND_MODE=local runs the session inside the ACP child.
   // Left on `auto`, the first prompt starts a `--cline-hub-daemon` (~200 MB,
   // its own process group) that outlives the chat, and ClikCode's sandboxed
@@ -1643,18 +1643,6 @@ export const AI_LOCAL_HARNESS_CAPABILITIES: Readonly<Record<string, AiHarnessCap
     ],
     managers: { mcp: { label: 'MCP servers', serverFiles: [{ homeRelative: ['.gemini', 'settings.json'], format: 'json', key: ['mcpServers'], dialect: 'gemini' }], listArgv: ['mcp', 'list'], manageArgv: ['mcp'] }, plugins: { label: 'Extensions', listArgv: ['extensions', 'list'], manageArgv: ['extensions'] } },
     features: ['skills', 'agents', 'extensions', 'custom commands', 'memory'],
-  },
-  qwen: {
-    options: [
-      value('approval-mode', 'Approval mode', 'Tool-call approval policy', 'permissions', ['--approval-mode'], 'enum', { values: ['plan', 'default', 'auto-edit', 'auto', 'yolo'] }),
-      value('include-directories', 'Additional directories', 'Additional roots included in context', 'context', ['--include-directories'], 'path-list'),
-      value('max-session-turns', 'Maximum turns', 'Limit model/tool turns in this run', 'safety', ['--max-session-turns'], 'number'),
-      value('max-wall-time', 'Maximum wall time', 'Wall-clock limit such as 10m', 'safety', ['--max-wall-time']),
-      value('max-tool-calls', 'Maximum tool calls', 'Cumulative tool-call limit', 'safety', ['--max-tool-calls'], 'number'),
-      flag('safe-mode', 'Safe mode', 'Disable context, hooks, extensions, skills, MCP, subagents, and memory', 'safety', ['--safe-mode']),
-    ],
-    managers: { mcp: { label: 'MCP servers', serverFiles: [{ homeRelative: ['.qwen', 'settings.json'], format: 'json', key: ['mcpServers'], dialect: 'gemini' }], listArgv: ['mcp', 'list'], manageArgv: ['mcp'] }, skills: { label: 'Skills', manageArgv: ['skills'] } },
-    features: ['skills', 'extensions', 'subagents', 'workflows', 'memory', 'plan mode'],
   },
   cline: {
     options: [

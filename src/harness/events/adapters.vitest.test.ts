@@ -99,7 +99,6 @@ describe('plain-text harness streaming', () => {
  * region during a live turn. */
 const VENDOR_SAMPLES: Readonly<Record<string, unknown>> = {
   claude: { type: 'stream_event', event: { type: 'content_block_delta', delta: { text: 'hi' } } },
-  qwen: { type: 'stream_event', event: { type: 'content_block_delta', delta: { text: 'hi' } } },
   cursor: { type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } },
   cline: { type: 'say', text: 'hi' },
   pi: { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'hi' } },

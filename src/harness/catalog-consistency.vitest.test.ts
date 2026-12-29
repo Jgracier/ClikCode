@@ -148,7 +148,7 @@ describe('every declared capability is usable', () => {
   it('derives image support from the CLI flag or from ACP, never from a name', () => {
     const byCommand = new Map(harnesses.map((h) => [h.command, h]));
     // ACP agents that advertise promptCapabilities.image (initialize, probed 2026-10-11) get real image blocks.
-    for (const command of ['claude', 'gemini', 'goose', 'cursor', 'opencode', 'kilo', 'droid', 'cline', 'qwen', 'kimi', 'devin', 'vibe']) {
+    for (const command of ['claude', 'gemini', 'goose', 'cursor', 'opencode', 'kilo', 'droid', 'cline', 'kimi', 'devin', 'vibe']) {
       expect(harnessSupportsImages(byCommand.get(command)!), command).toBe(true);
     }
     // Grok Build's initialize says image:false and it has no attach flag.
@@ -164,7 +164,7 @@ describe('every declared capability is usable', () => {
       expect(Boolean(h.acp?.planModeId) || Boolean(option?.argv?.length), `${h.command}: planMode with no planModeId and no CLI option argv`).toBe(true);
     }
     // A harness whose preferred transport is ACP and whose plan mode exists there must name the session mode.
-    for (const command of ['cursor', 'kimi', 'droid', 'cline', 'command', 'devin', 'qwen', 'junie', 'opencode', 'kilo', 'claude']) {
+    for (const command of ['cursor', 'kimi', 'droid', 'cline', 'command', 'devin', 'junie', 'opencode', 'kilo', 'claude']) {
       expect(harnesses.find((h) => h.command === command)?.acp?.planModeId, command).toBeTruthy();
     }
   });

@@ -20,8 +20,6 @@ describe('an ACP agent started only to be asked something', () => {
       const argv = await acpProbeArgv(copilot, { nativeProfile: { env: 'COPILOT_HOME', path: profile } }, join(root, 'home'));
       expect(argv).toEqual(['--disable-mcp-server', 'context7', '--disable-mcp-server', 'robinhood-trading']);
       expect(await acpProbeArgv(copilot, undefined, join(root, 'empty-home'))).toEqual([]);
-      const qwen = allLocalHarnesses().find((item) => item.command === 'qwen')!;
-      expect(await acpProbeArgv(qwen, undefined, join(root, 'home'))).toEqual(['--allowed-mcp-server-names', 'clikcode-probe-none']);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

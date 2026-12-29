@@ -25,7 +25,7 @@ main agent asking it to message the sub-agent), `none`.
 | claude | yes (V: `Task`/`Agent` tool, `--agents`, `claude agents`) | yes (V: `parent_tool_use_id`, conformance fixture) | V: SDK `getSubagentMessages(sessionId, agentId)`; on disk `<profile>/projects/<dir>/<sessionId>/subagents/agent-<agentId>.jsonl` | no direct call (V: model tool `SendMessage{to:agentId}` only). Relay through the main agent works in principle; addressing by `SDKUserMessage.parent_tool_use_id` unverified | `transcript` / `relay` |
 | codex | yes (V: probe, `spawn_agent`, multi-agent v2) | yes (V: probe, `subAgentActivity{agentThreadId}` and `collabAgentToolCall` arrive on the parent's connection; child `turn/completed` too) | V (probe): `thread/read {threadId, includeTurns}` returns the child, `parentThreadId` set, its `agentMessage` item present | **no** (V, probe): `turn/start` on the child is refused: `direct app-server input is not allowed for multi-agent v2 sub-agents`. `turn/steer` not tried; the server's message covers direct input | `thread` / `none` |
 | cursor | yes (V: `subagent_spawned` with `subagentSessionId`, acp-client.ts) | yes (V: frames with parent keys) | live frames only (V). Reading the session by id: unknown | unknown: whether `session/prompt` to `subagentSessionId` steers was never tried | `frames` / `none` |
-| qwen | yes (V: `--max-subagent-depth` in `qwen --help`) | yes (V: conformance fixture, `parent_tool_use_id`) | live frames only | unknown | `frames` / `none` |
+| qoder | unknown | unknown | unknown | unknown | `none` / `none` |
 | amp | yes (C: Amp docs describe sub-agents) | yes (V: conformance fixture) | live frames, async rows stay active until `subagent_finished` | no direct child steer | `frames` / `none` |
 | grok | yes (V: `--agents`, `--no-subagents`, `Agent Dashboard` in `grok --help`) | no (V: counts at most) | the dashboard lists sub-agents as sessions (V: help text); no client route known | unknown | `none` / `none` |
 | copilot | yes (V: `--fleet` in `copilot --help`) | no | unknown | unknown | `none` / `none` |
@@ -74,7 +74,7 @@ Verified by unit tests and, for the terminal, by the pty scenario
 with Right, the read-only line, back with Left.
 
 - Terminal, live turn, any harness with `read !== 'none'` (claude, codex,
-  cursor, qwen, amp): open, watch the live frames (Claude: the transcript on
+  cursor, amp): open, watch the live frames (Claude: the transcript on
   disk when it is found), switch siblings, go back.
 - Vendor steer: Claude Code only, as a relay through the main agent. Not exercised
   against a real Claude Code (no quota-spending probe was made); the

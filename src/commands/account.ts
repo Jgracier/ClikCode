@@ -563,10 +563,10 @@ export async function checkAccountStatus(labelOrId: string): Promise<{ account: 
 export function nativeStatusSignedIn(nativeStatus: string): boolean | undefined {
   try {
     const parsed = JSON.parse(nativeStatus) as {
-      loggedIn?: unknown; isAuthenticated?: unknown; planName?: unknown; amountRemaining?: unknown;
+      loggedIn?: unknown; logged_in?: unknown; isAuthenticated?: unknown; planName?: unknown; amountRemaining?: unknown;
     };
-    if (parsed.loggedIn === true || parsed.isAuthenticated === true) return true;
-    if (parsed.loggedIn === false || parsed.isAuthenticated === false) return false;
+    if (parsed.loggedIn === true || parsed.logged_in === true || parsed.isAuthenticated === true) return true;
+    if (parsed.loggedIn === false || parsed.logged_in === false || parsed.isAuthenticated === false) return false;
     // Auggie's `account status --json` is a credit report with no loggedIn
     // field; receiving it at all means the account answered while signed in.
     if (typeof parsed.planName === 'string' || 'amountRemaining' in parsed) return true;

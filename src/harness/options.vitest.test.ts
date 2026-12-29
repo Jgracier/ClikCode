@@ -87,8 +87,8 @@ describe('a setting a ClikCode command owns is not also a raw vendor row', () =>
     // and its twelve vendor rows.
     const all = harnesses.flatMap((h) => optionsOf(h));
     const kept = harnesses.flatMap((h) => vendorFacingOptions(optionsOf(h)));
-    expect(all.length - kept.length, 'the duplicate count changed; re-check the registry').toBe(88);
-    expect(kept.length).toBe(205);
+    expect(all.length - kept.length, 'the duplicate count changed; re-check the registry').toBe(84);
+    expect(kept.length).toBe(201);
     const emptied = harnesses.filter((h) => optionsOf(h).length > 0 && vendorFacingOptions(optionsOf(h)).length === 0);
     // These ACP-only agents expose no vendor-specific option yet. Their
     // model and effort controls still work through the common picker.
@@ -155,7 +155,7 @@ describe('every option is reachable, by exactly one route', () => {
     const byAddDir = harnesses.filter((h) => optionsOf(h).some((o) => o.id === 'add-dir'));
     const byInclude = harnesses.filter((h) => optionsOf(h).some((o) => o.id === 'include-directories'));
     expect(byAddDir.length).toBeGreaterThan(0);
-    expect(byInclude.map((h) => h.command)).toEqual(['gemini', 'qwen']);
+    expect(byInclude.map((h) => h.command)).toEqual(['gemini']);
     for (const harness of [...byAddDir, ...byInclude]) {
       expect(optionsOf(harness).some((o) => ids.includes(o.id)), `${harness.command} is unreachable from /add-dir`).toBe(true);
     }
@@ -212,7 +212,7 @@ describe('asking for a control by any of its spellings finds the right option', 
   });
 
   it('reaches Gemini and Qwen through the id the others use', () => {
-    for (const command of ['gemini', 'qwen']) {
+    for (const command of ['gemini']) {
       const harness = harnesses.find((h) => h.command === command)!;
       expect(resolve(harness, 'add-dir')?.id).toBe('include-directories');
     }

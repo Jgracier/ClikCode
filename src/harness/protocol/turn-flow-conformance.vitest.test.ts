@@ -425,7 +425,7 @@ const PROOFS: Readonly<Record<string, readonly string[]>> = {
   pi: ['pi-json'],
   droid: ['acp-plain'],
   kiro: ['acp-plain', 'acp-usage-kiro'],
-  qwen: ['acp-qwen'],
+  qoder: ['acp-plain'],
   cline: ['acp-plain', 'acp-usage-update'],
   kilo: ['acp-plain', 'acp-usage-update'],
   cursor: ['acp-cursor'],

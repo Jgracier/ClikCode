@@ -36,6 +36,7 @@ export const MODEL_OWNER_NAMES: Readonly<Record<string, readonly string[]>> = {
   droid: ['factory', 'Factory Droid'],
   kiro: ['kiro-cli', 'Kiro CLI'],
   qwen: ['Qwen Code'],
+  qoder: ['Qoder CLI'],
   cline: ['Cline CLI'],
   kilo: ['kilo-code', 'Kilo Code CLI'],
   cursor: ['cursor-agent', 'Cursor Agent'],

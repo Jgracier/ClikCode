@@ -1570,88 +1570,51 @@
    ]
   }
  },
- "qwen": {
+ "qoder": {
   "ask": {
    "acp": {
     "argv": [
-     "--acp"
+     "acp"
     ],
-    "binary": "qwen",
+    "binary": "qoder",
     "env": {},
     "modeArgv": [
-     "--acp"
+     "acp"
     ],
     "optionArgv": [],
     "optionPlacement": "before"
    },
-   "ids": "default",
-   "turn": [
-    "-p",
-    "--output-format",
-    "stream-json",
-    "--include-partial-messages",
-    "--approval-mode",
-    "default",
-    "hi"
-   ]
+   "turn": null
   },
   "auto": {
    "acp": {
     "argv": [
-     "--approval-mode",
-     "auto",
-     "--acp"
+     "acp"
     ],
-    "binary": "qwen",
+    "binary": "qoder",
     "env": {},
     "modeArgv": [
-     "--acp"
+     "acp"
     ],
-    "optionArgv": [
-     "--approval-mode",
-     "auto"
-    ],
+    "optionArgv": [],
     "optionPlacement": "before"
    },
-   "ids": "auto",
-   "turn": [
-    "-p",
-    "--output-format",
-    "stream-json",
-    "--include-partial-messages",
-    "--approval-mode",
-    "auto",
-    "hi"
-   ]
+   "turn": null
   },
   "bypass": {
    "acp": {
     "argv": [
-     "--approval-mode",
-     "yolo",
-     "--acp"
+     "acp"
     ],
-    "binary": "qwen",
+    "binary": "qoder",
     "env": {},
     "modeArgv": [
-     "--acp"
+     "acp"
     ],
-    "optionArgv": [
-     "--approval-mode",
-     "yolo"
-    ],
+    "optionArgv": [],
     "optionPlacement": "before"
    },
-   "ids": "yolo",
-   "turn": [
-    "-p",
-    "--output-format",
-    "stream-json",
-    "--include-partial-messages",
-    "--approval-mode",
-    "yolo",
-    "hi"
-   ]
+   "turn": null
   }
  },
  "vibe": {
