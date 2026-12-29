@@ -51,7 +51,7 @@ export async function runVendorCliAttempt(input: {
   images: string[];
   signal?: AbortSignal;
   run: TurnRunOptions;
-  checkpoint: DurableTurnCheckpoint;
+  checkpoint: Pick<DurableTurnCheckpoint, 'persistNow' | 'touch' | 'response'>;
   effort?: string;
   sharedObserver: HarnessTurnObserver;
   onOutputStart: () => void;

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkToolRule, computerToolNames, COMPUTER_TOOLS, filterRequest, filterResponse, toolAllowed } from './tool-fittings.js';
 import { computerMcpHandler } from './computer-mcp.js';
 import { agentArgs, systemPromptPlacement } from './run.js';
-import { checkCaptchaVoters, GATEWAY_VOTERS, gatewayVoterNames, parseVoterList } from '../computer/captcha-model.js';
+import { checkCaptchaVoters, gatewayVoterNames, parseVoterList } from '../computer/captcha-model.js';
 import { computerTunable, setComputerTunable } from '../computer/settings.js';
 import { registerComputerAbilities } from '../../cli/register-computer-ops.js';
 
@@ -103,11 +103,13 @@ describe('captcha voters option', () => {
     expect(parseVoterList('none')).toEqual([]);
     expect(() => parseVoterList('good,bad name')).toThrow(/"bad name"/);
   });
-  it('the option (env) wins over the setting, the setting over the roster', async () => {
+  it('the option (env) wins over the setting when the catalog is unavailable', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'voters-'));
     vi.stubEnv('CLIKCODE_CAPTCHA_GATEWAY_VOTERS', undefined as unknown as string);
     delete process.env.CLIKCODE_CAPTCHA_GATEWAY_VOTERS;
-    expect(await gatewayVoterNames(dir)).toEqual({ names: [...GATEWAY_VOTERS], from: 'default' });
+    const catalog = await import('../../gateway/models.js');
+    vi.spyOn(catalog, 'gatewayModels').mockRejectedValue(new Error('catalog unavailable'));
+    expect(await gatewayVoterNames(dir)).toEqual({ names: [], from: 'default' });
     expect(await setComputerTunable(dir, 'captchaVoters', 'm1,m2')).toBe('m1,m2');
     expect(await computerTunable(dir, 'captchaVoters')).toBe('m1,m2');
     expect(await gatewayVoterNames(dir)).toEqual({ names: ['m1', 'm2'], from: 'setting' });

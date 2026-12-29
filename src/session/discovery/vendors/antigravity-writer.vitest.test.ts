@@ -156,10 +156,12 @@ describe('antigravity thread writer', () => {
         .toEqual([{ cascade_id: written!.nativeId, trajectory_type: 4, source: 17 }]);
       expect(db.prepare('SELECT idx, step_type, status FROM steps ORDER BY idx').all().map((row) => row.step_type))
         .toEqual([14, 15, 132, 15, 14, 15, 132, 15]);
+      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
     } finally {
       db.close();
     }
 
+    expect(await writer.versionOk({ ...ctx, version: '1.6.5' })).toBe(true);
     expect(await writer.versionOk({ ...ctx, version: '1.3.0' })).toBe(false);
     expect(await writer.versionOk({ ...ctx, version: undefined })).toBe(false);
   });

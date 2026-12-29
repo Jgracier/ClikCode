@@ -350,9 +350,9 @@ const cursorJson = cliFixture('cursor-stream-json', 'cursor-agent stream-json', 
 /** agy `--output-format stream-json` (verified against agy 1.2.7 in tools.ts). */
 const antigravityJson = cliFixture('antigravity', 'antigravity stream-json', { command: 'antigravity', parser: 'antigravity' }, [
   { event: 'step_update', step_update: { step_type: 'tool', step_index: 1, state: 'ACTIVE', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'ls' } } } },
-  { event: 'step_update', step_update: { step_type: 'tool', step_index: 1, state: 'DONE', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'ls' } } } },
+  { event: 'step_update', step_update: { step_type: 'tool', step_index: 1, state: 'DONE', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'ls' }, output: 'notes.txt' } } },
   { event: 'result', result: { status: 'SUCCESS', response: 'Done.', usage: { input_tokens: 100, output_tokens: 20 } } },
-], { expected: caps(false, false, false, true, false) });
+], { expected: caps(false, false, false, true, true) });
 
 /** The shape-matching reader every generic-json harness is read by: the
  * answer and the usage, nothing more (OpenClaw's one `final` envelope). The
@@ -421,7 +421,7 @@ const PROOFS: Readonly<Record<string, readonly string[]>> = {
   aider: ['aider'],
   goose: ['acp-plain', 'acp-usage-update'],
   amp: ['claude-stream-json'],
-  antigravity: ['acp-plain', 'acp-usage-quota'],
+  antigravity: ['antigravity'],
   pi: ['pi-json'],
   droid: ['acp-plain'],
   kiro: ['acp-plain', 'acp-usage-kiro'],

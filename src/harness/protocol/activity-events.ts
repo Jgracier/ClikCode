@@ -384,7 +384,8 @@ function singleActivityEvent(harness: AiLocalHarnessDefinition, value: JsonRecor
       // every tool row to a bare "run_command" with no sign of what ran --
       // and it also cost the classifier its best signal, since a command is
       // what tells a nameless tool apart from a read.
-      const parameters = asRecord(asRecord(step.tool_info)?.parameters);
+      const info = asRecord(step.tool_info);
+      const parameters = asRecord(info?.parameters);
       // step_index is this harness's tool-call identity, and it is on every
       // update for the step. Without it an ACTIVE update and the DONE that
       // follows look like two unrelated events: the TUI appends a detached
@@ -397,6 +398,7 @@ function singleActivityEvent(harness: AiLocalHarnessDefinition, value: JsonRecor
         kind: /error|fail/i.test(state) ? 'tool-error' : state === 'DONE' ? 'tool-done' : 'tool-start',
         ...toolFacts(name, parameters, harness.command),
         ...(typeof stepIndex === 'number' ? { id: `step-${stepIndex}` } : {}),
+        ...(typeof info?.output === 'string' ? activityOutput(info.output) : {}),
       };
     }
   }

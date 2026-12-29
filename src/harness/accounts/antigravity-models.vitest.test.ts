@@ -59,7 +59,7 @@ afterEach(() => {
 
 describe('Antigravity model discovery after the ACP migration', () => {
   it('uses the full native inventory with the account profile, without a metadata session', async () => {
-    const account = { models: models.slice(0, 3), nativeProfile: { env: 'HOME', path: join(process.env.HOME!, 'agy-profile') } } as AiHarnessAccount;
+    const account = { models: ['retired-model'], nativeProfile: { env: 'HOME', path: join(process.env.HOME!, 'agy-profile') } } as AiHarnessAccount;
     expect((await nativeModelCatalog(harness, account)).models).toEqual(models);
     expect(capture).toHaveBeenCalledWith(harness, ['models'], expect.objectContaining({ HOME: account.nativeProfile!.path }));
     expect(queryAcp).not.toHaveBeenCalled();
@@ -81,7 +81,7 @@ describe('Antigravity model discovery after the ACP migration', () => {
     expect(queryAcp).not.toHaveBeenCalled();
   });
 
-  it('expires a native server list while ACP is the turn transport', async () => {
+  it('expires the native server list', async () => {
     const start = Date.now();
     vi.spyOn(Date, 'now').mockReturnValue(start);
     await nativeModelCatalog(harness);

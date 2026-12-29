@@ -14,7 +14,7 @@ import { takeUp } from './vendor-thread-takeup.js';
 import { forgetNativeThread, restoreNativeThread } from '../session/native-thread.js';
 import { nativeThreadCoverage, nativeThreadHoldsConversation } from './native-thread-continuity.js';
 import { StoreBehindError } from '../session/store-evidence.js';
-import { sessionTurnTransport } from '../harness/transport/select.js';
+import { harnessTurnTransport, sessionTurnTransport, transportCanResume } from '../harness/transport/select.js';
 import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
 import { createVendorTurnContext, type VendorTurnContext } from './vendor-turn-context.js';
 import { withMoveNote, withRoleNote } from './resource-notes.js';
@@ -62,6 +62,13 @@ async function settleThread(ctx: VendorTurnContext, returnedThrough?: number): P
         broken = true;
       }
     }
+  }
+  const transport = harnessTurnTransport(harness);
+  if (session.nativeSessionId && !transportCanResume(harness, session, transport)) {
+    lifecycle('thread.transport-moved', { harness: harness.command, from: session.nativeTransport, to: transport });
+    await closePersistentTransport(session.id);
+    markThreadForRewrite(session);
+    broken = true;
   }
   // A thread that last measured more than the model's whole window cannot go on: every turn is
   // over the limit before it starts, and the vendor compacts it again and again a little at a

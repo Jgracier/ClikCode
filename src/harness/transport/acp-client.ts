@@ -1,7 +1,6 @@
-/** Shared Agent Client Protocol transport. Providers that publish ACP can use
- * this one lifecycle/stream/approval implementation instead of accumulating
- * another vendor-shaped JSON parser. The existing CLI adapter remains the
- * compatibility fallback for products without ACP. */
+/** Shared Agent Client Protocol transport. Providers that publish ACP use
+ * this lifecycle, stream and approval implementation instead of accumulating
+ * another vendor-shaped JSON parser. */
 import { readFile } from 'node:fs/promises';
 import { silentRefusalReason } from './silent-refusal.js';
 import { extname } from 'node:path';
@@ -165,7 +164,7 @@ export interface AcpTurnInput extends HarnessTurnObserver {
   plansListModels?: boolean;
   /** Local image paths, sent as ACP image blocks when the agent advertises
    * `promptCapabilities.image`. Otherwise the turn fails before the prompt
-   * with `acpUnsupportedImages` so the caller can use its image-capable CLI. */
+   * with `acpUnsupportedImages`. */
   images?: readonly string[];
   /** Catalog-driven ACP mode argv (harnessAcpLaunch().modeArgv). When given,
    * no model/effort/permission flags are derived locally: pass them as
@@ -997,8 +996,7 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
     // and effort can only be selected over the protocol.
     const modelRequiresProtocol = input.acp?.inheritCliOptions === false;
     // "medium" is ClikCode's generic initial value. Agents without an ACP
-    // effort control should use their own default instead of sending every
-    // ordinary turn through the CLI fallback.
+    // effort control should use their own default for ordinary turns.
     const effortRequiresProtocol = modelRequiresProtocol && input.effort !== 'medium';
     if (!live.capabilities) {
       const initialized = await waitOnStart(peer.request('initialize', {

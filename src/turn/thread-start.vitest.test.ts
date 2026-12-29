@@ -72,6 +72,14 @@ describe('startConversationThread', () => {
     expect(reasons[0]).toContain('2.0.0');
   });
 
+  it('carries history without invoking a writer for a retired session store', async () => {
+    const { writer, seen } = fakeWriter();
+    writer.transport = 'structured-cli';
+    const start = await startConversationThread(input({ writer, acceptsTransport: (transport) => transport === 'acp' }));
+    expect(start).toMatchObject({ kind: 'transfer', prompt: expect.stringContaining('rename the parser') });
+    expect(seen).toEqual([]);
+  });
+
   it('transfers when the writer declines or fails', async () => {
     for (const result of ['none', 'throw'] as const) {
       const { writer, seen } = fakeWriter({ result });

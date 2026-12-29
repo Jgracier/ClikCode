@@ -220,6 +220,7 @@ async function catalogFingerprint(harness: AiLocalHarnessDefinition, account?: A
     transport: harness.transport,
     acp: harness.acp && { binary: harness.acp.binary, argv: harness.acp.argv, listsModels: harness.acp.listsModels },
     modelDiscoveryArgv: harness.modelDiscoveryArgv,
+    modelDiscoveryAuthoritative: harness.modelDiscoveryAuthoritative,
     liveModelList: listsModelsLive(harness),
   });
   // Not the account's own model list: discovery writes its answer there
@@ -748,7 +749,6 @@ async function nativeModelCatalogUncached(
 ): Promise<ModelCatalogResult> {
   const d: DiscoveryState = { models: new Set(account?.models ?? []) };
   const { models } = d;
-  const addDiscoveredModels = (raw: string): void => { for (const model of discoveredModelsFrom(raw)) models.add(model); };
   const profileRoot = catalogProfileRoot(harness, account);
   const context: DiscoveryContext = { harness, account, profileRoot, liveListed, state: d };
   // Every vendor run below sits behind the background gate on its own; asked
@@ -787,7 +787,11 @@ async function nativeModelCatalogUncached(
       const printed = await vendorCommandText({ gate: harness, argv: harness.modelDiscoveryArgv, environment, deadlineMs: PROBE_DEADLINE_MS });
       // A vendor whose list is not plain ids declares how to read it.
       if (harness.modelListFormat) await PRINTED_MODEL_LIST[harness.modelListFormat](context, printed);
-      else addDiscoveredModels(printed);
+      else {
+        const listed = discoveredModelsFrom(printed);
+        if (listed.length && harness.modelDiscoveryAuthoritative) models.clear();
+        listed.forEach((model) => models.add(model));
+      }
     } catch (error) { /* Keep configured/account models and the custom-ID option available. */ swallowed('harness/accounts/model-catalog', error); }
   }
   // Windows already read are kept: a live session's list reports none, and

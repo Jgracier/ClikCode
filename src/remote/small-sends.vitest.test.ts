@@ -48,7 +48,7 @@ beforeAll(async () => {
   process.env.PATH = `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`;
   process.env.FAKE_SSH_ROOT = root;
   prod = host(root, 'prod', { env: {
-    CLIKCODE_OWN_SCOPE: '0', FAKE_FAMILY: 'claude', FAKE_STATE: join(root, 'turns'),
+    CLIKCODE_OWN_SCOPE: '0', TMPDIR: process.platform === 'win32' ? tmpdir() : '/tmp', FAKE_FAMILY: 'claude', FAKE_STATE: join(root, 'turns'),
     FAKE_TURNS: JSON.stringify([1, 2, 3, 4, 5, 6].map((turn) => ({ blocks: [`Answer ${turn} from prod.`] }))),
   } });
   copyFileSync(join(FAKES, 'fake-grok.mjs'), join(prod.bin, 'grok'));
@@ -110,31 +110,38 @@ const shown = (events: IdeEvent[]): HarnessSession | undefined => {
 
 describe.skipIf(!built)('a chat on another machine, over the real bridge', () => {
   it('is sent whole on opening, and per prompt only the prompt and its answer', async () => {
+    const sessionId = randomUUID();
     const messages = history();
     const transcript = JSON.stringify(messages).length;
     await onProd(async () => {
       const { writeState } = await import('../session/state/write.js');
       await writeState({
         sessions: [{
-          id: 'big-1', conversationId: 'big-1', route: 'local', accountId: null, provider: null, model: null,
-          effort: 'high', permissionMode: 'ask', createdAt: now, updatedAt: now, status: 'active', name: 'Long chat', workspace: prod.home, messages,
+          id: sessionId, conversationId: sessionId, route: 'local', accountId: 'account', provider: 'xai', nativeHarness: 'grok', model: null,
+          nativeSessionId: 'fixture-native-thread', nativeThreadAccountId: 'account',
+          effort: 'medium', permissionMode: 'ask', createdAt: now, updatedAt: now, status: 'active', name: 'Long chat', workspace: prod.home, messages,
         } as unknown as HarnessSession],
-        accounts: [], invocations: [], providerSettings: {}, globalSettings: { effort: 'medium', permissionMode: 'ask' },
+        accounts: [{ id: 'account', provider: 'xai', label: 'test', authKind: 'vendor-cli', credentialRef: 'native:grok', models: [], status: 'ready', createdAt: now, updatedAt: now }], invocations: [], providerSettings: {}, globalSettings: { effort: 'medium', permissionMode: 'ask' },
       } as unknown as HarnessState);
     });
 
     // Today's client, which names no feature: every event whole.
     const old = counted();
     await old.bridge.connected();
-    await old.bridge.request({ type: 'open', mode: 'resume', sessionId: 'big-1' });
+    await old.bridge.request({ type: 'open', mode: 'resume', sessionId });
     const oldTurn = await prompt(old, 'first, the old way');
+    const error = old.events.findLast((event) => event.type === 'notice' && event.level === 'error');
+    expect(error).toBeUndefined();
+    const failure = old.events.findLast((event) => event.type === 'worker' && (event.event.type === 'turn-error' || event.event.type === 'submit-rejected'));
+    expect(failure).toBeUndefined();
+    expect(shown(old.events)?.messages?.at(-1)?.content.trim()).toBe('Answer 1 from prod.');
     old.bridge.close();
 
     const chat = counted();
     await chat.bridge.connected();
     const beforeOpen = chat.bytes();
     const wireBefore = chat.wire();
-    await chat.bridge.request(remoteResume('big-1'));
+    await chat.bridge.request(remoteResume(sessionId));
     const opened = chat.bytes() - beforeOpen;
     const openedOnWire = chat.wire() - wireBefore;
     expect(shown(chat.events)?.messages).toHaveLength(202);

@@ -291,7 +291,11 @@ export function registerClikCodeCommands(program: Command, config: Conf): void {
     .option('--clear', 'Remove the notice with this --key (send when the condition ends)')
     .addHelpText('after', '\nExamples:\n  clikcode notify --key clikdeploy-unlock --title "ClikDeploy writes held" --url https://example.com/unlock "Renew the authenticator unlock to let queued writes through."\n  clikcode notify --clear --key clikdeploy-unlock\n\nExit 0 once recorded, even with no desktop. --json prints {"delivered":"desktop"|"desk"|"deduped","key":...}; with --clear, {"cleared":true|false,"key":...}.')
     .action(async (message: string[], options: { key?: string; title?: string; url?: string; clear?: boolean }) => (await import('../commands/notify.js')).notifyCommand(message ?? [], options));
-  const acp = program.command('acp').description('Add an Agent Client Protocol harness the catalog does not ship');
+  const acp = program.command('acp').description('Serve or register Agent Client Protocol harnesses');
+  acp.command('serve').description('Expose ClikCode as an ACP agent over stdio')
+    .action(async () => (await import('../acp/clikcode-agent.js')).runClikCodeAcp(config));
+  acp.command('adapt <harness>').description('Expose a noninteractive CLI harness as an ACP agent')
+    .action(async (harness: string) => (await import('../acp/cli-adapter.js')).runCliAcpAdapter(harness));
   acp.command('list').description('List harnesses added on this machine').action(later(acpCommands, 'acpList'));
   acp.command('add <command> <binary> [argv...]')
     .description('Register an ACP executable. Arguments after the binary are its ACP flags, for example -- --stdio')

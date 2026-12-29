@@ -1,5 +1,5 @@
 /** Cursor Agent: a conversation written as Cursor's own ACP session
- * (NativeThreadWriter). REGISTERED BUT DISABLED -- see cursorThreadWriter.
+ * (NativeThreadWriter).
  *
  * The layout is the one cursor-agent 2026.09.26-dd393fe writes itself, read
  * from real stores. An ACP session (`cursor-agent acp`, what ClikCode drives)
@@ -46,7 +46,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { CanonicalRecord, CanonicalToolCall } from '../../canonical.js';
 import type { NativeSessionEnvironment, NativeSessionFile, NativeSessionStore, NativeThreadWriter, NativeThreadWritten } from '../stores.js';
 import {
@@ -61,7 +61,7 @@ export const CURSOR_WRITER_TESTED_VERSIONS: readonly string[] = ['2026.09.26-dd3
 
 /** Where `cursor-agent acp` keeps its sessions under `environment`. */
 export function cursorAcpSessionsRoot(environment: NativeSessionEnvironment): string {
-  const config = environment.XDG_CONFIG_HOME?.trim();
+  const config = (environment.XDG_CONFIG_HOME ?? process.env.XDG_CONFIG_HOME)?.trim();
   if (config) return join(config, 'cursor', 'acp-sessions');
   return join(environment.HOME?.trim() || homedir(), '.cursor', 'acp-sessions');
 }
@@ -345,23 +345,13 @@ export async function writeCursorStore(root: string, store: CursorStore): Promis
   }
 }
 
-/** The ACP sessions root of the taking-over account, only when its
- *  environment places one that is not the user's own: an unprofiled write
- *  would land in their own Cursor history. */
-function profileRoot(environment: NativeSessionEnvironment): string | undefined {
-  if (!environment.XDG_CONFIG_HOME?.trim() && !environment.HOME?.trim()) return undefined;
-  const root = resolve(cursorAcpSessionsRoot(environment));
-  if (!isAbsolute(root)) return undefined;
-  const own = [join(homedir(), '.cursor', 'acp-sessions'), join(homedir(), '.config', 'cursor', 'acp-sessions')].map((path) => resolve(path));
-  return own.includes(root) ? undefined : root;
-}
-
 export const cursorThreadWriter: NativeThreadWriter = {
   testedVersions: CURSOR_WRITER_TESTED_VERSIONS,
   versionOk: (context) => CURSOR_WRITER_TESTED_VERSIONS.includes(context.version ?? ''),
   async write(record, context): Promise<NativeThreadWritten | undefined> {
-    const root = profileRoot(context.environment);
-    if (!root || !record.turns.length) return undefined;
+    if (!record.turns.length) return undefined;
+    const root = cursorAcpSessionsRoot(context.environment);
+    if (!isAbsolute(root)) return undefined;
     const agentId = randomUUID();
     const store = cursorStore(record, { agentId, workspace: context.workspace, startMs: Date.now() });
     if (store.blobs.length < 3) return undefined;

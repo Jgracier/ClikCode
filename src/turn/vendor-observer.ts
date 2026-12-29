@@ -146,7 +146,8 @@ export function createVendorObserver(ctx: VendorTurnContext) {
    * unless ACP and the CLI share its store and it is tied to neither. */
   const keepTransport = (transport: VendorTransport | undefined): void => {
     if (harness.acp?.sharedSessions) return;
-    if (transport === 'acp' || transport === 'structured-cli' || transport === 'text-cli') session.nativeTransport ??= transport;
+    if (transport === 'acp') session.nativeTransport ??= transport;
+    if (transport === 'acp-cli') session.nativeTransport ??= harness.turn?.output === 'text' ? 'text-cli' : 'structured-cli';
   };
   const onSessionId = async (nativeSessionId: string): Promise<void> => {
     if (session.nativeSessionId === nativeSessionId && !session.nativeSessionPreallocated) return;

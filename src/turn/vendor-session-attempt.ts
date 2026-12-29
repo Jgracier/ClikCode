@@ -1,12 +1,10 @@
-/** One ACP or app-server attempt, with a CLI fallback where the vendor permits it. */
-import { refreshAcpAgent } from '../harness/transport/native/install.js';
-import { clearNativeHarnessInspectionCache } from '../harness/transport/native/inspect.js';
-import { diagnostic, lifecycle, quiet } from '../runtime/lifecycle-log.js';
+/** One attempt on the selected persistent transport. */
+import { diagnostic, quiet } from '../runtime/lifecycle-log.js';
 import type { AiHarnessAccount, AiHarnessPermissionMode, AiLocalHarnessDefinition } from '../harness/definition.js';
 import type { LiveSettings } from './live-settings.js';
 import type { HarnessSession } from '../session/model.js';
 import type { HarnessTurnObserver } from '../harness/events/turn-observer.js';
-import { cliThreadTransport, type HarnessTurnTransport } from '../harness/transport/select.js';
+import type { HarnessTurnTransport } from '../harness/transport/select.js';
 import type { NativeTurnResult } from '../harness/protocol/turn-result.js';
 import type { DurableTurnCheckpoint } from './turn-journal.js';
 import { setPlanMode } from './turn-steps.js';
@@ -20,11 +18,12 @@ import { readAcpUsageFile } from '../harness/transport/acp-usage-file.js';
 import { turnShareOf } from '../harness/protocol/turn-usage.js';
 import type { TurnUsage } from '../harness/protocol/turn-usage.js';
 import { codexRateLimitsReading } from '../harness/accounts/usage-probes.js';
-import { harnessAcpLaunch, localHarnessCapabilityManifest, promptExceedsArgvLimit } from '../runtime/lazy-bridge.js';
+import { harnessAcpLaunch, localHarnessCapabilityManifest } from '../runtime/lazy-bridge.js';
 import { closePersistentTransport, openStandby, persistentTransportFor, transportWorkRunning, vendorChildKey } from './vendor-process.js';
-import { isTurnCancelled } from '../agent/cancellation.js';
+import { isTurnCancelled, turnCancelledError } from '../agent/cancellation.js';
 import { recordLiveModelCatalog } from '../harness/accounts/model-catalog.js';
 import { turnPermissionMode } from './turn-permission.js';
+import { createAcpPrompt } from '../acp/prompt.js';
 
 const ignoredOptionsSaid = new Map<string, string>();
 
@@ -50,9 +49,8 @@ export async function runVendorSessionAttempt(input: {
   sharedObserver: HarnessTurnObserver;
   effort?: string;
   onSessionId: (id: string) => Promise<void>;
-  runCli: () => Promise<NativeTurnResult>;
 }): Promise<NativeTurnResult> {
-  const { harness, account, session, transport, permissionMode, model, environment, compactConfig, images, signal, run, checkpoint, sharedObserver, effort, onSessionId, runCli } = input;
+  const { harness, account, session, transport, permissionMode, model, environment, compactConfig, images, signal, run, checkpoint, sharedObserver, effort, onSessionId } = input;
   const prompter = run.prompter;
   let turnText = input.turnText;
   let result: NativeTurnResult;
@@ -88,13 +86,18 @@ export async function runVendorSessionAttempt(input: {
         ignoredOptionsSaid.set(session.id, ignored);
         diagnostic('vendor.app-server-ignores', `${harness.displayName}: ${ignored}`);
       }
-      const codexInput: CodexAppServerTurnInput = {
-        ...launch.input, prompt: turnText, images, signal, onSessionId,
-        ...(run.compaction ? { compact: true } : {}),
-        ...sharedObserver,
-        onSteerReady,
-      };
-      result = persistent ? await (persistent.session as CodexSession).runTurn(codexInput) : await runCodexAppServerTurn(codexInput);
+      const adapter = createAcpPrompt(async (prompt, signal) => {
+        const codexInput: CodexAppServerTurnInput = {
+          ...launch.input, prompt, images, signal, onSessionId,
+          ...(run.compaction ? { compact: true } : {}),
+          ...sharedObserver,
+          onSteerReady,
+        };
+        return persistent ? (persistent.session as CodexSession).runTurn(codexInput) : runCodexAppServerTurn(codexInput);
+      });
+      const reply = await adapter.prompt([{ type: 'text', text: turnText }], signal);
+      if (reply.stopReason === 'cancelled') throw turnCancelledError();
+      result = reply.result;
     } else {
       const acpLaunch = acpLaunchInput({ harness, account, session, permissionMode, model, effort, environment, checkpoint, prompter, live: run.liveSettings });
       await settleText(() => (persistent!.session as AcpSession).runTurn({ ...acpLaunch, prompt: '', prepareOnly: true, signal, onSessionId }));
@@ -110,72 +113,24 @@ export async function runVendorSessionAttempt(input: {
       const usageBefore = usageFile && session.nativeSessionId
         ? await readAcpUsageFile(usageFile, session.nativeSessionId, environment) ?? {}
         : {};
-      // An effort the agent's ACP does not offer is worth a CLI fallback only when the CLI can take the prompt: one past
-      // its argv limit (a carried-over conversation) it refuses before starting, so the turn stays on ACP at the agent's
-      // own effort instead.
-      const runAcp = async (): Promise<NativeTurnResult> => {
-        try {
-          return persistent ? await (persistent.session as AcpSession).runTurn(acpInput) : await runAcpTurn(acpInput);
-        } catch (error) {
-          if (!(error as { acpUnsupportedEffort?: boolean }).acpUnsupportedEffort || !promptExceedsArgvLimit(harness, turnText)) throw error;
-          lifecycle('vendor.acp-effort-default', { harness: harness.command, effort: effort ?? null, reason: 'prompt past the CLI argv limit' });
-          const atDefault = { ...acpInput, effort: undefined };
-          return persistent ? await (persistent.session as AcpSession).runTurn(atDefault) : await runAcpTurn(atDefault);
-        }
-      };
       try {
-        try {
-          result = await runAcp();
-        } finally {
-          // A message offered to the turn as it ended is in it or still queued by now:
-          // settled before the journal is completed, so it is one or the other, never both.
-          await run.liveInput?.settled();
-        }
-        const usageAfter = usageFile && result.nativeSessionId ? await readAcpUsageFile(usageFile, result.nativeSessionId, environment) : undefined;
-        if (usageAfter) sharedObserver.onUsage?.(turnShareOf(usageAfter, usageBefore));
+        result = persistent
+          ? await (persistent.session as AcpSession).runTurn(acpInput)
+          : await runAcpTurn(acpInput);
       } catch (error) {
-        const unsupported = error as Error & { acpUnsupportedImages?: boolean; acpUnsupportedModel?: boolean; acpUnsupportedEffort?: boolean };
-        if (!(unsupported.acpUnsupportedImages || unsupported.acpUnsupportedModel || unsupported.acpUnsupportedEffort) || !harness.turn) throw error;
-
-        // A model the plan's own list leaves out is the plan's refusal; the
-        // CLI would only be refused it too (Kiro). It is this account's, so
-        // failover moves the turn to one whose plan has it (Grok 4.7 is not
-        // on Grok's free plan) instead of ending it.
-        if (unsupported.acpUnsupportedModel && harness.freePlan?.listed && harness.command !== 'antigravity') throw Object.assign(unsupported, { errorKind: 'model_not_on_plan' });
-        // An ACP session id is not guaranteed to identify the same vendor
-        // thread in the one-shot CLI. Only a new chat can safely switch
-        // transports for this turn -- unless the two share one store.
-        const shared = Boolean(harness.acp?.sharedSessions);
-        if (session.nativeSessionId && !shared) throw error;
-        // Plan mode is a mode of the ACP session: the CLI would run the turn
-        // with every tool, which is what the user turned plan mode on against.
-        if (session.planMode && harness.acp?.planModeId) throw error;
-        // A thread the CLI starts belongs to the CLI from now on -- unless
-        // both share one store, when this turn alone takes the CLI. A catalog
-        // may opt into pinning a shared-store fallback when ACP's model list
-        // is known to be incomplete; repeated negotiation cannot add support.
-        const pinned = cliThreadTransport(harness);
-        const fallbackTransport = pinned ?? (harness.acp?.pinCliFallback && harness.turn
-          ? harness.turn.output === 'text' ? 'text-cli' : 'structured-cli'
-          : undefined);
-        if (fallbackTransport) {
-          session.nativeTransport = fallbackTransport;
-          // The fallback has now claimed this shared thread; it is no longer
-          // just a reserved id awaiting its first transport.
-          delete session.nativeSessionPreallocated;
-          await checkpoint.persistNow();
+        if ((error as { acpUnsupportedModel?: boolean }).acpUnsupportedModel
+            && harness.freePlan?.listed) {
+          throw Object.assign(error as Error, { errorKind: 'model_not_on_plan' });
         }
-        lifecycle('vendor.acp-fallback', { harness: harness.command, reason: unsupported.message.slice(0, 300) });
-        // An agent that refuses a model its own CLI takes is behind that CLI. It is brought up to date beside this turn,
-        // so the turns after it run on the agent again instead of each being refused and sent through the CLI.
-        if (unsupported.acpUnsupportedModel) void refreshAcpAgent(harness).then((fresh) => { if (fresh) clearNativeHarnessInspectionCache(harness.command); });
-        prompter?.phase('using structured CLI fallback');
-        try { result = await runCli(); }
-        catch (cliError) {
-          if (!session.nativeSessionId && !shared) delete session.nativeTransport;
-          throw cliError;
-        }
+        throw error;
+      } finally {
+        // A steer must be recorded in the turn or left queued before the journal closes.
+        await run.liveInput?.settled();
       }
+      const usageAfter = usageFile && result.nativeSessionId
+        ? await readAcpUsageFile(usageFile, result.nativeSessionId, environment)
+        : undefined;
+      if (usageAfter) sharedObserver.onUsage?.(turnShareOf(usageAfter, usageBefore));
     }
   } catch (error) {
     // The parent request can fail while an Agent call or shell it started is
@@ -244,8 +199,7 @@ function acpLaunchInput(input: {
       }),
     } : {}),
     modelProviderSeparator: harness.modelProviderSeparator,
-    // Antigravity's ACP list omits native Claude/GPT models; it is not a plan inventory.
-    plansListModels: Boolean(harness.freePlan?.listed && harness.command !== 'antigravity'),
+    plansListModels: Boolean(harness.freePlan?.listed),
     // Claude Code's quota, carried by the turn itself: published like a
     // stream reading, so the composer and the account picker see it.
     onQuotaReading: (reading) => { void recordDerivedUsage(session, reading).catch(quiet('turn/vendor-session-attempt')); },

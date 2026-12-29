@@ -86,7 +86,7 @@ function builtInMcpServer(command?: string): McpServerSpec | undefined {
  * app-server take it with the session or launch, a one-shot CLI only through
  * a per-run MCP flag (`turn.mcpConfigArgv`), and a turn given its own servers
  * (withTurnMcpServers) only when they include it. */
-export function reachesBuiltInMcp(harness: { turn?: { mcpConfigArgv?: readonly string[] } }, transport: 'acp' | 'codex-app-server' | 'structured-cli' | 'text-cli'): boolean {
+export function reachesBuiltInMcp(harness: { turn?: { mcpConfigArgv?: readonly string[] } }, transport: 'acp' | 'codex-app-server' | 'acp-cli' | 'structured-cli' | 'text-cli'): boolean {
   const given = turnServers.getStore();
   if (given) return given.some((server) => server.name === BUILT_IN_MCP_NAME);
   if (!builtInMcpServer()) return false;

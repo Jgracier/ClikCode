@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir, userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { localHarnessForCommand } from '@clikcode/router/ai-local-harness';
@@ -152,7 +152,7 @@ describe('cursor thread writer', () => {
 
   it('places ACP sessions where cursor-agent acp keeps them', () => {
     expect(cursorAcpSessionsRoot({ XDG_CONFIG_HOME: '/p/.config', HOME: '/p' })).toBe('/p/.config/cursor/acp-sessions');
-    expect(cursorAcpSessionsRoot({ HOME: '/p' })).toBe('/p/.cursor/acp-sessions');
+    expect(cursorAcpSessionsRoot({ HOME: '/p', XDG_CONFIG_HOME: '' })).toBe('/p/.cursor/acp-sessions');
   });
 
   it('writes the session directory under the taking-over profile, pinned to ACP', async () => {
@@ -177,10 +177,18 @@ describe('cursor thread writer', () => {
     }
   });
 
-  it('never writes into the user\'s own Cursor history', async () => {
-    await expect(cursorThreadWriter.write(fixtureRecord(), context({}))).resolves.toBeUndefined();
-    await expect(cursorThreadWriter.write(fixtureRecord(), context({ HOME: homedir() }))).resolves.toBeUndefined();
-    await expect(cursorThreadWriter.write(fixtureRecord(), context({ XDG_CONFIG_HOME: join(homedir(), '.config') }))).resolves.toBeUndefined();
+  it('writes an unprofiled conversation to the configured ACP store', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cursor-default-store-'));
+    const previous = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = root;
+    try {
+      const written = await cursorThreadWriter.write(fixtureRecord(), context({}));
+      expect(written?.transport).toBe('acp');
+      expect(existsSync(join(root, 'cursor', 'acp-sessions', written!.nativeId, 'store.db'))).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = previous;
+    }
   });
 
   // Live: the real agent, in scripts/vendor-sandbox.mjs, replays a written

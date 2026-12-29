@@ -53,7 +53,6 @@ function attempt(log: string, session: HarnessSession, text: string, signal?: Ab
     checkpoint: { unqueueSoon: () => undefined, steer: async () => undefined, persistNow: async () => undefined } as never,
     sharedObserver: {},
     onSessionId: async (id) => { session.nativeSessionId = id; },
-    runCli: async () => { throw new Error('no CLI'); },
   });
 }
 

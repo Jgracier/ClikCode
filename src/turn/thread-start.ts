@@ -94,6 +94,7 @@ export interface ThreadStartInput {
   session?: { statelessRoutes?: readonly string[] };
   /** The writer for this harness, if any (registry: nativeSessionStore). */
   writer?: NativeThreadWriter;
+  acceptsTransport?: (transport: NativeThreadWritten['transport']) => boolean;
   /** Where the whole conversation is (session/full-record.ts), named in one line
    * when older turns do not fit the receiving model. */
   recordReach?: RecordReach;
@@ -157,6 +158,10 @@ export function newestTurnsThatFit(record: CanonicalRecord, maxBytes: number, re
 async function written(input: ThreadStartInput, record: CanonicalRecord): Promise<{ written: NativeThreadWritten } | undefined> {
   const writer = input.writer;
   if (!writer || !record.turns.length) return undefined;
+  if (writer.transport && input.acceptsTransport && !input.acceptsTransport(writer.transport)) {
+    input.onFallback?.(`${input.harness.command} thread writer uses a different session store`);
+    return undefined;
+  }
   if (keepsNoHistory(input.harness, input.model, input.session)) {
     input.onFallback?.(`${input.model} keeps no history: a written ${input.harness.command} thread would not reach it`);
     return undefined;
@@ -171,6 +176,10 @@ async function written(input: ThreadStartInput, record: CanonicalRecord): Promis
       return undefined;
     }
     const result = await writer.write(record, context);
+    if (result?.nativeId && input.acceptsTransport && !input.acceptsTransport(result.transport)) {
+      input.onFallback?.(`${input.harness.command} thread writer uses a different session store`);
+      return undefined;
+    }
     if (!result?.nativeId) input.onFallback?.(`${input.harness.command} thread writer declined`);
     return result?.nativeId ? { written: result } : undefined;
   } catch (error) {

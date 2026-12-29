@@ -14,7 +14,7 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 
 const attempt = vi.hoisted(() => ({ run: vi.fn() }));
-const harness = vi.hoisted(() => ({ command: 'fakecli', provider: 'fake', displayName: 'Fake' }));
+const harness = vi.hoisted(() => ({ command: 'fakecli', provider: 'fake', displayName: 'Fake', transport: 'acp' as const, acp: { argv: [] } }));
 const continuity = vi.hoisted(() => ({ coverage: vi.fn<() => { kind: 'unknown' } | { kind: 'behind'; missed: number }>(() => ({ kind: 'unknown' })) }));
 vi.mock('../runtime/lazy-bridge.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../runtime/lazy-bridge.js')>(),
@@ -126,6 +126,31 @@ describe('a vendor turn that does not complete', () => {
     expect(ended).toBe(true);
     expect(session.pendingTurn).toBeUndefined();
     expect(session.messages?.some(message => message.role === 'assistant' && message.content === 'The model has finished speaking.')).toBe(true);
+  });
+
+  it('takes up saved CLI history on ACP without asking the retired store to resume', async () => {
+    const state = await readState({ transcripts: ['s1'] });
+    const session = state.sessions.find((item) => item.id === 's1')!;
+    session.nativeHarness = 'fakecli';
+    session.nativeSessionId = 'retired-cli-thread';
+    session.nativeThreadAccountId = 'acct-1';
+    session.nativeTransport = 'structured-cli';
+    session.messages = [
+      { role: 'user', content: 'earlier prompt to keep' },
+      { role: 'assistant', content: 'earlier answer to keep' },
+    ];
+    attempt.run.mockImplementationOnce(async (input: { turnText: string; session: HarnessSession }) => {
+      expect(input.session.nativeSessionId).toBeUndefined();
+      expect(input.turnText).toContain('earlier prompt to keep');
+      expect(input.turnText).toContain('earlier answer to keep');
+      return { isError: false, text: 'continued' };
+    });
+    await sendVendorTurn({
+      state, session, account, model: 'm1', text: 'new request',
+      prepared: { images: [], textContext: '' } as never, turnText: 'new request', startedAt: Date.now(), run: {},
+    });
+    expect(session.messages?.map((message) => message.content)).toEqual(expect.arrayContaining(['earlier prompt to keep', 'earlier answer to keep', 'continued']));
+    expect(session.ownedThreads).toContain('fakecli:retired-cli-thread');
   });
 
   it('resumes the parked thread and appends every missed turn without replaying its existing prefix', async () => {

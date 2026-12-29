@@ -12,7 +12,7 @@ import { modelsDevFiles } from '../harness/accounts/goose-discovery.js';
 import { inspectNativeHarness } from '../harness/transport/native/inspect.js';
 import { maxPromptArgvBytes } from '../runtime/lazy-bridge.js';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
-import { sessionTurnTransport } from '../harness/transport/select.js';
+import { sessionTurnTransport, transportCanLoadThread } from '../harness/transport/select.js';
 import { turnEnvironment } from './turn-environment.js';
 import { CODEX_APP_SERVER_INPUT_LIMIT_BYTES, CODEX_PROMPT_HEADROOM_BYTES } from '../harness/transport/codex-input-budget.js';
 import type { VendorTurnContext } from './vendor-turn-context.js';
@@ -50,7 +50,7 @@ export async function takeUp(
   const last = record.turns.at(-1);
   if (options.interrupted && options.requestContext && last) last.user = `${last.user}${options.requestContext}`;
   const transport = sessionTurnTransport(harness, session);
-  const argvBound = (transport === 'structured-cli' || transport === 'text-cli') && harness.turn?.promptInput !== 'stdin';
+  const argvBound = transport === 'acp-cli' && harness.turn?.promptInput !== 'stdin';
   const contextWindow = await targetContextWindow(state.sessions, harness.command, ctx.model, modelsDevFiles()).catch(quiet('turn/vendor-thread-takeup'));
   const writer = nativeSessionStore(harness)?.writer;
   // The whole conversation is always kept in a file, and the receiving provider
@@ -72,7 +72,10 @@ export async function takeUp(
     ...(contextWindow ? { contextWindow } : {}), ...(argvBound ? { argvLimit: maxPromptArgvBytes() } : {}), capTokens,
     ...(transport === 'codex-app-server' ? { promptHeadroomBytes: CODEX_PROMPT_HEADROOM_BYTES } : {}),
     ...(transport === 'codex-app-server' ? { promptLimitBytes: CODEX_APP_SERVER_INPUT_LIMIT_BYTES } : {}),
-    ...(writer ? { writer } : {}),
+    ...(writer ? {
+      writer,
+      acceptsTransport: (source) => transportCanLoadThread(harness, source, transport),
+    } : {}),
     ...(reach ? { recordReach: reach } : {}),
     version: async () => (await inspectNativeHarness(harness)).version,
     onFallback: (reason) => lifecycle('thread.writer-fallback', { harness: harness.command, reason }),

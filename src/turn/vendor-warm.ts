@@ -19,7 +19,7 @@ import { writeState } from '../session/state/write.js';
 import { nativeSessionStore } from '../session/discovery/registry.js';
 import { harnessCanRunTurns, localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import { inspectNativeHarness } from '../harness/transport/native/inspect.js';
-import { sessionTurnTransport } from '../harness/transport/select.js';
+import { harnessTurnTransport, transportCanResume } from '../harness/transport/select.js';
 import { lifecycle, quiet } from '../runtime/lifecycle-log.js';
 import { turnPermissionOf } from './turn-permission.js';
 import { sessionTranscriptMessages } from './checkpoint.js';
@@ -46,7 +46,8 @@ export async function warmVendor(sessionId: string): Promise<boolean> {
   const account = session.accountId ? state.accounts.find((item) => item.id === session.accountId) : undefined;
   if (!harness || !harnessCanRunTurns(harness) || !account || account.provider !== harness.provider) return false;
   if (account.status !== 'ready' || turnBackendForAccount(account) !== 'vendor') return false;
-  const transport = sessionTurnTransport(harness, session);
+  const transport = harnessTurnTransport(harness);
+  if (!transportCanResume(harness, session, transport)) return false;
   if (transport !== 'acp' && transport !== 'codex-app-server') return false;
   if (!(await inspectNativeHarness(harness).catch(quiet('turn/vendor-warm')))?.installed) return false;
   // Opened as its first turn will launch (vendor-attempt.ts prepareAttempt), threshold included, so that turn takes this child.

@@ -12,9 +12,8 @@ export type AiHarnessPermissionMode = 'ask' | 'bypass' | 'auto';
 /** Honest integration depth. This describes the transport ClikCode actually
  * uses today, not every feature the vendor product happens to offer. */
 export type AiHarnessIntegrationLevel = 'native' | 'structured' | 'compatibility';
-/** The transport ClikCode PREFERS for a harness. `acp` and `codex-app-server`
- * are shared protocol clients; the two `*-cli` values are the one-shot argv
- * contract in `turn`, which also remains the fallback for an `acp` harness. */
+/** The selected transport. `acp` and `codex-app-server` are persistent
+ * protocol clients; the two `*-cli` values use the one-shot argv contract. */
 export type AiHarnessTransport = 'codex-app-server' | 'acp' | 'structured-cli' | 'text-cli';
 /** Picker placement. `primary` is shown first, `more` sits behind "More
  * providers", `experimental` is reserved for adapters nobody has run live. */
@@ -63,19 +62,12 @@ export interface AiHarnessAcpDefinition {
   /** ACP and the one-shot CLI read and write one session store: either
    * continues a thread the other started (verified live for Grok Build in
    * both directions). Such a thread is never pinned to the transport that
-   * created it -- it runs over ACP, and a turn ACP cannot take (an image, a
-   * model its list leaves out) uses the CLI for that turn only. Verified live
+   * created it: it runs over ACP. Verified live
    * (a thread started by each, continued by the other, remembering a word)
    * for Claude Code, Grok Build, OpenCode, Kilo, GitHub Copilot and Goose
-   * (which resumes by its own id: `session.idByName`); the rest
-   * keep each thread on the transport that made it until checked the same
-   * way (scripts/verify-shared-sessions.mjs). */
+   * (which resumes by its own id: `session.idByName`). Other vendors reject
+   * known CLI thread ids on ACP (scripts/verify-shared-sessions.mjs). */
   sharedSessions?: boolean;
-  /** Once ACP rejects a model that the CLI supports, keep this conversation
-   * on the CLI. Some vendors advertise only a partial ACP inventory; retrying
-   * that same failed ACP negotiation for every prompt/account adds latency
-   * without changing the result. Use only when both transports share history. */
-  pinCliFallback?: boolean;
   /** False for an agent whose initialize response lacks
    * `promptCapabilities.image` (Grok Build 1.0.50): images never go over ACP. */
   promptImages?: false;
@@ -610,6 +602,8 @@ export interface AiLocalHarnessDefinition {
   modelProviderArgvPrefix?: readonly string[];
   /** Side-effect-free vendor command that lists models available to the active account. */
   modelDiscoveryArgv?: readonly string[];
+  /** A successful catalog result replaces previously discovered account models. */
+  modelDiscoveryAuthoritative?: true;
   /** Side-effect-free vendor command printing each model's context window, for a vendor that
    * reports only the share of the window in use (Kiro: `contextUsagePercentage`). Read for the
    * windows alone; the model list stays the transport's. Prints
@@ -1091,9 +1085,10 @@ const CATALOG_HARNESSES: readonly AiLocalHarnessDefinition[] = [
   // Bare agy remains the interactive OAuth login;
   // print mode can answer signed out and cannot establish authentication.
   // Each account redirects HOME and disables keyring reuse. ACP publishes
-  // its own model IDs and thought_level options; CLI IDs encode effort.
+  // a partial model inventory. The ACP CLI adapter selects the full inventory
+  // using native CLI model IDs, which encode effort.
   // No independent CLI --effort flag is sent.
-  { command: 'antigravity', quotaProbe: true, quotaScopes: { claude: ['claude', 'anthropic'], gemini: ['gemini', 'google'], 'gpt-oss': ['gpt-oss', 'openai'] }, subagents: { read: 'none', steer: 'none' }, capabilities: { childActivity: false, thinking: true, plan: false, usage: true, toolOutput: true, backgroundAgents: false, backgroundTerminals: false, workflows: false }, freePlan: { listed: true }, provider: 'antigravity', displayName: 'Antigravity CLI', tier: 'primary', transport: 'acp', acp: { argv: ['acp'], inheritCliOptions: false, listsModels: true, liveModelList: false, sharedSessions: true, pinCliFallback: true, effortConfigId: 'thought_level', permissionArgv: { bypass: ['--dangerously-skip-permissions'] } }, integration: 'structured', parser: 'antigravity', effortValues: ['low', 'medium', 'high'], memoryFile: 'AGENTS.md', nativeSlashPassthrough: false, profileEnvPassthrough: HOME_REDIRECT_ENV_PASSTHROUGH, profileExtraEnv: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent', XDG_RUNTIME_DIR: '{profile}/runtime' }, apiKeySettings: { path: '~/.gemini/antigravity-cli/settings.json', set: { modelProvider: 'gemini' } }, localAuth: ['api-key', 'oauth', 'vendor-cli'], binary: 'agy', installer: HARNESS_INSTALLERS.antigravity, loginArgv: [], loginSteps: [{ when: 'Choose your color scheme', send: '{enter}' }, { when: 'Terms of Service & Data Use', send: '{enter}{down}{right}{enter}' }, { when: 'Do you trust the contents of this project', send: '{enter}' }, { when: 'Select login method', send: '{enter}' }, { when: 'paste the authorization code below', ask: { prompt: 'Paste the code from the Google page' } }], authFiles: [{ path: '~/.gemini/antigravity-cli/antigravity-oauth-token', jsonFields: ['token.access_token', 'token.refresh_token'] }], modelDiscoveryArgv: ['models'], modelArgvPrefix: ['--model'], permissionModes: ['ask', 'bypass'], permissionArgv: { ask: { argv: [] }, bypass: { argv: ['--dangerously-skip-permissions'] } }, profileEnv: 'HOME', turn: { startArgv: ['--output-format', 'stream-json'], promptArgvPrefix: ['-p'], resumeIdPrefix: ['--conversation'], output: 'json-lines', responseFields: ['text', 'result', 'response'] }, session: { resumeIdPrefix: ['--conversation'] } },
+  { command: 'antigravity', quotaProbe: true, quotaScopes: { claude: ['claude', 'anthropic'], gemini: ['gemini', 'google'], 'gpt-oss': ['gpt-oss', 'openai'] }, subagents: { read: 'none', steer: 'none' }, capabilities: { childActivity: false, thinking: false, plan: false, usage: true, toolOutput: true, backgroundAgents: false, backgroundTerminals: false, workflows: false }, freePlan: { listed: true }, provider: 'antigravity', displayName: 'Antigravity CLI', tier: 'primary', transport: 'structured-cli', acp: { argv: ['acp'], inheritCliOptions: false, listsModels: true, liveModelList: false, sharedSessions: true, effortConfigId: 'thought_level', permissionArgv: { bypass: ['--dangerously-skip-permissions'] } }, integration: 'structured', parser: 'antigravity', effortValues: ['low', 'medium', 'high'], memoryFile: 'AGENTS.md', nativeSlashPassthrough: false, profileEnvPassthrough: HOME_REDIRECT_ENV_PASSTHROUGH, profileExtraEnv: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent', XDG_RUNTIME_DIR: '{profile}/runtime' }, apiKeySettings: { path: '~/.gemini/antigravity-cli/settings.json', set: { modelProvider: 'gemini' } }, localAuth: ['api-key', 'oauth', 'vendor-cli'], binary: 'agy', installer: HARNESS_INSTALLERS.antigravity, loginArgv: [], loginSteps: [{ when: 'Choose your color scheme', send: '{enter}' }, { when: 'Terms of Service & Data Use', send: '{enter}{down}{right}{enter}' }, { when: 'Do you trust the contents of this project', send: '{enter}' }, { when: 'Select login method', send: '{enter}' }, { when: 'paste the authorization code below', ask: { prompt: 'Paste the code from the Google page' } }], authFiles: [{ path: '~/.gemini/antigravity-cli/antigravity-oauth-token', jsonFields: ['token.access_token', 'token.refresh_token'] }], modelDiscoveryArgv: ['models'], modelDiscoveryAuthoritative: true, modelArgvPrefix: ['--model'], permissionModes: ['ask', 'bypass'], permissionArgv: { ask: { argv: [] }, bypass: { argv: ['--dangerously-skip-permissions'] } }, profileEnv: 'HOME', turn: { startArgv: ['--output-format', 'stream-json'], promptArgvPrefix: ['-p'], resumeIdPrefix: ['--conversation'], output: 'json-lines', responseFields: ['text', 'result', 'response'] }, session: { resumeIdPrefix: ['--conversation'] } },
   // Pi signs in only inside its own session (`/login`); `pi auth` just prints
   // or checks credentials. The steps type /login, its method/provider menus
   // and key field are read on ClikCode's screen, and Ctrl+D leaves once it
@@ -1163,7 +1158,7 @@ const CATALOG_HARNESSES: readonly AiLocalHarnessDefinition[] = [
   // Checked against the installed CLI. `hermes model` is an interactive picker
   // and there is no `models list`; the configured model is `hermes config get
   // model --json` (`default`). ACP (`hermes acp`) is the turn that streams
-  // tool calls. `chat --quiet` is only the text fallback.
+  // tool calls. The catalog retains the native CLI command for native operations.
   // Hermes is one ClikCode account over many inference providers. A model id
   // is `provider:model`, so choosing a model chooses the provider, and the old
   // separate provider option is retired. `hermes login` was removed upstream
@@ -1244,9 +1239,8 @@ const CATALOG_HARNESSES: readonly AiLocalHarnessDefinition[] = [
   // Mistral Vibe ships ACP as a SEPARATE executable, `vibe-acp`, with no argv.
   // `vibe --prompt` is its documented programmatic mode (plain text).
   // Read from mistral-vibe on a real install (pip/uv, not npm, so there is no
-  // npmPackage to declare). ACP stays the primary path -- `vibe-acp` is a
-  // binary it really ships -- and the CLI fallback below is no longer a
-  // text-only stub: --output streaming is documented as "newline-delimited
+  // npmPackage to declare). ACP is the turn path -- `vibe-acp` is a binary it
+  // really ships. The native CLI output is documented as "newline-delimited
   // JSON per message", and its agents (ask / smart-approve / auto-approve)
   // map onto the three permission modes without inventing anything.
   // Sign-in (2026-10-03, real vibe signed out): the steps pass its animated
@@ -2168,7 +2162,7 @@ export function harnessAcpLaunch(harness: AiLocalHarnessDefinition, input: AiHar
 
 /** The transport to use for this turn. An ACP declaration is primary. */
 export function harnessTurnTransport(harness: AiLocalHarnessDefinition): AiHarnessTransport {
-  if (harness.transport === 'codex-app-server') return 'codex-app-server';
+  if (harness.transport !== 'acp') return harness.transport;
   const cli: AiHarnessTransport = harness.turn?.output === 'text' ? 'text-cli' : 'structured-cli';
   if (!harness.acp) return harness.turn ? cli : harness.transport;
   return 'acp';
@@ -2307,10 +2301,10 @@ export function harnessSupportsPermissionMode(harness: AiLocalHarnessDefinition,
 /** A turn may carry images: the one-shot CLI has an attach flag, or the ACP
  * agent can be handed image blocks. For ACP the agent's own initialize response
  * (`promptCapabilities.image`) has the last word at turn time (the client then
- * fails with `acpUnsupportedImages` and the turn runs on the CLI, which has an attach flag or refuses the images);
+ * fails with `acpUnsupportedImages` before sending the prompt);
  * `acp.promptImages: false` records an agent verified not to advertise it. */
 export function harnessSupportsImages(harness: AiLocalHarnessDefinition): boolean {
-  return Boolean(harness.imageArgvPrefix) || (harnessTurnTransport(harness) === 'acp' && harness.acp?.promptImages !== false);
+  return harnessTurnTransport(harness) === 'acp' ? harness.acp?.promptImages !== false : Boolean(harness.imageArgvPrefix);
 }
 
 export interface AiHarnessAccount {

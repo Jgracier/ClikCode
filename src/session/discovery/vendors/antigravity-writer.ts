@@ -46,7 +46,7 @@ export function antigravityConversationsRoot(environment: NativeSessionEnvironme
 }
 
 /** agy builds whose conversation layout this writer was verified against. */
-const ANTIGRAVITY_WRITER_TESTED_VERSIONS = ['1.2.16', '1.4.12'] as const;
+const ANTIGRAVITY_WRITER_TESTED_VERSIONS = ['1.2.16', '1.4.12', '1.6.5'] as const;
 
 // ---- protobuf, encode only ------------------------------------------------
 
@@ -255,6 +255,8 @@ async function writeDatabase(path: string, rows: AntigravityThreadRows): Promise
     db.prepare("INSERT INTO trajectory_metadata_blob (id, data) VALUES ('main', ?)").run(rows.trajectoryMetadata);
     const step = db.prepare('INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (?, ?, ?, ?, ?)');
     for (const row of rows.steps) step.run(row.idx, row.stepType, STATUS_DONE, row.metadata, row.payload);
+    // agy 1.6.5 rejects a trajectory database with user_version = 0 as "not initialized".
+    db.exec('PRAGMA user_version = 1');
     db.exec('COMMIT');
   } finally {
     db.close();

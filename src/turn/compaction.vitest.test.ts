@@ -214,9 +214,8 @@ describe('a vendor\'s own threshold, in its own terms', () => {
     expect(vendorThresholdPlan(percent, 150_000, 0)).toBeUndefined();
   });
 
-  it('settings at a key: a file for Gemini, Qwen and Droid', () => {
+  it('settings at a key: a file for Gemini and Droid', () => {
     expect(plan('gemini', 200_000, 1_000_000)).toEqual({ kind: 'settings', env: 'GEMINI_CLI_SYSTEM_DEFAULTS_PATH', settings: { model: { compressionThreshold: 0.2 } } });
-    expect(plan('qwen', 150_000, 1_000_000)).toEqual({ kind: 'settings', env: 'QWEN_CODE_SYSTEM_DEFAULTS_PATH', settings: { context: { autoCompactThreshold: 0.15 } } });
     expect(plan('droid', 150_000)).toEqual({ kind: 'settings', env: 'FACTORY_RUNTIME_SETTINGS_PATH', settings: { compactionTokenLimit: 150_000 } });
     expect(vendorThresholdPlan({ env: 'X_CONFIG', settingsKey: 'a.b', unit: 'percent' }, 150_000, 400_000)).toEqual({ kind: 'settings', env: 'X_CONFIG', settings: { a: { b: 38 } } });
     expect(plan('gemini', 200_000)).toBeUndefined();

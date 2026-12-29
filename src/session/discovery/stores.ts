@@ -166,6 +166,8 @@ export interface NativeThreadWritten {
  * - **Cost.** Runs before the first turn, on the user's clock: file writes
  *   or one import command, no model calls, no network. */
 export interface NativeThreadWriter {
+  /** Declared when every write produces a thread in one specific store. */
+  transport?: NativeThreadWritten['transport'];
   /** Vendor builds this writer was verified against, for the record. */
   testedVersions: readonly string[];
   versionOk(context: NativeThreadWriteContext): boolean | Promise<boolean>;

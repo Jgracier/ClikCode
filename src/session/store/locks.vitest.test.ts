@@ -258,8 +258,8 @@ describe('a lock left without its owner', () => {
 // kill(pid, 0) still answers for it.
 describe.runIf(process.platform === 'linux')('pidIsAlive', () => {
   it('reads an exited, unreaped process as gone, and its living parent as alive', async () => {
-    // sh starts `true` in the background and becomes `sleep`, which never reaps it: `true` exits and stays a zombie.
-    const parent = spawn('sh', ['-c', 'true & echo $!; exec sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    // The child stays alive until sh execs into sleep, which never reaps it.
+    const parent = spawn('sh', ['-c', 'sleep 0.3 & echo $!; exec sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] });
     try {
       const zombie = Number(await new Promise<string>((resolve) => parent.stdout.once('data', (d: Buffer) => resolve(d.toString().trim()))));
       const deadline = Date.now() + 5_000;

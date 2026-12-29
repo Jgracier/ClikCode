@@ -60,6 +60,7 @@ export async function importClaudeThread(
 
 export function claudeImportWriter(spec: ClaudeImportSpec): NativeThreadWriter {
   return {
+    transport: spec.transport,
     testedVersions: spec.testedVersions,
     versionOk: (context) => testedVersion(spec.testedVersions)(context),
     write: (record, context) => importClaudeThread(record, context, spec),

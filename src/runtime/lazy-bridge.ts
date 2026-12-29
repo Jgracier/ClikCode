@@ -123,7 +123,7 @@ export const harnessIntegrationLevel = (harness: AiLocalHarnessDefinition): AiHa
 /** Transport for one turn, read from the declaration. */
 export const harnessPreferredTransport = (harness: AiLocalHarnessDefinition): AiHarnessTransport =>
   withoutRuntime((router) => router.harnessTurnTransport(harness), () => {
-    if (harness.transport === 'codex-app-server') return 'codex-app-server';
+    if (harness.transport && harness.transport !== 'acp') return harness.transport;
     const cli: AiHarnessTransport = harness.turn?.output === 'text' ? 'text-cli' : 'structured-cli';
     if (!harness.acp) return harness.turn ? cli : harness.transport ?? cli;
     return 'acp';

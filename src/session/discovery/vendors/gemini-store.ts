@@ -202,6 +202,7 @@ async function geminiProjectDirectory(geminiDirectory: string, workspace: string
  *  this project", and the load has already reset that file to its first
  *  message, so the thread is lost to the CLI as well. */
 const geminiThreadWriter: NativeThreadWriter = {
+  transport: 'structured-cli',
   testedVersions: ['0.62.0'],
   versionOk: testedVersion(['0.62.0']),
   async write(record, context) {

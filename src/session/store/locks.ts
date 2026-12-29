@@ -39,7 +39,7 @@ function isZombie(pid: number): boolean {
   try {
     stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
   } catch {
-    return false; // no procfs (macOS), or the process is gone between the two reads: kill(0) already answered
+    return false; // fallback-ok: no procfs (macOS), or the process is gone between the two reads: kill(0) already answered
   }
   const state = stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3);
   return state === 'Z' || state === 'X';
