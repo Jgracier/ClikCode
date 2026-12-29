@@ -31,7 +31,8 @@ import type { HarnessState } from '../session/model.js';
 import { deriveAccountLabel, matchingVendorAccount, nameAccount } from '../harness/accounts/labels.js';
 import { keyVariables, readProfileKey } from '../harness/accounts/profile-key.js';
 import { profileEnvironment, purgeAccountProfile, resolvePurgeableProfile } from '../harness/accounts/profiles.js';
-import { adoptAuthFiles, authEvidencePresent, authFilePresent, harnessCanLogout, hasAuthEvidence, logoutNativeHarness } from '../harness/accounts/auth-files.js';
+import { nativeStatusSignedIn } from '../harness/accounts/native-status.js';
+import { adoptAuthFiles, authEvidencePresent, harnessCanLogout, hasAuthEvidence, logoutNativeHarness } from '../harness/accounts/auth-files.js';
 import { vendorCredentialCapture } from '../harness/accounts/vendor-identity.js';
 import { apiKeyAccountEmail } from '../harness/accounts/api-key-identity.js';
 import { profileExtraEnvironment } from '../harness/transport/profile-environment.js';
@@ -243,12 +244,6 @@ export async function syncAccountIdentityAfterLogin(
   account.status = 'ready';
   account.signedInAt = new Date().toISOString();
   delete account.neverSignedIn;
-  const captureCredential = vendorCredentialCapture(harness);
-  if (captureCredential && account.nativeProfile?.path) {
-    if (!await captureCredential(account.nativeProfile.path)) {
-      throw new Error(`${harness.displayName} login completed, but ClikCode could not save its API key into this account’s isolated profile. The account was not updated.`);
-    }
-  }
   const derived = await deriveAccountLabel(harness, account.nativeProfile?.path);
   if (!derived) {
     await writeState(state);
@@ -400,17 +395,6 @@ async function signInAccount(harnessCommandName: string, label: string | undefin
     await writeState(state);
   }
   await loginNativeHarness(harness, profileEnvironment(harness, { nativeProfile }));
-  if (captureCredential && profilePath && !await captureCredential(profilePath)) {
-    throw new Error(`${harness.displayName} login completed, but ClikCode could not save its API key into this account’s isolated profile. The account was not added.`);
-  }
-  // A vendor that keeps its sign-in in a file, and left none (and no key was
-  // pasted instead): its login ended without signing in. Junie, stopped by a
-  // question nobody answered, simply exited -- and each try was added as a
-  // ready "Junie CLI", "Junie CLI 2", ... that could run nothing.
-  if (profilePath && harness.authFiles?.length && !captureCredential && !Object.keys(readProfileKey(profilePath)).length
-    && !await authFilePresent(harness, profileEnvironment(harness, { nativeProfile }))) {
-    throw new Error(`${harness.displayName}'s sign-in ended without signing in, so no account was added. Run it again and finish the sign-in.`);
-  }
   // The vendor's identity decides the account even when the caller supplied
   // a label. Skipping this for explicit labels created duplicate sign-ins of
   // one email under different names.
@@ -558,24 +542,7 @@ export async function checkAccountStatus(labelOrId: string): Promise<{ account: 
   return { account, nativeStatus, usage };
 }
 
-/** Interpret only explicit authentication signals; arbitrary successful
- * output (for example, an account's usage report) must remain indeterminate. */
-export function nativeStatusSignedIn(nativeStatus: string): boolean | undefined {
-  try {
-    const parsed = JSON.parse(nativeStatus) as {
-      loggedIn?: unknown; logged_in?: unknown; isAuthenticated?: unknown; planName?: unknown; amountRemaining?: unknown;
-    };
-    if (parsed.loggedIn === true || parsed.logged_in === true || parsed.isAuthenticated === true) return true;
-    if (parsed.loggedIn === false || parsed.logged_in === false || parsed.isAuthenticated === false) return false;
-    // Auggie's `account status --json` is a credit report with no loggedIn
-    // field; receiving it at all means the account answered while signed in.
-    if (typeof parsed.planName === 'string' || 'amountRemaining' in parsed) return true;
-  } catch { /* fail-open-ok: non-JSON output is checked by the explicit text rules below */ }
-  const normalized = nativeStatus.toLowerCase();
-  if (/\b(not(?: currently)? logged in|not signed in|signed out|logged out|unauthenticated|login required)\b/.test(normalized)) return false;
-  if (/\b(logged in|signed in|authenticated)\b/.test(normalized)) return true;
-  return undefined;
-}
+export { nativeStatusSignedIn } from '../harness/accounts/native-status.js';
 
 /** Email from a vendor status JSON body (`userInfo.email`), when present. */
 export function statusEmail(nativeStatus: string): string | undefined {

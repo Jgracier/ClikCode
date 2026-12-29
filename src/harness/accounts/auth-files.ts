@@ -301,7 +301,7 @@ export async function authEvidencePresent(
 export class SignedInButNotStored extends Error {
   readonly code = 'signed-in-but-not-stored';
   constructor(readonly harness: string, readonly reason: 'keychain-unavailable' | 'nothing-stored') {
-    super(`signed-in-but-not-stored (${reason === 'keychain-unavailable' ? 'keychain unavailable: this process cannot reach the login Keychain' : 'no credential found for this account afterwards'}): ${harness} said it signed in, but no credential is stored for the account, so it was not marked signed in`);
+    super(`signed-in-but-not-stored (${reason === 'keychain-unavailable' ? 'keychain unavailable: this process cannot reach the login Keychain' : 'no credential found for this account afterwards'}): ${harness} login ended before ClikCode could verify this account`);
     this.name = 'SignedInButNotStored';
   }
 }
@@ -316,16 +316,16 @@ export async function keychainUnavailable(): Promise<boolean> {
   });
 }
 
-/** After a vendor's login ended without error: the credential it should have stored is there for this profile, else a typed failure.
- * Only for vendors whose credential ClikCode can see (a file, or a named Keychain item). */
-export async function assertCredentialStored(
-  harness: Pick<AiLocalHarnessDefinition, 'command' | 'authFiles'> & Partial<Pick<AiLocalHarnessDefinition, 'authKeychain' | 'profileEnv' | 'authEnv'>>,
+/** Require a stored credential or affirmative vendor status for the profile that just ran login. */
+export async function assertNativeSignIn(
+  harness: Pick<AiLocalHarnessDefinition, 'command' | 'authFiles'> & Partial<Pick<AiLocalHarnessDefinition, 'authKeychain' | 'profileEnv'>>,
   profileEnvironment: Readonly<Record<string, string>>,
-  probes: { present?: typeof authEvidencePresent; unavailable?: typeof keychainUnavailable } = {},
+  probes: { present?: typeof authFilePresent; unavailable?: typeof keychainUnavailable; status?: () => Promise<boolean> } = {},
 ): Promise<void> {
-  if (!harness.authFiles?.length && !(process.platform === 'darwin' && harness.authKeychain?.length)) return;
-  if (await (probes.present ?? authEvidencePresent)(harness, profileEnvironment)) return;
-  throw new SignedInButNotStored(harness.command, await (probes.unavailable ?? keychainUnavailable)() ? 'keychain-unavailable' : 'nothing-stored');
+  const readable = harness.authFiles?.length || (process.platform === 'darwin' && harness.authKeychain?.length);
+  if (readable ? await (probes.present ?? authFilePresent)(harness, profileEnvironment) : await probes.status?.()) return;
+  const unavailable = harness.authKeychain?.length && await (probes.unavailable ?? keychainUnavailable)();
+  throw new SignedInButNotStored(harness.command, unavailable ? 'keychain-unavailable' : 'nothing-stored');
 }
 
 /** The Keychain service a catalog entry names, for this profile. */

@@ -8,8 +8,21 @@ import { writeState } from '../session/state/write.js';
 
 /** What the vendor's own sign-in does in the profile it is run in. */
 const vendor = vi.hoisted(() => ({ signIn: async (_environment: Readonly<Record<string, string>>): Promise<void> => { throw new Error('sign-in cancelled'); } }));
-vi.mock('../harness/transport/native/login.js', () => ({
-  loginNativeHarness: vi.fn(async (_harness: unknown, environment: Readonly<Record<string, string>>) => vendor.signIn(environment)),
+vi.mock('../harness/transport/native/login.js', async (original) => {
+  const login = await original<typeof import('../harness/transport/native/login.js')>();
+  return {
+    ...login,
+    loginNativeHarness: vi.fn(async (harness: Parameters<typeof login.verifyNativeSignIn>[0], environment: Readonly<Record<string, string>>) => {
+      await vendor.signIn(environment);
+      await login.verifyNativeSignIn(harness, environment);
+    }),
+  };
+});
+
+const vendorStatus = vi.hoisted(() => vi.fn<(spec: unknown, args: readonly string[], environment: Readonly<Record<string, string>>) => Promise<string>>());
+vi.mock('../harness/transport/native/command.js', async (original) => ({
+  ...await original<typeof import('../harness/transport/native/command.js')>(),
+  captureNativeHarnessOutput: vendorStatus,
 }));
 
 /** Codex's credential, as it writes it: who signed in is inside the id token. */
@@ -22,6 +35,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'clikcode-login-'));
   process.env.CLIKCODE_HOME = root;
   vendor.signIn = async () => { throw new Error('sign-in cancelled'); };
+  vendorStatus.mockReset();
 });
 afterEach(async () => {
   if (previousHome === undefined) delete process.env.CLIKCODE_HOME;
@@ -57,9 +71,21 @@ describe('account sign-in profiles', () => {
     // Junie, stopped by a question nobody answered, exits 0 having written nothing.
     vendor.signIn = async () => undefined;
     const { aiAccountLogin } = await import('./account.js');
-    await expect(aiAccountLogin('codex')).rejects.toThrow('ended without signing in');
+    await expect(aiAccountLogin('codex')).rejects.toThrow('login ended before ClikCode could verify this account');
     expect((await readState()).accounts.filter((account) => account.provider === 'openai')).toEqual([]);
     expect(await readdir(join(root, 'profiles', 'codex')).catch(() => [])).toEqual([]);
+  });
+
+  it('requires Qoder status to confirm authentication in the new account profile', async () => {
+    vendor.signIn = async () => undefined;
+    vendorStatus.mockResolvedValueOnce('{"logged_in":false}').mockResolvedValueOnce('{"logged_in":true}');
+    const { aiAccountLogin } = await import('./account.js');
+    await expect(aiAccountLogin('qoder')).rejects.toThrow('login ended before ClikCode could verify this account');
+    expect((await readState()).accounts.filter((account) => account.provider === 'qoder')).toEqual([]);
+    await aiAccountLogin('qoder');
+    expect((await readState()).accounts.filter((account) => account.provider === 'qoder')).toMatchObject([{ status: 'ready' }]);
+    expect(vendorStatus).toHaveBeenLastCalledWith(expect.objectContaining({ command: 'qoder' }),
+      ['status', '--output', 'json'], expect.objectContaining({ HOME: expect.stringContaining(join('profiles', 'qoder')) }), 10_000);
   });
 
   it('a new key for an account that reveals no identity (OpenCode\'s own) signs that account in again: no "OpenCode 2" beside the dead one', async () => {

@@ -15,10 +15,13 @@ import { signInReach, printLoginLink } from '../../../login/url.js';
 import { NativeHarnessSpec } from './binary.js';
 import { captureNativeHarnessOutput } from './command.js';
 import { ensureNativeHarness } from './inspect.js';
-import { assertCredentialStored, authFilePresent, authFilesStamp, expandAuthPath, prepareAuthFilesForLogin } from '../../accounts/auth-files.js';
+import { assertNativeSignIn, authFilePresent, authFilesStamp, expandAuthPath, prepareAuthFilesForLogin } from '../../accounts/auth-files.js';
 import { keyVariables, readProfileKey, supportsKeyPaste, writeProfileKey } from '../../accounts/profile-key.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+
+import { vendorCredentialCapture } from '../../accounts/vendor-identity.js';
+import { nativeStatusSignedIn } from '../../accounts/native-status.js';
 
 const screens = new AsyncLocalStorage<SignInScreen>();
 
@@ -86,17 +89,30 @@ export async function loginNativeHarness(spec: NativeHarnessSpec, envOverrides: 
   lifecycle('signin.start', { harness: spec.command });
   try {
     await signInOnce(spec, envOverrides, () => loginNativeHarnessInner(spec, envOverrides));
-    // "Signed in" is the vendor's word; the credential being there for this account is the proof (a Mac login the vendor could not save
-    // to the Keychain ends well and stores nothing).
     const harness = localHarnessForCommand(spec.command);
-    // A pasted key kept in the profile (storeKey) is the sign-in there, not a stored login.
-    const keyKept = Object.keys(readProfileKey(harness?.profileEnv ? envOverrides[harness.profileEnv] : undefined)).length > 0;
-    if (harness && !keyKept && !spec.loginKeyCommand && ownLogin(spec)) await assertCredentialStored(harness, envOverrides);
+    if (harness && ownLogin(spec)) await verifyNativeSignIn(harness, envOverrides);
     lifecycle('signin.end', { harness: spec.command, outcome: 'signed in' });
   } catch (error) {
     lifecycle('signin.end', { harness: spec.command, outcome: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
     throw error;
   }
+}
+
+/** A clean process exit only ends the interaction. Verify the selected
+ * profile before callers can add or mark an account ready. */
+export async function verifyNativeSignIn(
+  harness: AiLocalHarnessDefinition, environment: Readonly<Record<string, string>>,
+): Promise<void> {
+  const profile = harness.profileEnv ? environment[harness.profileEnv] : undefined;
+  if (Object.keys(readProfileKey(profile)).length) return;
+  const capture = vendorCredentialCapture(harness);
+  if (capture && profile) await capture(profile);
+  const statusArgv = harness.statusArgv;
+  await assertNativeSignIn(harness, environment, {
+    ...(statusArgv ? {
+      status: async () => nativeStatusSignedIn(await captureNativeHarnessOutput(harness, statusArgv, environment, 10_000)) === true,
+    } : {}),
+  });
 }
 
 async function loginNativeHarnessInner(spec: NativeHarnessSpec, envOverrides: Readonly<Record<string, string>>): Promise<void> {

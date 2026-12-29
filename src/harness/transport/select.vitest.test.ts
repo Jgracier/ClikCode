@@ -30,7 +30,8 @@ describe('harness turn transports', () => {
     expect(agy.acp?.sharedSessions).toBe(true);
     expect(sessionTurnTransport(agy, { nativeSessionId: 'native-thread', nativeTransport: 'structured-cli' })).toBe('acp-cli');
     expect(sessionTurnTransport(agy, { nativeSessionId: 'native-thread', nativeTransport: 'acp' })).toBe('acp-cli');
-    expect(agy.loginArgv).toEqual([]);
+    expect(agy.loginArgv).toEqual(['login']);
+    expect(agy.loginRemoteArgv).toEqual(['login', '--no-browser']);
     expect(agy.authFiles).toContainEqual({ path: '~/.gemini/antigravity-cli/antigravity-oauth-token', jsonFields: ['token.access_token', 'token.refresh_token'] });
   });
 
