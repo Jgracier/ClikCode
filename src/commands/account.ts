@@ -529,7 +529,9 @@ export async function checkAccountStatus(labelOrId: string): Promise<{ account: 
       // Cursor (and similar) status JSON names the signed-in email. Without
       // this, a re-used account slot can keep showing the previous label while
       // usage and status come from someone else.
-      const email = statusEmail(nativeStatus);
+      const email = harness.command === 'antigravity' && account.nativeProfile && !Object.keys(readProfileKey(account.nativeProfile.path)).length
+        ? await deriveAccountLabel(harness, account.nativeProfile.path)
+        : statusEmail(nativeStatus);
       if (email) account.label = nameAccount(state.accounts, harness, email, account.id);
     } else {
       delete account.signedInAt;

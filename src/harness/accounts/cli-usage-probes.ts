@@ -30,6 +30,7 @@ import { acpDiscoverySession, queryAcp } from './acp-query.js';
 import { type UsageReading, type UsageWindow, usageReading, usageWindow } from './usage-reading.js';
 import { planIsFree } from './free-plan.js';
 import { stripAnsi } from '../../tui/render/width.js';
+import { antigravityCredentialPath } from './auth-files.js';
 
 type Json = Record<string, any>;
 type Environment = Readonly<Record<string, string>>;
@@ -140,7 +141,7 @@ export function antigravityQuotaReading(models: unknown): UsageReading | undefin
 }
 
 async function antigravityAccessToken(environment: Environment): Promise<string | undefined> {
-  const file = join(environment.HOME ?? homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+  const file = await antigravityCredentialPath(environment.HOME);
   const raw = await readFile(file, 'utf8');
   let data: Json;
   try { data = JSON.parse(raw) as Json; } catch {

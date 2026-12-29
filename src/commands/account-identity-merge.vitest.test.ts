@@ -10,11 +10,11 @@ import type { AiHarnessAccount } from '../harness/definition.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
-import { syncAccountIdentityAfterLogin } from './account.js';
+import { checkAccountStatus, syncAccountIdentityAfterLogin } from './account.js';
 
 // The vendor's own `claude auth status` is never started here (a probe that gives no answer is what a loaded machine does): the
 // identity comes from each profile's own .claude.json, as when that probe times out.
-vi.mock('../harness/accounts/vendor-probe.js', async (original) => ({ ...await original<object>(), vendorCommandText: async () => '' }));
+vi.mock('../harness/accounts/vendor-probe.js', async (original) => ({ ...await original<object>(), vendorCommandText: async () => '', probeCommand: async () => undefined }));
 
 const saved = process.env.CLIKCODE_HOME;
 let root: string;
@@ -43,6 +43,22 @@ async function account(id: string, email: string | undefined, extra: Partial<AiH
 const anthropic = (accounts: AiHarnessAccount[]) => accounts.filter((item) => item.provider === harness().provider);
 
 describe('signing in as an identity that is already stored', () => {
+  it('repairs an existing Antigravity label in place without signing in again', async () => {
+    const state = await readState({ transcripts: [] });
+    const path = join(root, 'profile');
+    const dir = join(path, '.gemini', 'antigravity-cli');
+    await mkdir(dir, { recursive: true });
+    const credential = join(dir, 'antigravity-oauth-token-unified');
+    await writeFile(credential, JSON.stringify({ auth_method: 'consumer', id_token_email: 'me@example.com', token: { access_token: 'access', refresh_token: 'refresh' } }));
+    await writeFile(`${credential}-session`, '');
+    state.accounts.push({ id: 'agy', provider: 'antigravity', label: 'Antigravity CLI', authKind: 'vendor-cli', models: [], status: 'ready', credentialRef: 'native:agy', nativeProfile: { env: 'HOME', path } });
+    await writeState(state);
+
+    expect((await checkAccountStatus('agy')).account).toMatchObject({ id: 'agy', label: 'me@example.com', nativeProfile: { path } });
+    expect((await readState({ transcripts: [] })).accounts).toHaveLength(1);
+    expect((await readState({ transcripts: [] })).accounts[0]?.label).toBe('me@example.com');
+  });
+
   it('updates the stored account when a login that overlapped never saw it', async () => {
     // The login's own state is read first; the other sign-in then stores the account.
     const stale = await readState({ transcripts: [] });

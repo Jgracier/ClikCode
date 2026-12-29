@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { AiLocalHarnessDefinition } from '../definition.js';
 import { matchingVendorAccount } from './labels.js';
 import {
-  antigravityIdTokenEmail, codexIdTokenEmail, kimiBaseUrl, parseKimiUserInfo, parseMiniMaxUserInfo, parseAugmentModels, parseCommandCodeApiWhoami, parseHermesNousAuth, parseAmpUsage, parseClineProviders, parseCommandCodeWhoami, parseDevinAuthStatus,
+  antigravityCredentialEmail, codexIdTokenEmail, kimiBaseUrl, parseKimiUserInfo, parseMiniMaxUserInfo, parseAugmentModels, parseCommandCodeApiWhoami, parseHermesNousAuth, parseAmpUsage, parseClineProviders, parseCommandCodeWhoami, parseDevinAuthStatus,
   parseJunieCredentials, parseKiloProfile, parseKiroWhoami, parseOpenHandsUser, vendorAccountEmail,
 } from './vendor-identity.js';
 
@@ -143,11 +143,31 @@ describe('vendor account email', () => {
       auth_method: 'consumer', ...(idToken ? { id_token: idToken } : {}),
     });
     const google = { iss: 'https://accounts.google.com', email: 'a@example.com', email_verified: true, exp: 1 };
-    expect(antigravityIdTokenEmail(file(jwt(google)))).toBe('a@example.com');
-    expect(antigravityIdTokenEmail(file(jwt({ ...google, iss: 'https://evil.example' })))).toBeUndefined();
-    expect(antigravityIdTokenEmail(file(jwt({ ...google, email_verified: false })))).toBeUndefined();
-    expect(antigravityIdTokenEmail(file())).toBeUndefined();
-    expect(antigravityIdTokenEmail('not json')).toBeUndefined();
+    expect(antigravityCredentialEmail(file(jwt(google)))).toBe('a@example.com');
+    expect(antigravityCredentialEmail(file(jwt({ ...google, iss: 'https://evil.example' })))).toBeUndefined();
+    expect(antigravityCredentialEmail(file(jwt({ ...google, email_verified: false })))).toBeUndefined();
+    expect(antigravityCredentialEmail(file())).toBeUndefined();
+    expect(antigravityCredentialEmail('not json')).toBeUndefined();
+  });
+
+  it('names the active Antigravity account from its stored email, never a stale credential or log', async () => {
+    const profile = mkdtempSync(join(tmpdir(), 'clikcode-agy-identity-'));
+    try {
+      const dir = join(profile, '.gemini', 'antigravity-cli');
+      mkdirSync(join(dir, 'log'), { recursive: true });
+      const legacy = join(dir, 'antigravity-oauth-token');
+      const unified = `${legacy}-unified`;
+      const credential = (email: string) => JSON.stringify({ auth_method: 'consumer', token: { access_token: 'access', refresh_token: 'refresh' }, id_token_email: email });
+      writeFileSync(join(dir, 'log', 'cli.log'), 'OAuth: authenticated successfully as log@example.com');
+      writeFileSync(legacy, credential('legacy@example.com'));
+      writeFileSync(unified, credential('active@example.com'));
+      const agy = { command: 'antigravity' } as AiLocalHarnessDefinition;
+      expect(await vendorAccountEmail(agy, profile)).toBe('legacy@example.com');
+      writeFileSync(`${unified}-session`, '');
+      expect(await vendorAccountEmail(agy, profile)).toBe('active@example.com');
+      writeFileSync(unified, '{"id_token_email":"not-a-signed-in-account@example.com"}');
+      expect(await vendorAccountEmail(agy, profile)).toBeUndefined();
+    } finally { rmSync(profile, { recursive: true, force: true }); }
   });
 
   it('reads the Kimi /me profile and the base_url its config names', () => {

@@ -1,6 +1,6 @@
 /** What an account is called: the email its sign-in reveals, read once, when
- * it signs in. Nothing renames an account afterwards -- opening a list of
- * accounts never does. A harness that reveals no email keeps a numbered
+ * it signs in or when explicitly checking its status. Opening a list of
+ * accounts never renames them. A harness that reveals no email keeps a numbered
  * placeholder ("Kiro CLI 1") or the name the user gave. */
 
 import { vendorAccountEmail } from './vendor-identity.js';

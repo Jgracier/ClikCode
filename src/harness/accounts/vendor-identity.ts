@@ -1,7 +1,6 @@
 /** Signed-in email for the harnesses whose vendor answers "who is this?" --
  * by a command of its own, a field or a JWT claim in its own login file
- * (Codex, Antigravity, Hermes's Nous login, Droid's decrypted login), its own
- * log (Antigravity fallback), or the same user endpoint its own CLI calls
+ * (Codex, Antigravity, Hermes's Nous login, Droid's decrypted login), or the same user endpoint its own CLI calls
  * (OpenHands, Mistral Vibe, Auggie's get-models, Command Code's
  * /alpha/whoami, Kimi's /me, MiniMax's /v1/api/user/info). Every reader is
  * read-only: nothing refreshes a token, so Kimi and MiniMax -- whose access
@@ -44,7 +43,7 @@
 
 import { quiet, fallback } from '../../runtime/lifecycle-log.js';
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PROBE_DEADLINE_MS, vendorCommandText } from './vendor-probe.js';
@@ -53,7 +52,7 @@ import { captureMistralVibeCredential, mistralVibeAccountEmail } from './mistral
 import { droidAccountEmail, emailIn as email } from './droid-identity.js';
 import type { AiLocalHarnessDefinition } from '../definition.js';
 import { stripAnsi } from '../../tui/render/width.js';
-import { sleep } from '../../runtime/sleep.js';
+import { antigravityCredentialPath } from './auth-files.js';
 
 
 /** First `<label> <email>` line in human-readable status output. */
@@ -330,49 +329,20 @@ function jwtClaims(token: unknown): Record<string, unknown> | undefined {
   return claims && typeof claims === 'object' ? claims as Record<string, unknown> : undefined;
 }
 
-/** $HOME/.gemini/antigravity-cli/antigravity-oauth-token is JSON
- * {token:{access_token,token_type,refresh_token,expiry},auth_method,id_token}.
- * `id_token` is Google's OIDC token from the same sign-in; its `email` claim
- * names the account (checked live against every profile's log line: equal,
- * and newer than a stale log line where the profile once held another
- * account). Read regardless of `exp`: an expired token still names who
- * signed in, and the file is replaced on the next sign-in. */
-export function antigravityIdTokenEmail(tokenJson: string): string | undefined {
-  const claims = jwtClaims((json(tokenJson) as { id_token?: unknown } | undefined)?.id_token);
+/** Antigravity saves the Google email directly; older credentials kept the ID token instead. */
+export function antigravityCredentialEmail(tokenJson: string): string | undefined {
+  const stored = json(tokenJson) as { id_token_email?: unknown; id_token?: unknown; token?: { refresh_token?: unknown; access_token?: unknown } } | undefined;
+  if (typeof stored?.token?.refresh_token !== 'string' || !stored.token.refresh_token.trim()
+    || typeof stored.token.access_token !== 'string' || !stored.token.access_token.trim()) return undefined;
+  const saved = email(stored?.id_token_email);
+  if (saved) return saved;
+  const claims = jwtClaims(stored?.id_token);
   if (claims?.iss !== 'https://accounts.google.com' && claims?.iss !== 'accounts.google.com') return undefined;
-  return claims.email_verified === false ? undefined : text(claims.email);
+  return claims.email_verified === false ? undefined : email(claims.email);
 }
 
-/** Antigravity: the id_token in its OAuth token file first (above). Its
- * settings.json, jetski_state.pbtxt and project id file are byte-identical
- * across accounts. As a fallback for a token file without an id_token, its
- * own log: `server_oauth.go` logs "OAuth: authenticated successfully as
- * <email>" on a full sign-in -- not when the sign-in stops agy as soon as
- * the token file appears, hence the token file first. A
- * profile path IS the isolated $HOME, and agy writes under $HOME/.gemini
- * either way. The log is flushed by a background server after the awaited
- * client exits -- measured live needing several seconds -- so the newest few
- * logs are re-read for a while rather than once. */
 async function antigravityEmail(profilePath: string | undefined): Promise<string | undefined> {
-  const tokenFile = join(profilePath ?? homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
-  const fromToken = await readFile(tokenFile, 'utf8').then(antigravityIdTokenEmail, fallback('harness/accounts/vendor-identity', undefined));
-  if (fromToken) return fromToken;
-  const logDir = join(profilePath ?? homedir(), '.gemini', 'antigravity-cli', 'log');
-  for (let attempt = 0; attempt < 12; attempt++) {
-    const entries = await readdir(logDir, { withFileTypes: true }).catch(fallback('harness/accounts/vendor-identity', []));
-    const logs = (await Promise.all(entries.filter((entry) => entry.isFile() && entry.name.endsWith('.log')).map(async (entry) => {
-      const full = join(logDir, entry.name);
-      const info = await stat(full).catch(quiet('harness/accounts/vendor-identity'));
-      return info ? { full, mtime: info.mtimeMs } : undefined;
-    }))).filter((item): item is { full: string; mtime: number } => Boolean(item)).sort((left, right) => right.mtime - left.mtime);
-    for (const { full } of logs.slice(0, 3)) {
-      const content = await readFile(full, 'utf8').catch(fallback('harness/accounts/vendor-identity', ''));
-      const match = /OAuth: authenticated successfully as ([^\s,]+@[^\s,]+)/.exec(content);
-      if (match) return match[1];
-    }
-    if (attempt < 11) await sleep(600);
-  }
-  return undefined;
+  return antigravityCredentialEmail(await readFile(await antigravityCredentialPath(profilePath), 'utf8'));
 }
 
 type IdentitySource = (harness: AiLocalHarnessDefinition, profilePath: string | undefined) => Promise<string | undefined>;

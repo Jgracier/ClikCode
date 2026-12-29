@@ -18,6 +18,18 @@ import { check, fallback } from '../../runtime/lifecycle-log.js';
 type AuthFile = NonNullable<AiLocalHarnessDefinition['authFiles']>[number];
 type Environment = Readonly<Record<string, string | undefined>>;
 
+/** Antigravity's session marker selects the unified file, even if a legacy credential is still on disk. */
+export async function antigravityCredentialPath(home = homedir()): Promise<string> {
+  const legacy = join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+  try {
+    await stat(`${legacy}-unified-session`);
+    return `${legacy}-unified`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return legacy;
+  }
+}
+
 /** `~` and `${VAR:-default}` against the profile's environment over the
  * process's own, the same environment the vendor itself will run under. */
 export function expandAuthPath(path: string, environment: Environment, home = homedir()): string {
