@@ -7,7 +7,7 @@ import { singleFlightSignIn } from './sign-in-single-flight.js';
 import { lifecycle, quiet } from '../../../runtime/lifecycle-log.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createInterface } from 'node:readline/promises';
-import { runVendorSignIn, SEARCH_CHOICE, type SignInScreen, type SignInUi } from '../../../login/vendor-sign-in.js';
+import { runVendorSignIn, SEARCH_CHOICE, SignInCancelled, type SignInScreen, type SignInUi } from '../../../login/vendor-sign-in.js';
 import { keyProviders, localHarnessForCommand } from '../../../runtime/lazy-bridge.js';
 import type { AiHarnessKeyRoute, AiKeyProvider, AiKeyProviderId, AiLocalHarnessDefinition } from '../../definition.js';
 import { pickSignInMethod } from '../../../login/method.js';
@@ -145,6 +145,15 @@ async function loginNativeHarnessInner(spec: NativeHarnessSpec, envOverrides: Re
     });
     const harness = localHarnessForCommand(spec.command);
     if (!harness || !ownLogin(spec)) { await run(screen); return; }
+    if (harness.loginBrowserChoice && supportsKeyPaste(harness)) {
+      const choice = await screen.choose(`Sign in to ${spec.displayName}`, [harness.loginBrowserChoice, 'Use an API key']);
+      if (choice === undefined || screen.signal.aborted) throw new SignInCancelled(spec.displayName);
+      if (choice === 0) { await run(screen); return; }
+      const key = (await screen.ask(`${spec.displayName} API key`, true)).trim();
+      if (!key || screen.signal.aborted) throw new SignInCancelled(spec.displayName);
+      await storeKey(harness, spec, envOverrides, key, screen.signal);
+      return;
+    }
     const routes = spec.loginKeyRoutes;
     if (routes) {
       // The vendor's own account sign-in at once, a key pasted under its link
