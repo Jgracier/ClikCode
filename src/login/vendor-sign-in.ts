@@ -164,7 +164,7 @@ export function readScreenPrompt(shown: string | ScreenState): ScreenPrompt | un
   const planPrompt = last.replace(/\s*[:>]$/, '').trim();
   const planNumber = /^enter plan number \(1-(\d+), or q to cancel\)$/i.exec(planPrompt);
   if (planNumber || planTitle.test(planPrompt) || last === '>') {
-    const list = numberedList(lines.slice(0, state.row), true)?.prompt;
+    const list = numberedList(lines.slice(0, state.row), true, planNumber?.[1] === '1' ? 1 : 2)?.prompt;
     if (list?.kind === 'choice') {
       const title = planTitle.test(planPrompt) ? planPrompt : list.title;
       if (planNumber ? Number(planNumber[1]) === list.choices.length : planTitle.test(title)) {
@@ -427,7 +427,7 @@ function readEnquirer(lines: readonly string[]): Drawn | undefined {
  * is marked; its title is the line above the first. The last drawing is
  * the one shown. With `unmarked`, a list nothing marks counts too (one
  * answered by typing its number, see readScreenPrompt). */
-function numberedList(lines: readonly string[], unmarked = false): (Drawn & { marked: boolean }) | undefined {
+function numberedList(lines: readonly string[], unmarked = false, minimum = 2): (Drawn & { marked: boolean }) | undefined {
   const plain = lines.map((line) => line.replace(/[│┃║]/g, ' ').trimEnd());
   const option = (line: string) => /^\s*(?:([●›❯>❭])|\((●|○)\))?\s*(\d+)[.)]?\s+(\S.*?)\s*$/.exec(line);
   // From the last option up to option 1, descriptions allowed between.
@@ -436,7 +436,7 @@ function numberedList(lines: readonly string[], unmarked = false): (Drawn & { ma
   if (index < 0) return undefined;
   const found: { at: number; match: RegExpExecArray }[] = [];
   let expected = Number(option(plain[index]!)![3]);
-  if (expected < 2) return undefined;
+  if (expected < minimum) return undefined;
   let gap = 0;
   for (; index >= 0 && expected >= 1; index -= 1) {
     const match = option(plain[index]!);

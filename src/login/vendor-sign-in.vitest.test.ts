@@ -256,6 +256,15 @@ describe.skipIf(process.platform === 'win32')('running a sign-in', () => {
     });
   });
 
+  it('shows a picker for the only Antigravity subscription after a browser callback', async () => {
+    const vendor = await script('echo "Open https://accounts.example/oauth/authorize"\nsleep 0.4\nprintf "Select a plan:\\n  1. Workspace\\nEnter plan number (1-1, or q to cancel): "\nread plan\n[ "$plan" = "1" ] || exit 5\n');
+    const screen = ui({ choose: [0] });
+    screen.value.hide = () => { screen.seen.push('hide authorization link'); };
+    await runVendorSignIn({ binary: vendor, args: [], env: {}, displayName: 'Antigravity CLI', local: false, ui: screen.value });
+    expect(screen.links).toHaveLength(1);
+    expect(screen.seen).toEqual(['hide authorization link', 'choose Select a subscription: Workspace']);
+  });
+
   it('a screen no reader knows, answered by the catalog\'s steps', async () => {
     const vendor = await script('echo "Welcome. How do you want to authenticate"\nread choice\n[ "$choice" = "2" ] || exit 6\necho "Enter key"\nread key\n[ "$key" = "k-1" ] || exit 7\n');
     const screen = ui({ ask: ['k-1'] });
