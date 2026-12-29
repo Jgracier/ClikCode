@@ -106,6 +106,7 @@ async function carrySqlite(source: string, target: string, carry: string): Promi
 
 async function presentAt(path: string, entry: AuthFile): Promise<boolean> {
   try {
+    if (entry.companionSuffix) await stat(`${path}${entry.companionSuffix}`);
     if (path.endsWith('/')) return (await readdir(path)).length > 0;
     // A runtime that cannot read the database has no evidence either way:
     // taken as signed in, like a vendor that declares nothing; its turn says.
@@ -260,6 +261,12 @@ export async function adoptAuthFiles(
         const fresh = (await readFile(source, 'utf8')).split('\n').filter(holds);
         await writeFile(target, `${[...kept, ...fresh].join('\n')}\n`, { mode: 0o600 });
       } else if (entry.jsonFields) {
+        if (entry.companionSuffix) {
+          await copyFile(source, target);
+          await copyFile(`${source}${entry.companionSuffix}`, `${target}${entry.companionSuffix}`);
+          carried = true;
+          continue;
+        }
         const fresh = JSON.parse(await readFile(source, 'utf8')) as Record<string, unknown>;
         let merged: Record<string, unknown> = {};
         try {
@@ -376,6 +383,7 @@ export async function removeAuthFiles(
         await writeFile(path, text.split('\n').filter((line) => !line.includes(entry.contains!)).join('\n'), 'utf8');
       } else {
         await rm(path, { recursive: path.endsWith('/'), force: true });
+        if (entry.companionSuffix) await rm(`${path}${entry.companionSuffix}`, { force: true });
       }
       removed.push(path);
     }

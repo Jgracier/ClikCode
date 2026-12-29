@@ -107,6 +107,17 @@ describe('vendor credential files', () => {
     expect(await readFile(file, 'utf8')).toBe(valid);
   });
 
+  it('requires the Antigravity unified session marker as well as its credential', async () => {
+    const agy = AI_LOCAL_HARNESSES.find((entry) => entry.command === 'antigravity')!;
+    const directory = join(root, '.gemini', 'antigravity-cli');
+    const file = join(directory, 'antigravity-oauth-token-unified');
+    await mkdir(directory, { recursive: true });
+    await writeFile(file, JSON.stringify({ auth_method: 'fixture', token: { access_token: 'access', refresh_token: 'refresh' } }));
+    expect(await authEvidencePresent(agy, { HOME: root }, {})).toBe(false);
+    await writeFile(`${file}-session`, '');
+    expect(await authEvidencePresent(agy, { HOME: root }, {})).toBe(true);
+  });
+
   it('preserves corrupt credentials before explicit reauthentication and leaves valid credentials alone', async () => {
     const vendor = harness({ authFiles: [{ path: '~/auth.json', jsonFields: ['token.access_token'] }] });
     const file = join(root, 'auth.json');

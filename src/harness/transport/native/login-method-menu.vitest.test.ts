@@ -25,7 +25,8 @@ it('shows the Antigravity methods before launching the chosen native login', asy
     expect(choose).toHaveBeenCalledWith('Sign in to Antigravity CLI', ['Sign in with Google', 'Use an API key']);
     const dir = join(home, '.gemini', 'antigravity-cli');
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, 'antigravity-oauth-token'), JSON.stringify({ token: { access_token: 'fixture', refresh_token: 'fixture' } }));
+    await writeFile(join(dir, 'antigravity-oauth-token-unified'), JSON.stringify({ auth_method: 'fixture', token: { access_token: 'fixture', refresh_token: 'fixture' } }));
+    await writeFile(join(dir, 'antigravity-oauth-token-unified-session'), '');
   });
   try {
     await withSignInScreen(screen, () => loginNativeHarness(harness, { HOME: home }));
