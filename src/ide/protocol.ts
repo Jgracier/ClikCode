@@ -108,6 +108,12 @@ export type IdeRequest =
   | { type: 'sign-in-cancel'; id: string }
   /** What was typed into the key row a `sign-in-link` offered (its `ask`). */
   | { type: 'sign-in-answer'; id: string; text: string; inputId?: string }
+  /** The pages this computer's browser has open (browser-pages.ts). No ticket until `browser-open`. */
+  | { type: 'browser-pages'; requestId: string }
+  /** A control link for one page (its number, name or id). `local` is this computer; `shared` is the tailnet or public address. */
+  | { type: 'browser-open'; requestId: string; tab: string }
+  /** Save a login for a page in Secrets Manager. The password is not returned and is not written into the chat. */
+  | { type: 'browser-login'; requestId: string; url: string; username: string; password: string }
   /** Data for the editor's own screens. Only `slash-commands` before
    * revision 2 (a bridge from then answers every query with the command list,
    * so an editor checks `ready.revision` before asking for anything else). */

@@ -332,6 +332,25 @@ export class IdeBridge {
       case 'query':
         this.track(answerQuery(this.host, request.requestId, request.query ?? 'slash-commands', request), false);
         return;
+      case 'browser-pages':
+      case 'browser-open':
+      case 'browser-login':
+        this.track((async () => {
+          try {
+            const { stateDirectory } = await import('../session/store/paths.js');
+            const { listChatBrowserPages, openChatBrowserPage, saveChatBrowserLogin } = await import('../agent/computer/browser-pages.js');
+            const dir = stateDirectory();
+            const data = request.type === 'browser-pages'
+              ? { pages: await listChatBrowserPages(dir) }
+              : request.type === 'browser-open'
+                ? await openChatBrowserPage(dir, request.tab)
+                : await saveChatBrowserLogin(dir, request.url, request.username, request.password);
+            this.channel.send({ type: 'result', requestId: request.requestId, ok: true, data });
+          } catch (error) {
+            this.channel.send({ type: 'result', requestId: request.requestId, ok: false, error: messageOf(error) });
+          }
+        })(), false);
+        return;
       case 'choose':
         this.track(choose(this.host, request.requestId, request.choice));
         return;

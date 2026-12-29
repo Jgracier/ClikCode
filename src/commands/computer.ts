@@ -1,4 +1,5 @@
 import { quiet } from '../runtime/lifecycle-log.js';
+import { HYPERLINK_CLOSE, hyperlinkOpen, linksOn } from '../tui/render/hyperlinks.js';
 import { ExpectedRefusal } from '../cli/expected-refusal.js';
 import { browserProvider, captchaSolvingAllowed, computerEnabled, generatedPasswordsAllowed, setBrowserProvider, setCaptchaSolving, setComputerEnabled, setGeneratedPasswords } from '../agent/computer/settings.js';
 import { stateDirectory } from '../session/store/paths.js';
@@ -711,8 +712,9 @@ export async function browserTabAction(dir: string, action: string, which: strin
   const request = { by: person ? 'the user' : 'an agent\'s shell', grant: person ? 'control' as const : 'watch' as const };
   const told = (what: string, info: import('../agent/computer/handoff-desk-store.js').DeskInfo, links: { desktop?: string; shared?: string }): { text: string; address?: string; opened: boolean } => {
     const lines: string[] = [];
-    if (links.desktop) lines.push(`Opened ${what} in your browser: ${links.desktop}`);
-    if (links.shared) lines.push(`${links.desktop ? 'From your phone or another device' : `Live view of ${what}`} (opens ${deskReach(info)}): ${links.shared}`);
+    const linked = (url: string) => (!isJsonDefaultMode() && linksOn() && /^https?:\/\//.test(url) ? `${hyperlinkOpen(url)}${url}${HYPERLINK_CLOSE}` : url);
+    if (links.desktop) lines.push(`Opened ${what} in your browser: ${linked(links.desktop)}`);
+    if (links.shared) lines.push(`${links.desktop ? 'From your phone or another device' : `Live view of ${what}`} (opens ${deskReach(info)}): ${linked(links.shared)}`);
     lines.push(person ? 'Press Take over to click and type; the agent pauses while you hold the tab and goes on when you give it back.' : 'It is watch-only: made outside your own terminal, it cannot take the tab. To click and type, run /browsers open <n> in the chat, or this command at your own terminal.');
     lines.push('Each link works in the one browser that opens it first, and expires in 30 minutes (extended while it is open).');
     const address = links.desktop ?? links.shared;
