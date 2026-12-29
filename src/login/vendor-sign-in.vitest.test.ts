@@ -245,12 +245,14 @@ describe.skipIf(process.platform === 'win32')('running a sign-in', () => {
   });
 
   it('an Antigravity subscription menu after the Google authorization code', async () => {
-    const vendor = await script('printf "Paste the authorization code: "\nread code\n[ "$code" = "good-code" ] || exit 4\nprintf "Select a plan for your account:\\n  1. Personal\\n  2. Workspace\\n> "\nread plan\n[ "$plan" = "2" ] || exit 5\necho signed in\n');
+    const vendor = await script('printf "Open https://accounts.example/oauth/authorize\\nPaste the authorization code: "\nread code\n[ "$code" = "good-code" ] || exit 4\nprintf "Select a plan for your account:\\n  1. Personal\\n  2. Workspace\\nEnter plan number (1-2, or q to cancel): "\nread plan\n[ "$plan" = "2" ] || exit 5\necho signed in\nsleep 0.5\n');
     const screen = ui({ ask: ['good-code'], choose: [1] });
+    screen.value.hide = () => { screen.seen.push('hide authorization link'); };
     await runVendorSignIn({ binary: vendor, args: [], env: {}, displayName: 'Antigravity CLI', local: false, ui: screen.value });
-    expect(screen.seen).toEqual(['ask Paste the authorization code', 'choose Select a plan for your account: Personal | Workspace']);
+    expect(screen.links).toHaveLength(1);
+    expect(screen.seen).toEqual(['ask Paste the authorization code', 'hide authorization link', 'choose Select a subscription: Personal | Workspace']);
     expect(readScreenPrompt('  1. Personal\n  2. Workspace\nSelect subscription: ')).toMatchObject({
-      kind: 'choice', title: 'Select subscription', choices: ['Personal', 'Workspace'], style: 'number',
+      kind: 'choice', title: 'Select a subscription', choices: ['Personal', 'Workspace'], style: 'number',
     });
   });
 

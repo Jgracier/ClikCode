@@ -103,7 +103,7 @@ export function chooseLoginLink(input: { printed?: string; opened?: string; loca
 
 /** Something the vendor's screen is waiting on. */
 type ScreenPrompt =
-  | { kind: 'choice'; title: string; choices: readonly string[]; selected: number; style: 'arrows' | 'yes-no' | 'number' | 'sideways'; searchable?: boolean }
+  | { kind: 'choice'; title: string; choices: readonly string[]; selected: number; style: 'arrows' | 'yes-no' | 'number' | 'sideways'; searchable?: boolean; afterAuthorization?: true }
   | { kind: 'input'; prompt: string; secret: boolean; optional?: true };
 
 // `OPENROUTER_API_KEY`, `HF_TOKEN` too: an underscore is no word boundary.
@@ -162,11 +162,14 @@ export function readScreenPrompt(shown: string | ScreenState): ScreenPrompt | un
   // Antigravity prints a numbered menu, not an arrow-key picker. Depending on
   // the screen the heading is above the plans or is itself the input prompt.
   const planPrompt = last.replace(/\s*[:>]$/, '').trim();
-  if (planTitle.test(planPrompt) || /^(?:>|(?:choice|number|selection|select an option)\s*[:>])$/i.test(last)) {
+  const planNumber = /^enter plan number \(1-(\d+), or q to cancel\)$/i.exec(planPrompt);
+  if (planNumber || planTitle.test(planPrompt) || last === '>') {
     const list = numberedList(lines.slice(0, state.row), true)?.prompt;
     if (list?.kind === 'choice') {
       const title = planTitle.test(planPrompt) ? planPrompt : list.title;
-      if (planTitle.test(title)) return { ...list, title: title.replace(/:$/, ''), style: 'number' };
+      if (planNumber ? Number(planNumber[1]) === list.choices.length : planTitle.test(title)) {
+        return { ...list, title: 'Select a subscription', style: 'number', afterAuthorization: true };
+      }
     }
   }
   if (last) {
@@ -583,6 +586,7 @@ export async function runVendorSignIn(input: {
   let changed = false;
   let opened: string | undefined;
   let shown: LoginLink | undefined;
+  let authorizationComplete = false;
   let write: (text: string) => void = () => undefined;
   let exited = false;
   // Catalog steps: each fires when its text shows since the last answer,
@@ -597,6 +601,7 @@ export async function runVendorSignIn(input: {
   let settle: NodeJS.Timeout | undefined;
 
   const publishLink = (): void => {
+    if (authorizationComplete) return;
     const url = chooseLoginLink({ printed: extractLoginUrl(raw), opened, local: input.local });
     if (!url) return;
     const code = extractLoginCode(raw, url);
@@ -649,6 +654,10 @@ export async function runVendorSignIn(input: {
       // after its browser sign-in) is its own setup, never put to the user.
       if (await landed()) { await sleep(timings.graceMs); finish(); return ''; }
       if (prompt.kind === 'input') return `${await ui.ask(prompt.prompt, prompt.secret, prompt.optional)}\r`;
+      if (prompt.afterAuthorization && !authorizationComplete) {
+        authorizationComplete = true;
+        ui.hide?.();
+      }
       const choices = prompt.searchable ? [...prompt.choices, SEARCH_CHOICE] : prompt.choices;
       const index = await ui.choose(prompt.title, choices, prompt.selected);
       if (index === undefined) return undefined;
