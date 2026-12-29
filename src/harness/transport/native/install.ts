@@ -29,9 +29,9 @@
 import { installerEnv } from '../../../runtime/installer-env.js';
 import { lifecycle, quiet } from '../../../runtime/lifecycle-log.js';
 import { constants, existsSync } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { AiHarnessInstallStep } from '../../definition.js';
 import { stateDirectory } from '../../../session/store/paths.js';
 import { TERMINAL } from '../../../tui/active-terminal.js';
@@ -329,6 +329,18 @@ export interface HarnessUpdateOutcome { harness: string; ok: boolean; text: stri
 
 const UPDATE_TIMEOUT_MS = 10 * 60_000;
 
+async function codexStandaloneHome(path: string): Promise<string | undefined> {
+  const bin = dirname(await realpath(path));
+  const releases = dirname(dirname(bin));
+  const standalone = dirname(releases);
+  const packages = dirname(standalone);
+  // Codex's standalone updater looks for its installation under CODEX_HOME,
+  // which can differ from the default when the executable on PATH is a symlink.
+  if (basename(bin) === 'bin' && basename(releases) === 'releases'
+      && basename(standalone) === 'standalone' && basename(packages) === 'packages') return dirname(packages);
+  return undefined;
+}
+
 /**
  * Bring an installed harness up to date the way its vendor says: its own update command (`claude update`, `codex update`,
  * `opencode upgrade`: the catalog's updateArgv), else installing its package afresh when it is an npm package or has an installer
@@ -345,7 +357,9 @@ export async function updateHarness(spec: InstallSpec & { updateArgv?: readonly 
   try {
     const output = await withInstallLock(`${spec.command}-update`, async () => {
       if (spec.updateArgv) {
-        const result = await runInstallCommand(path, spec.updateArgv, { env: installerEnv(process.env), timeoutMs: UPDATE_TIMEOUT_MS });
+        const codexHome = spec.command === 'codex' ? await codexStandaloneHome(path) : undefined;
+        const env = installerEnv(process.env, codexHome ? { CODEX_HOME: codexHome } : {});
+        const result = await runInstallCommand(path, spec.updateArgv, { env, timeoutMs: UPDATE_TIMEOUT_MS });
         if (result.code !== 0) throw commandFailure(`${spec.binary} ${spec.updateArgv.join(' ')}`, result);
         return installFailureTail(result.output);
       }

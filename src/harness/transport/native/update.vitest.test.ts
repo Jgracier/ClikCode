@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -31,6 +31,19 @@ describe('updating a harness by its own command', () => {
     expect(outcome).toMatchObject({ harness: 'fake', ok: true });
     expect(outcome.text).toContain('Fake CLI is up to date');
     expect(existsSync(marker)).toBe(true);
+  });
+
+  it('sets CODEX_HOME to the standalone install behind the launcher symlink', async () => {
+    const { spec } = fakeCli(0);
+    const installHome = join(dir, 'codex-home');
+    const bin = join(installHome, 'packages', 'standalone', 'releases', '1.0.0', 'bin');
+    mkdirSync(bin, { recursive: true });
+    const executable = join(bin, 'codex');
+    writeFileSync(join(dir, 'expected-home'), installHome);
+    writeFileSync(executable, '#!/bin/sh\n[ "$1" = update ] && [ "$CODEX_HOME" = "$(cat "$(dirname "$0")/expected-home")" ]\n');
+    chmodSync(executable, 0o755);
+    symlinkSync(executable, join(dir, 'codex'));
+    expect(await updateHarness({ ...spec, command: 'codex', binary: 'codex' })).toMatchObject({ ok: true });
   });
 
   it('says why when the vendor\'s command fails, and never throws', async () => {
