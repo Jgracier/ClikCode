@@ -55,6 +55,8 @@
  *  16  `ui-closed` and `sign-in-input-accepted`: acknowledgement of a particular prompt or sign-in question;
  *      `sign-in-answer.inputId` binds a retried answer to that question instead of the next one
  *  17  `choose roles` and `chat-settings.roles`: a chat's optional roles (session/roles.ts), Orchestrator among them
+ *  18  `browser-pages`, `browser-open` and `browser-login`: the tabs ClikCode's browser has open, a control link for one
+ *      (browser-pages.ts), and a login saved for a page. An older bridge answers none of them
  *
  * ClikCode and the extension are published separately (the CLI first, in the
  * same ClikDeploy run), so a bump reaches npm before the extension that
@@ -62,7 +64,7 @@
  */
 export const IDE_PROTOCOL = {
   version: 1,
-  revision: 17,
+  revision: 18,
   oldestSupported: 1,
   oldestRevision: 11,
 } as const;
