@@ -7,7 +7,7 @@ import { singleFlightSignIn } from './sign-in-single-flight.js';
 import { lifecycle, quiet } from '../../../runtime/lifecycle-log.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createInterface } from 'node:readline/promises';
-import { runVendorSignIn, SEARCH_CHOICE, SignInCancelled, type SignInScreen, type SignInUi } from '../../../login/vendor-sign-in.js';
+import { AccountVerificationRequired, runVendorSignIn, SEARCH_CHOICE, SignInCancelled, type SignInScreen, type SignInUi } from '../../../login/vendor-sign-in.js';
 import { keyProviders, localHarnessForCommand } from '../../../runtime/lazy-bridge.js';
 import type { AiHarnessKeyRoute, AiKeyProvider, AiKeyProviderId, AiLocalHarnessDefinition } from '../../definition.js';
 import { pickSignInMethod } from '../../../login/method.js';
@@ -93,7 +93,7 @@ export async function loginNativeHarness(spec: NativeHarnessSpec, envOverrides: 
     if (harness && ownLogin(spec)) await verifyNativeSignIn(harness, envOverrides);
     lifecycle('signin.end', { harness: spec.command, outcome: 'signed in' });
   } catch (error) {
-    lifecycle('signin.end', { harness: spec.command, outcome: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
+    lifecycle('signin.end', { harness: spec.command, outcome: error instanceof AccountVerificationRequired ? 'account verification required' : (error instanceof Error ? error.message : String(error)).slice(0, 200) });
     throw error;
   }
 }

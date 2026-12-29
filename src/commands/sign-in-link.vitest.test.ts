@@ -3,8 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { signInOutcomeSaid, withSignIn } from './account.js';
-import type { SignInScreen } from '../login/vendor-sign-in.js';
+import { runVendorSignIn, type SignInScreen } from '../login/vendor-sign-in.js';
 import { loginNativeHarness } from '../harness/transport/native/login.js';
+import { hyperlinkOpen, HYPERLINK_CLOSE } from '../tui/render/hyperlinks.js';
+import { sanitizeTerminalText } from '../tui/render/text.js';
+import { noteRows } from '../tui/render/tool-rows.js';
 
 describe.skipIf(process.platform === 'win32')('a sign-in on the prompter\'s own screen', () => {
   let dir: string;
@@ -84,5 +87,27 @@ describe.skipIf(process.platform === 'win32')('a sign-in on the prompter\'s own 
     expect(calls.at(-1)).toBe('stop');
     expect(calls.some((call) => call.startsWith('activity'))).toBe(false);
     await login.catch((error: unknown) => expect(signInOutcomeSaid(error)).toBe('cancelled'));
+  });
+
+  it.each([
+    ['https://accounts.google.com/v3/signin/continue?plt=fixture&continue=https://developers.google.com/gemini-code-assist/auth/auth_success_gemini&authuser', true],
+    ['https://untrusted.example/v3/signin/continue?plt=fixture', false],
+  ])('only links real Google verification destinations (%s)', async (url, trusted) => {
+    const binary = join(dir, 'agy');
+    await writeFile(binary, `#!/bin/sh\nprintf '%s\\n' 'Error: Account verification is required for your personal Antigravity plan. Verify your account to continue. (${url})'\nsleep 0.3\nexit 1\n`);
+    await chmod(binary, 0o755);
+    const { value, calls } = prompter();
+    await expect(withSignIn(value, 'Antigravity CLI', () => runVendorSignIn({
+      binary, args: [], env: {}, displayName: 'Antigravity CLI', local: true, ui: value.signInScreen('vendor'),
+    }))).rejects.toThrow(/verification is required/i);
+    expect(calls.some((call) => call.startsWith('show'))).toBe(false);
+    const note = calls.at(-1)!;
+    if (trusted) {
+      expect(note).toContain(`${hyperlinkOpen(url)}Verify Google account${HYPERLINK_CLOSE}, then retry sign-in.`);
+      const rows = noteRows(sanitizeTerminalText(note, { keepSgr: true, singleLine: true }), 21);
+      expect(rows.filter((row) => row.includes(hyperlinkOpen(url))).length).toBeGreaterThan(1);
+    } else {
+      expect(note).not.toContain(hyperlinkOpen(url));
+    }
   });
 });

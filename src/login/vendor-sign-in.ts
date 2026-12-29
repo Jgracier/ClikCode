@@ -33,6 +33,7 @@ import { forwardParentSignals } from '../harness/transport/parent-signals.js';
 import { Screen, type ScreenState } from './screen.js';
 import { completeLoginUrl, extractLoginUrl } from './url.js';
 import { stripAnsi } from '../tui/render/width.js';
+import { SAFE_LINK } from '../tui/render/text.js';
 import { sleep } from '../runtime/sleep.js';
 
 export interface LoginLink { url: string; code?: string }
@@ -601,7 +602,7 @@ export async function runVendorSignIn(input: {
   let settle: NodeJS.Timeout | undefined;
 
   const publishLink = (): void => {
-    if (authorizationComplete) return;
+    if (authorizationComplete || antigravityVerificationRequired.test(screenLines(raw).join('\n'))) return;
     const url = chooseLoginLink({ printed: extractLoginUrl(raw), opened, local: input.local });
     if (!url) return;
     const code = extractLoginCode(raw, url);
@@ -729,7 +730,28 @@ export async function runVendorSignIn(input: {
   if (stopped) throw cancelled();
   if (succeeded) return;
   if (exitCode !== 0) {
+    const verification = antigravityVerificationUrl(raw, secrets);
+    if (verification) throw new AccountVerificationRequired(verification);
     throw new Error(`${input.displayName} sign-in exited with status ${exitCode}${failureReason(raw, secrets)}`);
+  }
+}
+
+const antigravityVerificationRequired = /Account\s+verification\s+is\s+required\s+for\s+your\s+personal\s+Antigravity\s+plan\./i;
+
+function antigravityVerificationUrl(raw: string, secrets: readonly string[]): string | undefined {
+  const output = screenLines(raw).join('\n');
+  const required = antigravityVerificationRequired.exec(output);
+  if (!required) return undefined;
+  const link = extractLoginUrl(output.slice(required.index + required[0].length));
+  if (!link || !SAFE_LINK.test(link) || secrets.some((secret) => link.includes(secret))) return undefined;
+  const target = new URL(link);
+  return target.origin === 'https://accounts.google.com' && !target.username && !target.password
+    && target.pathname === '/v3/signin/continue' && target.searchParams.get('plt') ? link : undefined;
+}
+
+export class AccountVerificationRequired extends Error {
+  constructor(readonly url: string) {
+    super(`Google account verification is required for this Antigravity plan. Verify your account, then retry sign-in: ${url}`);
   }
 }
 

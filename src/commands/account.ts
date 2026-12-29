@@ -15,7 +15,9 @@ import { INERT_DEADLINE_MS, PROBE_DEADLINE_MS, vendorCommandText } from '../harn
 import { inspectNativeHarness } from '../harness/transport/native/inspect.js';
 import { harnessInstallRoute, manualInstallCommand } from '../harness/transport/native/install-route.js';
 import { loginNativeHarness, withSignInScreen } from '../harness/transport/native/login.js';
-import { SignInCancelled } from '../login/vendor-sign-in.js';
+import { AccountVerificationRequired, SignInCancelled } from '../login/vendor-sign-in.js';
+import { HYPERLINK_CLOSE, hyperlinkOpen } from '../tui/render/hyperlinks.js';
+import { SAFE_LINK } from '../tui/render/text.js';
 import { builtInHarnesses, harnessAdapterVersion, harnessIntegrationLevel, harnessSupportsEffort, harnessSupportsModelSelection, localHarnessForCommand, localHarnessForProvider } from '../runtime/lazy-bridge.js';
 import { nativeTranscriptReader, FS_SESSION_DISCOVERY } from '../session/discovery/registry.js';
 import { stateDirectory } from '../session/store/paths.js';
@@ -448,7 +450,12 @@ export async function withSignIn<T>(prompter: Pick<HarnessPrompter, 'signInScree
     // why. Either way this is the one line about it: the error goes on
     // marked as said (signInOutcomeSaid).
     const cancelled = screen.signal.aborted || error instanceof SignInCancelled;
-    if (!cancelled) prompter?.activity?.(`${chalk.yellow(`sign-in to ${name} did not finish`)}${error instanceof Error && error.message ? chalk.dim(` · ${error.message.split('\n')[0]}`) : ''}`);
+    if (!cancelled) {
+      const detail = error instanceof AccountVerificationRequired && SAFE_LINK.test(error.url)
+        ? ` · ${hyperlinkOpen(error.url)}${chalk.underline('Verify Google account')}${HYPERLINK_CLOSE}, then retry sign-in.`
+        : error instanceof Error && error.message ? chalk.dim(` · ${error.message.split('\n')[0]}`) : '';
+      prompter?.activity?.(`${chalk.yellow(`sign-in to ${name} did not finish`)}${detail}`);
+    }
     throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
       [SIGN_IN_SAID]: cancelled ? 'cancelled' : 'failed',
       ...(cancelled ? { [SIGN_IN_CANCELLED_LINE]: `Sign-in to ${name} cancelled` } : {}),
