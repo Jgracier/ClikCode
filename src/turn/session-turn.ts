@@ -9,7 +9,7 @@ import { readState } from '../session/state/read.js';
 import type { HarnessSession, HarnessState } from '../session/model.js';
 import type { AiHarnessAccount } from '../harness/definition.js';
 import { isClikCodeAgent } from '../session/route.js';
-import { COMPACTED, NOTHING_TO_COMPACT, isCompactRequest, type CompactionMechanism } from './compaction.js';
+import { COMPACTED, NOTHING_TO_COMPACT, isCompactRequest, overWindow, type CompactionMechanism } from './compaction.js';
 import { compactByRewrite, hasThreadToCompact, recordCompaction, sessionCompactionMechanism } from './compaction-run.js';
 import { prepareAttachments } from '../session/attachments.js';
 import { shellContextBlock } from '../commands/ai/shell-run.js';
@@ -193,7 +193,8 @@ export async function runSessionTurn(
 async function compactSession(state: HarnessState, session: HarnessSession, signal: AbortSignal | undefined, run: TurnRunOptions): Promise<void> {
   if (!hasThreadToCompact(session)) throw new Error(NOTHING_TO_COMPACT);
   const harness = !isClikCodeAgent(session) && session.nativeHarness ? localHarnessForCommand(session.nativeHarness) : undefined;
-  const mechanism: CompactionMechanism = harness ? sessionCompactionMechanism(session, harness) : { kind: 'rewrite' };
+  // A thread past its window cannot compact itself (the vendor sheds a little each time): it is let go.
+  const mechanism: CompactionMechanism = harness && !overWindow(session.lastUsage) ? sessionCompactionMechanism(session, harness) : { kind: 'rewrite' };
   lifecycle('turn.compact', { harness: harness?.command ?? session.route, how: mechanism.kind, context: session.lastUsage?.contextUsed });
   if (mechanism.kind === 'rewrite') {
     await compactByRewrite(session.id);

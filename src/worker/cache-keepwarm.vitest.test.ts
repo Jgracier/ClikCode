@@ -24,6 +24,7 @@ describe('which conversations keep their cache warm', () => {
   it('a large Claude conversation does; a small one, another harness, or one with no thread does not', () => {
     expect(keepsWarm(session())).toBe(true);
     expect(keepsWarm(session({ lastUsage: { contextUsed: KEEP_WARM_ABOVE_TOKENS - 1, at: '' } as never }))).toBe(false);
+    expect(keepsWarm(session({ lastUsage: { contextUsed: 5_000_000, contextWindow: 1_000_000, at: '' } as never }))).toBe(false);
     expect(keepsWarm(session({ nativeHarness: 'codex', provider: 'openai' }))).toBe(false);
     expect(keepsWarm(session({ nativeSessionId: undefined }))).toBe(false);
     expect(keepsWarm(undefined)).toBe(false);

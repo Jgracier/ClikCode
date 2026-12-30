@@ -21,6 +21,7 @@ import { writeState } from '../session/state/write.js';
 import { locateNativeSessionFile } from '../session/discovery/registry.js';
 import { sessionHarness } from '../tui/slash/context.js';
 import { sessionTurnTransport } from '../harness/transport/select.js';
+import { overWindow } from '../turn/compaction.js';
 import { turnPermissionOf } from '../turn/turn-permission.js';
 import { turnEnvironment } from '../turn/turn-environment.js';
 import { pingPromptCache } from '../turn/vendor-session-attempt.js';
@@ -48,7 +49,8 @@ export function keepsWarm(session: HarnessSession | undefined): boolean {
   if (!session?.nativeSessionId || !session.workspace || !session.accountId) return false;
   const harness = sessionHarness(session);
   if (harness?.command !== 'claude' || sessionTurnTransport(harness, session) !== 'acp') return false;
-  return (session.lastUsage?.contextUsed ?? 0) >= KEEP_WARM_ABOVE_TOKENS;
+  // A thread past its window is let go at the next turn, not kept warm.
+  return !overWindow(session.lastUsage) && (session.lastUsage?.contextUsed ?? 0) >= KEEP_WARM_ABOVE_TOKENS;
 }
 
 export interface KeepWarm {
