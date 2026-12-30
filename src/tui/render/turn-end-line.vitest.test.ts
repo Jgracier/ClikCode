@@ -60,6 +60,11 @@ describe('the line a saved turn ends on', () => {
     expect(turnEndLine(work({ terminals: 2 }) as never, 1)).toBeUndefined();
   });
 
+  it('does not call a finished turn stopped because one of its call rows was', () => {
+    const activities = [{ responseOffset: 0, event: { kind: 'tool-start', label: '$ ls', id: 'a', stopped: true } }];
+    expect(turnEndLine([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hello', activities, turnEnd: { ms: 900 } } as never], 1)).toBeUndefined();
+  });
+
   it('says a stopped turn stopped, however short', () => {
     expect(turnEndLine([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hel', turnEnd: { ms: 900, stopped: true } }], 1)).toBe('Stopped');
   });

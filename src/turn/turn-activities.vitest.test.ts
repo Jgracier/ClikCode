@@ -2,9 +2,20 @@ import { describe, expect, it } from 'vitest';
 import type { HarnessActivityEvent } from '../harness/prompter.js';
 import { commandOutputPreview, diffPreview, DIFF_PREVIEW_LINES, outputPreview } from '../harness/protocol/activity-view.js';
 import type { TurnActivity } from '../session/model.js';
-import { activitiesBetween, boundTurnActivities, MAX_CHILDREN_PER_PARENT, MAX_OUTPUT_LINES, MAX_TURN_ACTIVITY_BYTES, readTurnActivities, recordTurnActivity, runningTurnActivity, textTranscript } from './turn-activities.js';
+import { activitiesBetween, boundTurnActivities, MAX_CHILDREN_PER_PARENT, MAX_OUTPUT_LINES, MAX_TURN_ACTIVITY_BYTES, readTurnActivities, recordTurnActivity, runningTurnActivity, settleOpenActivities, textTranscript } from './turn-activities.js';
 
 const lines = (count: number, prefix = 'line'): string[] => Array.from({ length: count }, (_, index) => `${prefix} ${index + 1}`);
+
+describe('a finished turn\'s open calls', () => {
+  it('closes a call the vendor never reported done, and leaves a background agent running', () => {
+    let calls: TurnActivity[] = [];
+    calls = recordTurnActivity(calls, { kind: 'tool-start', label: '$ ls', id: 'a' }, 0);
+    calls = recordTurnActivity(calls, { kind: 'tool-start', label: 'Task(bg)', id: 'g', agent: true }, 0);
+    const settled = settleOpenActivities(calls);
+    expect(settled.map((call) => [call.event.id, call.event.kind])).toEqual([['a', 'tool-done'], ['g', 'tool-start']]);
+    expect(settleOpenActivities(settled)).toEqual(settled);
+  });
+});
 
 describe('a turn\'s calls, as kept', () => {
   it('merges the frames of one call into one record placed where it began', () => {

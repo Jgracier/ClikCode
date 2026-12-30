@@ -318,6 +318,15 @@ export function stopOpenActivities(activities: readonly TurnActivity[]): TurnAct
   return activities.map((activity) => (activity.event.kind === 'tool-start' ? { ...activity, event: stoppedCall(activity.event) } : activity));
 }
 
+/** The turn finished: a call the vendor never reported done (a missing final result) is closed as done, a row
+ * of a finished turn is not "not finished", and a later failure flag cannot turn it into "stopped". Background
+ * agents are left: they carry on after the turn. The same list when none was open. */
+export function settleOpenActivities(activities: readonly TurnActivity[]): TurnActivity[] {
+  const open = (activity: TurnActivity): boolean => activity.event.kind === 'tool-start' && activity.event.agent !== true;
+  if (!activities.some(open)) return activities as TurnActivity[];
+  return activities.map((activity) => (open(activity) ? { ...activity, event: { ...activity.event, kind: 'tool-done' as const } } : activity));
+}
+
 /** Bytes of a text summary of calls. */
 const SUMMARY_MAX_CHARS = 1500;
 

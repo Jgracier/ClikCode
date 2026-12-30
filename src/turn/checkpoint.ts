@@ -11,7 +11,7 @@ import { isAgentToolName } from '../harness/protocol/tools.js';
 import type { HarnessSession, MessageOrigin, OpenThought, TurnMark } from '../session/model.js';
 import { LEGACY_INTERRUPTED_TURN_REQUEST, normalizeImportedTranscript } from './failover-prompt.js';
 import { orderMarks } from '../harness/protocol/activity-view.js';
-import { activitiesBetween, marksBetween, readTurnActivities, recordTurnActivity, runningTurnActivity, stopOpenActivities } from './turn-activities.js';
+import { activitiesBetween, marksBetween, readTurnActivities, recordTurnActivity, runningTurnActivity, settleOpenActivities, stopOpenActivities } from './turn-activities.js';
 import { readTurnMarks, settledThought, upsertMark } from './turn-marks.js';
 import { steerTextOffset } from './steer-place.js';
 
@@ -424,6 +424,8 @@ function durableAnswer(streamed: string, reported: string): string {
 export function finishPendingTurn(session: HarnessSession, response: string | undefined, now: string, stopped = false): void {
   if (!session.pendingTurn) return;
   settleOpenThought(session.pendingTurn, Date.parse(now));
+  // A turn that finished has no call still running; one that was stopped says so (stopPendingCalls, run before).
+  if (!stopped && session.pendingTurn.activities?.length) session.pendingTurn.activities = settleOpenActivities(readTurnActivities(session.pendingTurn.activities, session.pendingTurn.response?.length ?? 0));
   const before = session.messages?.length ?? 0;
   const startedAt = Date.parse(session.pendingTurn.startedAt);
   const { pendingBackground, background } = session.pendingTurn;

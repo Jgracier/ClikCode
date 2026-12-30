@@ -26,7 +26,8 @@ export function turnEndLine(messages: readonly Message[], index: number): string
       if (activity.event.kind !== 'thinking') events.push(activity.event);
     }
   }
-  const stopped = Boolean(end.stopped) || events.some((event) => event.stopped);
+  // The turn's own end says whether it was stopped; a call row marked stopped does not make a finished turn so.
+  const stopped = Boolean(end.stopped);
   // Background agents still running when the turn ended: the adapters and
   // the journal publish a count; absent is none.
   // Agents and dynamic workflows (a background terminal is a footer
