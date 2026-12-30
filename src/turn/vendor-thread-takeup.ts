@@ -1,7 +1,6 @@
 /** Taking a conversation up on a harness's fresh thread, and the edits a retry
  * makes to the answer written so far. */
-import { recordReachFor, writeFullRecord } from '../session/full-record.js';
-import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
+import { writeFullRecord } from '../session/full-record.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { startConversationThread } from './thread-start.js';
 import { workingSize } from './context-tune.js';
@@ -53,12 +52,10 @@ export async function takeUp(
   const argvBound = transport === 'acp-cli' && harness.turn?.promptInput !== 'stdin';
   const contextWindow = await targetContextWindow(state.sessions, harness.command, ctx.model, modelsDevFiles()).catch(quiet('turn/vendor-thread-takeup'));
   const writer = nativeSessionStore(harness)?.writer;
-  // The whole conversation is always kept in a file, and the receiving provider
-  // is told where to reach it (its hindsight tool, or that file), so whatever
-  // its window cannot hold is still within reach. A summary any provider made
-  // of it is never put in place of turns: a handoff carries the conversation itself.
+  // The whole conversation is always kept in a file of ClikCode's own (the agent's
+  // read-context tool and hindsight search it). The receiving provider is told nothing of
+  // it: its thread is the conversation as it would hold it had the chat begun there.
   const recordPath = record.turns.length ? await writeFullRecord(view, stateDirectory()) : undefined;
-  const reach = recordReachFor(reachesBuiltInMcp(harness, transport), recordPath);
   // What the model works with (context-tune.ts workingSize), as if the conversation had begun
   // there; a compaction ClikCode does itself (no native one, compaction-run.ts compactByRewrite)
   // fits it to half of that, so it is not due again at once.
@@ -67,7 +64,7 @@ export async function takeUp(
   const capTokens = rewrite ? Math.floor(threshold / 2) : threshold;
   const start = await startConversationThread({
     record, request, interrupted: options.interrupted, harness, model: ctx.model,
-    session, rewrite,
+    session,
     workspace: session.workspace ?? process.cwd(), environment: turnEnvironment(harness, ctx.account),
     ...(contextWindow ? { contextWindow } : {}), ...(argvBound ? { argvLimit: maxPromptArgvBytes() } : {}), capTokens,
     ...(transport === 'codex-app-server' ? { promptHeadroomBytes: CODEX_PROMPT_HEADROOM_BYTES } : {}),
@@ -76,7 +73,6 @@ export async function takeUp(
       writer,
       acceptsTransport: (source) => transportCanLoadThread(harness, source, transport),
     } : {}),
-    ...(reach ? { recordReach: reach } : {}),
     version: async () => (await inspectNativeHarness(harness)).version,
     onFallback: (reason) => lifecycle('thread.writer-fallback', { harness: harness.command, reason }),
   });

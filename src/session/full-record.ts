@@ -66,11 +66,6 @@ export function recordReachFor(hasHindsight: boolean, path: string | undefined):
   return hasHindsight ? { tool: 'hindsight' } : path ? { path } : undefined;
 }
 
-/** A few words for where the rest is, for a line that has room for no more. */
-export function recordReachLabel(reach: RecordReach): string {
-  return 'path' in reach ? reach.path : 'the hindsight tool';
-}
-
 /** The line that tells the receiving provider where the rest is. */
 export function fullRecordNote(reach: RecordReach): string {
   if ('path' in reach) return `The complete conversation, every request and answer, is saved at ${reach.path}. Read or search that file when something is not above.`;

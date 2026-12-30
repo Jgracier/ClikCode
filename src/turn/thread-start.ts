@@ -5,12 +5,17 @@
  * a thread the vendor no longer knows -- ends here, and one rule decides:
  *
  *   (a) the target harness has a native-thread writer (NativeSessionStore
- *       `writer`) that accepts the installed vendor build: the whole canonical
+ *       `writer`) that accepts the installed vendor build: the canonical
  *       record is written as the vendor's own thread, in the taking-over
  *       account's profile, and the turn resumes it by id. The vendor then
- *       holds the conversation exactly as if it had been there all along.
- *   (b) otherwise: the transfer prompt (turn/transfer.ts), sized to the model
- *       that receives it.
+ *       holds the conversation as if it had been there all along.
+ *   (b) otherwise: the transfer prompt (turn/transfer.ts).
+ *
+ * Either way the conversation is fitted to the receiving model first: the
+ * newest whole turns that fit, nothing added, nothing summarized. A chat that
+ * began in that provider would have been compacted by the vendor long before
+ * it reached a size the model cannot hold, so the thread starts where that
+ * chat would be, and the vendor compacts it normally from there.
  *
  * A writer that declines, fails or throws is (b) for that turn: the transfer
  * always works, so nothing here can fail the turn. So is a model route that
@@ -20,11 +25,9 @@
 import { quiet } from '../runtime/lifecycle-log.js';
 import type { AiLocalHarnessDefinition } from '../harness/definition.js';
 import { type CanonicalRecord, type CanonicalTurn } from '../session/canonical.js';
-import { fullRecordNote, type RecordReach } from '../session/full-record.js';
 import type { NativeSessionEnvironment, NativeThreadWriter, NativeThreadWritten } from '../session/discovery/stores.js';
 import { modelProvider } from '../runtime/lazy-bridge.js';
 import { transferBudget, transferPrompt } from './transfer.js';
-import { wrapResourceNote } from './resource-note-text.js';
 import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 
 /** The model runs behind a provider that keeps no history between one-shot
@@ -81,8 +84,6 @@ export interface ThreadStartInput {
   contextWindow?: number;
   /** The most it may carry, in tokens (nativeThreadBudget). */
   capTokens?: number;
-  /** Explicit compaction or recovery from a thread the provider cannot compact. */
-  rewrite?: boolean;
   /** Text appended after thread take-up that is part of the same model input. */
   promptHeadroomBytes?: number;
   /** A transport's hard serialized input ceiling, independent of the model window. */
@@ -95,9 +96,6 @@ export interface ThreadStartInput {
   /** The writer for this harness, if any (registry: nativeSessionStore). */
   writer?: NativeThreadWriter;
   acceptsTransport?: (transport: NativeThreadWritten['transport']) => boolean;
-  /** Where the whole conversation is (session/full-record.ts), named in one line
-   * when older turns do not fit the receiving model. */
-  recordReach?: RecordReach;
   /** The installed vendor build (first line of `--version`). */
   version?: () => Promise<string | undefined>;
   /** Told why a writer was not used, for the lifecycle log. */
@@ -131,28 +129,22 @@ function writtenRecordBytes(turns: readonly CanonicalTurn[]): number {
   return turns.reduce((sum, turn) => sum + writtenBytes(turn), 0);
 }
 
-/** The newest turns that fit `maxBytes`, each exactly as it happened -- never shortened,
- * summarised or outlined. What does not fit stays in ClikCode's record, and
- * one line on the first kept turn says where (`recordReach`).
+/** The newest whole turns that fit `maxBytes`: what a thread of this size holds, as it
+ * would have if the chat had begun in the receiving provider. Nothing marks the turns
+ * left out: the thread is the conversation as that provider would hold it.
  *
  * Written whole regardless, a long chat outran the model before it began: 1,496 turns went
  * into a 1M-token Claude thread as 15.6M tokens, and Claude Code compacted it on every turn,
  * shedding a few hundred thousand tokens each time. */
-export function newestTurnsThatFit(record: CanonicalRecord, maxBytes: number, recordReach?: RecordReach): { record: CanonicalRecord; omitted: number; note?: string } {
+export function newestTurnsThatFit(record: CanonicalRecord, maxBytes: number): { record: CanonicalRecord; omitted: number } {
   if (writtenRecordBytes(record.turns) <= maxBytes) return { record, omitted: 0 };
-  const note = (omitted: number): string =>
-    `[ClikCode: the ${omitted} earlier turn${omitted === 1 ? ' is' : 's are'} not in this thread.${recordReach ? ` ${fullRecordNote(recordReach)}` : ''}]\n\n`;
-  const room = maxBytes - Buffer.byteLength(note(record.turns.length), 'utf8');
   let first = record.turns.length;
   let used = 0;
-  while (first > 0 && used + writtenBytes(record.turns[first - 1]!) <= room) {
+  while (first > 0 && used + writtenBytes(record.turns[first - 1]!) <= maxBytes) {
     first -= 1;
     used += writtenBytes(record.turns[first]!);
   }
-  if (first === 0) return { record, omitted: 0 };
-  if (first === record.turns.length) return { record: { ...record, turns: [] }, omitted: first, note: note(first) };
-  const kept = record.turns.slice(first);
-  return { record: { ...record, turns: [{ ...kept[0]!, user: `${note(first)}${kept[0]!.user}` }, ...kept.slice(1)] }, omitted: first };
+  return { record: { ...record, turns: record.turns.slice(first) }, omitted: first };
 }
 
 async function written(input: ThreadStartInput, record: CanonicalRecord): Promise<{ written: NativeThreadWritten } | undefined> {
@@ -192,15 +184,12 @@ async function written(input: ThreadStartInput, record: CanonicalRecord): Promis
 export async function startConversationThread(input: ThreadStartInput): Promise<ThreadStart> {
   const headroom = input.promptHeadroomBytes ?? 0;
   const promptLimit = input.promptLimitBytes === undefined ? undefined : input.promptLimitBytes - headroom;
-  if (promptLimit !== undefined && (promptLimit <= 0 || Buffer.byteLength(input.request, 'utf8') > promptLimit)) {
+  const requestBytes = Buffer.byteLength(input.request, 'utf8');
+  if (promptLimit !== undefined && (promptLimit <= 0 || requestBytes > promptLimit)) {
     throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
   }
-  const fit = (bytes: number) => newestTurnsThatFit(input.record, bytes, input.recordReach);
-  const withNote = (note?: string) => note ? `${wrapResourceNote(note)}\n\n${input.request}` : input.request;
-  // A provider-native thread is the conversation, not a context-sized excerpt
-  // of it. Import the complete canonical record and let that provider apply
-  // its own normal context management after the user's next turn.
-  const native = input.rewrite ? fit(nativeThreadBudget(input.contextWindow, input.capTokens) - Buffer.byteLength(input.request, 'utf8')) : { record: input.record, omitted: 0 };
+  // The request is sent beside the thread, so it comes out of the same room.
+  const native = newestTurnsThatFit(input.record, nativeThreadBudget(input.contextWindow, input.capTokens) - requestBytes);
   const wrote = await written(input, native.record);
   if (wrote) return { kind: 'native', ...wrote, prompt: input.request, omitted: native.omitted };
   const totalBudget = transferBudget({
@@ -209,31 +198,17 @@ export async function startConversationThread(input: ThreadStartInput): Promise<
     ...(input.capTokens ? { capTokens: input.capTokens } : {}),
   });
   const budget = Math.min(totalBudget - headroom, promptLimit ?? totalBudget);
-  const requestBytes = Buffer.byteLength(input.request, 'utf8');
   if (budget <= 0 || requestBytes > budget) {
     throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
   }
-  // If the target cannot import native history, never silently remove old
-  // turns to make a transfer appear successful. The user can explicitly
-  // compact the conversation or select a provider that accepts a native thread.
-  if (input.rewrite) {
-    const rewriteBudget = Math.min(budget, nativeThreadBudget(input.contextWindow, input.capTokens));
-    let room = rewriteBudget - requestBytes;
-    for (;;) {
-      const fitted = fit(room);
-      const prompt = fitted.note ? withNote(fitted.note) : transferPrompt(fitted.record, input.request, { interrupted: input.interrupted });
-      const excess = Buffer.byteLength(prompt, 'utf8') - (fitted.record.turns.length ? rewriteBudget : budget);
-      if (excess <= 0) return { kind: 'transfer', budget, omitted: fitted.omitted, prompt };
-      if (!fitted.record.turns.length) throw new Error('This request leaves no room for the conversation record note. Shorten the request and try again.');
-      room = Math.min(room - excess, writtenRecordBytes(fitted.record.turns) - 1);
-    }
+  // The transfer's framing and escaping add to the turns' own bytes, so the fit
+  // is repeated on what is left until the whole prompt is within the budget.
+  let room = budget - requestBytes;
+  for (;;) {
+    const fitted = newestTurnsThatFit(input.record, room);
+    const prompt = transferPrompt(fitted.record, input.request, { interrupted: input.interrupted });
+    const excess = Buffer.byteLength(prompt, 'utf8') - budget;
+    if (excess <= 0) return { kind: 'transfer', budget, omitted: fitted.omitted, prompt };
+    room = Math.min(room - excess, writtenRecordBytes(fitted.record.turns) - 1);
   }
-  const prompt = transferPrompt(input.record, input.request, { interrupted: input.interrupted });
-  if (Buffer.byteLength(prompt, 'utf8') > budget) {
-    throw new Error('This provider cannot accept the full conversation in one turn. Compact the conversation explicitly or choose a provider that can resume its full history.');
-  }
-  return {
-    kind: 'transfer', budget, omitted: 0,
-    prompt,
-  };
 }

@@ -243,7 +243,7 @@ describe('what the agent\'s memory is told', () => {
       expect(text).not.toMatch(/earlier turns? (is|are) not in this thread/);
     });
 
-    it('is half the window where the conversation is longer than that, keeping the newest and saying what it left out', async () => {
+    it('is half the window where the conversation is longer than that, keeping the newest, with no mention of what it left out', async () => {
       const window = 100_000;
       expect(agentSeedBudget(window)).toBe(window * 0.5 * BYTES_PER_TOKEN);
       const { bytes, text } = await seededBytes(window);
@@ -251,7 +251,7 @@ describe('what the agent\'s memory is told', () => {
       expect(bytes).toBeGreaterThan(window * 0.5 * BYTES_PER_TOKEN * 0.5);
       expect(text).toContain('Request 1499');
       expect(text).not.toContain('Answer 0 ');
-      expect(text).toMatch(/earlier turns? (is|are) not in this thread/);
+      expect(text).not.toMatch(/not in this thread|hindsight|ClikCode:/);
     });
   });
 
@@ -272,7 +272,7 @@ describe('what the agent\'s memory is told', () => {
       expect(agentSeedBudget(262_144, 0)).toBe(262_144 * 0.5 * BYTES_PER_TOKEN);
     });
 
-    it('seeds far less than the window would allow, newest turns first, and says what it left out and where the rest is', async () => {
+    it('seeds far less than the window would allow, newest turns first, with no mention of what it left out', async () => {
       const window = 262_144;
       const readable = 15_000;
       const text = await seeded({ contextWindow: window, readableTokens: readable });
@@ -281,7 +281,7 @@ describe('what the agent\'s memory is told', () => {
       expect(bytes).toBeLessThan(window * 0.5 * BYTES_PER_TOKEN / 4);
       expect(text).toContain('Request 1499');
       expect(text).not.toContain('Answer 0 ');
-      expect(text).toMatch(/earlier turns? (is|are) not in this thread/);
+      expect(text).not.toMatch(/not in this thread|hindsight|ClikCode:/);
     });
 
     it('is unchanged for a model that reads fast: the same window and no reading bound hand it the window\'s share', async () => {
@@ -291,7 +291,7 @@ describe('what the agent\'s memory is told', () => {
     });
   });
 
-  it('keeps the newest turns when the model\'s window is small, and says what it left out', async () => {
+  it('keeps the newest turns when the model\'s window is small, with no mention of what it left out', async () => {
     const long = Array.from({ length: 40 }, (_, index) => turn(`Request ${index}`, `Answer ${index} ${'x'.repeat(400)}`, claude)).flat();
     const chat = session(long);
     await seedAgentConversation({ session: chat, stateDir, contextWindow: 2_000 });
@@ -299,6 +299,6 @@ describe('what the agent\'s memory is told', () => {
     const text = items.map((item) => (item.type === 'text' ? item.text : '')).join('\n');
     expect(text).toContain('Request 39');
     expect(text).not.toContain('Request 0\n');
-    expect(text).toMatch(/earlier turns? (is|are) not in this thread/);
+    expect(text).not.toMatch(/not in this thread|hindsight|ClikCode:/);
   });
 });

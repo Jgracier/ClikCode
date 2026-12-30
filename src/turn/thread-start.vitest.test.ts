@@ -176,39 +176,55 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(nativeThreadBudget(undefined, 50_000)).toBe(50_000 * BYTES_PER_TOKEN);
   });
 
-  it('names where the rest is, the file or the hindsight tool, and nothing of what was left out', () => {
-    const fitted = newestTurnsThatFit(long, 3_000, { path: '/state/records/s2.md' });
-    expect(fitted.omitted).toBeGreaterThan(0);
-    expect(fitted.omitted + fitted.record.turns.length).toBe(20);
-    expect(fitted.record.turns.at(-1)).toEqual(long.turns.at(-1));
-    const note = fitted.record.turns[0]!.user;
-    expect(note).toMatch(new RegExp(`^\\[ClikCode: the ${fitted.omitted} earlier turns are not in this thread\\.`));
-    expect(note).toContain('/state/records/s2.md');
-    expect(note).not.toContain('request 0');
-    const viaTool = newestTurnsThatFit(long, 3_000, { tool: 'hindsight' }).record.turns[0]!.user;
-    expect(viaTool).toContain('is in the hindsight tool');
-    expect(viaTool).not.toContain('/state/records/');
-  });
+  // 200 turns of ~2 KB: 400 KB, past what a 40K-token window takes (50 KB).
+  const wide = canonicalRecord({
+    id: 's3', route: 'local', accountId: null, provider: 'anthropic', model: 'opus', nativeHarness: 'claude', effort: 'high',
+createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
+    messages: Array.from({ length: 200 }, (_, index) => [
+      { role: 'user' as const, content: `request ${index}` }, { role: 'assistant' as const, content: 'x'.repeat(2000) },
+    ]).flat(),
+  } as HarnessSession);
+  const bytes = (turns: typeof long.turns) => turns.reduce((sum, turn) => sum + Buffer.byteLength(turn.user, 'utf8') + Buffer.byteLength(JSON.stringify(turn.parts), 'utf8'), 0);
+  const allText = (turns: typeof long.turns) => JSON.stringify(turns);
 
-  it('holds the note inside the budget, not on top of it', () => {
-    const bytes = (turns: typeof long.turns) => turns.reduce((sum, turn) => sum + Buffer.byteLength(turn.user, 'utf8') + Buffer.byteLength(JSON.stringify(turn.parts), 'utf8'), 0);
+  it('keeps the newest whole turns that fit, with nothing added and nothing said of the rest', () => {
     for (const budget of [3_000, 5_000, 9_000]) {
-      expect(bytes(newestTurnsThatFit(long, budget, { path: '/state/records/s2.md' }).record.turns), `budget ${budget}`).toBeLessThanOrEqual(budget);
+      const fitted = newestTurnsThatFit(long, budget);
+      expect(fitted.omitted).toBeGreaterThan(0);
+      expect(fitted.omitted + fitted.record.turns.length).toBe(20);
+      expect(fitted.record.turns).toEqual(long.turns.slice(fitted.omitted));
+      expect(bytes(fitted.record.turns), `budget ${budget}`).toBeLessThanOrEqual(budget);
+      expect(allText(fitted.record.turns)).not.toMatch(/ClikCode|not in this thread|hindsight|earlier turn/);
     }
   });
 
-  it('carries the whole record when it fits and omits an oversized newest turn instead of breaking the byte limit', () => {
+  it('carries the whole record when it fits, and nothing when not even the newest turn does', () => {
     expect(newestTurnsThatFit(long, 10_000_000)).toEqual({ record: long, omitted: 0 });
-    expect(newestTurnsThatFit(long, 1)).toMatchObject({ record: { turns: [] }, omitted: long.turns.length, note: expect.stringContaining('not in this thread') });
+    expect(newestTurnsThatFit(long, 1)).toEqual({ record: { ...long, turns: [] }, omitted: long.turns.length });
   });
 
-  it('writes every turn to the native thread even when the record exceeds the context estimate', async () => {
+  it('writes a thread that fits the receiving model, not the whole record', async () => {
     let carried: typeof long | undefined;
     const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (written) => { carried = written; return { nativeId: 'n' }; } };
-    const start = await startConversationThread(input({ record: long, writer, contextWindow: 2_000, recordReach: { tool: 'hindsight' } }));
+    const start = await startConversationThread(input({ record: wide, writer, contextWindow: 40_000 }));
     expect(start.kind).toBe('native');
-    expect(start.omitted).toBe(0);
-    expect(carried).toEqual(long);
+    expect(start.omitted).toBeGreaterThan(0);
+    expect(carried!.turns.length + start.omitted).toBe(wide.turns.length);
+    expect(carried!.turns.at(-1)).toEqual(wide.turns.at(-1));
+    expect(bytes(carried!.turns)).toBeLessThanOrEqual(nativeThreadBudget(40_000));
+    expect(allText(carried!.turns)).not.toMatch(/ClikCode|not in this thread|hindsight/);
+    expect(start.prompt).toBe('now run the tests');
+    expect(wide.turns[0]!.user).toBe('request 0');
+  });
+
+  it('never writes more than the compaction threshold, however large the window', async () => {
+    const turns = Array.from({ length: 1_500 }, (_, index) => ({ ...long.turns[0]!, user: `request ${index}`, parts: [{ type: 'text' as const, text: 'z'.repeat(40_000) }] }));
+    const big = { ...long, turns };
+    let carried: typeof long | undefined;
+    const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (written) => { carried = written; return { nativeId: 'n' }; } };
+    await startConversationThread(input({ record: big, writer, contextWindow: 1_000_000, capTokens: 400_000 }));
+    expect(bytes(carried!.turns) / BYTES_PER_TOKEN).toBeLessThanOrEqual(400_000);
+    expect(carried!.turns.at(-1)).toEqual(big.turns.at(-1));
   });
 
   it('writes the whole conversation, untouched, when it fits', async () => {
@@ -219,47 +235,33 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(carried).toBe(long);
   });
 
-  it('bounds a compaction rewrite without changing the saved record', async () => {
-    let carried: typeof long | undefined;
-    const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (written) => { carried = written; return { nativeId: 'n' }; } };
-    const start = await startConversationThread(input({ record: long, writer, rewrite: true, contextWindow: 2_000, recordReach: { tool: 'hindsight' } }));
-    expect(start.kind).toBe('native');
-    expect(start.omitted).toBeGreaterThan(0);
-    expect(carried!.turns.length + start.omitted).toBe(long.turns.length);
-    expect(carried!.turns[0]!.user).toContain('hindsight');
-    expect(carried!.turns.at(-1)).toEqual(long.turns.at(-1));
-    expect(long.turns[0]!.user).toBe('request 0');
-  });
-
-  it('can recover with no native writer or when not even the last turn fits', async () => {
-    const fields = { record: long, rewrite: true, contextWindow: 2_000, recordReach: { tool: 'hindsight' } } as const;
-    const transfer = await startConversationThread(input(fields));
+  it('fits a transfer to the model the same way, ending in the request', async () => {
+    const transfer = await startConversationThread(input({ record: wide, contextWindow: 40_000 }));
     expect(transfer).toMatchObject({ kind: 'transfer', omitted: expect.any(Number) });
-    expect(transfer.prompt).toContain('request 19');
+    expect(transfer.omitted).toBeGreaterThan(0);
+    expect(transfer.prompt).toContain('request 199');
     expect(transfer.prompt).not.toContain('request 0');
+    expect(transfer.prompt).not.toMatch(/not in this thread|hindsight/);
+    expect(Buffer.byteLength(transfer.prompt, 'utf8')).toBeLessThanOrEqual((transfer as { budget: number }).budget);
     expect(failoverPromptRequest(transfer.prompt)).toBe('now run the tests');
-    const bare = await startConversationThread(input({ ...fields, capTokens: 25 }));
-    expect(bare.omitted).toBe(long.turns.length);
-    expect(bare.prompt).toContain('hindsight');
-    expect(bare.prompt).toContain('now run the tests');
   });
 
-  it('refuses an oversized transfer instead of silently dropping earlier turns', async () => {
-    const huge = { ...long, turns: long.turns.map((turn) => ({ ...turn, parts: [{ type: 'text' as const, text: 'y'.repeat(8_000) }] })) };
-    await expect(startConversationThread(input({ record: huge, contextWindow: 1_000_000, capTokens: 2_000 })))
-      .rejects.toThrow('cannot accept the full conversation');
+  it('transfers the request alone when not even the newest turn fits, rather than refusing', async () => {
+    const huge = { ...long, turns: long.turns.map((turn) => ({ ...turn, parts: [{ type: 'text' as const, text: 'y'.repeat(100_000) }] })) };
+    const start = await startConversationThread(input({ record: huge, contextWindow: 40_000 }));
+    expect(start).toMatchObject({ kind: 'transfer', omitted: huge.turns.length });
+    expect(start.prompt).toBe('now run the tests');
   });
 
-  it('writes oversized conversation history natively when only the current request must fit Codex input', async () => {
-    const last = { ...long.turns.at(-1)!, parts: [{ type: 'text' as const, text: 'large prior answer '.repeat(60_000) }], assistant: 'large prior answer '.repeat(60_000) };
+  it('fits history to the model for Codex too, keeping the request inside its input limit', async () => {
+    const last = { ...long.turns.at(-1)!, parts: [{ type: 'text' as const, text: 'large prior answer '.repeat(150_000) }], assistant: 'large prior answer '.repeat(150_000) };
     const recordWithLargeLastTurn = { ...long, turns: [...long.turns.slice(0, -1), last] };
     let carried: typeof long | undefined;
     const writer: NativeThreadWriter = { testedVersions: ['1.2.3'], versionOk: () => true, write: async (written) => { carried = written; return { nativeId: 'n' }; } };
     const start = await startConversationThread(input({ record: recordWithLargeLastTurn, writer, contextWindow: 1_000_000, promptLimitBytes: 1_048_576, promptHeadroomBytes: 16 * 1024 }));
-    expect(start.kind).toBe('native');
-    expect(start.omitted).toBe(0);
-    expect(carried).toEqual(recordWithLargeLastTurn);
-    expect(start.prompt).toBe('now run the tests');
+    // The newest turn alone is past the window, so no thread is written: the request goes alone.
+    expect(carried).toBeUndefined();
+    expect(start).toMatchObject({ kind: 'transfer', prompt: 'now run the tests' });
   });
 
   it('rejects a request that cannot fit beside later Codex context', async () => {

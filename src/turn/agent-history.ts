@@ -16,7 +16,7 @@ import { ConversationStore } from '../agent/conversation.js';
 import type { ConversationItem } from '../agent/model-client.js';
 import { canonicalRecord, type CanonicalTurn } from '../session/canonical.js';
 import type { HarnessSession } from '../session/model.js';
-import { recordReachFor, writeFullRecord } from '../session/full-record.js';
+import { writeFullRecord } from '../session/full-record.js';
 import { ranNote } from '../agent/ran-note.js';
 import { nativeThreadBudget, newestTurnsThatFit } from './thread-start.js';
 import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
@@ -100,9 +100,9 @@ export async function seedAgentConversation(input: {
   }
   const missing = { ...record, turns: record.turns.slice(through) };
   // The turns it has not seen, as they happened: the newest that fit, never summarised.
-  // What does not fit is named with the hindsight tool, which ClikCode's agent always has.
-  const recordReach = recordReachFor(true, await writeFullRecord(session, input.stateDir));
-  const fitted = newestTurnsThatFit(missing, agentSeedBudget(input.contextWindow, input.readableTokens), recordReach);
+  // The whole record is kept for the agent's own tools; the seed carries no mention of it.
+  await writeFullRecord(session, input.stateDir);
+  const fitted = newestTurnsThatFit(missing, agentSeedBudget(input.contextWindow, input.readableTokens));
   await store.append(...fitted.record.turns.flatMap(agentItemsFromTurn));
   return { total, seeded: missing.turns.length };
 }
