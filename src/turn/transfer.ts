@@ -10,41 +10,37 @@ import { escapeFailoverContent, FAILOVER_PREAMBLE } from './failover-prompt.js';
 import { fallback } from '../runtime/lifecycle-log.js';
 import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 
-/** Smallest budget: what every handoff had before it was sized to a model. */
-const TRANSFER_MIN_BYTES = 48 * 1024;
-/** The budget when nothing has reported the model's window: the same
- * assumption a written thread makes (thread-start.ts NATIVE_DEFAULT_BYTES),
- * not the minimum. An unknown window is not a small one -- a vendor whose
- * models no catalog lists (Antigravity's `claude-opus-4-6-thinking`) was
+/** The budget when nothing has reported the model's window. An unknown window is not a small
+ * one -- a vendor whose models no catalog lists (Antigravity's `claude-opus-4-6-thinking`) was
  * handed 48 KB of a 1,260-turn chat on every account failover. */
 export const TRANSFER_UNKNOWN_WINDOW_BYTES = 400 * 1024;
-/** Largest budget. A hard ceiling for a very large window, not a target: the
- * window decides. It was 200 KB (a fifth of the window), and a 1,000-turn
- * conversation moved to Codex arrived as 90-200 KB of it. */
-export const TRANSFER_MAX_BYTES = 1024 * 1024;
-/** Share of the receiving model's context window the transfer may take, the
- * same half a written thread gets (thread-start.ts NATIVE_WINDOW_SHARE),
- * leaving the rest for the vendor's own system prompt, tools and the work. */
-const TRANSFER_WINDOW_SHARE = 0.5;
+/** Share of the receiving model's context window the carried conversation may take, leaving the
+ * rest for the vendor's own system prompt, tools and the work. A whole conversation carried
+ * regardless overflowed the model (365K tokens into a 262K one) or a free plan's whole day
+ * (Grok: 603K of 500K tokens) before the turn began. */
+const HISTORY_WINDOW_SHARE = 0.5;
 /** Room argv needs beside the prompt (flags, ids, paths). */
 const ARGV_HEADROOM_BYTES = 4 * 1024;
 
-
-/** How many bytes a transfer may take.
+/** How many bytes of a conversation a model takes up at the start of a thread, written or
+ * transferred -- the one answer, so a switch hands every provider the same kind of start.
  *
- * - `contextWindow` (tokens), when known: TRANSFER_WINDOW_SHARE of it,
- *   between TRANSFER_MIN_BYTES and TRANSFER_MAX_BYTES. Unknown: the default
- *   above (still held to `argvLimit` for a harness that takes it in argv).
- * - `argvLimit`: the harness takes its prompt as a command-line argument
- *   (maxPromptArgvBytes, 96 KB: Linux caps one argument at 128 KiB), so the
- *   whole prompt has to fit there or the turn fails before it starts. */
-export function transferBudget(input: { contextWindow?: number; argvLimit?: number; capTokens?: number }): number {
+ * - `contextWindow` (tokens), when known: HISTORY_WINDOW_SHARE of it; unknown: the default above.
+ *   The window decides: no floor beyond it and no fixed ceiling below it.
+ * - `capTokens`: never more than the compaction threshold (turn/vendor-thread-takeup.ts), so a
+ *   conversation never arrives past the size it would be compacted at. */
+export function historyBudget(input: { contextWindow?: number; capTokens?: number }): number {
   const byWindow = input.contextWindow && input.contextWindow > 0
-    ? Math.floor(input.contextWindow * TRANSFER_WINDOW_SHARE * BYTES_PER_TOKEN)
+    ? Math.floor(input.contextWindow * HISTORY_WINDOW_SHARE * BYTES_PER_TOKEN)
     : TRANSFER_UNKNOWN_WINDOW_BYTES;
-  // Never more than the compaction threshold (turn/vendor-thread-takeup.ts).
-  const fromWindow = input.capTokens && input.capTokens > 0 ? Math.min(byWindow, Math.floor(input.capTokens * BYTES_PER_TOKEN)) : byWindow;
-  const sized = Math.min(TRANSFER_MAX_BYTES, Math.max(TRANSFER_MIN_BYTES, fromWindow));
+  return input.capTokens && input.capTokens > 0 ? Math.min(byWindow, Math.floor(input.capTokens * BYTES_PER_TOKEN)) : byWindow;
+}
+
+/** `historyBudget`, held to `argvLimit` for a harness that takes its prompt as a command-line
+ * argument (maxPromptArgvBytes, 96 KB: Linux caps one argument at 128 KiB), so the whole prompt
+ * fits there or the turn fails before it starts. */
+export function transferBudget(input: { contextWindow?: number; argvLimit?: number; capTokens?: number }): number {
+  const sized = historyBudget(input);
   return input.argvLimit ? Math.min(sized, Math.max(8 * 1024, input.argvLimit - ARGV_HEADROOM_BYTES)) : sized;
 }
 

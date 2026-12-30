@@ -6,8 +6,9 @@ import type { AiLocalHarnessDefinition } from '../harness/definition.js';
 import type { HarnessSession } from '../session/model.js';
 import { canonicalRecord } from '../session/canonical.js';
 import type { NativeThreadWriteContext, NativeThreadWriter } from '../session/discovery/stores.js';
-import { nativeThreadBudget, newestTurnsThatFit, rememberStatelessRoute, startConversationThread, type ThreadStartInput } from './thread-start.js';
+import { newestTurnsThatFit, rememberStatelessRoute, startConversationThread, type ThreadStartInput } from './thread-start.js';
 import { failoverPromptRequest } from './failover-prompt.js';
+import { historyBudget } from './transfer.js';
 
 const harness = { command: 'fake', provider: 'fake', displayName: 'Fake' } as AiLocalHarnessDefinition;
 const now = '2026-10-04T00:00:00.000Z';
@@ -149,7 +150,7 @@ describe('startConversationThread', () => {
   it('sizes the transfer to the receiving model and to argv', async () => {
     const wide = await startConversationThread(input({ contextWindow: 1_000_000 }));
     const argv = await startConversationThread(input({ contextWindow: 1_000_000, argvLimit: 96 * 1024 }));
-    expect(wide.kind === 'transfer' && wide.budget).toBe(1024 * 1024);
+    expect(wide.kind === 'transfer' && wide.budget).toBe(1_000_000 * 0.5 * BYTES_PER_TOKEN);
     expect(argv.kind === 'transfer' && argv.budget).toBe(92 * 1024);
   });
 });
@@ -166,14 +167,14 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
   } as HarnessSession);
 
   it('takes half the window, or a default when none is known', () => {
-    expect(nativeThreadBudget(100_000)).toBe(100_000 * 0.5 * BYTES_PER_TOKEN);
-    expect(nativeThreadBudget()).toBe(400 * 1024);
+    expect(historyBudget({ contextWindow: 100_000 })).toBe(100_000 * 0.5 * BYTES_PER_TOKEN);
+    expect(historyBudget({})).toBe(400 * 1024);
   });
 
   it('never carries more than the compaction threshold: min(threshold, half the window)', () => {
-    expect(nativeThreadBudget(1_000_000, 150_000)).toBe(150_000 * BYTES_PER_TOKEN);
-    expect(nativeThreadBudget(200_000, 150_000)).toBe(200_000 * 0.5 * BYTES_PER_TOKEN);
-    expect(nativeThreadBudget(undefined, 50_000)).toBe(50_000 * BYTES_PER_TOKEN);
+    expect(historyBudget({ contextWindow: 1_000_000, capTokens: 150_000 })).toBe(150_000 * BYTES_PER_TOKEN);
+    expect(historyBudget({ contextWindow: 200_000, capTokens: 150_000 })).toBe(200_000 * 0.5 * BYTES_PER_TOKEN);
+    expect(historyBudget({ capTokens: 50_000 })).toBe(50_000 * BYTES_PER_TOKEN);
   });
 
   // 200 turns of ~2 KB: 400 KB, past what a 40K-token window takes (50 KB).
@@ -211,7 +212,7 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(start.omitted).toBeGreaterThan(0);
     expect(carried!.turns.length + start.omitted).toBe(wide.turns.length);
     expect(carried!.turns.at(-1)).toEqual(wide.turns.at(-1));
-    expect(bytes(carried!.turns)).toBeLessThanOrEqual(nativeThreadBudget(40_000));
+    expect(bytes(carried!.turns)).toBeLessThanOrEqual(historyBudget({ contextWindow: 40_000 }));
     expect(allText(carried!.turns)).not.toMatch(/ClikCode|not in this thread|hindsight/);
     expect(start.prompt).toBe('now run the tests');
     expect(wide.turns[0]!.user).toBe('request 0');

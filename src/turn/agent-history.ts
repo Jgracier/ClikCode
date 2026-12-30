@@ -18,11 +18,12 @@ import { canonicalRecord, type CanonicalTurn } from '../session/canonical.js';
 import type { HarnessSession } from '../session/model.js';
 import { writeFullRecord } from '../session/full-record.js';
 import { ranNote } from '../agent/ran-note.js';
-import { nativeThreadBudget, newestTurnsThatFit } from './thread-start.js';
+import { newestTurnsThatFit } from './thread-start.js';
+import { historyBudget } from './transfer.js';
 import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
 
 /** Bytes of history the agent is seeded with: half the target model's window, as for any
- * written thread (thread-start.ts nativeThreadBudget), so the first request leaves the other
+ * written thread (transfer.ts historyBudget), so the first request leaves the other
  * half for the system prompt, tools, the answer and the steps that follow. The model's window
  * is the only bound: there is no fixed ceiling in tokens, so a 1M-window model is handed what a
  * 1M window can carry. (A fixed 120k cap used to stop it at a fifth of that; what it saved was
@@ -31,7 +32,7 @@ import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
  * `readableTokens`: what the model reads before it answers, held within ClikCode's compaction
  * threshold where one is set (agent/turn-runtime.ts readBudgetFor) -- the cap a vendor's handoff has. */
 export function agentSeedBudget(contextWindow?: number, readableTokens?: number): number {
-  const byWindow = nativeThreadBudget(contextWindow);
+  const byWindow = historyBudget({ ...(contextWindow ? { contextWindow } : {}) });
   // A local model is also bounded by what it can read in about two minutes (local-models/read-budget.ts): there the window is
   // not the limit. What does not fit stays in the full record, which the agent can search and read.
   return readableTokens && readableTokens > 0 ? Math.min(byWindow, Math.floor(readableTokens * BYTES_PER_TOKEN)) : byWindow;

@@ -1,5 +1,7 @@
 /** Taking a conversation up on a harness's fresh thread, and the edits a retry
  * makes to the answer written so far. */
+import { sessionTranscriptMessages } from './checkpoint.js';
+import type { HarnessSession } from '../session/model.js';
 import { writeFullRecord } from '../session/full-record.js';
 import { stateDirectory } from '../session/store/paths.js';
 import { startConversationThread } from './thread-start.js';
@@ -82,8 +84,10 @@ export async function takeUp(
     ...(start.kind === 'transfer' ? { budget: start.budget, bytes: Buffer.byteLength(start.prompt, 'utf8'), contextWindow } : { contextWindow }),
   });
   // What the fresh thread holds only fitted, or not at all, is what recall searches (search/recall.ts).
-  const needsRecall = start.kind === 'transfer' || start.omitted > 0;
-  if (needsRecall) session.recallFrom = session.messages?.length ?? 0;
+  // A fitted thread holds the newest turns: recall starts where they do. A transfer that
+  // carries them all is one retelling, not the vendor's own history: all of it is searched.
+  if (start.omitted > 0) session.recallFrom = firstKeptMessage(session, start.omitted);
+  else if (start.kind === 'transfer') session.recallFrom = session.messages?.length ?? 0;
   else delete session.recallFrom;
   if (rewrite) delete session.compaction!.rewrite;
   if (start.kind === 'native') {
@@ -95,6 +99,20 @@ export async function takeUp(
     await checkpoint.persistNow();
   }
   return start.prompt;
+}
+
+/** The index of the first message of the first turn a fitted thread kept: a turn opens at each
+ * request, or at an answer with none before it (session/canonical.ts canonicalRecord). */
+export function firstKeptMessage(session: HarnessSession, omittedTurns: number): number {
+  const messages = sessionTranscriptMessages(session);
+  let turns = 0;
+  for (const [index, message] of messages.entries()) {
+    if (message.role === 'user' || turns === 0) {
+      if (turns === omittedTurns) return Math.min(index, session.messages?.length ?? 0);
+      turns += 1;
+    }
+  }
+  return session.messages?.length ?? 0;
 }
 
 /** A retry on a fresh thread (the old one already forgotten). The request is

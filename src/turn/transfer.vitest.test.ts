@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { HarnessSession, TranscriptMessage } from '../session/model.js';
 import { canonicalRecord } from '../session/canonical.js';
 import { failoverPromptRequest, LEGACY_INTERRUPTED_TURN_REQUEST, normalizeImportedTranscript } from './failover-prompt.js';
-import { targetContextWindow, transferBudget, transferPrompt, TRANSFER_MAX_BYTES, TRANSFER_UNKNOWN_WINDOW_BYTES } from './transfer.js';
+import { targetContextWindow, historyBudget, transferBudget, transferPrompt, TRANSFER_UNKNOWN_WINDOW_BYTES } from './transfer.js';
 
 const now = '2026-10-04T00:00:00.000Z';
 const KB = 1024;
@@ -20,19 +20,25 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w', messages, ...
   };
 }
 
-describe('transferBudget', () => {
-  it('is half the receiving window (as a written thread gets), between 48 KB and 1 MB', () => {
-    expect(transferBudget({})).toBe(TRANSFER_UNKNOWN_WINDOW_BYTES);
-    expect(transferBudget({ contextWindow: 8_000 })).toBe(48 * KB);
-    expect(transferBudget({ contextWindow: 32_000 })).toBe(48 * KB);
-    expect(transferBudget({ contextWindow: 128_000 })).toBe(128_000 * 0.5 * BYTES_PER_TOKEN);
-    expect(transferBudget({ contextWindow: 258_400 })).toBe(258_400 * 0.5 * BYTES_PER_TOKEN);
-    expect(transferBudget({ contextWindow: 1_000_000 })).toBe(TRANSFER_MAX_BYTES);
-    expect(TRANSFER_MAX_BYTES).toBe(1024 * KB);
+describe('historyBudget', () => {
+  it('is half the receiving window, the same for a written thread and a transfer; the window decides', () => {
+    expect(historyBudget({})).toBe(TRANSFER_UNKNOWN_WINDOW_BYTES);
+    expect(historyBudget({ contextWindow: 8_000 })).toBe(8_000 * 0.5 * BYTES_PER_TOKEN);
+    expect(historyBudget({ contextWindow: 128_000 })).toBe(128_000 * 0.5 * BYTES_PER_TOKEN);
+    expect(historyBudget({ contextWindow: 1_000_000 })).toBe(1_000_000 * 0.5 * BYTES_PER_TOKEN);
   });
 
+  it('is never more than the compaction threshold', () => {
+    expect(historyBudget({ contextWindow: 1_000_000, capTokens: 150_000 })).toBe(150_000 * BYTES_PER_TOKEN);
+    expect(historyBudget({ contextWindow: 200_000, capTokens: 150_000 })).toBe(200_000 * 0.5 * BYTES_PER_TOKEN);
+    expect(historyBudget({ capTokens: 50_000 })).toBe(50_000 * BYTES_PER_TOKEN);
+  });
+});
+
+describe('transferBudget', () => {
   it('fits argv when the prompt travels as an argument', () => {
     expect(transferBudget({ contextWindow: 1_000_000, argvLimit: 96 * KB })).toBe(92 * KB);
+    expect(transferBudget({ contextWindow: 20_000, argvLimit: 96 * KB })).toBe(historyBudget({ contextWindow: 20_000 }));
     expect(transferBudget({ argvLimit: 96 * KB })).toBe(92 * KB);
   });
 });

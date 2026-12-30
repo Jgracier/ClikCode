@@ -27,8 +27,7 @@ import type { AiLocalHarnessDefinition } from '../harness/definition.js';
 import { type CanonicalRecord, type CanonicalTurn } from '../session/canonical.js';
 import type { NativeSessionEnvironment, NativeThreadWriter, NativeThreadWritten } from '../session/discovery/stores.js';
 import { modelProvider } from '../runtime/lazy-bridge.js';
-import { transferBudget, transferPrompt } from './transfer.js';
-import { BYTES_PER_TOKEN } from '../agent/token-measure.js';
+import { historyBudget, transferBudget, transferPrompt } from './transfer.js';
 
 /** The model runs behind a provider that keeps no history between one-shot
  * turns (catalog `turn.statelessProviders`: Goose's `claude-code`). Its
@@ -82,7 +81,7 @@ export interface ThreadStartInput {
   model: string | null;
   /** The receiving model's context window in tokens, where known. */
   contextWindow?: number;
-  /** The most it may carry, in tokens (nativeThreadBudget). */
+  /** The most it may carry, in tokens (historyBudget). */
   capTokens?: number;
   /** Text appended after thread take-up that is part of the same model input. */
   promptHeadroomBytes?: number;
@@ -100,22 +99,6 @@ export interface ThreadStartInput {
   version?: () => Promise<string | undefined>;
   /** Told why a writer was not used, for the lifecycle log. */
   onFallback?: (reason: string) => void;
-}
-
-/** Share of the receiving model's context window a written thread may take:
- * the conversation itself, so more than a transfer's retelling, and the rest
- * for the vendor's system prompt, tools and the work. A whole conversation
- * written regardless overflowed the model (365K tokens into a 262K one) or a
- * free plan's whole day (Grok: 603K of 500K tokens) before the turn began. */
-const NATIVE_WINDOW_SHARE = 0.5;
-/** The budget when nothing has reported the model's window. */
-const NATIVE_DEFAULT_BYTES = 400 * 1024;
-
-/** `capTokens`: the most a handoff may carry (turn/vendor-thread-takeup.ts: the compaction
- * threshold), so a conversation never arrives past the size it would be compacted at. */
-export function nativeThreadBudget(contextWindow?: number, capTokens?: number): number {
-  const byWindow = contextWindow && contextWindow > 0 ? Math.floor(contextWindow * NATIVE_WINDOW_SHARE * BYTES_PER_TOKEN) : NATIVE_DEFAULT_BYTES;
-  return capTokens && capTokens > 0 ? Math.min(byWindow, Math.floor(capTokens * BYTES_PER_TOKEN)) : byWindow;
 }
 
 /** What a writer serializes of a turn: the request and the ordered parts.
@@ -189,7 +172,7 @@ export async function startConversationThread(input: ThreadStartInput): Promise<
     throw new Error('This request and its carried context exceed Codex’s input limit. Shorten the request or start a new chat.');
   }
   // The request is sent beside the thread, so it comes out of the same room.
-  const native = newestTurnsThatFit(input.record, nativeThreadBudget(input.contextWindow, input.capTokens) - requestBytes);
+  const native = newestTurnsThatFit(input.record, historyBudget(input) - requestBytes);
   const wrote = await written(input, native.record);
   if (wrote) return { kind: 'native', ...wrote, prompt: input.request, omitted: native.omitted };
   const totalBudget = transferBudget({
