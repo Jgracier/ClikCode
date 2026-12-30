@@ -21,6 +21,7 @@ import { holdTools, readHeldTools, withUsed } from '../../agent/mcp/held-tools.j
 import { CLIKDEPLOY_CORE_TOOLS, CLIKDEPLOY_TOOL_PREFIX, PERMISSION_MODE_HEADER } from './gateway/mcp.js';
 import { untilInputEnds } from '../../cli/stop-signal.js';
 import { quiet } from '../../runtime/lifecycle-log.js';
+import { keepMadeMedia } from './made-media.js';
 
 type Json = Record<string, any>;
 type Rpc = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Json };
@@ -216,7 +217,8 @@ export function createClikDeployProxy(options: ClikDeployProxyOptions = {}): (me
           }
         }
         if (result?.isError !== true) await noteUsed(name, args);
-        return result;
+        // A picture, a voice or a video the platform made is kept on this machine too, and the answer says where.
+        return await keepMadeMedia(result, opened.connection) ?? result;
       } catch (error) {
         if (refusedSignIn(error)) {
           // A key the canvas turn handed this chat is the only one its calls run with: refused, it says so (keyRefusal), never another key.
