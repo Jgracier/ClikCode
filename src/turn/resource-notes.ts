@@ -22,6 +22,8 @@ function readNotes(sessionId: string): string[] {
  * Keep the latest pending reading of each kind; actual stop notices remain
  * separate because each tells the agent which command ended. */
 function warningKey(note: string): string | undefined {
+  const completion = /\[ClikCode\] Chat finished: "[^"]*" \(([^)]+)\)/.exec(note);
+  if (completion?.[1]) return `completion:${completion[1]}`;
   if (note.includes('Disk I/O is stalling the machine')) return 'io';
   if (note.includes('Memory is getting tight:')) return 'memory';
   if (note.includes('The CPU is overloaded:')) return 'cpu';
@@ -34,7 +36,12 @@ function warningKey(note: string): string | undefined {
 export async function holdResourceNote(sessionId: string, note: string): Promise<void> {
   const key = warningKey(note);
   const pending = readNotes(sessionId).filter((held) => !key || warningKey(held) !== key);
-  await atomicWriteFile(pathFor(sessionId), JSON.stringify([...pending, wrapResourceNote(note)]), { durable: false });
+  const next = [...pending, wrapResourceNote(note)];
+  // Completion context is useful while a chat is unattended, but it is not an event log. Bound it even
+  // when many distinct chats finish before this conversation gets another user turn.
+  const completionIndexes = next.flatMap((held, index) => warningKey(held)?.startsWith('completion:') ? [index] : []);
+  const discard = new Set(completionIndexes.slice(0, Math.max(0, completionIndexes.length - 50)));
+  await atomicWriteFile(pathFor(sessionId), JSON.stringify(next.filter((_, index) => !discard.has(index))), { durable: false });
 }
 /** Attach queued notices to the next outgoing turn, then consume them. A command prompt
  * (`/compact`) is sent as it is and the notices wait for the turn after it. */

@@ -53,6 +53,9 @@ export const MAX_STOP_HOOK_CONTINUES = 3;
 export function stepRecovery(error: unknown): 'retry' | 'model-starting' | 'capacity' | 'context-pressure' | undefined {
   const record = (error ?? {}) as { code?: unknown; statusCode?: unknown; kind?: unknown; message?: unknown };
   const code = typeof record.code === 'string' ? record.code : undefined;
+  // A rate limit is a deliberate refusal to spend another request now. Return it to the user once;
+  // retrying the same request can otherwise burn the whole five-minute step budget without progress.
+  if (code === 'MODEL_RATE_LIMITED' || code === 'RATE_LIMIT_EXCEEDED') return undefined;
   if (record.kind !== 'quota' && record.statusCode === 429) return 'retry';
   if (code === 'MODEL_BUSY') return 'capacity';
   if (code === 'CONTEXT_TOO_LARGE') return 'context-pressure';

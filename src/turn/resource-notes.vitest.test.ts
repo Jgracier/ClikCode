@@ -30,6 +30,16 @@ describe('resource notes', () => {
     expect(withResourceNotes('s-voice', 'hi')).toBe(`${wrapResourceNote('[spoken] second')}\n\nhi`);
   });
 
+  it('keeps completion updates as bounded context instead of growing an event log', async () => {
+    await holdResourceNote('s-completion', '[ClikCode] Chat finished: "Build" (chat-a) done: first result.');
+    await holdResourceNote('s-completion', '[ClikCode] Chat finished: "Build" (chat-a) done: latest result.');
+    await holdResourceNote('s-completion', '[ClikCode] Chat finished: "Deploy" (chat-b) blocked: waiting.');
+    const sent = withResourceNotes('s-completion', 'what changed?');
+    expect(sent).toContain('latest result');
+    expect(sent).not.toContain('first result');
+    expect(sent).toContain('waiting');
+  });
+
   it('never go in front of a command prompt: /compact goes alone and the notes wait for the next turn', async () => {
     await holdResourceNote('cmd', 'Disk I/O is stalling the machine (8% full stall time).');
     expect(withResourceNotes('cmd', '/compact')).toBe('/compact');

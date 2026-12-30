@@ -907,15 +907,13 @@ describe('runAgentLoop', () => {
       expect(phases.filter((phase) => phase.startsWith('retrying'))).toEqual(['retrying in 1s', 'retrying in 2s']);
     });
 
-    it('keeps retrying for the whole patience budget, then reports the failure', async () => {
+    it('reports a rate limit once instead of retrying against the same limit', async () => {
       const phases: string[] = [];
       const h = harness([], { onPhase: (phase) => phases.push(phase) }, { error: gatewayError('MODEL_RATE_LIMITED') });
       const result = await driven(runAgentLoop(h.input));
       expect(result).toMatchObject({ isError: true, stopReason: 'model-error', text: 'gateway: MODEL_RATE_LIMITED' });
-      const waits = phases.filter((phase) => phase.startsWith('retrying')).map((phase) => Number(/in (\d+)s/.exec(phase)?.[1]));
-      expect(waits.slice(0, 7)).toEqual([1, 2, 4, 8, 16, 30, 30]);
-      expect(waits.reduce((sum, wait) => sum + wait, 0)).toBeLessThanOrEqual(300);
-      expect(h.client.requests).toHaveLength(waits.length + 1);
+      expect(phases.filter((phase) => phase.startsWith('retrying'))).toEqual([]);
+      expect(h.client.requests).toHaveLength(1);
     });
 
     it('honours a longer Retry-After than the backoff, and never a shorter one than the backoff', async () => {
