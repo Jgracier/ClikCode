@@ -4,5 +4,7 @@ export { LOOK_HEX } from '../../src/harness/protocol/look.js';
 export { formatElapsed } from '../../src/harness/protocol/format.js';
 export { orderMarks, toolUses, waitingSpinnerFrame } from '../../src/harness/protocol/activity-view.js';
 export { SPIN_MS, SPIN_PHASES, shimmerCycleMs } from '../../src/harness/protocol/timings.js';
-export { answerWriting, chatTurnStatus, decisionRow, reasoningBody, reasoningHeading, tensedLabel, thoughtRow } from '../../src/harness/protocol/turn-flow.js';
+export { ENDED_SHOWN_MS, answerWriting, chatTurnStatus, decisionRow, reasoningBody, reasoningHeading, tensedLabel, thoughtRow, waitingOnCommands } from '../../src/harness/protocol/turn-flow.js';
+export { groupSummary, groupSummaryText, standsAlone } from '../../src/harness/protocol/call-groups.js';
+export type { GroupItem } from '../../src/harness/protocol/call-groups.js';
 export { planWindow } from '../../src/tui/render/plan-window.js';
