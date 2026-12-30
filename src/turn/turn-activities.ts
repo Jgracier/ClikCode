@@ -22,6 +22,7 @@ import {
   activityDisplayOffset, markBefore, mergeActivity, sameCall, stoppedCall, withChildTool,
 } from '../harness/protocol/activity-view.js';
 import { normalizeActivityEvent } from '../harness/protocol/activity-normalize.js';
+import { AGENT_CHILDREN_KEPT, OUTPUT_LINES } from '../harness/protocol/output-bounds.js';
 import type { TranscriptMessage, TurnActivity, TurnMark } from '../session/model.js';
 
 /** Characters of a call's label kept (a whole command or path list). */
@@ -36,7 +37,7 @@ const MAX_LINE_CHARS = 2_000;
  * quarter of all calls were cut; 60 keeps the whole output of ~88% of them,
  * at a median 53 characters a line ~3 KB a call. The per-turn bound below
  * still applies (oldest calls trimmed first), so a turn costs no more. */
-export const MAX_OUTPUT_LINES = 60;
+export const MAX_OUTPUT_LINES = OUTPUT_LINES;
 /** Diff lines kept per file, and files kept with their lines. */
 const MAX_DIFF_LINES = 200;
 const MAX_DIFF_FILES = 20;
@@ -139,7 +140,7 @@ function sizeOf(activity: TurnActivity): number {
  * were is the parent's `childTools`, which the cap never touches. A
  * sub-agent can make thousands of calls; they must not push out the turn's
  * own rows (standard 5). */
-export const MAX_CHILDREN_PER_PARENT = 40;
+export const MAX_CHILDREN_PER_PARENT = AGENT_CHILDREN_KEPT;
 
 /** The list within MAX_TURN_ACTIVITY_BYTES. A sub-agent's calls are the
  * first to give: their detail trimmed to the row's preview, then to the row

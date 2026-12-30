@@ -31,11 +31,12 @@ import { maskSecretText, maskSecretValue } from '../../runtime/secret-mask.js';
 import type { HarnessActivityEvent, ToolCategory } from '../prompter.js';
 import { thoughtLabel } from './activity-events.js';
 import { COMMAND_HEAD_LINES } from './activity-view.js';
+import { OUTPUT_LINES } from './output-bounds.js';
 import { formatToolRow, isAgentToolName, toolCategory, toolLabel } from './tools.js';
 
 /** Lines of output an event carries (the same bound the producers and the
  * saved turn use). */
-export const OUTPUT_LINES = 60;
+export { OUTPUT_LINES };
 /** Characters of one output line kept. */
 const OUTPUT_LINE_CHARS = 400;
 

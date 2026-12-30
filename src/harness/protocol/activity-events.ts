@@ -7,6 +7,7 @@ import type { AiLocalHarnessDefinition } from '../definition.js';
 import type { HarnessActivityEvent } from '../prompter.js';
 import { claudeShaped, JsonRecord, opencodeShaped, asRecord } from './json-lines.js';
 import { eventDiff, unifiedEventDiff } from '../../agent/line-diff.js';
+import { OUTPUT_LINES } from './output-bounds.js';
 import { categoryOf, formatToolRow, isAgentToolName, toolLabel } from './tools.js';
 
 import { COMMAND_HEAD_LINES } from './activity-view.js';
@@ -15,7 +16,7 @@ import { COMMAND_HEAD_LINES } from './activity-view.js';
  * renderer can choose what to show (first lines, or a command's last), and
  * as many as a turn keeps of a call (turn/turn-activities.ts MAX_OUTPUT_LINES,
  * where the number is justified). */
-const EVENT_OUTPUT_LINES = 60;
+const EVENT_OUTPUT_LINES = OUTPUT_LINES;
 
 /** What a harness appends to a command's output that the command never
  * printed: Claude Code's `Shell cwd was reset to <dir>` when the command

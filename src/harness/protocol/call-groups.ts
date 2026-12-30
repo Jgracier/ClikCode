@@ -5,6 +5,7 @@
 
 import type { HarnessActivityEvent } from '../prompter.js';
 import { activityOutcome } from './activity-view.js';
+import { AGENT_CHILDREN_KEPT, OUTPUT_LINES } from './output-bounds.js';
 import { exploreSummary } from './turn-flow.js';
 
 /** What is kept of a settled thought for expansion. `text` is absent on a turn
@@ -17,14 +18,14 @@ export type GroupItem = { id: string; event?: HarnessActivityEvent; thought?: Gr
 /** Output lines an expanded call shows. */
 const DETAIL_OUTPUT_LINES = 20;
 /** Output lines an expanded call that failed shows: all that was kept. */
-const FAILED_OUTPUT_LINES = 60;
+const FAILED_OUTPUT_LINES = OUTPUT_LINES;
 /** Lines of a sub-agent's answer an expansion shows. */
 export const AGENT_RESULT_LINES = 20;
 /** Diff lines an expanded edit shows before `+N more lines`. */
 export const DETAIL_DIFF_LINES = 30;
 /** Calls a sub-agent keeps for its expansion: the last of them (the same
  * bound the saved turn keeps, turn/turn-activities.ts). */
-export const AGENT_CHILDREN_KEPT = 40;
+export { AGENT_CHILDREN_KEPT };
 
 /** Whether tapping a call shows more: every call does, down to its full
  * words; a thought or a note is not a call. */
