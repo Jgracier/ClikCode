@@ -94,6 +94,7 @@ export async function takeUp(
     session.nativeSessionId = start.written.nativeId;
     session.nativeThreadAccountId = ctx.account.id;
     delete session.nativeSessionPreallocated;
+    session.nativeThreadFitted = true;
     if (start.written.transport) session.nativeTransport = start.written.transport;
     else delete session.nativeTransport;
     await checkpoint.persistNow();

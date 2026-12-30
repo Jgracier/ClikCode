@@ -25,6 +25,7 @@ export function forgetNativeThread(session: HarnessSession): void {
 function clearActiveNativeThread(session: HarnessSession): void {
   session.nativeSessionId = undefined;
   delete session.nativeThreadAccountId;
+  delete session.nativeThreadFitted;
   delete session.nativeTransport;
   session.nativeStartedAt = undefined;
   delete session.nativeSessionPreallocated;

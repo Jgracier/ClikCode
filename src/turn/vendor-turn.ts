@@ -21,6 +21,7 @@ import { withMoveNote, withRoleNote } from './resource-notes.js';
 import { markThreadForRewrite } from './compaction-run.js';
 import { overWindow, recallBoundary } from './compaction.js';
 import { canonicalRecord } from '../session/canonical.js';
+import { unfittedThread } from './thread-start.js';
 import { transferPrompt } from './transfer.js';
 
 /** The thread under the account this turn runs on (session/carry.ts). */
@@ -73,8 +74,10 @@ async function settleThread(ctx: VendorTurnContext, returnedThrough?: number): P
   // A thread that last measured more than the model's whole window cannot go on: every turn is
   // over the limit before it starts, and the vendor compacts it again and again a little at a
   // time. It is let go, and the conversation is taken up again, fitted to the model.
-  if (session.nativeSessionId && !broken && !ctx.run.compaction && overWindow(session.lastUsage)) {
-    lifecycle('thread.over-window', { harness: harness.command, context: session.lastUsage!.contextUsed, window: session.lastUsage!.contextWindow, thread: session.nativeSessionId });
+  // One nothing has measured, that no fitting take-up wrote, is judged by what it was written from.
+  const measured = overWindow(session.lastUsage);
+  if (session.nativeSessionId && !broken && !ctx.run.compaction && (measured || unfittedThread(session, () => canonicalRecord(session)))) {
+    lifecycle(measured ? 'thread.over-window' : 'thread.unfitted', { harness: harness.command, context: session.lastUsage?.contextUsed, window: session.lastUsage?.contextWindow, thread: session.nativeSessionId });
     await closePersistentTransport(session.id);
     if (harness.command === 'codex') markThreadForRewrite(session);
     else forgetNativeThread(session);

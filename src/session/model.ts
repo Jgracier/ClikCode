@@ -171,6 +171,10 @@ export interface HarnessSession {
    * and the vendor process has not yet confirmed it exists. While set, a retry
    * re-creates with the same id instead of resuming a session that never was. */
   nativeSessionPreallocated?: true;
+  /** The vendor thread was written by a take-up that fitted it to the model
+   * (turn/thread-start.ts). One without it, never measured, may be a whole
+   * conversation an earlier build wrote (turn/thread-start.ts unfittedThread). */
+  nativeThreadFitted?: true;
   /** `harness:model` pairs whose turn here came back through a route that
    * keeps no history (OpenClaw answering `anthropic/*` through the `claude`
    * program). The model's name does not say so -- only the result does -- so

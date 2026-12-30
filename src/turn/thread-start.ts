@@ -28,6 +28,8 @@ import { type CanonicalRecord, type CanonicalTurn } from '../session/canonical.j
 import type { NativeSessionEnvironment, NativeThreadWriter, NativeThreadWritten } from '../session/discovery/stores.js';
 import { modelProvider } from '../runtime/lazy-bridge.js';
 import { historyBudget, transferBudget, transferPrompt } from './transfer.js';
+import { contextTokens } from './compaction.js';
+import type { HarnessSession } from '../session/model.js';
 
 /** The model runs behind a provider that keeps no history between one-shot
  * turns (catalog `turn.statelessProviders`: Goose's `claude-code`). Its
@@ -108,7 +110,7 @@ function writtenBytes(turn: CanonicalTurn): number {
   return Buffer.byteLength(turn.user, 'utf8') + Buffer.byteLength(JSON.stringify(turn.parts), 'utf8');
 }
 
-function writtenRecordBytes(turns: readonly CanonicalTurn[]): number {
+export function writtenRecordBytes(turns: readonly CanonicalTurn[]): number {
   return turns.reduce((sum, turn) => sum + writtenBytes(turn), 0);
 }
 
@@ -194,4 +196,19 @@ export async function startConversationThread(input: ThreadStartInput): Promise<
     if (excess <= 0) return { kind: 'transfer', budget, omitted: fitted.omitted, prompt };
     room = Math.min(room - excess, writtenRecordBytes(fitted.record.turns) - 1);
   }
+}
+
+/** A thread whose size nothing has measured and that a fitting take-up did not write: an earlier
+ * build wrote the whole conversation into it whatever the model could hold (1,332 turns into a
+ * 1M window as 11M tokens), and the first call would only compact it again. True when the record
+ * is more than the model's window takes at a start, so the thread is let go and taken up fitted
+ * before the turn rather than after one that fails. A measured thread is judged by its reading
+ * (turn/vendor-turn.ts), a fitted one is already within the window. */
+export function unfittedThread(
+  session: Pick<HarnessSession, 'nativeSessionId' | 'nativeSessionPreallocated' | 'nativeThreadFitted' | 'lastUsage'>, record: () => CanonicalRecord,
+): boolean {
+  if (!session.nativeSessionId || session.nativeSessionPreallocated || session.nativeThreadFitted) return false;
+  const usage = session.lastUsage;
+  if (!usage?.contextWindow || contextTokens(usage) !== undefined) return false;
+  return writtenRecordBytes(record().turns) > historyBudget({ contextWindow: usage.contextWindow });
 }

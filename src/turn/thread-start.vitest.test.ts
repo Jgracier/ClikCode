@@ -6,7 +6,7 @@ import type { AiLocalHarnessDefinition } from '../harness/definition.js';
 import type { HarnessSession } from '../session/model.js';
 import { canonicalRecord } from '../session/canonical.js';
 import type { NativeThreadWriteContext, NativeThreadWriter } from '../session/discovery/stores.js';
-import { newestTurnsThatFit, rememberStatelessRoute, startConversationThread, type ThreadStartInput } from './thread-start.js';
+import { newestTurnsThatFit, rememberStatelessRoute, startConversationThread, unfittedThread, type ThreadStartInput } from './thread-start.js';
 import { failoverPromptRequest } from './failover-prompt.js';
 import { historyBudget } from './transfer.js';
 
@@ -284,5 +284,33 @@ describe("a writer's version gate", () => {
     expect(testedVersion(['1.74.1'])({ version: '1.74.3' })).toBe(true);
     expect(testedVersion(['1.74.1'], { exact: true })({ version: '1.74.3' })).toBe(false);
     expect(testedVersion(['1.74.1'], { exact: true })({ version: '1.74.1' })).toBe(true);
+  });
+});
+
+describe('an unfitted thread', () => {
+  const wide = canonicalRecord({
+    id: 's4', route: 'local', accountId: null, provider: 'anthropic', model: 'opus', nativeHarness: 'claude', effort: 'high',
+createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
+    messages: Array.from({ length: 200 }, (_, index) => [
+      { role: 'user' as const, content: `request ${index}` }, { role: 'assistant' as const, content: 'x'.repeat(2000) },
+    ]).flat(),
+  } as HarnessSession);
+  const written = { nativeSessionId: 'n1', lastUsage: { contextWindow: 40_000, at: now } };
+
+  it('is a thread nothing has measured, no fitting take-up wrote, and the record outgrows the window', () => {
+    expect(unfittedThread(written, () => wide)).toBe(true);
+  });
+
+  it('is not one a fitting take-up wrote, one that was measured, or one the window holds', () => {
+    expect(unfittedThread({ ...written, nativeThreadFitted: true }, () => wide)).toBe(false);
+    expect(unfittedThread({ ...written, lastUsage: { ...written.lastUsage, contextUsed: 12_000 } }, () => wide)).toBe(false);
+    expect(unfittedThread({ ...written, lastUsage: { ...written.lastUsage, contextWindow: 1_000_000 } }, () => wide)).toBe(false);
+  });
+
+  it('is not judged without a thread, or without a window, and never reads the record then', () => {
+    const never = () => { throw new Error('read'); };
+    expect(unfittedThread({ lastUsage: written.lastUsage }, never)).toBe(false);
+    expect(unfittedThread({ nativeSessionId: 'n1', lastUsage: { at: now } }, never)).toBe(false);
+    expect(unfittedThread({ nativeSessionId: 'n1', nativeSessionPreallocated: true, lastUsage: written.lastUsage }, never)).toBe(false);
   });
 });
