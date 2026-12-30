@@ -203,12 +203,15 @@ export async function startConversationThread(input: ThreadStartInput): Promise<
  * 1M window as 11M tokens), and the first call would only compact it again. True when the record
  * is more than the model's window takes at a start, so the thread is let go and taken up fitted
  * before the turn rather than after one that fails. A measured thread is judged by its reading
- * (turn/vendor-turn.ts), a fitted one is already within the window. */
+ * (turn/vendor-turn.ts), a fitted one is already within the window. One parked while the conversation
+ * was on another provider comes back with neither a reading nor a window. */
 export function unfittedThread(
   session: Pick<HarnessSession, 'nativeSessionId' | 'nativeSessionPreallocated' | 'nativeThreadFitted' | 'lastUsage'>, record: () => CanonicalRecord,
 ): boolean {
   if (!session.nativeSessionId || session.nativeSessionPreallocated || session.nativeThreadFitted) return false;
   const usage = session.lastUsage;
-  if (!usage?.contextWindow || contextTokens(usage) !== undefined) return false;
-  return writtenRecordBytes(record().turns) > historyBudget({ contextWindow: usage.contextWindow });
+  if (contextTokens(usage) !== undefined) return false;
+  // A thread coming back from another provider has no reading and no window yet: it is judged
+  // against the budget for a window nobody knows.
+  return writtenRecordBytes(record().turns) > historyBudget({ contextWindow: usage?.contextWindow });
 }

@@ -307,10 +307,15 @@ createdAt: now, updatedAt: now, status: 'active', workspace: '/w',
     expect(unfittedThread({ ...written, lastUsage: { ...written.lastUsage, contextWindow: 1_000_000 } }, () => wide)).toBe(false);
   });
 
-  it('is not judged without a thread, or without a window, and never reads the record then', () => {
+  it('is a thread back from another provider, with no reading and no window, whose record is large', () => {
+    const huge = { ...wide, turns: [...wide.turns, ...wide.turns, ...wide.turns] };
+    expect(unfittedThread({ nativeSessionId: 'n1' }, () => huge)).toBe(true);
+    expect(unfittedThread({ nativeSessionId: 'n1' }, () => record)).toBe(false);
+  });
+
+  it('is not judged without a thread, and never reads the record then', () => {
     const never = () => { throw new Error('read'); };
     expect(unfittedThread({ lastUsage: written.lastUsage }, never)).toBe(false);
-    expect(unfittedThread({ nativeSessionId: 'n1', lastUsage: { at: now } }, never)).toBe(false);
     expect(unfittedThread({ nativeSessionId: 'n1', nativeSessionPreallocated: true, lastUsage: written.lastUsage }, never)).toBe(false);
   });
 });

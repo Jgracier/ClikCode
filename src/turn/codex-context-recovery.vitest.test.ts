@@ -34,6 +34,7 @@ beforeEach(async () => {
   state.sessions.push({
     id, conversationId: id, route: 'local', accountId: 'codex-test', provider: 'openai', model: 'test-model',
     nativeHarness: 'codex', nativeSessionId: thread, nativeThreadAccountId: 'codex-test', workspace: root,
+    lastUsage: { contextUsed: 10_000, contextWindow: 258_400, at: now },
     createdAt: now, updatedAt: now, status: 'active', name: 'Test',
     messages: [
       { role: 'user', content: 'older request' }, { role: 'assistant', content: old },
