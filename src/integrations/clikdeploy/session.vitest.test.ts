@@ -86,6 +86,9 @@ describe('a ClikDeploy key handed to one chat (the canvas turn running on this m
     expect(() => saveChatClikDeployKey('../escape', HANDED)).toThrow();
     expect(validChatClikDeployKey({ ...HANDED, lean: true })).toEqual({ ...HANDED, lean: true });
     expect(validChatClikDeployKey({ ...HANDED, lean: 'yes' })).toEqual(HANDED);
+    // The platform's own check: its turns tell no Orchestrator they finished (worker/chat-finished.ts).
+    expect(validChatClikDeployKey({ ...HANDED, quiet: true })).toEqual({ ...HANDED, quiet: true });
+    expect(validChatClikDeployKey({ ...HANDED, quiet: 1 })).toEqual(HANDED);
   });
 
   it('is on disk only sealed, for its own chat, and the text files of older versions go', async () => {

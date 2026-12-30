@@ -21,6 +21,15 @@ import { aiSettingsClearProvider, aiSettingsSetGlobal, aiSettingsSetProvider } f
 import { cliThreadTransport } from '../../../harness/transport/select.js';
 import { type HeadlessSlashHandler, saveSettings } from './shared.js';
 import { applyRolesArgument, rolesText, setRoleEnabled } from '../../../session/roles-setting.js';
+import type { HarnessSession, HarnessState } from '../../../session/model.js';
+import type { RoleId } from '../../../session/roles.js';
+
+/** A chat's roles, set and saved (`/roles`, `/role`, an Orchestrator's configure_conversation, which sends `/roles`). */
+async function saveRoles(state: HarnessState, session: HarnessSession, roles: RoleId[]): Promise<void> {
+  if (roles.length) session.roles = roles;
+  else delete session.roles;
+  await saveSettings(state, session);
+}
 
 export const settingsHandlers = {
   permissions: async ({ state, session, words }) => {
@@ -100,24 +109,21 @@ export const settingsHandlers = {
     const done = await browserTabAction(stateDirectory(), action, words[1], { person: true });
     return emitHarnessOutput({ panel: 'browsers', ...done, text: done.text });
   },
-  // Global, not this chat's: how mid-turn messages go is the user's habit.
-  // The worker reads it as each message arrives (session-worker.ts).
+  // This chat's roles. A completion update already queued when the Orchestrator role goes is dropped by the worker, unrun (worker-queue.ts).
   roles: async ({ state, session, words }) => {
     if (!words.length) return emitHarnessOutput({ panel: 'roles', roles: session.roles ?? [], text: rolesText(session.roles) });
-    session.roles = applyRolesArgument(session.roles, words.join(' '));
-    if (!session.roles.length) delete session.roles;
-    await saveSettings(state, session);
+    await saveRoles(state, session, applyRolesArgument(session.roles, words.join(' ')));
     return emitHarnessOutput({ panel: 'settings-updated', roles: session.roles ?? [], text: rolesText(session.roles) });
   },
   role: async ({ state, session, words }) => {
     const value = words[0]?.toLowerCase();
     if (words.length > 1 || (value && value !== 'on' && value !== 'off')) throw new Error('usage: /role [on|off]');
     const enabled = value ? value === 'on' : !session.roles?.includes('orchestrator');
-    session.roles = setRoleEnabled(session.roles, 'orchestrator', enabled);
-    if (!session.roles.length) delete session.roles;
-    await saveSettings(state, session);
+    await saveRoles(state, session, setRoleEnabled(session.roles, 'orchestrator', enabled));
     return emitHarnessOutput({ panel: 'settings-updated', roles: session.roles ?? [], text: `Orchestrator is ${enabled ? 'on' : 'off'} for this chat. ${rolesText(session.roles)}` });
   },
+  // Global, not this chat's: how mid-turn messages go is the user's habit.
+  // The worker reads it as each message arrives (session-worker.ts).
   send: async ({ state, words }) => {
     if (!words[0]) {
       const current = sendModeOf(state.globalSettings);

@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { HarnessSession } from '../session/model.js';
 import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
+import { enqueueSessionTurn } from '../turn/checkpoint.js';
 import { defaultTools } from '../agent/tools/registry.js';
 import type { ToolContext } from '../agent/tool-contract.js';
-import { finishedTurn, orchestratorChats } from './chat-finished.js';
+import { finishedTurn, orchestratorsFor } from './chat-finished.js';
 
 function chat(id: string, extra: Partial<HarnessSession> = {}): HarnessSession {
   const at = new Date().toISOString();
@@ -28,9 +29,12 @@ describe('completion updates', () => {
   });
 
   it("quotes the request it was given, without the note in front of it, and says this turn's own answer when it has it", () => {
-    const session = chat('worker-chat-2', { messages: [{ role: 'user', content: 'do it' }, { role: 'assistant', content: 'An older answer.' }] });
+    const session = chat('worker-chat-2', { messages: [{ role: 'assistant', content: 'An older answer.' }, { role: 'user', content: 'Deploy the report app' }] });
     const noted = '<clikcode_resource_note>\nYou hold the Orchestrator role.\n</clikcode_resource_note>\n\nDeploy the report app';
-    expect(finishedTurn(session, noted, 'completed', false)).toMatchObject({ asked: 'Deploy the report app', what: 'An older answer.' });
+    // A turn that said nothing ends on its request: the older answer before it is not told as this turn's.
+    const silent = finishedTurn(session, noted, 'completed', false);
+    expect(silent).toMatchObject({ asked: 'Deploy the report app', outcome: 'done' });
+    expect(silent?.what).toBeUndefined();
     // The live answer of THIS turn wins over the transcript's last one: a notice queued behind another turn would otherwise repeat it.
     expect(finishedTurn(session, noted, 'completed', false, 'The report app is live.')).toMatchObject({ what: 'The report app is live.' });
     // A long request is one line, cut on a word.
@@ -39,15 +43,28 @@ describe('completion updates', () => {
     expect(long.asked!.length).toBeLessThanOrEqual(201);
   });
 
-  it('goes to every active Orchestrator chat on this machine but the one that finished', async () => {
+  it('goes to every active Orchestrator chat on this machine but the one that finished, and none of its branches', async () => {
     const state = await readState();
     state.sessions.push(
       chat('orch-a-0001', { roles: ['orchestrator'] }), chat('orch-b-0002', { roles: ['orchestrator'] }),
       chat('plain-0003'), chat('orch-closed-0004', { roles: ['orchestrator'], status: 'closed' }),
+      chat('orch-a-branch-0005', { roles: ['orchestrator'], conversationId: 'orch-a-0001' }),
     );
     await writeState(state);
-    expect((await orchestratorChats('orch-a-0001')).sort()).toEqual(['orch-b-0002']);
-    expect((await orchestratorChats('plain-0003')).sort()).toEqual(['orch-a-0001', 'orch-b-0002']);
+    const ids = (finished: string) => orchestratorsFor(state.sessions, finished).map((item) => item.id).sort();
+    expect(ids('orch-a-0001')).toEqual(['orch-b-0002']);
+    expect(ids('orch-a-branch-0005')).toEqual(['orch-b-0002']);
+    expect(ids('plain-0003')).toEqual(['orch-a-0001', 'orch-a-branch-0005', 'orch-b-0002']);
+  });
+
+  it('keeps one update per chat waiting, the latest', () => {
+    const orchestrator = chat('orch-q-0006', { roles: ['orchestrator'] });
+    const at = new Date().toISOString();
+    const update = (id: string, about: string, text: string) => enqueueSessionTurn(orchestrator, { id, text, submittedAt: at, kind: 'notification', durable: true, about }, at);
+    update('u1', 'chat-x', 'x first');
+    update('u2', 'chat-y', 'y first');
+    update('u3', 'chat-x', 'x second');
+    expect(orchestrator.queuedTurns?.map((item) => item.text)).toEqual(['y first', 'x second']);
   });
 
   it("gives ClikCode's agent the message and stop tools only in an Orchestrator chat, and checks the role on each call", async () => {

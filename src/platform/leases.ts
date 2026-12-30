@@ -11,6 +11,9 @@ export function holdChatLeases(sessionId: string): { release(): Promise<void> } 
 /** Whether any platform's lease makes this chat a lean one. */
 export const leanChat = (sessionId: string | undefined): boolean => platforms.with('chat').some((platform) => platform.chat.lean(sessionId));
 
+/** Whether a platform's lease makes this chat its own check, whose turns tell no Orchestrator (worker/chat-finished.ts). */
+export const quietChat = (sessionId: string): boolean => platforms.with('chat').some((platform) => platform.chat.quiet(sessionId));
+
 /** What the platforms have settled when a harness session opens, as one string for the key a session is reused by. */
 export const platformsAtOpen = (): string => platforms.with('chat').map((platform) => `${platform.id}:${platform.chat.fingerprint()}`).join(',');
 

@@ -17,8 +17,8 @@ import { readState } from '../session/state/read.js';
 import { writeState } from '../session/state/write.js';
 import { consumeSessionTurn } from '../turn/checkpoint.js';
 import { releaseMcp } from '../agent/mcp/manager.js';
-import { holdChatLeases } from '../platform/leases.js';
-import { consumeQueuedTurn } from './consume-queued.js';
+import { holdChatLeases, quietChat } from '../platform/leases.js';
+import { consumeQueuedTurn, consumeQueuedTurns } from './consume-queued.js';
 import type { ClientCommand } from './protocol.js';
 import type { WorkerContext } from './worker-context.js';
 import type { ReturnedDraft } from './returned-drafts.js';
@@ -152,7 +152,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     // straight after this -- and fail the same way, for ever. When it
     // cannot be taken out, it is not run again by this worker.
     if (command.queuedTurnId) {
-      for (const id of command.foldedQueuedTurnIds ?? []) await consumeQueuedTurn(sessionId, id).catch(quiet('worker/worker-turn'));
+      await consumeQueuedTurns(sessionId, command.foldedQueuedTurnIds ?? [], 'folded').catch(quiet('worker/worker-turn'));
       await consumeQueuedTurn(sessionId, command.queuedTurnId).catch((consumeError: unknown) => {
         ctx.stalledQueuedTurnId = command.queuedTurnId;
         diagnostic('worker.queue-stalled', consumeError instanceof Error ? consumeError.message : String(consumeError));
@@ -184,12 +184,13 @@ export function createTurnRunner(ctx: WorkerContext) {
     const threshold = vendorCompacts ? (launch.threshold ?? level) * VENDOR_THRESHOLD_BACKSTOP : level;
     if (!hasThreadToCompact(session) || !shouldCompact(session, threshold, turnStarted)) return false;
     if (ctx.turnRunning || agentSession.notifications.length || ctx.vendorBackground.busy || ctx.outOfTurn.active
-      || session.queuedTurns?.some((entry) => entry.kind === 'notification') || await persistentWorkRunning(sessionId)) return false;
+      // A completion update (`about`) does not hold it off: an Orchestrator nearly always has one waiting, and was never compacted.
+      || session.queuedTurns?.some((entry) => entry.kind === 'notification' && !entry.about) || await persistentWorkRunning(sessionId)) return false;
     lifecycle('worker.compact', { context: session.lastUsage?.contextUsed, threshold, vendorCompacts });
     return ctx.queue.startTurn({ type: 'submit', text: COMPACT_REQUEST, echo: false });
   };
 
-  const finalizeTurn = async (command: SubmitCommand, turnId: string, turnStarted: number, turnOutcome: string, lastHarness: string | undefined, liveInput: LiveTurnInputBroker, submissions: Set<Promise<void>>): Promise<void> => {
+  const finalizeTurn = async (command: SubmitCommand, turnId: string, turnStarted: number, turnOutcome: string, lastHarness: string | undefined, liveInput: LiveTurnInputBroker, submissions: Set<Promise<void>>, quietTurn: boolean): Promise<void> => {
     liveInput.close();
     releaseTurnControls(ctx);
     // A message typed as the turn ended may still be on its way into the
@@ -216,7 +217,7 @@ export function createTurnRunner(ctx: WorkerContext) {
     // Only a completed Claude Code turn refreshes its prompt cache window.
     void ctx.keepWarm?.turnEnded(turnOutcome === 'completed' ? lastHarness : undefined).catch(quiet('worker/worker-turn'));
     // The Orchestrator chats on this machine are told it finished (chat-finished.ts).
-    const finished = ended ? finishedTurn(ended.session, command.text, turnOutcome, isCompactRequest(command.text), observer.liveResponseText) : undefined;
+    const finished = ended && !quietTurn ? finishedTurn(ended.session, command.text, turnOutcome, isCompactRequest(command.text), observer.liveResponseText) : undefined;
     if (finished) void tellOrchestrators(finished).catch(quiet('worker/worker-turn'));
     // Its new messages, embedded for search by meaning (search/hybrid.ts); in the background, never failing the turn.
     void import('../search/hybrid.js').then((hybrid) => hybrid.indexAfterTurn(sessionId)).catch(quiet('worker/worker-turn'));
@@ -314,6 +315,8 @@ export function createTurnRunner(ctx: WorkerContext) {
     const compacting = isCompactRequest(command.text);
     // A compaction (`/compact`, sent by a window or by compactIfDue) is not echoed as the user's words.
     observer.startTurn(compacting ? COMPACTING : 'working', compacting ? undefined : command.text, false, { turnId, ...(command.sendId ? { sendId: command.sendId } : {}), ...(command.queuedTurnId ? { queuedTurnId: command.queuedTurnId } : {}) });
+    // A platform's own check tells no Orchestrator it finished; read before the lease below, which is forgotten as the turn ends.
+    const quietTurn = quietChat(sessionId);
     // What a platform handed this chat for the turn (a key, say) is this turn's: kept while it runs, ended with it.
     const turnKey = holdChatLeases(sessionId);
     try {
@@ -370,7 +373,7 @@ export function createTurnRunner(ctx: WorkerContext) {
         ctx.modelHold = hold ? { ...hold, of: modelChoiceKey(refused), detail: oneLineDetail(turnError) } : undefined;
       }
       await turnKey.release().catch(quiet('worker/worker-turn'));
-      await finalizeTurn(command, turnId, turnStarted, turnOutcome, lastHarness, liveInput, submissions);
+      await finalizeTurn(command, turnId, turnStarted, turnOutcome, lastHarness, liveInput, submissions, quietTurn);
     }
   };
 }

@@ -150,9 +150,9 @@ export type ClientCommand =
   /** With the worker's token, from the guardian worker (guardian.ts): a memory
    * note for this conversation's agent, delivered as the worker's own guard's was. */
   | { type: 'resource-note'; token: string; note: string }
-  /** With the worker's token, from another chat's worker (chat-finished.ts): this chat holds the Orchestrator role, and
-   * another chat finished a turn. Recorded as a notification and run once no turn is running. */
-  | { type: 'chat-finished'; token: string; notice: string };
+  /** With the worker's token, from another process (chat-finished.ts): it queued something on this conversation (a completion
+   * update), already written; the queue is drained once no turn is running. */
+  | { type: 'queue-changed'; token: string };
 
 /** The `attach-rejected` reason of a worker that is winding down: its window must not stay attached to it, and attaches again to its replacement. */
 export const SHUTTING_DOWN_REASON = 'worker is shutting down';

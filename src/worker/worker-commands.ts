@@ -22,7 +22,6 @@ import { MOVED_REASON, SHUTTING_DOWN_REASON, type ClientCommand } from './protoc
 import { createAgentsCommand } from './worker-agents.js';
 import { createLiveCommands } from './worker-live-commands.js';
 import { createResourceNoteDelivery } from './resource-note-delivery.js';
-import { CLIKCODE_NOTICE_TAG } from '../session/clikcode-notice.js';
 import type { ConnectionState, WorkerContext } from './worker-context.js';
 
 export function createCommandHandler(ctx: WorkerContext) {
@@ -158,10 +157,9 @@ export function createCommandHandler(ctx: WorkerContext) {
       socket.end();
       return;
     }
-    if (command.type === 'chat-finished') {
+    if (command.type === 'queue-changed') {
       if (command.token !== token) { sendEvent(socket, { type: 'attach-rejected', reason: 'stale or invalid token' }); socket.end(); return; }
       socket.end();
-      await ctx.io.recordNotificationText(`${CLIKCODE_NOTICE_TAG}${command.notice}`, true);
       ctx.io.broadcastQueueChanged();
       if (!ctx.turnRunning) await ctx.queue.drainQueue();
       return;

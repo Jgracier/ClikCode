@@ -20,7 +20,7 @@ import { stateDirectory } from '../../session/store/paths.js';
 
 /** `lean`: the chat works through ClikDeploy's tools (the canvas bar's own conversation), so its harness starts with those loaded
  * and everything else behind its tool search, instead of with a coding agent's tools (acp-client.ts, clikdeploy-mcp-serve.ts). */
-export interface ChatClikDeployKey { url: string; key: string; lean?: true }
+export interface ChatClikDeployKey { url: string; key: string; lean?: true; quiet?: true }
 
 /** Session ids are ClikCode's own; anything else is refused before it names a file. */
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -67,13 +67,13 @@ function sweep(sessionId: string): void {
 /** Only an https URL (or loopback http, for a local platform) and a non-empty key are kept. */
 export function validChatClikDeployKey(value: unknown): ChatClikDeployKey | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  const { url, key, lean } = value as { url?: unknown; key?: unknown; lean?: unknown };
+  const { url, key, lean, quiet } = value as { url?: unknown; key?: unknown; lean?: unknown; quiet?: unknown };
   if (typeof url !== 'string' || typeof key !== 'string' || !key.trim() || key.length > 512) return undefined;
   let parsed: URL;
   try { parsed = new URL(url); } catch { /* fallback-ok: no key for this chat: the machine's own sign-in is used */ return undefined; }
   const loopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]';
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) return undefined;
-  return { url: url.replace(/\/+$/, ''), key: key.trim(), ...(lean === true ? { lean: true as const } : {}) };
+  return { url: url.replace(/\/+$/, ''), key: key.trim(), ...(lean === true ? { lean: true as const } : {}), ...(quiet === true ? { quiet: true as const } : {}) };
 }
 
 export function saveChatClikDeployKey(sessionId: string, value: ChatClikDeployKey): void {

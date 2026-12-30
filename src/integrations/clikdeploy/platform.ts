@@ -83,6 +83,7 @@ export const clikDeployPlatform: Platform = {
       saveChatClikDeployKey(sessionId, key);
     },
     lean: (sessionId) => readChatClikDeployKey(sessionId)?.lean === true,
+    quiet: (sessionId) => readChatClikDeployKey(sessionId)?.quiet === true,
     fingerprint: clikDeployToolsAtOpen,
   },
 };

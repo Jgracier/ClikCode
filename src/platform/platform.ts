@@ -42,6 +42,8 @@ export interface ChatLease {
   accept(sessionId: string, handed: unknown): void;
   /** The conversation is a lean one: a chat bar, not a coding session. */
   lean(sessionId: string | undefined): boolean;
+  /** The conversation is the platform's own check (a release's live test): its turns tell no Orchestrator they finished. */
+  quiet(sessionId: string): boolean;
   /** What of the platform is settled when a harness session opens: a session opened differently is not reused. */
   fingerprint(): string;
 }

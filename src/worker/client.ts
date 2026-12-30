@@ -372,10 +372,11 @@ export async function workerForCommands(sessionId: string): Promise<WorkerRuntim
   return spawnSessionWorker(sessionId);
 }
 
-/** A completion update for an Orchestrator chat (chat-finished.ts): to its worker, started for it when none runs. */
-export async function tellChatFinished(sessionId: string, notice: string): Promise<void> {
-  const record = await workerForCommands(sessionId);
-  await tellWorker(record, { type: 'chat-finished', token: record.token, notice });
+/** Something was queued on the conversation for it to run (chat-finished.ts): its running worker looks at its queue now. With none
+ * running, one is started (it drains its queue as it starts) only when `start`; else what was queued waits for its next worker. */
+export async function wakeWorker(sessionId: string, start: boolean): Promise<void> {
+  const record = start ? await workerForCommands(sessionId) : await usableWorker(sessionId);
+  if (record) await tellWorker(record, { type: 'queue-changed', token: record.token });
 }
 
 /** Whether the conversation has a worker running now (nothing is attached). */

@@ -201,3 +201,44 @@ describe('a failed agent turn\'s error', () => {
     expect(modelHoldAfter(new Error('paused'))).toBeUndefined();
   });
 });
+
+describe('completion updates in the worker queue', () => {
+  const saved = process.env.CLIKCODE_HOME;
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'cc-queue-updates-'));
+    process.env.CLIKCODE_HOME = root;
+  });
+  afterEach(async () => {
+    if (saved === undefined) delete process.env.CLIKCODE_HOME;
+    else process.env.CLIKCODE_HOME = saved;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('drops, unrun, the updates queued for a chat that no longer holds the Orchestrator role', async () => {
+    const at = new Date(Date.now() + 1_000).toISOString();
+    const queuedTurns = [
+      { id: 'u1', text: '[ClikCode] Chat finished: "x" (chat-x) done.', submittedAt: at, kind: 'notification' as const, durable: true, about: 'chat-x' },
+      { id: 'n1', text: 'a shell finished', submittedAt: at, kind: 'notification' as const, durable: true },
+    ];
+    const state = await readState();
+    state.sessions.push({ id: 's1', provider: 'anthropic', status: 'active', queuedTurns } as unknown as HarnessSession);
+    await writeState(state);
+    const current = async () => ({ session: (await readState({ transcripts: [] })).sessions.find((item) => item.id === 's1')! });
+    const runTurn = vi.fn(async () => undefined);
+    const ctx = {
+      sessionId: 's1', observer: { noteTurnSender: () => undefined }, agentSession: { notifications: [] },
+      turnRunning: false, draining: false, shuttingDown: false, queuedUserTurn: false, stalledQueuedTurnId: undefined, usageWait: undefined,
+      resumeWaiter: { pending: false },
+      idle: { scheduleIdleExit: () => undefined },
+      io: { currentSessionAndAccount: current, broadcastQueueChanged: vi.fn(), recordNotifications: async () => undefined },
+      runTurn,
+    } as unknown as WorkerContext;
+    ctx.queue = createWorkerQueue(ctx);
+
+    await ctx.queue.drainQueue();
+    expect(runTurn).toHaveBeenCalledTimes(1);
+    expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ queuedTurnId: 'n1', text: 'a shell finished' }));
+    expect((await current()).session.queuedTurns?.map((item) => item.id)).toEqual(['n1']);
+  });
+});

@@ -60,6 +60,8 @@ export interface WorkerContext {
    * client draining the same queue entry -- follows it instead of rerunning it. */
   activeQueuedTurnId: string | undefined;
   draining: boolean;
+  /** Something was queued while a drain ran: it looks at the queue again before it ends (worker-queue.ts drainQueue). */
+  drainAgain?: boolean;
   /** The queue's head is a message this worker will run itself (it holds the worker until it has). */
   queuedUserTurn: boolean;
   /** A queued turn that failed and could not be taken out of the queue:

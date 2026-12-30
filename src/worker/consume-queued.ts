@@ -21,14 +21,22 @@ const fileIo: QueueStateIo = { readState: (sessionId) => readStateFile({ transcr
 export async function consumeQueuedTurn(
   sessionId: string, queuedTurnId: string, io: QueueStateIo = fileIo, attempts = 3, backoffMs = 100,
 ): Promise<'consumed' | 'gone'> {
+  return await consumeQueuedTurns(sessionId, [queuedTurnId], 'started', io, attempts, backoffMs) ? 'consumed' : 'gone';
+}
+
+/** Several queued turns out in one read and one write; how many were still queued. Retries and throws as consumeQueuedTurn. */
+export async function consumeQueuedTurns(
+  sessionId: string, ids: readonly string[], reason: string, io: QueueStateIo = fileIo, attempts = 3, backoffMs = 100,
+): Promise<number> {
+  if (!ids.length) return 0;
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       const state = await io.readState(sessionId);
       const found = state.sessions.find((item) => item.id === sessionId);
-      if (!found || !consumeSessionTurn(found, queuedTurnId, 'started')) return 'gone';
-      await io.writeState(state);
-      return 'consumed';
+      const taken = found ? ids.filter((id) => consumeSessionTurn(found, id, reason)).length : 0;
+      if (taken) await io.writeState(state);
+      return taken;
     } catch (error) {
       lastError = error;
       if (attempt < attempts) await sleep(backoffMs * attempt);

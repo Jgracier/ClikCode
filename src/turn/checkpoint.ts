@@ -360,8 +360,13 @@ function settleOpenThought(pending: NonNullable<HarnessSession['pendingTurn']>, 
 
 /** Queue a turn. A notification identical to one still waiting is not
  * queued again: each one runs a model turn, and the model is owed the news
- * once (a worker retired seven times while one was undelivered queued seven). */
+ * once (a worker retired seven times while one was undelivered queued seven).
+ * A completion update replaces the one still waiting about the same chat: only
+ * its latest turn is news (350 piled up behind a Stop, 2026-12-30). */
 export function enqueueSessionTurn(session: HarnessSession, submission: NonNullable<HarnessSession['queuedTurns']>[number], now: string): void {
+  if (submission.about) {
+    for (const older of (session.queuedTurns ?? []).filter((item) => item.about === submission.about)) consumeSessionTurn(session, older.id, 'replaced');
+  }
   const duplicate = (session.queuedTurns ?? []).find((item) => item.id === submission.id
     || (submission.kind === 'notification' && item.kind === 'notification' && item.text === submission.text));
   if (duplicate) {

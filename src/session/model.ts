@@ -282,6 +282,9 @@ export interface HarnessSession {
     id: string; text: string; submittedAt: string; kind?: 'command' | 'notification';
     /** Recovery for an interrupted vendor agent remains actionable after a worker restart. */
     durable?: boolean;
+    /** A completion update (worker/chat-finished.ts): the chat it tells of. One waits per chat, the latest (enqueueSessionTurn), and
+     * none runs once this chat no longer holds a role told of finishes (worker-queue.ts). */
+    about?: string;
     /** To go into the running turn, not wait for the next: when the vendor can take it without
      * interrupting anything, or at its next opening. Cleared by nothing -- a turn that ends first
      * simply runs it as the next turn. */

@@ -11,7 +11,8 @@ import { modelChoiceKey } from '../turn/model-refusal.js';
 import { sameQueueWait, type QueueWait } from '../session/queue-wait.js';
 import { RESUME_MAX_SLEEP_MS } from '../turn/usage-exhausted.js';
 import { turnNeedsWindow } from '../session/queue-next.js';
-import { consumeQueuedTurn } from './consume-queued.js';
+import { consumeQueuedTurns } from './consume-queued.js';
+import { receivesCompletionUpdates } from '../session/roles.js';
 import { currentWorkerBuild } from './registry.js';
 import { sendEvent } from './broadcast-observer.js';
 import { markTurnRunning, markTurnOver, releaseTurnControls } from './worker-turn.js';
@@ -124,52 +125,63 @@ export function createWorkerQueue(ctx: WorkerContext) {
     return end === -1 ? queued : queued.slice(0, end);
   };
   const drainQueue = async (): Promise<void> => {
-    if (ctx.turnRunning || ctx.draining) return;
+    if (ctx.turnRunning) return;
+    // A drain under way may have read the queue before what was just queued: it looks again before it ends.
+    if (ctx.draining) { ctx.drainAgain = true; return; }
     ctx.draining = true;
     try {
-      let { session: current } = await currentSessionAndAccount();
-      // Dropped without a word, and never run.
-      while (current.queuedTurns?.[0]?.kind === 'notification' && !current.queuedTurns[0].durable
-        && Date.parse(current.queuedTurns[0].submittedAt) < startedAt) {
-        if (await consumeQueuedTurn(sessionId, current.queuedTurns[0].id) === 'gone') break;
-        current = (await currentSessionAndAccount()).session;
-      }
-      const head = current.queuedTurns?.[0];
-      ctx.queuedUserTurn = false;
-      if (!head || head.id === ctx.stalledQueuedTurnId) return;
-      // The user stopped the last turn: nothing starts on its own until they do, a finished shell's notification included
-      // (it would look as if the Stop had failed). It stays queued and goes in once their next turn has begun.
-      if (current.queueHeld) { broadcastQueueChanged(); return; }
-      if (head.kind !== 'notification') {
-        const message = head.kind === undefined;
-        const runnable = message && !await needsWindow(current);
-        ctx.queuedUserTurn = runnable;
-        if (!runnable) { broadcastQueueChanged(); return; }
-      }
-      if (await waitsForUsage(current)) { ctx.queuedUserTurn = false; return; }
-      // A newer build is installed and no window is attached: what is queued runs on it, in a successor, rather than on
-      // this one. A worker draining its queue turn after turn is never quiet, so it never retired and kept running an
-      // old build for as long as work arrived (2026-12-23). An attached window asks for the swap itself.
-      if (ctx.spawnedBuild && observer.attachedCount === 0) {
-        const installed = currentWorkerBuild();
-        if (installed && installed !== ctx.spawnedBuild) {
-          lifecycle('worker.queue.handover', { queued: current.queuedTurns?.length ?? 0 });
-          ctx.queueHandover = true;
-          void ctx.shutdown('replaced by a newer ClikCode build');
-          return;
-        }
-      }
-      // The notifications waiting at the head go to the model as one turn. One turn each read the whole conversation to
-      // take in one line: fifteen finish notices behind a refused model were fifteen turns (2026-12-23). The entries stay
-      // as they are (the queue is add-or-remove only, merge.ts) and leave it with the turn that claims the first.
-      const folded = head.kind === 'notification' ? leadingNotifications(current.queuedTurns ?? []).slice(1) : [];
-      if (folded.length) lifecycle('worker.queue.folded', { id: head.id, notifications: folded.length + 1 });
-      const text = [head, ...folded].map((item) => item.text).join('\n\n');
-      if (startTurn({ type: 'submit', text, echo: true, queuedTurnId: head.id, ...(folded.length ? { foldedQueuedTurnIds: folded.map((item) => item.id) } : {}) })) observer.noteTurnSender(undefined);
-      ctx.queuedUserTurn = false;
+      do {
+        ctx.drainAgain = false;
+        await drainOnce();
+      } while (ctx.drainAgain && !ctx.turnRunning && !ctx.shuttingDown);
     } finally {
       ctx.draining = false;
     }
+  };
+  const drainOnce = async (): Promise<void> => {
+    let { session: current } = await currentSessionAndAccount();
+    // Dropped without a word, and never run, in one write: a notification an earlier worker recorded (the shells it speaks of
+    // are gone), and a completion update to a chat that no longer holds a role told of them (turned off after it was queued).
+    const told = receivesCompletionUpdates(current.roles);
+    const dropped = (current.queuedTurns ?? []).filter((item) => item.kind === 'notification'
+      && ((!item.durable && Date.parse(item.submittedAt) < startedAt) || (item.about !== undefined && !told)));
+    if (dropped.length) {
+      await consumeQueuedTurns(sessionId, dropped.map((item) => item.id), 'dropped');
+      current = (await currentSessionAndAccount()).session;
+    }
+    const head = current.queuedTurns?.[0];
+    ctx.queuedUserTurn = false;
+    if (!head || head.id === ctx.stalledQueuedTurnId) return;
+    // The user stopped the last turn: nothing starts on its own until they do, a finished shell's notification included
+    // (it would look as if the Stop had failed). It stays queued and goes in once their next turn has begun.
+    if (current.queueHeld) { broadcastQueueChanged(); return; }
+    if (head.kind !== 'notification') {
+      const message = head.kind === undefined;
+      const runnable = message && !await needsWindow(current);
+      ctx.queuedUserTurn = runnable;
+      if (!runnable) { broadcastQueueChanged(); return; }
+    }
+    if (await waitsForUsage(current)) { ctx.queuedUserTurn = false; return; }
+    // A newer build is installed and no window is attached: what is queued runs on it, in a successor, rather than on
+    // this one. A worker draining its queue turn after turn is never quiet, so it never retired and kept running an
+    // old build for as long as work arrived (2026-12-23). An attached window asks for the swap itself.
+    if (ctx.spawnedBuild && observer.attachedCount === 0) {
+      const installed = currentWorkerBuild();
+      if (installed && installed !== ctx.spawnedBuild) {
+        lifecycle('worker.queue.handover', { queued: current.queuedTurns?.length ?? 0 });
+        ctx.queueHandover = true;
+        void ctx.shutdown('replaced by a newer ClikCode build');
+        return;
+      }
+    }
+    // The notifications waiting at the head go to the model as one turn. One turn each read the whole conversation to
+    // take in one line: fifteen finish notices behind a refused model were fifteen turns (2026-12-23). The entries stay
+    // as they are (the queue is add-or-remove only, merge.ts) and leave it with the turn that claims the first.
+    const folded = head.kind === 'notification' ? leadingNotifications(current.queuedTurns ?? []).slice(1) : [];
+    if (folded.length) lifecycle('worker.queue.folded', { id: head.id, notifications: folded.length + 1 });
+    const text = [head, ...folded].map((item) => item.text).join('\n\n');
+    if (startTurn({ type: 'submit', text, echo: true, queuedTurnId: head.id, ...(folded.length ? { foldedQueuedTurnIds: folded.map((item) => item.id) } : {}) })) observer.noteTurnSender(undefined);
+    ctx.queuedUserTurn = false;
   };
 
   /** A message just typed and queued, with no turn of the user's running: it starts now, over whatever the vendor

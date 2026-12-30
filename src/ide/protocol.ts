@@ -79,8 +79,9 @@ export type IdeRequest =
     /** Revision 13: the ClikDeploy key this chat's ClikDeploy tools run as, instead of the machine's sign-in
      * (platform/platform.ts ChatLease): the ClikDeploy canvas running its agent on this machine's
      * subscription hands in its turn's key. An older bridge ignores it.
-     * `lean`: the chat works through those tools, so it starts with them loaded and the harness's own behind its tool search. */
-    clikdeploy?: { url: string; key: string; lean?: true } }
+     * `lean`: the chat works through those tools, so it starts with them loaded and the harness's own behind its tool search.
+     * `quiet`: the platform's own check (a release's live test): its turns tell no Orchestrator they finished. */
+    clikdeploy?: { url: string; key: string; lean?: true; quiet?: true } }
   /** A composer line, exactly as typed: conversation, `/command`, or `!shell`.
    * During a turn it steers (or queues); `id` comes back on the worker's
    * `submission` event. */
