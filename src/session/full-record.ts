@@ -57,17 +57,3 @@ async function setAsideLongerRecord(path: string, id: string, turns: number): Pr
   await mkdir(older, { recursive: true, mode: 0o700 });
   await rename(path, join(older, `${id}.${new Date().toISOString().replace(/[:.]/g, '-')}.md`));
 }
-
-/** Where the receiving provider reaches the rest: its hindsight tool, or the file. */
-export type RecordReach = { tool: 'hindsight' } | { path: string };
-
-/** The tool when the receiving harness has it, else the file when it was written. */
-export function recordReachFor(hasHindsight: boolean, path: string | undefined): RecordReach | undefined {
-  return hasHindsight ? { tool: 'hindsight' } : path ? { path } : undefined;
-}
-
-/** The line that tells the receiving provider where the rest is. */
-export function fullRecordNote(reach: RecordReach): string {
-  if ('path' in reach) return `The complete conversation, every request and answer, is saved at ${reach.path}. Read or search that file when something is not above.`;
-  return 'The complete conversation, every request and answer, is in the hindsight tool: query finds a phrase or a subject in it, from and to read messages by number. Use it when something is not above.';
-}

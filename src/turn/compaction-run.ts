@@ -13,9 +13,6 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { quiet } from '../runtime/lifecycle-log.js';
 import { stateDirectory } from '../session/store/paths.js';
-import { fullRecordNote, recordReachFor, writeFullRecord } from '../session/full-record.js';
-import { wrapResourceNote } from './resource-note-text.js';
-import { topicContents } from '../search/topic-contents.js';
 import { modelsDevFiles } from '../harness/accounts/goose-discovery.js';
 import { knownVendorMeasures } from './vendor-floors.js';
 import { modelThreshold } from './context-tune.js';
@@ -48,7 +45,7 @@ async function updateSession(id: string, change: (session: HarnessSession) => vo
 /** A native compaction finished: what the conversation keeps of it (the guard's starting point). */
 export async function recordCompaction(id: string): Promise<void> {
   await updateSession(id, (session) => {
-    session.compaction = nextCompactionRecord(session.compaction, session.messages?.length ?? 0, { noteRecord: true });
+    session.compaction = nextCompactionRecord(session.compaction, session.messages?.length ?? 0);
   });
 }
 
@@ -121,18 +118,4 @@ export async function compactThresholdLaunch(
     await writeFile(file, text);
   }
   return { environment: { [plan.env]: file }, config: {}, ...set };
-}
-
-/** The first request after a native compaction names where the whole conversation is
- * (session/full-record.ts): the hindsight tool when the harness has ClikCode's MCP server
- * (`hasHindsight`), else the record file; and its topics by message number
- * (search/topic-contents.ts). The vendor now works from its own summary, and what the summary
- * left out is still within reach. The file is written either way. */
-export async function withCompactionNote(session: HarnessSession, turnText: string, hasHindsight: boolean): Promise<string> {
-  if (!session.compaction?.noteRecord) return turnText;
-  delete session.compaction.noteRecord;
-  const reach = recordReachFor(hasHindsight, await writeFullRecord({ ...session, pendingTurn: undefined }, stateDirectory()));
-  const contents = await topicContents(session, hasHindsight);
-  const note = [reach ? fullRecordNote(reach) : '', contents ?? ''].filter(Boolean).join('\n\n');
-  return note ? `${wrapResourceNote(note)}\n\n${turnText}` : turnText;
 }

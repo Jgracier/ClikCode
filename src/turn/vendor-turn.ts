@@ -18,7 +18,7 @@ import { harnessTurnTransport, sessionTurnTransport, transportCanResume } from '
 import { reachesBuiltInMcp } from '../harness/transport/acp-mcp-servers.js';
 import { createVendorTurnContext, type VendorTurnContext } from './vendor-turn-context.js';
 import { withMoveNote, withRoleNote } from './resource-notes.js';
-import { markThreadForRewrite, withCompactionNote } from './compaction-run.js';
+import { markThreadForRewrite } from './compaction-run.js';
 import { overWindow, recallBoundary } from './compaction.js';
 import { canonicalRecord } from '../session/canonical.js';
 import { transferPrompt } from './transfer.js';
@@ -208,9 +208,7 @@ export async function sendVendorTurn(input: AccountTurnInput): Promise<'switch' 
     // A chat that just moved here: the agent is told so, ahead of everything
     // the turn sends -- the taken-up conversation included (session/move.ts).
     ctx.turnText = withRoleNote(ctx.session, withMoveNote(ctx.session, ctx.turnText));
-    // The first request after a compaction names where the whole conversation is kept.
     const hasHindsight = reachesBuiltInMcp(ctx.harness, sessionTurnTransport(ctx.harness, ctx.session));
-    if (!ctx.run.compaction) ctx.turnText = await withCompactionNote(ctx.session, ctx.turnText, hasHindsight);
     // What the context no longer holds of the conversation and the request clearly points at, after the
     // request so the thread's cached prefix stays (search/recall.ts). Time-boxed; most turns add nothing.
     // It runs beside the vendor's start (vendor-attempt.ts waits for it just before the prompt goes) rather than before it.

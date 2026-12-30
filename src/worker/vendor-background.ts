@@ -92,7 +92,7 @@ type BackgroundRecord = { text: string; turnId?: string };
  * conversation is and recall searches what came before it. */
 export function recordVendorCompaction(session: HarnessSession, now: string): void {
   session.messages = [...(session.messages ?? []), { role: 'user', content: COMPACT_REQUEST, automatic: COMPACTED }];
-  session.compaction = nextCompactionRecord(session.compaction, session.messages.length, { noteRecord: true });
+  session.compaction = nextCompactionRecord(session.compaction, session.messages.length);
   session.updatedAt = now;
 }
 

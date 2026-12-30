@@ -300,8 +300,6 @@ export interface CompactionRecord {
   largestStep?: number;
   /** A rewrite whose fresh thread the next turn has yet to write. */
   rewrite?: true;
-  /** A native compaction whose next turn has yet to tell the model where the whole conversation is. */
-  noteRecord?: true;
 }
 
 interface CompactableSession {
@@ -338,7 +336,7 @@ export function effectiveThreshold(threshold: number, record: CompactionRecord |
 export function nextCompactionRecord(
   previous: CompactionRecord | undefined,
   through: number,
-  fields: Pick<CompactionRecord, 'rewrite' | 'noteRecord'>,
+  fields: Pick<CompactionRecord, 'rewrite'> = {},
 ): CompactionRecord {
   const floor = previous?.after ?? previous?.floor;
   const { vendorFloor, largestStep } = previous ?? {};

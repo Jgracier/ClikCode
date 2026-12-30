@@ -195,7 +195,7 @@ export function createVendorObserver(ctx: VendorTurnContext) {
       // conversation is, and recall (search/recall.ts) searches what came before it.
       if (message === COMPACTED && !compacting) {
         noteVendorCompaction(tally, session.contextShadow, defaultTrigger());
-        session.compaction = nextCompactionRecord(session.compaction, session.messages?.length ?? 0, { noteRecord: true });
+        session.compaction = nextCompactionRecord(session.compaction, session.messages?.length ?? 0);
         floorPending = true;
         lifecycle('turn.vendor-compacted', { harness: harness.command, through: session.compaction.through, context: session.lastUsage?.contextUsed });
         checkpoint.touch();

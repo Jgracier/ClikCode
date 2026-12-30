@@ -177,7 +177,7 @@ describe('an idle compaction the vendor ran with no turn open', () => {
     expect(observer.frames).toEqual(['start background work', 'note Compacted', 'render 3', 'stop']);
     const session = state.sessions[0]!;
     expect(session.messages!.at(-1)).toEqual({ role: 'user', content: '/compact', automatic: 'Compacted' });
-    expect(session.compaction).toMatchObject({ through: 3, noteRecord: true });
+    expect(session.compaction).toMatchObject({ through: 3 });
     await vi.waitFor(() => expect(noted).toHaveLength(1));
     expect(noted[0]).toEqual({
       source: { harness: 'claude', model: 'opus', conversation: 's', settings: undefined, window: 1_000_000 },

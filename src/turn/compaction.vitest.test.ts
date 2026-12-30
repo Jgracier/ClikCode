@@ -111,8 +111,8 @@ describe('when it compacts by itself', () => {
   });
 
   it('carries what the last compaction left into the next record, so the raised threshold outlives it', () => {
-    const record = nextCompactionRecord({ at: at(5), through: 0, after: 45_000 }, 7, { noteRecord: true });
-    expect(record).toMatchObject({ through: 7, floor: 45_000, noteRecord: true });
+    const record = nextCompactionRecord({ at: at(5), through: 0, after: 45_000 }, 7);
+    expect(record).toMatchObject({ through: 7, floor: 45_000 });
     expect(record.after).toBeUndefined();
     expect(effectiveThreshold(50_000, record)).toBe(80_000);
   });
@@ -272,41 +272,8 @@ describe('a launch', () => {
 
 });
 
-describe('after a native compaction', () => {
-  it('the next request names the file that keeps the whole conversation, once', async () => {
-    const { existsSync, mkdtempSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
-    const previous = process.env.CLIKCODE_HOME;
-    process.env.CLIKCODE_HOME = mkdtempSync(join(tmpdir(), 'compact-note-'));
-    try {
-      const { withCompactionNote } = await import('./compaction-run.js');
-      const session = {
-        id: 'c1', route: 'local', accountId: null, provider: null, model: null, createdAt: at(0), updatedAt: at(0), status: 'active',
-        messages: turns(2), compaction: { at: at(1), through: 4, noteRecord: true as const },
-      } as never as import('../session/model.js').HarnessSession;
-      const sent = await withCompactionNote(session, 'next request', false);
-      expect(sent).toMatch(/The complete conversation, every request and answer, is saved at .*records\/c1\.md/);
-      expect(sent.endsWith('next request')).toBe(true);
-      expect(session.compaction?.noteRecord).toBeUndefined();
-      expect(await withCompactionNote(session, 'later', false)).toBe('later');
-      // A harness given ClikCode's MCP server is pointed at its hindsight tool; the file is still written.
-      session.compaction!.noteRecord = true;
-      const viaTool = await withCompactionNote(session, 'next request', true);
-      expect(viaTool).toContain('is in the hindsight tool');
-      expect(viaTool).not.toContain('records/c1.md');
-      // And what there was, by message number, for the summary to be read against.
-      expect(viaTool).toContain("This conversation's topics, by message number (hindsight from/to reads any of them whole):\n#0–#1: ask 0\n#2–#3: ask 1");
-      expect(viaTool.endsWith('next request')).toBe(true);
-      expect(existsSync(join(process.env.CLIKCODE_HOME!, 'records', 'c1.md'))).toBe(true);
-    } finally {
-      if (previous === undefined) delete process.env.CLIKCODE_HOME; else process.env.CLIKCODE_HOME = previous;
-    }
-  });
-});
-
 describe('a vendor that compacts by itself, mid-turn', () => {
-  it('is kept as a compaction: the next turn is told where the whole conversation is, and recall starts there', async () => {
+  it('is kept as a compaction, and recall starts there', async () => {
     const { createVendorObserver } = await import('./vendor-observer.js');
     const { recallBoundary } = await import('./compaction.js');
     const session = { id: 'v1', messages: turns(3), workspace: '/w' } as never as import('../session/model.js').HarnessSession;
@@ -316,7 +283,7 @@ describe('a vendor that compacts by itself, mid-turn', () => {
       checkpoint: { touch: () => { touched += 1; }, persistNow: async () => undefined, response: () => undefined, activity: () => undefined },
     } as never;
     createVendorObserver(ctx).sharedObserver.onNotice('Compacted');
-    expect(session.compaction).toMatchObject({ through: 6, noteRecord: true });
+    expect(session.compaction).toMatchObject({ through: 6 });
     expect(recallBoundary(session)).toBe(6);
     expect(touched).toBe(1);
     // ClikCode's own compaction turn records itself (compaction-run.ts recordCompaction).
