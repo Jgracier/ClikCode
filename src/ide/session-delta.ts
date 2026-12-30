@@ -22,6 +22,7 @@
  * Imports nothing at run time: the VS Code extension bundles this file. */
 import type { HarnessSession } from '../session/model.js';
 import type { IdeEvent } from './protocol.js';
+import { lifecycle } from '../runtime/lifecycle-log.js';
 
 type Messages = NonNullable<HarnessSession['messages']>;
 
@@ -144,6 +145,11 @@ export class SessionDeltaSender {
     const held = this.held;
     const appended = held !== undefined && held.sessionId === session.id && messages.length >= held.count
       && (held.count === 0 || (fingerprint(messages[0]) === held.first && fingerprint(messages[held.count - 1]) === held.last));
+    // The same chat now holds fewer messages than this window was last sent: whatever follows replaces what it showed (a compaction
+    // does this on purpose; nothing else should). Said, so a chat that lost its history on screen can be traced to the event.
+    if (held?.sessionId === session.id && messages.length < held.count) {
+      lifecycle('bridge.session.shrank', { was: held.count, now: messages.length, pending: Boolean((session as { pendingTurn?: unknown }).pendingTurn) });
+    }
     this.held = {
       sessionId: session.id, count: messages.length,
       first: fingerprint(messages[0]), last: fingerprint(messages[messages.length - 1]),
