@@ -43,6 +43,16 @@ function subAgentStopNote(labels: readonly string[]): string {
   return `Stop held: ${labels.length} sub-agent${labels.length === 1 ? ' is' : 's are'} running (${named}), and stopping the turn would end ${labels.length === 1 ? 'it' : 'them'}. Press Esc or Ctrl+C again to stop anyway; otherwise nothing was interrupted. Messages you type still steer.`;
 }
 
+/** A Stop that is a button (the canvas's, the phone's, the editor's), not a habit key: Esc and Ctrl+C are pressed without thinking, a
+ * button on a chat that says it is waiting for a background command is pressed to end it. */
+function stopIsAButton(command: { origin?: CancelOrigin }): boolean {
+  const trigger = command.origin?.trigger;
+  return trigger === 'programmatic' || trigger === 'editor-stop';
+}
+
+/** How long a button Stop's question about background commands stays open for the second press. */
+const BACKGROUND_STOP_CONFIRM_MS = 60_000;
+
 /** What a Stop that ended background commands says: each by pid. */
 function stoppedCommandsNote(commands: readonly { pid: number; label: string }[]): string {
   const named = commands.slice(0, 4).map((item) => `${item.pid} "${item.label.replace(/\s+/g, ' ').trim().slice(0, 60)}"`).join(', ') + (commands.length > 4 ? ` and ${commands.length - 4} more` : '');
@@ -152,6 +162,8 @@ export function createLiveCommands(ctx: WorkerContext) {
   /** The turn whose Stop was held back for running sub-agents; a second Stop on it confirms, for as
    * long as it runs (no clock: the sub-agents are what is being asked about, and they are listed). */
   let agentStopAsked: AbortController | undefined;
+  /** When a Stop button was pressed on a chat that runs only background commands: the second press within BACKGROUND_STOP_CONFIRM_MS ends them. */
+  let backgroundStopAskedAt: number | undefined;
   const handleCancel = async (socket: Socket, command: Extract<ClientCommand, { type: 'cancel' }>): Promise<void> => {
     // Enforce ownership in the worker, where it cannot race the next turn starting.
     const target = command.target;
@@ -227,13 +239,20 @@ export function createLiveCommands(ctx: WorkerContext) {
       return;
     }
     if (ctx.vendorBackground.busy || await persistentWorkRunning(sessionId)) {
-      if (!stopsBackgroundWork(command)) {
-        // Esc and Ctrl+C end the chat's turn, never a server or command it started: only `/stop` does.
-        lifecycle('worker.cancel', { ...originFields(command), stopped: 'nothing (background work left running)' });
-        note('Background commands and servers keep running. Type /stop to end them.');
+      // Esc and Ctrl+C end the chat's turn, never a server or command it started: only `/stop` does. A Stop button on a chat that
+      // is only waiting for background commands asks first (they may be servers wanted running), and a second press ends them:
+      // the button was a dead end that said so and did nothing, five presses in a row (2026-12-31).
+      const confirmed = stopIsAButton(command) && backgroundStopAskedAt !== undefined && Date.now() - backgroundStopAskedAt < BACKGROUND_STOP_CONFIRM_MS;
+      if (!stopsBackgroundWork(command) && !confirmed) {
+        if (stopIsAButton(command)) backgroundStopAskedAt = Date.now();
+        lifecycle('worker.cancel', { ...originFields(command), stopped: 'nothing (background work left running)', ...(stopIsAButton(command) ? { asked: true } : {}) });
+        note(stopIsAButton(command)
+          ? 'This chat is only waiting for background commands or servers it started, and Stop would end them. Press Stop again to end them, or leave them running.'
+          : 'Background commands and servers keep running. Type /stop to end them.');
         sendEvent(socket, { type: 'stop-done', nothing: true });
         return;
       }
+      backgroundStopAskedAt = undefined;
       cancelOwnFollowUps();
       announceStopping(undefined);
       try {
