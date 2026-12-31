@@ -5,7 +5,7 @@ import { existingSessionAgents } from '../agent/background-agents.js';
 import { idleDecision, vendorIdleDecision } from './idle-decisions.js';
 import { hasHeldVendorProcess, whenHeldVendorGone } from '../harness/transport/native/held-vendor.js';
 import { ABANDONED_WORK_MS } from '../harness/transport/persistent-session.js';
-import { closePersistentTransport, hasPersistentTransport, persistentWorkRunning, reapPersistentCommands } from '../turn/vendor-process.js';
+import { closePersistentTransport, hasPersistentTransport, persistentWorkRunning, vendorKnownIdle, reapPersistentCommands } from '../turn/vendor-process.js';
 import { runningShellCount } from '../agent/session-state.js';
 import { stopBackgroundShell } from '../agent/tools/bash.js';
 import { currentWorkerBuild, liveWorkerRecords, workerRecordCount, workerRecordWrittenAt } from './registry.js';
@@ -218,6 +218,15 @@ export function createIdleControl(ctx: WorkerContext) {
    * vendor's idle close (VENDOR_IDLE_CLOSE_MS). */
   let vendorUsedAt = Date.now();
   let vendorIdleTimer: NodeJS.Timeout | undefined;
+  /** The record says the vendor runs background work, and its own process reads none: a list showed the chat Working for hours (2026-12-31,
+   * a chat 6 h 19 m on "1 background command" with nothing under it). What the vendor last said is dropped, and said in the log. */
+  const dropStaleLiveWork = async (): Promise<void> => {
+    if (ctx.turnRunning || ctx.draining || ctx.vendorBackground.busy) return;
+    if (!(await vendorKnownIdle(sessionId))) return;
+    if (ctx.turnRunning || ctx.vendorBackground.busy) return;
+    const dropped = ctx.clearLiveWork?.();
+    if (dropped) lifecycle('worker.background.dropped-stale', dropped);
+  };
   const armVendorIdle = (delayMs: number): void => {
     if (vendorIdleTimer) clearTimeout(vendorIdleTimer);
     vendorIdleTimer = setTimeout(() => { vendorIdleTimer = undefined; void vendorIdleReached(); }, delayMs);
@@ -229,6 +238,7 @@ export function createIdleControl(ctx: WorkerContext) {
   };
   const vendorIdleReached = async (): Promise<void> => {
     const work = await persistentWorkRunning(sessionId);
+    await dropStaleLiveWork();
     // Read after the wait: a turn may have started meanwhile.
     const idleForMs = Date.now() - vendorUsedAt;
     const decision = vendorIdleDecision({

@@ -328,6 +328,13 @@ export async function runSessionWorker(sessionId: string, options: { warm?: bool
     return rewriteRecord();
   };
   observer.onBackgroundWork = (work) => { liveWork = work; return backgroundChanged(); };
+  ctx.clearLiveWork = () => {
+    const dropped = liveWork && (liveWork.agents || liveWork.terminals || liveWork.workflows) ? { agents: liveWork.agents, terminals: liveWork.terminals, workflows: liveWork.workflows } : undefined;
+    if (!dropped) return undefined;
+    liveWork = undefined;
+    void backgroundChanged();
+    return dropped;
+  };
   setRetiredWorkListener(sessionId, (work) => { leftWork = work; void backgroundChanged(); ctx.idle.scheduleIdleExit(); });
   process.on('SIGTERM', () => { void ctx.shutdown('SIGTERM'); });
   process.on('SIGINT', () => { void ctx.shutdown('SIGINT'); });

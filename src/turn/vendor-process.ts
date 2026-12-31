@@ -263,6 +263,14 @@ export async function persistentWorkRunning(sessionId: string): Promise<boolean>
   return (await retiredRunning(sessionId)).length > 0;
 }
 
+/** Whether the vendor processes of `sessionId` are known to run nothing: none open, or the open one reads its own work and says
+ * none (and none left behind). False when the open one cannot say. For a worker whose record still claims background work. */
+export async function vendorKnownIdle(sessionId: string): Promise<boolean> {
+  const live = persistentTransports.get(sessionId);
+  if (live && !live.session.backgroundWorkRunning) return false;
+  return !(await persistentWorkRunning(sessionId));
+}
+
 /** Who is told what the processes a conversation left still run (the session worker: a list shows
  * the conversation working while they do). */
 type RetiredWorkListener = (work: { agents: number; terminals: number }) => void;

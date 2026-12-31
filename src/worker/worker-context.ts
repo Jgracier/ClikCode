@@ -55,6 +55,8 @@ export interface WorkerContext {
   onTurnRunningChange?: (since?: string) => Promise<void>;
   /** The same for a run of the vendor's own background work. */
   onVendorRunChange?: (since?: string) => Promise<void>;
+  /** What the vendor last said runs is dropped, and the record says so: the vendor's process now reads none (worker-idle.ts). Says what was dropped. */
+  clearLiveWork?: () => { agents?: number; terminals?: number; workflows?: number } | undefined;
   turnStartedAt?: string;
   /** The queued turn the running turn is, so a second request for it -- the
    * client draining the same queue entry -- follows it instead of rerunning it. */
