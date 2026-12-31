@@ -22,7 +22,6 @@
  * Imports nothing at run time: the VS Code extension bundles this file. */
 import type { HarnessSession } from '../session/model.js';
 import type { IdeEvent } from './protocol.js';
-import { lifecycle } from '../runtime/lifecycle-log.js';
 
 type Messages = NonNullable<HarnessSession['messages']>;
 
@@ -91,7 +90,10 @@ interface TurnShape {
 export class SessionDeltaSender {
   private held: HeldChat | undefined;
 
-  constructor(private readonly shape: MessageShape = (message) => message, private readonly turn: TurnShape = {}) {}
+  /** Told when the chat now holds fewer messages than this window was last sent (a compaction does this on purpose; nothing else should),
+   * so a chat that lost its history on screen can be traced to the event. A callback: this file is part of the chat client's bundle, which
+   * takes nothing of Node (runtime/lifecycle-log.ts is not for it). */
+  constructor(private readonly shape: MessageShape = (message) => message, private readonly turn: TurnShape = {}, private readonly onShrank?: (fields: { was: number; now: number; pending: boolean }) => void) {}
 
   /** `event` with the running turn in it cut as `turn` says. */
   private dressed(event: IdeEvent): IdeEvent {
@@ -148,7 +150,7 @@ export class SessionDeltaSender {
     // The same chat now holds fewer messages than this window was last sent: whatever follows replaces what it showed (a compaction
     // does this on purpose; nothing else should). Said, so a chat that lost its history on screen can be traced to the event.
     if (held?.sessionId === session.id && messages.length < held.count) {
-      lifecycle('bridge.session.shrank', { was: held.count, now: messages.length, pending: Boolean((session as { pendingTurn?: unknown }).pendingTurn) });
+      this.onShrank?.({ was: held.count, now: messages.length, pending: Boolean((session as { pendingTurn?: unknown }).pendingTurn) });
     }
     this.held = {
       sessionId: session.id, count: messages.length,

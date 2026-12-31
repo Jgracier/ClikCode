@@ -102,7 +102,7 @@ export class IdeBridge {
   /** What the editor said it handles, with its last `open`. */
   private features: ReadonlySet<IdeFeature> = new Set();
   /** What the editor holds of the conversation (the `session-delta` feature). */
-  private readonly delta = new SessionDeltaSender(wireMessage, { pendingTurn: wireTurn, liveActivities: wireCalls });
+  private readonly delta = new SessionDeltaSender(wireMessage, { pendingTurn: wireTurn, liveActivities: wireCalls }, (fields) => lifecycle('bridge.session.shrank', fields));
   /** The editor shows this chat (its `visible`): only then is usage polled. */
   private shown = true;
   /** /search waiting on the editor's next key. */
