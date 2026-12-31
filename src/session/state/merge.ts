@@ -94,13 +94,25 @@ type QueuedTurns = NonNullable<HarnessSession['queuedTurns']>;
  * added one also wrote back every message it still remembered -- including
  * one another process had taken out, which then ran as a turn the user had
  * taken back. So: what the writer removed is removed, what it added is
- * added, and everything else is the disk's. */
+ * added, a message it changed in place (marked to steer in, or kept for the
+ * next turn) is as it left it, and everything else is the disk's. Without the
+ * third, a change to a message already saved never reached the disk: Enter
+ * again marked a waiting message to steer in and the mark was lost, and keeping
+ * one for the next turn left it marked, so the stopped turn handed it back to
+ * the composer instead of running it (2026-12-31). */
 export function mergeQueuedTurns(
   baseline: QueuedTurns | undefined, working: QueuedTurns | undefined, disk: QueuedTurns | undefined,
 ): QueuedTurns {
   const was = new Set((baseline ?? []).map((item) => item.id));
   const has = new Set((working ?? []).map((item) => item.id));
-  const merged = (disk ?? []).filter((item) => !(was.has(item.id) && !has.has(item.id)));
+  const before = new Map((baseline ?? []).map((item) => [item.id, item]));
+  const mine = new Map((working ?? []).map((item) => [item.id, item]));
+  const merged = (disk ?? []).filter((item) => !(was.has(item.id) && !has.has(item.id)))
+    .map((item) => {
+      const changed = mine.get(item.id);
+      const first = before.get(item.id);
+      return changed && first && !sameData(first, changed) ? changed : item;
+    });
   for (const item of working ?? []) {
     if (!was.has(item.id) && !merged.some((entry) => entry.id === item.id)) merged.push(item);
   }
