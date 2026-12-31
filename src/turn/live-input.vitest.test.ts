@@ -143,6 +143,18 @@ describe('Enter again', () => {
     expect(broker.steerable).toBe(false);
   });
 
+  it('offers it forced on Enter again, so a port that refuses at an unsafe moment takes it', async () => {
+    const { broker, queue, steered } = bound();
+    const forced: Array<boolean | undefined> = [];
+    broker.setSteerPort({ offer: async (_text, _submission, options) => { forced.push(options?.force); return options?.force === true; } });
+    await broker.submit('one', 'a', { steer: true });
+    expect(queue.map((item) => item.id)).toEqual(['a']);
+    expect(await broker.sendNow()).toMatchObject({ submission: { id: 'a' }, steered: true });
+    expect(steered.map((item) => item.id)).toEqual(['a']);
+    expect(forced.at(-1)).toBe(true);
+    expect(forced.slice(0, -1).every((value) => value === undefined)).toBe(true);
+  });
+
   it('does nothing when nothing waits', async () => {
     const { broker } = bound();
     expect(await broker.sendNow()).toBeUndefined();

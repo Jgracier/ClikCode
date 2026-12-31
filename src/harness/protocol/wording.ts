@@ -20,8 +20,9 @@ const ACTIONS = {
   /** Mid-turn, nothing typed, a message already waiting, and the turn can take it in: put it into the
    *  chat now. Enter AGAIN -- the first Enter is the one that queued it. */
   sendNow: { verb: 'send into the chat', key: 'Enter again' },
-  /** The same key when the turn cannot take a message in (its agent has none, or a call is open and the message
-   *  waits for the next pause): the turn is stopped and the message runs next. */
+  /** The same key when the message is not simply going in at the next pause (the agent takes none, or a call is open): it is put in
+   *  now, cutting a call in flight if one is, and the turn carries on with it. Only an agent with no way to take a message in at
+   *  all is stopped, and the message runs next. */
   interruptSend: { verb: 'interrupt and send', key: 'Enter again' },
   /** Send what is typed: steered into the turn or queued behind it (/send). */
   send: { verb: 'send', key: 'Enter' },

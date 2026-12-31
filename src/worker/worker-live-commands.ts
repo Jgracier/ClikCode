@@ -89,10 +89,10 @@ export function createLiveCommands(ctx: WorkerContext) {
   };
 
   const handleSendQueued = async (socket: Socket, _command: Extract<ClientCommand, { type: 'send-queued' }>): Promise<void> => {
-    // Enter again: the oldest message the user queued is offered to the running turn now. The vendor takes
-    // it if it can without interrupting anything. If it cannot (the agent takes no message into a turn, or a
-    // call is open), the turn is stopped and the message runs next: pressing Enter twice is asking for it now.
-    // A command or a notice stays for the turn's end.
+    // Enter again (Interrupt): the oldest message the user queued is put into the running turn now, forced: a call
+    // in the way is cut, as typing over a running turn does in the vendor's own terminal, and the turn carries on with it.
+    // Only an agent with no way to take a message into a turn at all (or one asking the user something) is stopped
+    // instead, and the message runs next. A command or a notice stays for the turn's end.
     const liveInput = ctx.activeLiveInput;
     if (!liveInput) return;
     const handled = (async () => {

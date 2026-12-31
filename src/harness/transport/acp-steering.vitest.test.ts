@@ -3,7 +3,7 @@
  * once, which cancels a tool call in flight (verified live: "[Request
  * interrupted by user for tool use]"), so the message waits in the saved queue
  * until no call of the turn is open -- a sub-agent's for its whole run -- and nobody
- * is being asked for approval; ClikCode never cuts a call to get it in. Driven by a real child speaking ACP that records
+ * is being asked for approval; ClikCode never cuts a call to get it in, unless the user asks for it now (Interrupt). Driven by a real child speaking ACP that records
  * when each steer arrives against its open calls. */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -145,11 +145,12 @@ describe('a message typed during an ACP turn that advertises steering', () => {
     expect(run.queue).toEqual(['m1']);
   });
 
-  it('never cuts a call, even on Enter again: it waits for the opening', async () => {
+  it('on Enter again (Interrupt) goes in at once, cutting the call in flight, and the turn carries on with it', async () => {
     const run = await turnWithMessage('never-closes', { typeAt: (event) => event.kind === 'tool-start', enterAgain: true });
-    expect(run.log.some((line) => line.startsWith('steer'))).toBe(false);
-    expect(run.log.some((line) => line.includes('INTERRUPTING'))).toBe(false);
-    expect(run.queue).toEqual(['m1']);
+    expect(run.log.some((line) => line.startsWith('steer') && line.includes('INTERRUPTING bash1'))).toBe(true);
+    expect(run.steered).toEqual(['m1']);
+    expect(run.queue).toEqual([]);
+    expect(run.answer).toContain('also check c.ts');
   });
 
   it('stays queued when the agent says no turn is running (promptRequired), never sent twice', async () => {

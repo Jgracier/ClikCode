@@ -39,8 +39,9 @@ export function enterAgainSends(waiting: readonly WaitingMessage[]): boolean {
   return waiting.length > 0;
 }
 
-/** What Enter again does to the oldest waiting message: it goes into the turn when the turn can take it, and otherwise
- *  (the agent takes none, or the message is already waiting for a pause) the turn is stopped and the message runs next. */
+/** Whether Enter again does more than a plain send for the oldest waiting message: it is put into the turn now even where that
+ *  cuts a call in flight (the message was waiting for a pause, or the agent holds steers until one); an agent that cannot take a
+ *  message in at all has the turn stopped and the message run next. */
 export function enterAgainInterrupts(oldest: WaitingMessage | undefined, steerable: boolean): boolean {
   return !steerable || oldest?.held === true;
 }

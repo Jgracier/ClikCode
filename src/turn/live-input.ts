@@ -36,8 +36,10 @@ export interface LiveTurnInputResult {
 export interface SteerPort {
   /** Take `text` into the running turn now. True once it is in; false when this is not a moment
    * it can be taken without interrupting something (a tool call is open, a question is being asked):
-   * the message stays queued and the port calls `onWindow` when a moment comes. Rejects when the turn is over. */
-  offer(text: string, submission: LiveTurnSubmission): Promise<boolean>;
+   * the message stays queued and the port calls `onWindow` when a moment comes. Rejects when the turn is over.
+   * `force`: the user asked for it now (Interrupt): taken even where it cuts a call in flight, as typing over a running
+   * turn does in the vendor's own terminal; the turn carries on with the message in it. A port that cannot refuses as before. */
+  offer(text: string, submission: LiveTurnSubmission, options?: { force?: boolean }): Promise<boolean>;
   /** Set by the broker. The port calls it whenever a moment that may take a message begins. */
   onWindow?: () => void;
 }
@@ -150,8 +152,9 @@ export class LiveTurnInputBroker {
     return (await this.ledger!.remove(id)) ? 'removed' : 'gone';
   }
 
-  /** Enter again, nothing typed: the oldest message waiting goes into the turn now if the turn can take it now.
-   * It is never forced: a call in the way is waited for, not cut. */
+  /** Enter again, nothing typed (Interrupt): the oldest message waiting goes into the turn now, forced -- a call in the way is cut
+   * as typing over the turn does in the vendor's own terminal, and the turn carries on with the message. A turn with no way to take
+   * a message in at all returns `steered: false`: the caller stops it and the message runs next. */
   async sendNow(): Promise<{ submission: LiveTurnSubmission; steered: boolean } | undefined> {
     await this.ledgerReady;
     return this.run(async () => {
@@ -159,7 +162,7 @@ export class LiveTurnInputBroker {
       if (!next) return undefined;
       if (!this.port) return { submission: next, steered: false };
       if (!(await this.ledger!.mark(next.id))) return { submission: next, steered: false };
-      await this.deliver(false);
+      await this.deliver(false, true);
       return { submission: next, steered: this.delivered.has(next.id) };
     });
   }
@@ -204,13 +207,13 @@ export class LiveTurnInputBroker {
   }
 
   /** Offers one message; a refusal, an error or the port going away all leave it where it is. */
-  private async offer(port: SteerPort, submission: LiveTurnSubmission): Promise<boolean> {
+  private async offer(port: SteerPort, submission: LiveTurnSubmission, force = false): Promise<boolean> {
     try {
       // The port going away means the offer will not settle -- unless the vendor took the message and ended the turn in one read, which
       // settles the offer in the same tick the port is cleared. Counting that as "not taken" left a message the vendor had answered in the
       // queue, to be sent again as a turn of its own. So the port going away loses by one macrotask: an offer already settled wins.
       const gone = this.portGone.then(() => new Promise<'gone'>((resolve) => setImmediate(() => resolve('gone'))));
-      const taken = await Promise.race([port.offer(submission.text, submission), gone]);
+      const taken = await Promise.race([port.offer(submission.text, submission, force ? { force } : undefined), gone]);
       return taken === true;
     } catch (error) {
       // Not taken, so it stays queued and goes as a turn of its own: never lost, at worst sent twice.
@@ -220,7 +223,7 @@ export class LiveTurnInputBroker {
   }
 
   /** Puts waiting messages into the turn, oldest first, until one is refused. `later`: not the submit that queued them. */
-  private async deliver(later: boolean): Promise<void> {
+  private async deliver(later: boolean, force = false): Promise<void> {
     const ledger = this.ledger;
     const port = this.port;
     if (!ledger || !port) return;
@@ -230,7 +233,7 @@ export class LiveTurnInputBroker {
       if (!next) break;
       this.delivering = next.id;
       let taken = false;
-      try { taken = await this.offer(port, next); } finally { this.delivering = undefined; }
+      try { taken = await this.offer(port, next, force); } finally { this.delivering = undefined; }
       if (!taken) break;
       try { await ledger.delivered(next); } catch (error) { quiet('turn/live-input')(error); break; }
       this.delivered.add(next.id);

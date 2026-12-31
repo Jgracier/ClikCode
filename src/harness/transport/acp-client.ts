@@ -1262,7 +1262,7 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
     const stopChanges = input.liveSettings?.subscribe(apply);
     if (input.liveSettings) apply({ model: input.liveSettings.model, effort: input.liveSettings.effort });
     markTurn('prompt-sent');
-    if (live.steering) { turn.steerPort = { offer: (text) => this.steer(turn, text) }; input.onSteerReady?.(turn.steerPort); }
+    if (live.steering) { turn.steerPort = { offer: (text, _submission, options) => this.steer(turn, text, options?.force === true) }; input.onSteerReady?.(turn.steerPort); }
     let completed: Json;
     try { completed = await turn.prompt as Json; }
     finally { stopChanges?.(); await changing; }
@@ -1345,12 +1345,13 @@ class AcpSessionImpl extends PersistentSession<LiveAgent, ActiveTurn, Background
   }
 
   /** Takes a message into the running turn through the agent's own steering request, when nothing would
-   * be interrupted (steerSafe). Otherwise false: the message stays queued, and `steerPause` tells the broker
+   * be interrupted (steerSafe), or at once when forced. Otherwise false: the message stays queued, and `steerPause` tells the broker
    * when a moment comes. Rejects when the turn is over. */
-  private async steer(turn: ActiveTurn, text: string): Promise<boolean> {
+  private async steer(turn: ActiveTurn, text: string, force = false): Promise<boolean> {
     const live = this.live;
     if (turn.done || this.turn !== turn || !live) throw new Error(`${turn.input.command} ACP turn ended`);
-    if (!this.steerSafe(turn)) return false;
+    // Forced (Interrupt): calls in flight are cut, but a question the user is being asked is not answered over.
+    if (force ? turn.approvals > 0 : !this.steerSafe(turn)) return false;
     // `promptRequired`: the agent has no turn running (it ended between
     // here and there); ClikCode owns the next turn, so the queued copy
     // runs. Never let the agent start a detached one (`startedNewTurn`).
