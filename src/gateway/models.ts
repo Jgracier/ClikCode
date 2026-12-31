@@ -243,6 +243,15 @@ export function sameGatewayModel(a: string, b: string): boolean {
 }
 
 /**
+ * The Gateway's own spelling of a model an agent pinned in another: the agent record says `subq-savant-1-5`, the Gateway lists
+ * `subq-savant-1.5`, and the harness checks the id it is handed against the Gateway's model lookup, which knows only the listed one.
+ * Exact up to spelling, never a nearer model: an id the list does not hold comes back as it was.
+ */
+export function gatewayModelSpelling(models: readonly GatewayModel[], id: string): string {
+  return models.find((model) => model.id === id)?.id ?? models.find((model) => sameGatewayModel(model.id, id))?.id ?? id;
+}
+
+/**
  * The model a typed word names in the Gateway's list: the id itself, however spelled; else the
  * newest model whose name holds every word (`opus` → `claude-opus-5.5`, ahead of `claude-opus-5`
  * and of its dearer `-fast` lane). Undefined when nothing holds them.

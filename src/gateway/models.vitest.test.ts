@@ -8,7 +8,7 @@ vi.mock('../platform/gateway-connection.js', () => ({
   gatewayConnection: () => ({ baseUrl: 'https://clikdeploy.com', apiKey: account.key }),
 }));
 
-const { acceptGatewayUncensoredTerms, gatewayModelDetail, gatewayModelForWord, gatewayModels, gatewayPriceLabel, gatewayUncensoredConsent, isAutomaticModelWord, resetGatewayModelCache, sameGatewayModel } = await import('./models.js');
+const { acceptGatewayUncensoredTerms, gatewayModelDetail, gatewayModelForWord, gatewayModelSpelling, gatewayModels, gatewayPriceLabel, gatewayUncensoredConsent, isAutomaticModelWord, resetGatewayModelCache, sameGatewayModel } = await import('./models.js');
 const { chooseGatewayModel } = await import('../commands/ai/sessions.js');
 
 /** What the Gateway sends (GET /v1/models, OpenAI's list)... */
@@ -228,6 +228,15 @@ describe('choosing a Gateway model', () => {
     vi.stubGlobal('fetch', fetchMock);
     expect(await chooseGatewayModel('claude-opus-5')).toBe('claude-opus-5');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands the harness the Gateway's spelling of an agent's pinned model, never a nearer model", () => {
+    const models = [{ id: 'subq-savant-1.5' }, { id: 'subq-savant-1.4' }, { id: 'claude-opus-5.5' }] as Parameters<typeof gatewayModelSpelling>[0];
+    expect(gatewayModelSpelling(models, 'subq-savant-1-5')).toBe('subq-savant-1.5');
+    expect(gatewayModelSpelling(models, 'subq-savant-1.5')).toBe('subq-savant-1.5');
+    expect(gatewayModelSpelling(models, 'claude-opus-5-5')).toBe('claude-opus-5.5');
+    // Not listed: as given, not the closest listed model.
+    expect(gatewayModelSpelling(models, 'subq-savant-1-6')).toBe('subq-savant-1-6');
   });
 
   it('takes an id however it is spelled, and a vendor word as the newest model it names', async () => {

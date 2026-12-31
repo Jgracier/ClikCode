@@ -93,7 +93,10 @@ async function runOnRoute(options: HeadlessAgentOptions, trace: { route?: string
         gatewayLink = gatewayConnection(new Conf({ projectName: 'clikcode', configFileMode: 0o600 }));
         registerSecret(gatewayLink.apiKey);
       } catch (error) { return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error), ...extra() }; }
-      route = { harness: 'claude', account: { id: 'gateway', label: 'Gateway' } as unknown as import('../../harness/definition.js').AiHarnessAccount, model: options.gatewayModel, sessionId: undefined as string | undefined };
+      // The harness checks the id it is handed against the Gateway's model lookup, which knows the Gateway's own spelling only
+      // (`subq-savant-1.5`, where the agent record says `subq-savant-1-5`): hand it that.
+      const gatewayModel = await gatewayModelSpellingFor(options.gatewayModel!);
+      route = { harness: 'claude', account: { id: 'gateway', label: 'Gateway' } as unknown as import('../../harness/definition.js').AiHarnessAccount, model: gatewayModel, sessionId: undefined as string | undefined };
     } else try { [route] = await helperRoutes(await readState({ transcripts: [] }), { sessionId, ...(options.accountId ? { accountId: options.accountId } : {}), attempted, model: options.model, purpose: options.computer || Object.keys(options.servers ?? {}).length ? 'tools' : undefined }); }
     catch (error) {
       return { text: '', calls: 0, timedOut: false, error: error instanceof Error ? error.message : String(error), ...extra() };
@@ -335,4 +338,13 @@ export async function superviseAgent(child: ChildProcess, options: { activity: s
     options.signal?.removeEventListener('abort', onAbort);
     untrack();
   }
+}
+
+/** The Gateway's spelling of a pinned model; the id as given when the list cannot be read or does not hold it. */
+async function gatewayModelSpellingFor(id: string): Promise<string> {
+  try {
+    const [{ gatewayModels, gatewayModelSpelling }, Conf] = await Promise.all([import('../../gateway/models.js'), import('conf').then(m => m.default)]);
+    const list = await gatewayModels({ config: new Conf({ projectName: 'clikcode', configFileMode: 0o600 }) });
+    return gatewayModelSpelling(list.models, id);
+  } catch { return id; }
 }
