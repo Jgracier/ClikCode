@@ -26,32 +26,31 @@ import type { WorkerContext } from './worker-context.js';
  * a held process's exit wait) have ended by then. */
 const HARD_STOP_AFTER_MS = 8000;
 
-/** The one Stop that ends background commands and servers: the user's `/stop`. Esc, Ctrl+C and an editor's button
- * stop the turn and leave what the chat started running. */
+/** A Stop that ends the chat and what it started (background commands and servers) in one press: Ctrl+C, and `/stop`. */
 function stopsBackgroundWork(command: { origin?: CancelOrigin }): boolean {
-  return command.origin?.trigger === 'stop-command';
+  const trigger = command.origin?.trigger;
+  return trigger === 'stop-command' || trigger === 'ctrl-c';
 }
 
-/** A Stop that is the user's own plain key. A script's abort signal or a programmatic stop is a decision already made. */
+/** A Stop that is Esc or a Stop button (the canvas's, the phone's, the editor's): the first stops the turn, a second within
+ * PRESS_AGAIN_MS ends the background commands and servers too. A script's abort signal is a decision already made. */
+function stopIsPlain(command: { origin?: CancelOrigin }): boolean {
+  const trigger = command.origin?.trigger;
+  return trigger === undefined || trigger === 'esc' || trigger === 'editor-stop' || trigger === 'programmatic';
+}
+
+const PRESS_AGAIN_MS = 60_000;
+
+/** A Stop that is the user's own plain key or button, and not Ctrl+C: a second press confirms. */
 function stopHoldsForAgents(command: { origin?: CancelOrigin }): boolean {
   const trigger = command.origin?.trigger;
-  return trigger === undefined || trigger === 'esc' || trigger === 'ctrl-c' || trigger === 'editor-stop';
+  return trigger === undefined || trigger === 'esc' || trigger === 'editor-stop';
 }
 
 function subAgentStopNote(labels: readonly string[]): string {
   const named = labels.slice(0, 4).map((label) => `"${label.slice(0, 50)}"`).join(', ') + (labels.length > 4 ? ` and ${labels.length - 4} more` : '');
   return `Stop held: ${labels.length} sub-agent${labels.length === 1 ? ' is' : 's are'} running (${named}), and stopping the turn would end ${labels.length === 1 ? 'it' : 'them'}. Press Esc or Ctrl+C again to stop anyway; otherwise nothing was interrupted. Messages you type still steer.`;
 }
-
-/** A Stop that is a button (the canvas's, the phone's, the editor's), not a habit key: Esc and Ctrl+C are pressed without thinking, a
- * button on a chat that says it is waiting for a background command is pressed to end it. */
-function stopIsAButton(command: { origin?: CancelOrigin }): boolean {
-  const trigger = command.origin?.trigger;
-  return trigger === 'programmatic' || trigger === 'editor-stop';
-}
-
-/** How long a button Stop's question about background commands stays open for the second press. */
-const BACKGROUND_STOP_CONFIRM_MS = 60_000;
 
 /** What a Stop that ended background commands says: each by pid. */
 function stoppedCommandsNote(commands: readonly { pid: number; label: string }[]): string {
@@ -162,8 +161,16 @@ export function createLiveCommands(ctx: WorkerContext) {
   /** The turn whose Stop was held back for running sub-agents; a second Stop on it confirms, for as
    * long as it runs (no clock: the sub-agents are what is being asked about, and they are listed). */
   let agentStopAsked: AbortController | undefined;
-  /** When a Stop button was pressed on a chat that runs only background commands: the second press within BACKGROUND_STOP_CONFIRM_MS ends them. */
-  let backgroundStopAskedAt: number | undefined;
+  /** When Esc or a Stop button last stopped something here: the next one within PRESS_AGAIN_MS ends the background commands too. */
+  let lastPlainStopAt: number | undefined;
+  /** The chat's background commands and servers, ended by pid with their process groups, and the vendor closed: closing the vendor alone left a
+   * spinning command running for hours (2026-10-30). What was ended is logged and said. */
+  const endBackgroundWork = async (command: { origin?: CancelOrigin }): Promise<void> => {
+    const reaped = await reapPersistentCommands(sessionId, 'all', 'stopped by the user').catch(fallback('worker/worker-live-commands', []));
+    lifecycle('worker.cancel', { ...originFields(command), stopped: 'vendor background work', killed: reaped.map(({ command: item, kill }) => `${item.pid} (${kill.how}) ${item.label}`.slice(0, 200)).join(' | ') || 'no commands' });
+    if (reaped.length) note(stoppedCommandsNote(reaped.map(({ command: item }) => item)));
+    await Promise.all([closePersistentTransport(sessionId), stopHeldVendorProcess(sessionId)]);
+  };
   const handleCancel = async (socket: Socket, command: Extract<ClientCommand, { type: 'cancel' }>): Promise<void> => {
     // Enforce ownership in the worker, where it cannot race the next turn starting.
     const target = command.target;
@@ -177,6 +184,10 @@ export function createLiveCommands(ctx: WorkerContext) {
       sendEvent(socket, { type: 'stop-done', nothing: true });
       return;
     }
+    // Ctrl+C and `/stop` end the chat and its background commands at once; Esc and a Stop button do so on the second press.
+    const again = stopIsPlain(command) && lastPlainStopAt !== undefined && Date.now() - lastPlainStopAt < PRESS_AGAIN_MS;
+    if (stopIsPlain(command)) lastPlainStopAt = Date.now();
+    const endsBackground = stopsBackgroundWork(command) || again;
     // The vendor's work is over and only the record is being saved: nothing is
     // left to stop, and the turn must not be labelled stopped.
     if (ctx.activeController && ctx.turnWorkDone) {
@@ -204,6 +215,7 @@ export function createLiveCommands(ctx: WorkerContext) {
       if (command.restoreDraft && !ctx.stopAnnounced) ctx.activeRestoreDraft = socket;
       announceStopping(ctx.activeRestoreDraft);
       ctx.activeController.abort();
+      if (endsBackground) { lastPlainStopAt = undefined; void endBackgroundWork(command); }
       // A Stop the turn does not honour (a held vendor's release, a sign-in,
       // work that ignores the abort) must not leave the window stopping: a
       // second Stop, or the wait running out, ends it by force.
@@ -239,29 +251,17 @@ export function createLiveCommands(ctx: WorkerContext) {
       return;
     }
     if (ctx.vendorBackground.busy || await persistentWorkRunning(sessionId)) {
-      // Esc and Ctrl+C end the chat's turn, never a server or command it started: only `/stop` does. A Stop button on a chat that
-      // is only waiting for background commands asks first (they may be servers wanted running), and a second press ends them:
-      // the button was a dead end that said so and did nothing, five presses in a row (2026-12-31).
-      const confirmed = stopIsAButton(command) && backgroundStopAskedAt !== undefined && Date.now() - backgroundStopAskedAt < BACKGROUND_STOP_CONFIRM_MS;
-      if (!stopsBackgroundWork(command) && !confirmed) {
-        if (stopIsAButton(command)) backgroundStopAskedAt = Date.now();
-        lifecycle('worker.cancel', { ...originFields(command), stopped: 'nothing (background work left running)', ...(stopIsAButton(command) ? { asked: true } : {}) });
-        note(stopIsAButton(command)
-          ? 'This chat is only waiting for background commands or servers it started, and Stop would end them. Press Stop again to end them, or leave them running.'
-          : 'Background commands and servers keep running. Type /stop to end them.');
+      // The first Esc or Stop button leaves a server or command the chat started running (it may be wanted); the second, or Ctrl+C once, ends it.
+      if (!endsBackground) {
+        lifecycle('worker.cancel', { ...originFields(command), stopped: 'nothing (background work left running)' });
         sendEvent(socket, { type: 'stop-done', nothing: true });
         return;
       }
-      backgroundStopAskedAt = undefined;
+      lastPlainStopAt = undefined;
       cancelOwnFollowUps();
       announceStopping(undefined);
       try {
-        // The background commands go by pid, with their process groups: closing the vendor alone left a spinning
-        // command running for hours (2026-10-30). What was ended is logged and said.
-        const reaped = await reapPersistentCommands(sessionId, 'all', 'stopped by the user').catch(fallback('worker/worker-live-commands', []));
-        lifecycle('worker.cancel', { ...originFields(command), stopped: 'vendor background work', killed: reaped.map(({ command: item, kill }) => `${item.pid} (${kill.how}) ${item.label}`.slice(0, 200)).join(' | ') || 'no commands' });
-        if (reaped.length) note(stoppedCommandsNote(reaped.map(({ command: item }) => item)));
-        await Promise.all([closePersistentTransport(sessionId), stopHeldVendorProcess(sessionId)]);
+        await endBackgroundWork(command);
       } finally { if (!ctx.turnRunning) ctx.stopAnnounced = false; observer.broadcast({ type: 'stop-done' }); }
       return;
     }

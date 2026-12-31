@@ -218,9 +218,10 @@ describe('a Stop the turn does not honour', () => {
     expect(ctx.turnRunning).toBe(false);
     expect(types().filter((type) => type === 'waiting-stop')).toHaveLength(1);
     expect(types().filter((type) => type === 'stopping')).toHaveLength(1);
-    // The forced end leaves what the vendor process runs (a server) running; it is not closed under it.
+    // The second press is the user asking to end it all: the turn by force, and what the chat started (a server) with it.
     expect(vendor.calls).toContain('leave');
-    expect(vendor.calls).not.toContain('close');
+    expect(vendor.calls).toContain('reap:all:stopped by the user');
+    expect(vendor.calls).toContain('close');
   });
 
   it('closes the stopped turn\'s checkpoint before the stop is settled, so the turn running on writes nothing', async () => {
@@ -354,25 +355,23 @@ describe('a prompt that reaches a worker that is being replaced', () => {
 });
 
 describe('a Stop while only vendor background work runs', () => {
-  it.each(['esc', 'ctrl-c'] as const)('%s leaves servers and background commands running', async (trigger) => {
+  it.each(['esc', 'editor-stop', 'programmatic'] as const)('the first %s leaves servers and background commands running, says nothing, and the second ends them', async (trigger) => {
     vendor.running = true;
     vendor.reaped = [{ command: { pid: 41, label: 'node server.js' }, reason: 'stopped by the user', kill: { how: 'group' } }];
     const { send, alice } = build();
     await send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger } });
     expect(vendor.calls).toEqual([]);
     expect(alice.events).toContainEqual({ type: 'stop-done', nothing: true });
-    expect(alice.events.map((event) => JSON.stringify(event)).join('')).toContain('/stop');
+    expect(alice.events.some((event) => event.type === 'note' || JSON.stringify(event).includes('/stop') || JSON.stringify(event).includes('Press Stop'))).toBe(false);
+    await send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger } });
+    expect(vendor.calls).toEqual(['reap:all:stopped by the user', 'close']);
   });
 
-  it.each(['editor-stop', 'programmatic'] as const)('a %s Stop button asks once what it would end, and a second press ends it', async (trigger) => {
+  it('Ctrl+C once ends the background commands and servers too', async () => {
     vendor.running = true;
     vendor.reaped = [{ command: { pid: 41, label: 'node server.js' }, reason: 'stopped by the user', kill: { how: 'group' } }];
-    const { send, alice } = build();
-    await send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger } });
-    expect(vendor.calls).toEqual([]);
-    expect(alice.events).toContainEqual({ type: 'stop-done', nothing: true });
-    expect(alice.events.map((event) => JSON.stringify(event)).join('')).toContain('Press Stop again');
-    await send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger } });
+    const { send } = build();
+    await send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger: 'ctrl-c' } });
     expect(vendor.calls).toEqual(['reap:all:stopped by the user', 'close']);
   });
 
