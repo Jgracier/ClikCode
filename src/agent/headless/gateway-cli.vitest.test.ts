@@ -9,3 +9,9 @@ it('sends the Gateway key and address, the feature tag, and the subsidized-only 
   expect(env.ANTHROPIC_API_KEY).toBeUndefined();
   expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
 });
+
+it('lets the Gateway use a paid source only when the run opts in with spend any', () => {
+  const connection = { baseUrl: 'https://gw.example', apiKey: 'gw-key' };
+  expect(gatewayCliEnvironment(connection, '/tmp/cfg', 'connector-agent', { PATH: '/bin' }, 'any').ANTHROPIC_CUSTOM_HEADERS?.split('\n')).toContain('x-clikdeploy-spend: any');
+  expect(gatewayCliEnvironment(connection, '/tmp/cfg', 'connector-agent', { PATH: '/bin' }).ANTHROPIC_CUSTOM_HEADERS?.split('\n')).toContain('x-clikdeploy-spend: subsidized');
+});

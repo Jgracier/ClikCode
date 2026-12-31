@@ -33,7 +33,7 @@ async function toolRules(flags: { allowTool?: string[]; denyTool?: string[] }): 
   return { allow: (flags.allowTool ?? []).map(rule => checkToolRule(rule, 'allow-tool')), deny: (flags.denyTool ?? []).map(rule => checkToolRule(rule, 'deny-tool')) };
 }
 
-export interface AgentRunFlags { promptFile: string; systemPromptFile?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string; tab?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; mcpConfig?: string; maxCalls?: string; maxMinutes?: string; stallMinutes?: string; session?: string; account?: string; gatewayModel?: string; model?: string; effort?: string; recordFile?: string; stepPictures?: string }
+export interface AgentRunFlags { promptFile: string; systemPromptFile?: string; allowTool?: string[]; denyTool?: string[]; captchaVoters?: string; tab?: string; egress?: string; blockUrl?: string[]; blockMessage?: string; mcpConfig?: string; maxCalls?: string; maxMinutes?: string; stallMinutes?: string; session?: string; account?: string; gatewayModel?: string; spend?: string; model?: string; effort?: string; recordFile?: string; stepPictures?: string }
 export async function agentRun(flags: AgentRunFlags): Promise<void> {
   const { runHeadlessAgent } = await import('../agent/headless/run.js');
   const prompt = (await readText(flags.promptFile)).trim();
@@ -68,6 +68,7 @@ export async function agentRun(flags: AgentRunFlags): Promise<void> {
     ...(flags.effort ? { effort: flags.effort } : {}),
     ...(flags.recordFile ? { recordFile: flags.recordFile } : {}),
     ...(flags.gatewayModel ? { gatewayModel: flags.gatewayModel } : {}),
+    ...(flags.spend === 'any' ? { spend: 'any' as const } : {}),
   }));
   print(result);
   if (result.error) process.exitCode = 1;

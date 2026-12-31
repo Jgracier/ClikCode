@@ -23,6 +23,7 @@ export function registerComputerAbilities(program: Command, computer: Command): 
     .option('--stall-minutes <n>', 'Stop after this many minutes without tool activity; pending calls get three times this allowance (default 5)')
     .option('--session <chat>', 'Run on this chat\'s harness and account (default CLIKCODE_SESSION_ID, else the most recent local chat)')
     .option('--gateway-model <name>', 'Run on this one Gateway model (the agent definition\'s pin). A limit or an unserved model ends the run with that error — never another model. Default: the subscription route')
+    .option('--spend <mode>', 'With --gateway-model: `subsidized` (default) serves only credit, a subscription or a free tier; `any` also lets the Gateway use a paid source. Only for an agent its owner lets spend')
     .option('--account <id>', 'Run on this subscription account, no chat involved (default CLIKCODE_AGENT_ACCOUNT); wins over --session. Same-vendor failover on a usage limit still applies')
     .option('--model <name>', 'Use this model from the initiating account catalog instead of the budget selection')
     .option('--effort <level>', 'Reasoning level, passed to the vendor CLI as it names it (Claude Code --effort: low, medium, high, xhigh, max; Codex model_reasoning_effort)')
