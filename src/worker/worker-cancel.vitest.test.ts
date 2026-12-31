@@ -354,7 +354,7 @@ describe('a prompt that reaches a worker that is being replaced', () => {
 });
 
 describe('a Stop while only vendor background work runs', () => {
-  it.each(['esc', 'ctrl-c', 'editor-stop'] as const)('%s leaves servers and background commands running', async (trigger) => {
+  it.each(['esc', 'ctrl-c'] as const)('%s leaves servers and background commands running', async (trigger) => {
     vendor.running = true;
     vendor.reaped = [{ command: { pid: 41, label: 'node server.js' }, reason: 'stopped by the user', kill: { how: 'group' } }];
     const { send, alice } = build();
@@ -362,6 +362,18 @@ describe('a Stop while only vendor background work runs', () => {
     expect(vendor.calls).toEqual([]);
     expect(alice.events).toContainEqual({ type: 'stop-done', nothing: true });
     expect(alice.events.map((event) => JSON.stringify(event)).join('')).toContain('/stop');
+  });
+
+  it.each(['editor-stop', 'programmatic'] as const)('a %s Stop button asks once what it would end, and a second press ends it', async (trigger) => {
+    vendor.running = true;
+    vendor.reaped = [{ command: { pid: 41, label: 'node server.js' }, reason: 'stopped by the user', kill: { how: 'group' } }];
+    const { send, alice } = build();
+    await send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger } });
+    expect(vendor.calls).toEqual([]);
+    expect(alice.events).toContainEqual({ type: 'stop-done', nothing: true });
+    expect(alice.events.map((event) => JSON.stringify(event)).join('')).toContain('Press Stop again');
+    await send({ type: 'cancel', restoreDraft: false, origin: { client: 'window', trigger } });
+    expect(vendor.calls).toEqual(['reap:all:stopped by the user', 'close']);
   });
 
   it('/stop ends the background commands by pid before closing the vendor, and says which', async () => {
