@@ -15,6 +15,7 @@ export function fakeLedger(options: { failQueue?: boolean; failDelivered?: boole
       steered.push(submission);
     },
     mark: async (id) => { const item = queue.find((entry) => entry.id === id); if (item) item.steer = true; return Boolean(item); },
+    unmark: async (id) => { const item = queue.find((entry) => entry.id === id); if (item) delete item.steer; return Boolean(item); },
     remove: async (id) => { const at = queue.findIndex((item) => item.id === id); if (at >= 0) queue.splice(at, 1); return at >= 0; },
   };
   return { ledger, queue, steered };

@@ -6,7 +6,7 @@
  * cannot take it back.
  */
 import { describe, expect, it } from 'vitest';
-import { enterAgainSends, hasDurableSteer, liveTurnSpan, steerTranscriptRows, type LiveSubmission } from './steer-rows.js';
+import { enterAgainInterrupts, enterAgainSends, hasDurableSteer, liveTurnSpan, steerTranscriptRows, type LiveSubmission } from './steer-rows.js';
 
 const render = (text: string) => [`row:${text}`];
 const live = (text: string, sequence: number, state: LiveSubmission['state'] = 'steered'): LiveSubmission =>
@@ -98,17 +98,17 @@ describe('which steers reach the transcript', () => {
 });
 
 describe('Enter again on a waiting message', () => {
-  it('offers the oldest to a turn that can take a message, when it is only queued', () => {
-    expect(enterAgainSends([{}, { held: true }], true)).toBe(true);
-  });
-  it('offers nothing for one already going into the turn at its next pause: there is nothing to add', () => {
-    expect(enterAgainSends([{ held: true }, {}], true)).toBe(false);
-  });
-  it('offers nothing when this turn cannot take a message: it would only wait', () => {
-    expect(enterAgainSends([{}], false)).toBe(false);
+  it('acts whenever a message waits, one going in at the next pause included', () => {
+    expect(enterAgainSends([{}, { held: true }])).toBe(true);
+    expect(enterAgainSends([{ held: true }, {}])).toBe(true);
   });
   it('offers nothing with nothing waiting', () => {
-    expect(enterAgainSends([], true)).toBe(false);
+    expect(enterAgainSends([])).toBe(false);
+  });
+  it('interrupts where the turn cannot take the message in, or it already waits for a pause; else it steers in', () => {
+    expect(enterAgainInterrupts({}, false)).toBe(true);
+    expect(enterAgainInterrupts({ held: true }, true)).toBe(true);
+    expect(enterAgainInterrupts({}, true)).toBe(false);
   });
 });
 

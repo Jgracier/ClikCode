@@ -147,6 +147,17 @@ describe('Enter again', () => {
     const { broker } = bound();
     expect(await broker.sendNow()).toBeUndefined();
   });
+
+  it('keeps a message that was marked to go in for the next turn, so a stopped turn does not hand it back', async () => {
+    const { broker, queue } = bound();
+    const { port } = fakePort(false);
+    broker.setSteerPort(port);
+    await broker.submit('one', 'a', { steer: true });
+    expect(queue[0]).toMatchObject({ id: 'a', steer: true });
+    expect(await broker.keepForNextTurn('a')).toBe(true);
+    expect(queue[0]!.steer).toBeUndefined();
+    expect(await broker.keepForNextTurn('gone')).toBe(false);
+  });
 });
 
 describe('taking a waiting message back', () => {

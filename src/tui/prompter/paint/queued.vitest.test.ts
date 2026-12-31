@@ -48,7 +48,7 @@ describe('queued rows are drawn once', () => {
 
   it('says what each waiting message is waiting for', () => {
     const { queuedMessages, enterAt, escAt } = queuedMessagesOf(fake(), session([{ id: 'a', text: 'x' }]), undefined);
-    const text = queuedMessageRows(queuedMessages, enterAt, escAt, 120, (c) => [c]).join('\n');
+    const text = queuedMessageRows(queuedMessages, enterAt, escAt, false, 120, (c) => [c]).join('\n');
     expect(text).toContain('queued for next turn');
     expect(text).toContain('esc edit');
   });

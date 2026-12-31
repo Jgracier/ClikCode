@@ -87,10 +87,10 @@ export function paint(this: TerminalHarnessPrompter, composer: string, options: 
   // Decided from the rows this frame built: a steer leaves the bottom only
   // once its own row is in the answer.
   if (this.surface === 'conversation') {
-    const { queuedMessages, enterAt, escAt } = queuedMessagesOf(this, session, pending, {
+    const { queuedMessages, enterAt, escAt, interrupts } = queuedMessagesOf(this, session, pending, {
       steers: [...this.turnSteers.values()], ...(pendingPrompt ? { prompt: pendingPrompt } : {}), materialized: materializedPendingTurn,
     });
-    liveConversation.push(...queuedMessageRows(queuedMessages, enterAt, escAt, inner, userRows));
+    liveConversation.push(...queuedMessageRows(queuedMessages, enterAt, escAt, interrupts, inner, userRows));
     // What is queued and why it is not running (session/queue-wait.ts): a held queue said nothing, and the chat looked idle.
     if (session.queueWait && session.queuedTurns?.length) liveConversation.push('', `  ${chalk.dim(`↳ ${fitHint(queueWaitLine(session.queueWait), Math.max(1, inner - 4))}`)}`);
   }

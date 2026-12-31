@@ -56,6 +56,8 @@ export interface LiveTurnLedger {
   mark(id: string): Promise<boolean>;
   /** Takes a waiting message out of the queue. False if it is not waiting. */
   remove(id: string): Promise<boolean>;
+  /** The reverse of `mark`: the message waits for the turn to end and runs as the next turn, not into this one. False if it is not waiting. */
+  unmark(id: string): Promise<boolean>;
 }
 
 /** Coordinates composer input with an already-running provider turn. It knows nothing of sessions or vendors:
@@ -135,7 +137,7 @@ export class LiveTurnInputBroker {
         queue: () => Promise.reject(new Error('turn ended before live input was ready')),
         nextSteer: () => undefined, oldestMessage: () => undefined,
         delivered: () => Promise.reject(new Error('turn ended before live input was ready')),
-        mark: () => Promise.resolve(false), remove: () => Promise.resolve(false),
+        mark: () => Promise.resolve(false), remove: () => Promise.resolve(false), unmark: () => Promise.resolve(false),
       };
       this.resolveLedgerReady();
     }
@@ -160,6 +162,13 @@ export class LiveTurnInputBroker {
       await this.deliver(false);
       return { submission: next, steered: this.delivered.has(next.id) };
     });
+  }
+
+  /** Enter again when the turn could not take the message: the turn is to be stopped and the message runs next, so it stops being one
+   * that is to go into this turn (a stopped turn hands those back to the composer). False if it is not waiting. */
+  async keepForNextTurn(id: string): Promise<boolean> {
+    await this.ledgerReady;
+    return this.run(() => this.ledger!.unmark(id));
   }
 
   /** `id` is the one the composer already shows the message under, so the saved copy -- a queued turn, or a

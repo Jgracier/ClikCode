@@ -101,6 +101,8 @@ export interface WorkerContext {
   shuttingDown: boolean;
   /** A Stop that arrived before the turn it is for had started. */
   pendingCancel: { restoreDraft: Socket | undefined; askers: Set<Socket> } | undefined;
+  /** The running turn is being stopped to run the message waiting behind it (Enter again): its queue is not held (worker-turn.ts). */
+  sendQueuedOnStop?: boolean;
   /** The running turn's Stop has been accepted and announced (`stopping`). */
   stopAnnounced: boolean;
   /** The running turn's vendor work is over (it is only saving now): a Stop has nothing left to stop. */

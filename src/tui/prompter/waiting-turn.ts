@@ -53,7 +53,7 @@ export function waitingUserMessages(this: TerminalHarnessPrompter): Array<{ id: 
  * still being submitted has not been answered yet: a quick double Enter
  * must not send it twice. */
 export function enterAgainReady(this: TerminalHarnessPrompter): boolean {
-  return enterAgainSends(this.waitingUserMessages(), this.steerable);
+  return enterAgainSends(this.waitingUserMessages());
 }
 
 /** The turn has an answer: text, or a tool. A thought is not one. */

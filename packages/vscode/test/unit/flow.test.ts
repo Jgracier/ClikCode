@@ -292,9 +292,9 @@ describe('enter again: send into the chat', () => {
 
   // The terminal's rule (enterAgainSends): no hint and no button for what
   // will not happen.
-  it('not for a message already going into the turn at its next pause, and never in a turn that cannot take one', () => {
-    expect(ready([{ ...message, held: true }])).toBe(false);
-    expect(ready([message], { steerable: false })).toBe(false);
+  it('also for a message waiting for the next pause, or in a turn that cannot take one: Enter again interrupts and sends', () => {
+    expect(ready([{ ...message, held: true }])).toBe(true);
+    expect(ready([message], { steerable: false })).toBe(true);
   });
 
   it('never once Stop was asked for', () => {
@@ -319,7 +319,8 @@ describe('a queued row says where it waits and what Enter does', () => {
     expect(queuedRowLabel({}, false, false)).toBe('queued');
     expect(queuedRowLabel({ held: true }, false, true)).toBe('going in at the next pause');
     expect(queuedRowLabel({}, true, true)).toBe('queued · enter again send into the chat');
-    expect(queuedRowLabel({ held: true }, true, false)).toBe('queued');
+    expect(queuedRowLabel({ held: true }, true, false)).toBe('queued · enter again interrupt and send');
+    expect(queuedRowLabel({}, true, false)).toBe('queued · enter again interrupt and send');
   });
 
   it('follows the worker on whether the running turn can take a message', () => {

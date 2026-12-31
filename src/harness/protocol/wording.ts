@@ -17,10 +17,12 @@ const ACTIONS = {
   /** Mid-turn, a message waiting: take the newest back into the composer to
    *  edit. Nothing running is touched. */
   takeBack: { verb: 'edit', key: 'Esc' },
-  /** Mid-turn, nothing typed, a message already waiting: put it into the
-   *  chat at the next pause. The turn keeps running, and so do its
-   *  sub-agents. Enter AGAIN -- the first Enter is the one that queued it. */
+  /** Mid-turn, nothing typed, a message already waiting, and the turn can take it in: put it into the
+   *  chat now. Enter AGAIN -- the first Enter is the one that queued it. */
   sendNow: { verb: 'send into the chat', key: 'Enter again' },
+  /** The same key when the turn cannot take a message in (its agent has none, or a call is open and the message
+   *  waits for the next pause): the turn is stopped and the message runs next. */
+  interruptSend: { verb: 'interrupt and send', key: 'Enter again' },
   /** Send what is typed: steered into the turn or queued behind it (/send). */
   send: { verb: 'send', key: 'Enter' },
   /** Take the highlighted command from the palette. */

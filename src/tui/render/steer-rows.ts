@@ -25,19 +25,24 @@ export const STEER_WORDS = {
   held: 'going in at the next pause',
   steered: 'steered',
   sendNow: keyHint('sendNow'),
+  interruptSend: keyHint('interruptSend'),
 } as const;
 
 /** A message of the user's waiting while a turn runs, as Enter again sees it:
- *  `held` -- it is marked to go into the turn already, so Enter has nothing to add. */
+ *  `held` -- it is marked to go into the turn at its next pause. */
 export type WaitingMessage = { held?: boolean };
 
-/** Whether Enter again -- nothing typed -- offers the oldest waiting message to
- *  the turn: only when the turn can take a message into itself, and only if that
- *  message is not already going in. The hint, the key and VS Code's button all
- *  ask this, so none of them offers what will not happen. */
-export function enterAgainSends(waiting: readonly WaitingMessage[], steerable: boolean): boolean {
-  const oldest = waiting[0];
-  return steerable && Boolean(oldest) && oldest!.held !== true;
+/** Whether Enter again -- nothing typed -- acts on the oldest waiting message: always when one waits. It goes into the
+ *  turn when the turn can take it, else the turn is stopped and it runs next (enterAgainInterrupts). The hint, the key and
+ *  VS Code's button all ask this. */
+export function enterAgainSends(waiting: readonly WaitingMessage[]): boolean {
+  return waiting.length > 0;
+}
+
+/** What Enter again does to the oldest waiting message: it goes into the turn when the turn can take it, and otherwise
+ *  (the agent takes none, or the message is already waiting for a pause) the turn is stopped and the message runs next. */
+export function enterAgainInterrupts(oldest: WaitingMessage | undefined, steerable: boolean): boolean {
+  return !steerable || oldest?.held === true;
 }
 
 /** Anything the live composer is tracking. Only 'steered' entries are ever

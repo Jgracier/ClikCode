@@ -11,7 +11,7 @@
  */
 
 import { chatCostLabel, composerUsageLabel } from '../../../src/tui/render/usage-words';
-import { enterAgainSends, STEER_WORDS } from '../../../src/tui/render/steer-rows';
+import { enterAgainInterrupts, enterAgainSends, STEER_WORDS } from '../../../src/tui/render/steer-rows';
 import type { IdeEvent, IdeProvider, WorkerEvent } from './protocol';
 import { formatOutput } from './format';
 import { modelLabel } from './webview/format';
@@ -171,14 +171,12 @@ export function takenBackText(takingBack: Map<string, string>, event: Extract<Wo
 }
 
 /** Enter on an empty message box while a turn runs, with a message of the
- * user's already waiting: "enter again" puts it into the chat. The turn
- * keeps running. A background task's notice is not the user's message.
- * Only when it would (enterAgainSends, the terminal's rule too): not a
- * message the turn already holds for its next pause, nor in a turn that
- * could not take one, nor once Stop was asked for. */
+ * user's already waiting: "enter again" puts it into the chat, or stops the turn and runs it next when the turn
+ * cannot take it in (enterAgainInterrupts). A background task's notice is not the user's message.
+ * Only while a message waits (enterAgainSends, the terminal's rule too), and not once Stop was asked for. */
 export function enterAgainReady(model: Pick<ChatModel, 'queued' | 'running' | 'steerable' | 'live'>): boolean {
   if (!model.running || model.live?.stopping) return false;
-  return enterAgainSends(model.queued.filter((item) => !item.command), model.steerable === true);
+  return enterAgainSends(model.queued.filter((item) => !item.command));
 }
 
 /** The turn has an answer: assistant text, or a tool row. A thought is not
@@ -191,9 +189,10 @@ export function turnHasAnswer(model: Pick<ChatModel, 'live'>): boolean {
 }
 
 /** A queued row's words: where it waits, or that it is already going into the turn, and -- while
- * Enter would do it -- that Enter again offers it to the turn. */
+ * Enter would do it -- what Enter again does: send it into the turn, or interrupt the turn and send it. */
 export function queuedRowLabel(item: { held?: boolean }, enterAgain: boolean, steerable: boolean): string {
-  return [item.held && steerable ? STEER_WORDS.held : 'queued', ...(enterAgain && steerable ? [STEER_WORDS.sendNow] : [])].join(' · ');
+  const again = enterAgainInterrupts(item, steerable) ? STEER_WORDS.interruptSend : STEER_WORDS.sendNow;
+  return [item.held && steerable ? STEER_WORDS.held : 'queued', ...(enterAgain ? [again] : [])].join(' · ');
 }
 
 export function typedDuringTurn(model: ChatModel, id: string, text: string): ChatModel {

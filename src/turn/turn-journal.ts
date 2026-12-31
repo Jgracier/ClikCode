@@ -258,6 +258,14 @@ export class DurableTurnCheckpoint {
     return true;
   }
 
+  /** The reverse of mark: the message runs as the next turn, not into this one. */
+  async unmark(id: string): Promise<boolean> {
+    const entry = (this.session.queuedTurns ?? []).find((item) => item.id === id);
+    if (!entry) return false;
+    if (entry.steer) { delete entry.steer; await this.persistNow(); }
+    return true;
+  }
+
   /** Takes a waiting message out of the queue. */
   async remove(id: string): Promise<boolean> {
     if (!consumeSessionTurn(this.session, id, 'removed')) return false;
@@ -460,6 +468,7 @@ export async function startTurnCheckpoint(
     delivered: (submission) => checkpoint.steer(submission),
     mark: (id) => checkpoint.mark(id),
     remove: (id) => checkpoint.remove(id),
+    unmark: (id) => checkpoint.unmark(id),
   });
   return checkpoint;
 }

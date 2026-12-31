@@ -2,7 +2,7 @@
 import chalk from 'chalk';
 import { terminalCellWidth } from '../../render/width.js';
 import { fitHint } from '../../render/footer-rows.js';
-import { enterAgainSends, hasDurableSteer, STEER_WORDS } from '../../render/steer-rows.js';
+import { enterAgainInterrupts, enterAgainSends, hasDurableSteer, STEER_WORDS } from '../../render/steer-rows.js';
 import { keyHint } from '../../../harness/protocol/wording.js';
 import type { TerminalHarnessPrompter } from '../../prompter.js';
 import type { HarnessSession } from '../../../session/model.js';
@@ -13,7 +13,7 @@ type QueuedMessage = { role: 'user'; content: string; queueState: string; user: 
 /** The queued and waiting messages to draw. */
 export function queuedMessagesOf(
   p: TerminalHarnessPrompter, session: HarnessSession, pending: HarnessSession['pendingTurn'], drawn: { steers: readonly { text: string; steerId?: string }[]; prompt?: string; materialized?: boolean } = { steers: [] },
-): { queuedMessages: QueuedMessage[]; enterAt: number; escAt: number } {
+): { queuedMessages: QueuedMessage[]; enterAt: number; escAt: number; interrupts: boolean } {
   // What already has its row elsewhere in this frame: a steer (the live copy
   // that was acknowledged, the stored one, or the row the transcript built)
   // and the prompt of the turn a queued message just became. A queued row
@@ -56,16 +56,18 @@ export function queuedMessagesOf(
   // newest back. With one message they are the same row.
   const waitingUser = (message: { user: boolean; queueState: string }): boolean => message.user && !['steered', 'sending', 'error'].includes(message.queueState);
   const enterAt = p.turn?.sendWaiting && !p.turn.cancelled && !p.composer.text.trim()
-    && enterAgainSends(queuedMessages.filter(waitingUser).map((message) => ({ held: message.queueState === 'pause' })), p.steerable)
+    && enterAgainSends(queuedMessages.filter(waitingUser).map((message) => ({ held: message.queueState === 'pause' })))
     ? queuedMessages.findIndex(waitingUser) : -1;
   const escAt = p.turn?.takeBack ? queuedMessages.map(waitingUser).lastIndexOf(true) : -1;
-  return { queuedMessages, enterAt, escAt };
+  const oldest = queuedMessages.find(waitingUser);
+  const interrupts = enterAgainInterrupts(oldest && { held: oldest.queueState === 'pause' }, p.steerable);
+  return { queuedMessages, enterAt, escAt, interrupts };
 }
 
 /** The queued messages as rows under the live answer, each with its status
  * and the keys that act on it. */
 export function queuedMessageRows(
-  queuedMessages: readonly QueuedMessage[], enterAt: number, escAt: number, inner: number, userRows: (content: string) => readonly string[],
+  queuedMessages: readonly QueuedMessage[], enterAt: number, escAt: number, interrupts: boolean, inner: number, userRows: (content: string) => readonly string[],
 ): string[] {
   const liveConversation: string[] = [];
   for (const [queueIndex, message] of queuedMessages.entries()) {
@@ -74,7 +76,7 @@ export function queuedMessageRows(
     // The keys before the note on why it queued: a narrow row drops parts
     // from the end, and what can be done is the part worth keeping. Esc
     // goes first when both do not fit: it is the shorter, and always works.
-    const enterKey = queueIndex === enterAt ? [STEER_WORDS.sendNow] : [];
+    const enterKey = queueIndex === enterAt ? [interrupts ? STEER_WORDS.interruptSend : STEER_WORDS.sendNow] : [];
     const escKey = queueIndex === escAt ? [keyHint('takeBack')] : [];
     const statusWith = (keys: readonly string[]): string => {
       const said = keys.map((key) => ` · ${key}`).join('');

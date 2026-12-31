@@ -15,7 +15,7 @@ import { hasHeldVendorProcess, stopHeldVendorProcess } from '../harness/transpor
 import { sendEvent } from './broadcast-observer.js';
 import { localHarnessForCommand } from '../runtime/lazy-bridge.js';
 import { subAgentSteerPlan, type SubAgentRef } from '../harness/protocol/activity-normalize.js';
-import { cancelOriginFields, type CancelOrigin, type ClientCommand } from './protocol.js';
+import { cancelOrigin, cancelOriginFields, type CancelOrigin, type ClientCommand } from './protocol.js';
 import type { WorkerContext } from './worker-context.js';
 
 /** How long a Stop is given to end the turn before it is ended by force. Kept: the user asked
@@ -90,8 +90,8 @@ export function createLiveCommands(ctx: WorkerContext) {
 
   const handleSendQueued = async (socket: Socket, _command: Extract<ClientCommand, { type: 'send-queued' }>): Promise<void> => {
     // Enter again: the oldest message the user queued is offered to the running turn now. The vendor takes
-    // it if it can without interrupting anything; if it cannot yet, it stays queued and goes in at the turn's
-    // next opening. Nothing is cut and the turn is not cancelled, so a sub-agent it started keeps running.
+    // it if it can without interrupting anything. If it cannot (the agent takes no message into a turn, or a
+    // call is open), the turn is stopped and the message runs next: pressing Enter twice is asking for it now.
     // A command or a notice stays for the turn's end.
     const liveInput = ctx.activeLiveInput;
     if (!liveInput) return;
@@ -106,6 +106,13 @@ export function createLiveCommands(ctx: WorkerContext) {
         // The entry changed (marked to go in, or gone into the turn): every window redraws the queue.
         broadcastQueueChanged();
         if (result.steered) showEveryWindow();
+        else if (await liveInput.keepForNextTurn(result.submission.id)) {
+          lifecycle('worker.send-now.interrupt', { id: result.submission.id });
+          ctx.sendQueuedOnStop = true;
+          await handleCancel(socket, { type: 'cancel', restoreDraft: false, origin: cancelOrigin('window', 'send-now') });
+          // Nothing was there to stop (the turn was already ending): its queue runs on its own, and the next Stop is the user's.
+          if (!ctx.activeController?.signal.aborted) ctx.sendQueuedOnStop = undefined;
+        }
       } catch (error) {
         note(`Could not send: ${error instanceof Error ? error.message : String(error)}`);
       }
