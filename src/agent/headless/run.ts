@@ -36,6 +36,8 @@ export interface HeadlessAgentOptions {
   gatewayModel?: string;
   /** Gateway runs only: `any` lets the Gateway serve the model from a paid source; the default serves credit, a subscription or a free tier only. */
   spend?: 'subsidized' | 'any';
+  /** Gateway runs only: the only providers that may serve the model (the agent's pin); none = the Gateway chooses. */
+  providers?: string[];
   /** Stops the run (Ctrl-C): the agent and its tool servers are stopped as on a timeout, the temporary directory removed. */ signal?: AbortSignal;
   stateDir: string;
   /** Write every step of the run here (JSON lines, secrets hidden): what the agent said, each tool call with its input, each answer. Claude Code only. */
@@ -177,7 +179,7 @@ async function runOnRoute(options: HeadlessAgentOptions, trace: { route?: string
       }
       const args = agentArgs({ useCodex, ...(model ? { model } : {}), ...(options.effort ? { effort: options.effort } : {}), servers: launch, dir, config, final, prompt, ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}) });
       // A signed-in native account, never a key, token, gateway URL or cloud switch inherited from the parent.
-      const env = viaGateway ? gatewayCliEnvironment(gatewayLink!, join(dir, 'claude-home'), 'connector-agent', process.env, options.spend ?? 'subsidized') : subscriptionCliEnvironment(account.nativeProfile!);
+      const env = viaGateway ? gatewayCliEnvironment(gatewayLink!, join(dir, 'claude-home'), 'connector-agent', process.env, options.spend ?? 'subsidized', options.providers ?? []) : subscriptionCliEnvironment(account.nativeProfile!);
       if (!useCodex) {
         // These local tools are required, so wait for schemas instead of starting a
         // browser task with only the connector server (or no tools at all).

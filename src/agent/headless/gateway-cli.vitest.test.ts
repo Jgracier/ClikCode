@@ -15,3 +15,9 @@ it('lets the Gateway use a paid source only when the run opts in with spend any'
   expect(gatewayCliEnvironment(connection, '/tmp/cfg', 'connector-agent', { PATH: '/bin' }, 'any').ANTHROPIC_CUSTOM_HEADERS?.split('\n')).toContain('x-clikdeploy-spend: any');
   expect(gatewayCliEnvironment(connection, '/tmp/cfg', 'connector-agent', { PATH: '/bin' }).ANTHROPIC_CUSTOM_HEADERS?.split('\n')).toContain('x-clikdeploy-spend: subsidized');
 });
+
+it('names the only providers that may serve the run, and none when the agent pins none', () => {
+  const connection = { baseUrl: 'https://gw.example', apiKey: 'gw-key' };
+  expect(gatewayCliEnvironment(connection, '/tmp/cfg', 'connector-agent', { PATH: '/bin' }, 'any', ['subq', 'openrouter']).ANTHROPIC_CUSTOM_HEADERS?.split('\n')).toContain('x-clikdeploy-providers: subq,openrouter');
+  expect(gatewayCliEnvironment(connection, '/tmp/cfg', 'connector-agent', { PATH: '/bin' }).ANTHROPIC_CUSTOM_HEADERS).not.toContain('x-clikdeploy-providers');
+});
