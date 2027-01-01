@@ -140,4 +140,19 @@ describe('who may take a watched tab', () => {
       await owner.view.stop();
     } finally { rmSync(stateDir, { recursive: true, force: true }); }
   });
+
+  it('a shared view (the tab beside a chat) reaches the page at once and never takes the tab, so the agent never waits', async () => {
+    const stateDir = mkdtempSync(path.join(tmpdir(), 'clikcode-share-'));
+    try {
+      const shared = rig({ watch: true, control: { stateDir, targetId: 'AAAA0002', viewer: 'remote desktop', shared: true, mayTake: true } });
+      await shared.view.start();
+      await shared.say({ t: 'hello', w: 800, h: 600, dpr: 1, m: 'mouse' });
+      await shared.say({ t: 'mouse', k: 'd', b: 0, x: 10, y: 10 });
+      await shared.say({ t: 'text', s: 'hi' });
+      expect(shared.methods()).toContain('Input.dispatchMouseEvent');
+      expect(shared.methods()).toContain('Input.insertText');
+      expect((await readTabState(stateDir, 'AAAA0002'))?.control).toBeUndefined();
+      await shared.view.stop();
+    } finally { rmSync(stateDir, { recursive: true, force: true }); }
+  });
 });

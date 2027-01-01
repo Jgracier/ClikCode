@@ -178,23 +178,22 @@ const READ_VIEW = '({ scale: visualViewport.scale, x: visualViewport.offsetLeft,
 
 const BUTTONS = ['left', 'middle', 'right'] as const;
 
-/** Who a live view is for, when the tab has an agent working in it: the user's input reaches the page only while they hold the tab (tab-control.ts).
- * Without `implicit`, a viewer asks with `take` and hands it back with `give`; with it (a transport whose client has no such buttons) the first input
- * takes the tab and a quiet spell gives it back. */
+/** Who a live view is for, when the tab has an agent working in it. Without `shared`, the user's input reaches the page only while they hold the
+ * tab (tab-control.ts): a viewer asks with `take` and hands it back with `give`, and the agent waits while they hold it. With `shared` (a chat
+ * surface that shows the tab beside the agent's work), the person and the agent both act on the page: input goes straight in, the tab is
+ * never taken and the agent never waits; a person who wants the agent out of the way stops the chat. */
 export interface ViewControl {
   stateDir: string;
   targetId: string;
   lane?: string;
   /** Who is looking, in words, for the log (a device and a ticket id, never the ticket). */
   viewer: string;
-  implicit?: boolean;
+  shared?: boolean;
   /** This viewer may take the tab (its ticket is a control ticket, or the transport is the user's own). Absent: watch only; `take` is refused and logged. */
   mayTake?: boolean;
 }
 /** The messages that act on the page: held back from a viewer that does not hold the tab. */
 const INPUT_MESSAGES = new Set(['mouse', 'touch', 'key', 'press', 'text', 'fill', 'set', 'clip']);
-/** An implicit viewer that has sent nothing for this long has finished with the tab. */
-const IMPLICIT_IDLE_MS = 20_000;
 
 const FRAME_IDS = 1_000_000;
 const MAX_FRAMES = 4;
@@ -247,7 +246,6 @@ export class LiveView {
   private readonly mine = randomBytes(3).toString('hex');
   private holding = false;
   private told = '';
-  private lastInputAt = 0;
   private controlTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly page: Page, private readonly socket: LiteSocket, private readonly finish: () => void, private readonly activity: () => void = () => undefined, options: { watch?: boolean; control?: ViewControl } = {}) {
@@ -350,12 +348,11 @@ export class LiveView {
     });
   }
 
-  /** Reads who has the tab and tells the viewer when that changed. An implicit viewer that went quiet hands the tab back. */
+  /** Reads who has the tab and tells the viewer when that changed. */
   private async tendControl(): Promise<void> {
     const control = this.control;
     if (!control || this.stopped) return;
     const now = Date.now();
-    if (control.implicit && this.holding && now - this.lastInputAt >= IMPLICIT_IDLE_MS) await giveBack(control.stateDir, control.targetId, 'given-back', this.page.url(), now, control.lane);
     const state = await readTabState(control.stateDir, control.targetId, control.lane);
     const holds = userHolds(state, now);
     this.holding = holds && state?.control?.viewer.endsWith(`#${this.mine}`) === true;
@@ -369,7 +366,7 @@ export class LiveView {
   private async handle(message: Message): Promise<void> {
     const cdp = this.cdp!;
     const control = this.control;
-    if (control && control.mayTake !== true && (message.t === 'take' || (control.implicit && INPUT_MESSAGES.has(String(message.t))))) {
+    if (control && control.mayTake !== true && (message.t === 'take' || (control.shared && INPUT_MESSAGES.has(String(message.t))))) {
       lifecycle('view.control.refused', { tab: control.targetId, viewer: control.viewer, why: 'watch-only link' });
       this.note.skipped = 'watch-only link: it cannot take the tab';
       return;
@@ -383,12 +380,7 @@ export class LiveView {
       return;
     }
     if (control && typeof message.t === 'string' && INPUT_MESSAGES.has(message.t)) {
-      if (control.implicit && !this.holding && !(message.t === 'mouse' && message.k === 'm')) {
-        await takeControl(control.stateDir, control.targetId, `${control.viewer} #${this.mine}`, this.page.url(), Date.now(), control.lane);
-        await this.tendControl();
-      }
-      if (this.holding) this.lastInputAt = Date.now();
-      else { this.note.skipped = 'view only: the agent has the tab'; return; }
+      if (!control.shared && !this.holding) { this.note.skipped = 'view only: the agent has the tab'; return; }
     }
     switch (message.t) {
       case 'hello': case 'resize': {

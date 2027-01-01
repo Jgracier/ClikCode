@@ -175,8 +175,8 @@ export async function computerTabStream(id: string): Promise<void> {
   const { LiveView } = await import('../agent/computer/handoff-live.js');
   const socket = stdioSocket(process.stdin, process.stdout);
   const ended = new Promise<void>(resolve => { socket.onClose(resolve); });
-  // The remote desktop's own client has no Take over button: its first input takes the tab and a quiet spell gives it back (handoff-live.ts, ViewControl.implicit).
-  const view = new LiveView(page, socket, () => undefined, () => undefined, { watch: true, control: { stateDir: dir, targetId: id, viewer: 'ClikDeploy remote desktop', implicit: true, mayTake: true } });
+  // The tab shown beside a chat: the person and the agent both act on it, and the agent never waits (handoff-live.ts, ViewControl.shared).
+  const view = new LiveView(page, socket, () => undefined, () => undefined, { watch: true, control: { stateDir: dir, targetId: id, viewer: 'ClikDeploy remote desktop', shared: true, mayTake: true } });
   page.once('close', () => socket.close());
   await view.start();
   await ended;
