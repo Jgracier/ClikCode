@@ -61,9 +61,23 @@ describe('the footer keeps its height', () => {
     const planShrunk = settle();
     expect(planShrunk).toBe(withPlan);
     for (const [name, height] of heights) expect(height, name).toBe(heights.get('started'));
-    expect(heights.get('started')).toBe(resting + 1);
+    // At rest the footer has no clear row of its own: the answer above already ends on one (one gap between it and the prompt, not two).
+    // While the turn runs, the band's blank and its status line are two rows.
+    expect(heights.get('started')).toBe(resting + 2);
     rl.stopWaiting(true);
-    expect(settle()).toBe(resting);
+    // The answer just written is still the live rows, ending on its words: the composer's own clear row is the one gap.
+    expect(settle()).toBe(resting + 1);
+  });
+
+  it('at rest there is one clear row between the last answer and the composer, never two', () => {
+    // The saved chat ends each answer on a clear row (what separates it from the next message), so the composer adds none of its own.
+    expect(rl.lastFinishedRow).toBe('');
+    const rows = rl.chromeRows;
+    // Cleared (a new chat, nothing written above the composer yet), the composer keeps its own clear row.
+    rl.lastFinishedRow = undefined;
+    rl.paintCurrent();
+    settle();
+    expect(rl.chromeRows).toBe(rows + 1);
   });
 
   it('draws the thought in the blank row over the status, not in a row of its own', () => {

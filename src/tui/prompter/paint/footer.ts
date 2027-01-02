@@ -19,12 +19,14 @@ type FooterInput = {
   inner: number; rowWidth: number; width: number; prompt: string; options: readonly PickerOption<string>[]; selected: number;
   palette: PaletteLayout | undefined; session: HarnessSession; targetHeight: number;
   bands: ReturnType<typeof frameBands>;
+  /** The row drawn directly above the footer (the live chat's last, else the transcript's): a clear row there is the composer's gap already. */
+  rowAbove?: string | undefined;
 };
 
 /** The footer's rows, where the composer starts in them, and the rows drawn over the chat above it (a notice, an open list).
  * Neither is part of the footer: a footer that grows moves the composer, and the chat with it. */
 export function buildFooter(this: TerminalHarnessPrompter, input: FooterInput): { footer: string[]; composerStart: number; pickerRows: string[] } {
-  const { inner, rowWidth, width, prompt, options, selected, palette, session, targetHeight, bands } = input;
+  const { inner, rowWidth, width, prompt, options, selected, palette, session, targetHeight, bands, rowAbove } = input;
   const {
     noticeShown, waitingRows, paletteRows: paletteCapacity, indicatorText, approvalRows,
     thoughtRow, signInRows, planRows, panelRows, composerRows,
@@ -50,6 +52,9 @@ export function buildFooter(this: TerminalHarnessPrompter, input: FooterInput): 
   // there is the one blank row. (The footer is anchored to the bottom, so the composer does not move when the status row goes: the
   // chat above it comes down a row, once, when the turn ends.) Inline-history mode never kept the spare row either.
   if (!turn && !transferRow && footer.length === 2) footer.pop();
+  // A finished answer's rows end on a clear row of their own (what separates it from the next message): the composer's clear row on top
+  // of it made two between the answer and the prompt. One is the gap.
+  if (!turn && rowAbove === '' && footer[0] === '') footer.shift();
   // Rows drawn over the chat, just above the footer: a notice, then an open list.
   const pickerRows: string[] = noticeShown.map((row) => `  ${chalk.yellow(row)}`);
   if (paletteCapacity) {

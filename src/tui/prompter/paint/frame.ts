@@ -95,7 +95,8 @@ export function paint(this: TerminalHarnessPrompter, composer: string, options: 
     if (session.queueWait && session.queuedTurns?.length) liveConversation.push('', `  ${chalk.dim(`↳ ${fitHint(queueWaitLine(session.queueWait), Math.max(1, inner - 4))}`)}`);
   }
   const conversationLines = liveConversationLines(liveConversation, true);
-  const { footer, composerStart, pickerRows } = buildFooter.call(this, { inner, rowWidth, width, prompt, options, selected, palette, session, targetHeight, bands });
+  const rowAbove = conversationLines.length ? conversationLines[conversationLines.length - 1] : finished.length ? finished[finished.length - 1] : this.lastFinishedRow;
+  const { footer, composerStart, pickerRows } = buildFooter.call(this, { inner, rowWidth, width, prompt, options, selected, palette, session, targetHeight, bands, rowAbove });
   // The list covers chat rows just above the footer. The footer (usage, composer, title, provider)
   // keeps its height, so it stays on the same screen rows while the list is open and while a choice
   // is applied. A list inside the footer grew it, and the composer left the screen.
